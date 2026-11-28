@@ -21,10 +21,18 @@ set -u
 umask 077
 R=${PIANO_USERLAND_ROOT:-}
 LAUNCHCTL=${PIANO_LAUNCHCTL:-launchctl}
-STATE=$R/private/var/db/piano-userland/classa-policy
+STATE=$R/private/var/db/piano-userland/${PIANO_CLASSA_STATE:-classa-policy}
+TAG=${PIANO_CLASSA_TAG:-classa1}
 DOMAIN=system
 MODE=${1:---apply}
 LABELS=${PIANO_CLASSA_LABELS:-'com.apple.watchdogd com.apple.security.xprotectd com.apple.mobileactivationd com.apple.PerfPowerServices com.apple.security.cryptexd com.apple.AppSSODaemon com.apple.filesystems.fskitd com.apple.passd com.apple.routined'}
+# A second group can bring its own list: PIANO_CLASSA_LABELS_FILE points at a file with one label per line and `#` comments, so
+# the reasons stay next to the labels. The state directory and the printed tag are separate knobs for the same reason - two units
+# running this one script must not overwrite each other's receipts.
+if [ -n "${PIANO_CLASSA_LABELS_FILE:-}" ]; then
+  [ -r "$PIANO_CLASSA_LABELS_FILE" ] || { echo "piano-classa-policy: FAIL cannot read $PIANO_CLASSA_LABELS_FILE"; exit 1; }
+  LABELS=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$PIANO_CLASSA_LABELS_FILE" | tr '\n' ' ')
+fi
 say() { echo "piano-classa-policy: $*"; logger -t piano-classa-policy "$*" 2>/dev/null || true; }
 status() {
   say "$*"
@@ -48,16 +56,18 @@ case "$MODE" in --apply|--check) ;; esac
 if [ "$MODE" = --remove ] && [ ! -d "$STATE" ]; then
   say 'RESTORED nothing was recorded'; exit 0
 fi
+[ -n "$LABELS" ] || fail 'no labels to manage'
 all=$(overrides) || fail 'cannot read the disabled state'
 if [ "$MODE" = --check ]; then
   bad=0
+  still=0
   for label in $LABELS; do
     current=$(override_of "$all" "$label")
     case "$current" in true|disabled) ;; *) say "FAIL $label override=$current"; bad=$((bad + 1)) ;; esac
-    loaded "$label" && { say "FAIL $label is still loaded"; bad=$((bad + 1)); }
+    loaded "$label" && { say "note $label is still running this session (claims hold it); the override keeps it off next boot"; still=$((still + 1)); }
   done
   [ "$bad" = 0 ] || exit 1
-  say "PASS disabled=on loaded=off labels=$(printf '%s\n' $LABELS | grep -c '[^[:space:]]') policy=classa1"
+  say "PASS disabled=on still-loaded=$still labels=$(printf '%s\n' $LABELS | grep -c '[^[:space:]]') policy=$TAG"
   exit 0
 fi
 if [ "$MODE" = --remove ]; then
@@ -83,7 +93,7 @@ if [ "$MODE" = --remove ]; then
     loaded "$label" && $LAUNCHCTL kickstart -p "$DOMAIN/$label" > /dev/null 2>&1
   done < "$STATE/original"
   [ "$bad" = 0 ] || exit 1
-  say 'RESTORED overrides put back as they were policy=classa1'
+  say 'RESTORED overrides put back as they were policy=$TAG'
   exit 0
 fi
 mkdir -p "$STATE" 2> /dev/null
@@ -95,6 +105,7 @@ done
 trap 'rmdir "$STATE/lock" 2> /dev/null || true' EXIT HUP INT TERM
 [ -f "$STATE/original" ] || : > "$STATE/original"
 changed=0
+still=0
 for label in $LABELS; do
   current=$(override_of "$all" "$label")
   grep -qF "$label$(printf '\t')" "$STATE/original" 2> /dev/null || printf '%s\t%s\n' "$label" "$current" >> "$STATE/original"
@@ -105,14 +116,17 @@ for label in $LABELS; do
     changed=$((changed + 1))
   ;;
   esac
+  # A service with active claims survives bootout: launchd keeps it until the claims drop and returns success anyway. The durable
+  # part is the override, which is verified just above and keeps the job from starting at next boot, so a running instance here is
+  # reported rather than treated as a failed apply (measured 2026-11-29: com.apple.softwareupdated, active count 7).
   if loaded "$label"; then
-    $LAUNCHCTL bootout "$DOMAIN/$label" > /dev/null 2>&1 || fail "$label remains loaded after bootout"
-    loaded "$label" && fail "$label came back after bootout"
+    $LAUNCHCTL bootout "$DOMAIN/$label" > /dev/null 2>&1
+    loaded "$label" && { say "note $label is still running this session (claims hold it); the override keeps it off next boot"; still=$((still + 1)); }
   fi
 done
 all=$(overrides) || fail 'cannot re-read the disabled state'
 for label in $LABELS; do
   case "$(override_of "$all" "$label")" in true|disabled) ;; *) fail "$label is not disabled at the end" ;; esac
 done
-say "PASS disabled=on loaded=off newly-disabled=$changed labels=$(printf '%s\n' $LABELS | grep -c '[^[:space:]]') policy=classa1"
+say "PASS disabled=on still-loaded=$still newly-disabled=$changed labels=$(printf '%s\n' $LABELS | grep -c '[^[:space:]]') policy=$TAG"
 exit 0

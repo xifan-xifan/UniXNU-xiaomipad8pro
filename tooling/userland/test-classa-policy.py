@@ -16,6 +16,7 @@ LABELS = ['com.apple.watchdogd', 'com.apple.security.xprotectd', 'com.apple.mobi
 STUB = '''#!/bin/sh
 state=$STUB_STATE
 has() { grep -qxF "$1" "$state/$2" 2> /dev/null; }
+note() { grep -qxF "$1" "$state/labels" 2> /dev/null || printf '%s\\n' "$1" >> "$state/labels"; }
 add() { mkdir -p "$state"; printf '%s\\n' "$1" >> "$state/$2"; }
 del() { { [ -f "$state/$2" ] && grep -vxF "$1" "$state/$2" > "$state/$2.new"; } 2> /dev/null
         mv -f "$state/$2.new" "$state/$2" 2> /dev/null || : > "$state/$2"; }
@@ -30,8 +31,8 @@ case "$cmd" in
     done < "$state/labels"
     printf '%s\\n' '}'
     exit 0 ;;
-  disable) add "${1#system/}" disabled; del "${1#system/}" enabled ;;
-  enable) add "${1#system/}" enabled; del "${1#system/}" disabled ;;
+  disable) l="${1#system/}"; note "$l"; add "$l" disabled; del "$l" enabled ;;
+  enable) l="${1#system/}"; note "$l"; add "$l" enabled; del "$l" disabled ;;
   bootout) del "$1" loaded ;;
   kickstart) exit 0 ;;
   *) exit 0 ;;
@@ -117,6 +118,20 @@ def main():
         assert 'RESTORED' in out, out
         # Only the three labels in that receipt are put back; the rest stay as --apply left them.
         assert disabled_set() == set(LABELS) - {'com.apple.passd', 'com.apple.routined'}, disabled_set()
+        # A second unit on the same script: its own list file with comments, its own receipt directory and its own tag.
+        labels_file = tmp / 'idle.txt'
+        labels_file.write_text('# accessory firmware, nothing to update\ncom.apple.uarpd\n\ncom.apple.cloudd   # no account\n')
+        env2 = {**env, 'PIANO_CLASSA_LABELS_FILE': str(labels_file), 'PIANO_CLASSA_STATE': 'idle-quiet-policy',
+                'PIANO_CLASSA_TAG': 'idlequiet1'}
+        out = run('--apply', env_extra=env2)
+        assert 'newly-disabled=2' in out and 'policy=idlequiet1' in out, out
+        assert (root / 'private/var/db/piano-userland/idle-quiet-policy/original').is_file(), 'the second receipt went elsewhere'
+        assert disabled_set() >= {'com.apple.uarpd', 'com.apple.cloudd'}, disabled_set()
+        out = run('--check', env_extra=env2)
+        assert 'policy=idlequiet1' in out, out
+        # An unreadable list is a refusal, not an empty list: an empty list would mean "disable nothing" and look like success.
+        out = run('--apply', env_extra={**env2, 'PIANO_CLASSA_LABELS_FILE': str(tmp / 'missing.txt')}, expect=1)
+        assert 'cannot read' in out, out
         print('piano-classa-policy: host test passes')
         return 0
 

@@ -1,0 +1,35 @@
+# Idle-quiet group: what the boot census caught spending CPU on a machine that can never use the answer.
+# Read by tooling/userland/piano-classa-policy.sh through PIANO_CLASSA_LABELS_FILE (one label per line, # starts a comment),
+# installed as /usr/local/share/piano/idle-quiet-labels. Every label here is a real /System/Library/LaunchDaemons name, checked
+# on the tablet on 2026-11-29 by listing that directory, and every one has a measured cost from
+# docs/results-2026-11-29-the-census-names-the-boot-window-and-a-clock-step.md or the 2026-11-29 05:51 boot.
+# Not here on purpose: dasd (the scheduler docs/policy.md 4.1 leans on), trustd (certificate validation, and the Wi-Fi supplicant
+# would notice), systemstats (cheap), WallpaperAgent / WallpaperAerials (the only continuously moving picture this machine has,
+# and the display measurement wants it), and everything in class A, which has its own unit and its own receipt.
+
+# Accessory firmware update. No Apple accessory is attached and none can be: the five UARPUpdaterService* children measured
+# 16.1, 15.3, 11.7, 5.5 and 4.4 %CPU inside the same boot minute, "空转" in the census's word.
+com.apple.accessoryupdaterd
+com.apple.uarpd
+com.apple.uarphidd
+com.apple.uarpassetmanagerd
+
+# Diagnostics with nowhere to send the answer. SubmitDiagInfo left a `system_profiler -xml -micro` alive for 9 m 50 s and
+# repeatedly runnable, and /Library/Logs/DiagnosticReports holds 98 Analytics-*.core_analytics plus 3 autobugcapture requests.
+com.apple.SubmitDiagInfo
+com.apple.diagnosticd
+com.apple.diagnosticservicesd
+com.apple.symptomsd-diag
+
+# Update and asset fetching that cannot succeed: the root and Data volumes are local APFS images and cryptexd is class A.
+# softwareupdated, mobileassetd, com.apple.Mobile and SetStoreUpdateService recur in the census's busy and runnable lists;
+# SetStoreUpdateService itself is not a LaunchDaemon (it is not in /System/Library/LaunchDaemons), so it is not listed here.
+com.apple.mobileassetd
+com.apple.softwareupdated
+com.apple.mobile.softwareupdated
+com.apple.modelmanagerd
+
+# Apple-account services with no account on this machine. Remove this group before signing in: --restore puts all of them back.
+com.apple.cloudd
+com.apple.mdmclient.daemon
+com.apple.mdmclient.daemon.runatboot

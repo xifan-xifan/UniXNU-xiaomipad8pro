@@ -596,6 +596,28 @@ build = "copy"
 dest = "/Library/LaunchDaemons/com.unixnu.piano-classa-policy.plist"
 mode = "0644"
 [[unit]]
+name = "piano-idle-quiet-policy"
+about = "the idle-quiet group disabled and booted out through the same script as class A, with its own receipt directory and its own tag (the accessory-firmware stack whose five UARPUpdaterService children measured 16.1/15.3/11.7/5.5/4.4 %CPU with no accessory in sight, the diagnostic reporters that measured a system_profiler alive for 9 m 50 s and 98 core_analytics behind them, the update and asset fetchers that cannot succeed against a local APFS root, and iCloud and MDM with no account and no server: tooling/userland/idle-quiet-labels.txt carries the reason per label); remove this group before signing in with an Apple account, --remove restores every one"
+default_on = true
+
+[[unit.file]]
+source = "tooling/userland/idle-quiet-labels.txt"
+build = "copy"
+dest = "/usr/local/share/piano/idle-quiet-labels"
+mode = "0644"
+
+[[unit.file]]
+source = "tooling/userland/piano-classa-policy.sh"
+build = "copy"
+dest = "/usr/local/libexec/piano-classa-policy"
+mode = "0755"
+
+[[unit.file]]
+source = "tooling/userland/com.unixnu.piano-idle-quiet-policy.plist"
+build = "copy"
+dest = "/Library/LaunchDaemons/com.unixnu.piano-idle-quiet-policy.plist"
+mode = "0644"
+[[unit]]
 name = "piano-boot-probe"
 about = "diagnostic only, off by default: one CPU/load record every 15 s for 20 min from the moment launchd gets round to it, so a boot can be attributed after the fact (docs/results-2026-11-28-the-boot-storm-measured.md); a 5 s loop with top -l 1 was measured at 12 s per record and pushed the root shell out by ~150 s, so it stays off on a daily boot"
 default_on = false
