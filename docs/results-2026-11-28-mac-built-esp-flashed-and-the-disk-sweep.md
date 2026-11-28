@@ -53,3 +53,7 @@ E: 可用从 22.6 GB 到 **109.7 GB**。删掉的全是派生产物：它们的 
 sent)`），说明留下的这套资产自洽。没动的三块需要单独定：`E:\codex\2026-11-01\ni` 276 GB（上一个深度任务的 `outputs` 156.6 + `work` 112.9）、
 `out/root-shim` 39.3 GB 加 `out/piano-stock-root-26C5035r.img` 16.3 GB（装机 root 的来源）、`E:\piano-android-backup-3.0.309-20261119\userdata-files.tar`
 3.9 GB（恢复出厂之前 Android 用户数据的唯一一份）。
+
+NCM 那条不只在开机几分钟后冻：这发从 boot+7.7 min 到 boot+14.7 min（21:02-21:07 之后）每 20 秒试一次 root SSH，12 次全是
+`Connection timed out`（不是 refused），所以 sshd 起来了也读不到，标记文件这一发没法读回。连着两发开机都是这个形状
+（上一发 ul14 是 `receive 198 (queue)`，这发 `receive 201 (queue)`），设备→主机方向整条冻住这条现在 2/2 复现。
