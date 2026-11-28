@@ -12,7 +12,7 @@ param([Parameter(Mandatory=$true)][string]$Marker,
 $ErrorActionPreference = "Continue"
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $PY = "D:\python3\python.exe"
-$KEY = "E:\piano-backup\usb-dev-key\dev2"
+$KEY = "E:\project\UniXNU-xiaomipad8pro\retained\backups\usb-dev-key\dev2"
 $FIND = Join-Path $D "tooling\native\find-tablet.py"
 $dir = Join-Path $D "logs\wifi-rounds"
 if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }

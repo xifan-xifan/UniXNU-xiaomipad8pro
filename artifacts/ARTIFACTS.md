@@ -611,7 +611,7 @@ Touch on this unit, owner-confirmed on the glass: reversed Y on `c0c1e2af...` (n
 - `boot-piano-macos-persistent-v6-sealed.img` 100,663,296 bytes `df6d5a18f27054e69a394810e2b4d3452818d428cbed8795ea0b11641c5b1f30` - **written to `boot_a` now**, the
   DarwinBoot-sealed v6 whose FD binds 13312 MiB. The unsigned v5 pair (`8f0a83f7...` padded) stays flashable as a fallback.
 
-Rollback sets on `E:/piano-backup`: `persistent-boot-20261128-010938-fe5vsrzx` holds the stock Android `boot_a`
+Rollback sets on `E:/project/UniXNU-xiaomipad8pro/retained/backups`: `persistent-boot-20261128-010938-fe5vsrzx` holds the stock Android `boot_a`
 (`7c444a2d...`, the Android side of the switch), `...-035946-ssie59ep` the ul1 boot_a, `...-041947-b699qgi7` the ul2 boot_a
 plus `k273-store-header.img` `e36018d4...` (the old `bb6dd1c3` store header, should a store rollback ever be wanted).
 

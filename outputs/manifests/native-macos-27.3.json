@@ -308,7 +308,7 @@
   },
   "apple_27_3_inputs": {
     "build": "26C5035r",
-    "directory": "D:\\Download\\piano-macos-273-inputs",
+    "directory": "E:\\project\\UniXNU-xiaomipad8pro\\retained\\apple-26C5035r",
     "source_ipsw": {
       "url": "https://updates.cdn-apple.com/2026FallSeed/53df7654-4865-4259-8dae-30177b76f104/UniversalMac_27.3_26C5035r_Restore.ipsw",
       "expected_bytes": 27206093542,
@@ -603,7 +603,7 @@
     "no qualified internal root/Data layout; current NativeUfs root and NativeRamBlock persistent store are UFS-specific",
     "current root/SystemOS images lack native mount/fsck shims; no matched native Data seed or signing provenance is available"
   ],
-  "apple_27_3_input_state": "required IPSW-derived member files already present and SHA-256-verified in D:\\Download\\piano-macos-273-inputs; complete IPSW archive absent but not a reason to redownload verified members",
+  "apple_27_3_input_state": "required IPSW-derived member files already present and SHA-256-verified in E:\\project\\UniXNU-xiaomipad8pro\\retained\\apple-26C5035r; complete IPSW archive absent but not a reason to redownload verified members",
   "host_validation_2026_11_19": {
     "host": "mac-lan",
     "passed": [
@@ -771,7 +771,7 @@
   },
   "existing_boot_capture_static_audit_2026_11_19": {
     "new_device_access_or_capture": false,
-    "source_capture": "E:\\piano-verified-readonly-20261119-073450\\boot_a.img",
+    "source_capture": "E:\\project\\UniXNU-xiaomipad8pro\\retained\\android-a-slot-captures-20261119\\boot_a.img",
     "source_capture_sha256": "7c444a2d6aa930cd79e2d48c569f6c891fbaff054c63fc85c3a57fb61c660ac2",
     "boot_header": "Android boot v4",
     "kernel_bytes": 36866560,
@@ -814,7 +814,7 @@
       }
     },
     "locations": [
-      "E:\\piano-verified-readonly-20261119-073450",
+      "E:\\project\\UniXNU-xiaomipad8pro\\retained\\android-a-slot-captures-20261119",
       "F:\\piano-verified-readonly-20261119-073450"
     ],
     "verification": "two independent captures matched by length and SHA-256; fresh device reread matched E: copy",
@@ -842,7 +842,7 @@
       "verification": "E/F captures match by SHA-256; offline primary/backup header CRCs and entry-array CRCs pass; entry arrays match on all six LUNs",
       "scope_limit": "first/last 1 MiB only; not full LUN or userdata backups",
       "locations": [
-        "E:\\piano-gpt-boundaries-20261119-075429",
+        "E:\\project\\UniXNU-xiaomipad8pro\\retained\\gpt-boundaries-20261119",
         "F:\\piano-gpt-boundaries-20261119-075429"
       ],
       "manifest_csv_sha256": "6bed82408cbef8999cf503044046fad7fd5fc503a62a1740d006808c1fd55388",
@@ -850,7 +850,7 @@
       "free_space_audit": {
         "tool": "tooling/persist/audit-gpt-space.py",
         "capture_sets": [
-          "E:\\piano-gpt-boundaries-20261119-075429",
+          "E:\\project\\UniXNU-xiaomipad8pro\\retained\\gpt-boundaries-20261119",
           "F:\\piano-gpt-boundaries-20261119-075429"
         ],
         "result": "both capture sets pass SHA-256, GPT header/entry-array CRC, and primary/backup entry equality checks",

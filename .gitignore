@@ -27,3 +27,6 @@ __pycache__/
 /logs/native-runs/
 /.claude/
 /logs/usb-console/
+
+# Retained material moved out of the scratch drives (see docs/results-2026-11-28-the-retained-tree-consolidation.md).
+/retained/
