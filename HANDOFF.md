@@ -10,7 +10,11 @@
   `E:\piano-legacy-notes-20261101`：它自己的 9 份 `PIANO-*.md`/`README.md`/`AGENTS.md`（含 `PIANO-DROIDVM-MACOS27-RECIPE-20261117.md`、
   `PIANO-IPADOS-FORENSICS-20261112.md`）、`outputs` 下 4,275 份小记录、`.research` 全部，共 342.3 MB / 4,642 个文件。
   目录本体**没删成**：`Remove-Item -Recurse -Force` 被自动审批审查拦下（`rejected: blocked by policy`），要机主自己跑一条。
-- **装机 root 的素材现在只有一处**，别跟着 `ni` 一起删：`out\root-shim`（39.3 GB：`piano-shim-root-26C5035r.img` 19.65、
+- **更正**（上一段这条说错了）：装机 root 在 Mac 上有第二份，逐字节验过——`~/Codex/upstream-tip/out/root-shim/root.img` 21,100,494,848 B，
+  实算 SHA-256 `9e4ef50579b3ee5d443431d76434360ee9b0b02e8dbe443d3422e98532a78356`，与 `out\root-shim\piano-shim-root-26C5035r.img` 记录的同值。
+  所以 Windows 的 `out\root-shim` 是冗余副本，可以删（删的时候 `Remove-Item` 又被自动审批拦了，要机主跑）。仍然只有一份的是
+  `out\piano-stock-root-26C5035r.img`（16.3 GB，原厂 root 的宿主侧拷贝，`linux-data-root` 的 `--root-overwrite-holds` 闸门要它）和
+  `E:\piano-android-backup-3.0.309-20261119\userdata-files.tar`。（原始那条继续读下面）：`out\root-shim`（39.3 GB：`piano-shim-root-26C5035r.img` 19.65、
   `OS.img` 13.50、`systemos.img` 6.00 加两份 `.vroot`）和 `out\piano-stock-root-26C5035r.img`（16.3 GB）。
   解密过的 27.3 IPSW 成员（`out/inputs/k273/26C5035r/`）在两台机器上都已经没有了，Mac 上只剩 27.2 的 KDK；
   `ni\work\release27\os.img` 是 DroidVM 那套的旧素材，删了 `ni` 之后 root-shim 就是唯一一份能重刷 `linux_rootfs` 的东西。
