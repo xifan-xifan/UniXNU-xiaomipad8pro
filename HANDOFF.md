@@ -1,3 +1,18 @@
+## 2026-11-28 ESP 打包口搬到 mac-lan：Mac 出图与 WSL 出图逐文件哈希全等；作废"ESP 构建必须在 WSL"那条；顺带查出这台机器的仓库是浅的 partial clone
+
+细节 `docs/results-2026-11-28-esp-packaging-moved-to-the-mac.md`。Mac（`ssh mac-lan`，macOS 27.2.1，Homebrew mtools 4.0.50，Python 3.15.2，
+仓库副本 `~/Codex/piano-esp` @ `a54e249a`，提交 tree `0cdcfe018dded603…` 与 Windows 一致）从 ul11 基座重出的 `esp-mac-trial.img`
+`42eae0f9893f50ad5839e6cedc4fb58930cc617549240b05e69743acfb74e5e5`：`files[]` 七个 payload 文件的 SHA-256 与日常 ESP ul14 的记录**完全相同**，
+其余 27 个记录段逐个相等，同机重跑逐字节相同；整镜像哈希只因 FAT 簇分配顺序和 OEM 名两字节不同。**ul7 那节"ESP 构建必须在 WSL `UbuntuPiano`
+里跑（mtools 只在那里）"作废**：`PIANO_UNIT_PROFILE` 照带，构建改到 Mac，`ssh` 非登录 shell 的 PATH 已用 `~/.zshenv` 补上 Homebrew。
+装机集不变（`boot_a` `df6d5a18…`、日常 ESP ul14 `252d2569…`、seed `b2583ea5`）；**Mac 出的 ESP 还没上过板**，这轮只打包、没刷。
+
+- 跨机等价性只能比 `files[]` 加记录段，不能比整镜像哈希：mtools 版本（WSL 4.0.43 对 Mac 4.0.50）和 `mcopy -s` 的 readdir 顺序都会改簇布局，
+  实测差 217,902,348 B / 11,314 段，全在两条 FAT 表、引导扇区 +6 号备份扇区的 OEM 名和数据区。
+- 这台 Windows 的仓库是**浅的 partial clone**（`.git/shallow` 三条边界加成排 `.promisor`）：`git bundle` 自称完整，但 `git clone <bundle>`
+  必报 `Could not read 945886b5…`。要在别的机器开副本，用 `git init` + `git bundle unbundle` + `git update-ref` + `git checkout-index`，
+  再把那三条浅边界抄进副本的 `.git/shallow`。
+- WSL `UbuntuPiano` 已经没有独占能力，可以关（`fastboot` 仍然只在 Windows，那边插着数据线）。
 ## 2026-11-28 ul14 第 1 发冷启动过了，但同时**作废**上一条里"开机历元 0.1 秒"的口径：RTC 日历读数对，内核历元没变
 
 细节 `docs/results-2026-11-28-ul14-cold-boot-1.md`（判据、九个标记 MD5、日志重放口径）与

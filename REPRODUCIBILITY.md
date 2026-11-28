@@ -35,6 +35,13 @@ The configured Mac's pure host checks were run on 2026-11-19 over `ssh mac-lan` 
 
 The Mac's system Python 3.9.6 could not run tests requiring `tomllib`, so I downloaded the `python-build-standalone` CPython 3.11.18 arm64 macOS `install_only` archive into `/tmp`. SHA-256 `73f1ed14486aa278d331e95f7d6d452f5cfb69d90b418e26e62fd4846d53557d` matched the upstream release asset record; the interpreter lives at `/tmp/cpython311-3.11.18/python/bin/python3.11`. The exact UniXNU lockfile commit `d830d23b0d19c9322d906c21afeca1d6c54aeffe` is checked out cleanly at `/tmp/codex-unixnu-d830d23`; using its `scripts/` on `PYTHONPATH`, `tooling/userland/test-stage.py`, `tooling/persist/test-data-store.py`, and `tooling/persist/test-k273-only.py` completed with `PASS: 0 failure(s)`. The last two tests ran with GNU mtools 4.0.50 built from the existing WSL archive on the Mac under `/tmp/codex-mtools-4.0.50-src/install`; the GNU release signature was good for key fingerprint `51A23D9D7C4DF41AA48FA893E99CF5537790B839`, with GnuPG noting that the key is not locally certified. The archive SHA-256 is `7f078accae7551c6b3a316ccd8296357329f7bbbc09583dcd1a2bbaeb081a7a4`. Apple clang emitted two format warnings in `config.c` for `mt_off_t` versus `long` offsets; the build still completed and both integration suites passed. The staging suite still skips tests 4–7 because `PIANO_K27_TREE` is unavailable. These checks use temporary fixtures only; no tablet command or persistent device I/O was performed.
 
+The ESP build port moved to the configured Mac on 2026-11-28: `tooling/k273/build-k273-esp.py` runs there over `ssh mac-lan` with Homebrew
+GNU mtools 4.0.50 and CPython 3.15.2, and its output is content-equal to the WSL build of the same base and arguments - the record's `files[]`
+and all 27 other sections are equal and a second build on the same Mac is byte for byte identical, while the image hash differs only in FAT
+cluster layout and the boot sector's OEM name (mtools 4.0.43 on WSL against 4.0.50 on the Mac, and `mcopy -s` walking the staging directory in
+host readdir order). The device repository on this workstation is a shallow partial clone, so a copy of it on another machine is created with
+`git bundle unbundle`, `git update-ref` and `git checkout-index` rather than `git clone`. See
+`docs/results-2026-11-28-esp-packaging-moved-to-the-mac.md`.
 ## Input status
 
 | Input | Status on this workstation / configured Mac |
