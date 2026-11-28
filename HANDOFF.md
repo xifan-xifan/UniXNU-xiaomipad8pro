@@ -1,3 +1,13 @@
+## 2026-11-29 下午：selector 已装机，piano-bootflag-write 生效，软件切换第一轮通过
+
+装机集换为 selector 合图 `boot_a` `624535ff` + ESP ul19（补 ADT 尾巴 `piano-bootflag-write=1`）。
+R1（selector RAM boot 零写入进 macOS）通过；完整软件往返完成一次：
+macOS `sysctl -w machdep.piano_bootflag=1` → reboot → Android（OS3.0.309.0.WPYCNXM）→
+`adb reboot bootloader` → ABL → `fastboot reboot` → macOS（flag 回 0）。全程无实体按键。
+
+ESP 完整写入方法：96 MiB 分块 HTTP + `dd bs=1048576 seek=N*96`，逐块写后校验末块
+SHA `ad7facb2…` 通过。BusyBox wget 单次上限约 105 MB，分块可靠。
+
 ## 2026-11-29 凌晨(5)：写前预演跑绿（只差 R1 一条），F: 收干净；现在缺的只有一次实体按键
 
 - 预演：`maint-session.py --dry-run --new-backup maint-boot map backup boot-a esp-final check maint-exit` **exit=0**，
