@@ -1,3 +1,10 @@
+
+## 2026-11-29 下午(2)：第二轮软件切换 + Data 持久化通过
+
+macOS 写 `/var/tmp/round2-marker.txt`（时间戳 20261129-054907），
+`piano_bootflag=1` → reboot → Android（OS3.0.309.0.WPYCNXM）→
+`adb reboot bootloader` → ABL → `fastboot reboot` → macOS 读回文件完好，flag 回 0。
+两轮 macOS↔Android 软件往返均通过，Data 跨切换不丢。
 ## 2026-11-29 下午：selector 已装机，piano-bootflag-write 生效，软件切换第一轮通过
 
 装机集换为 selector 合图 `boot_a` `624535ff` + ESP ul19（补 ADT 尾巴 `piano-bootflag-write=1`）。
