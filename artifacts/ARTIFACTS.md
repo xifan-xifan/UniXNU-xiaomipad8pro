@@ -661,3 +661,14 @@ plus `k273-store-header.img` `e36018d4...` (the old `bb6dd1c3` store header, sho
   `logs/session-flash-macesp-20261128-204919.log` (`done`, device-side read back `42eae0f9893f50ad58…`), booted at 20:54:32 and reached
   `piano-boot-guard: healthy after 180 s, restart reason normal` with `Data store state 2 (resumed)` - the first Mac-built image on the tablet. Evidence
   [results-2026-11-28-esp-packaging-moved-to-the-mac.md](../docs/results-2026-11-28-esp-packaging-moved-to-the-mac.md).
+
+## 2026-11-29 凌晨的候选（离线打好，等实机）
+
+- `out/persistent/boot-a-combined-ul18-sealed.img` 100663296 B SHA-256 `624535ffcbb689403b296dffe7866f5834d41364040feb0a069bc329ae6e9cd2`
+  —— selector `a93b1fa8...` + Android `7c444a2d...` + UEFI 载荷（FD `cd43d327...`）；`--check-signed --unsigned` 通过。
+- `out/persistent/esp-7ccdd855-k273-ul19.img` 1073741824 B SHA-256 `5cde1759b34bbbfe117d0a455b15df6ba6a3cd7b9719bef917c1dfd13940b6d9`
+  —— `build-k273-esp.py --switcher`，三个 boot-flag 动作进菜单，`piano-bootflag-write=1` 在 ADT 尾巴。
+- 装机 FD `cd43d32783abd8656a71ca32c93222af1bd1aff86f3587127c6a97f4db2941f9` 已含 0003 的三个菜单动作
+  （只缺 `piano-efi-map-audit` 取证标记，属内存归属审计那条线）。
+  [实机前的这一轮](../docs/results-2026-11-29-the-installed-fd-already-carries-the-menu-and-the-switcher-esp-is-built.md) ·
+  [写计划](../docs/write-plan-2026-11-29-selector-boot-a-and-switcher-esp.md)

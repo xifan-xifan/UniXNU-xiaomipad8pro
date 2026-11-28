@@ -1,3 +1,29 @@
+## 2026-11-29 凌晨(4)：切换器不再需要重打 FD（装机 FD 已有菜单动作）；带切换动作的 ESP `ul19` 打好了；两个候选都齐了，只差进 ABL 落笔
+
+细节 `docs/results-2026-11-29-the-installed-fd-already-carries-the-menu-and-the-switcher-esp-is-built.md`，
+落笔步骤 `docs/write-plan-2026-11-29-selector-boot-a-and-switcher-esp.md`。装机集本身还没动。
+
+- **免掉一次 FD 重建**：装机那颗 FD `cd43d327...`（= `out\fd\piano-uefi-A-bundled.fd`，也在 ul18 候选里）
+  `check-fd-patch.py --require-efi-map` 只 FAIL 一条 `piano-efi-map-audit`，那是 16 GiB 内存归属审计的取证口
+  （`docs/drivers/ram16g-owners.md`），三个菜单动作、RAM 载荷优先、13 GiB 窗口、extra-RAM 都在。
+  y12t 文档里那颗"替换 FD"不是切换器前置。
+- **selector 候选签名检查过了**：mac-lan 上 `pack-selector.py --check-signed --unsigned` →
+  `PASS signed image matches the stock footer`（图 `out\persistent\boot-a-combined-ul18-sealed.img` `624535ff...`）。
+  这脚本用 `os.O_NONBLOCK`，Windows 跑不了。
+- **A0 的 macOS 半边取证到手（零写入）**：`sysctl -w machdep.piano_bootflag=1` → `Operation not permitted`，读回仍 0；
+  `machdep.piano_sdam_survey` 打出 SDAM `0x7100` 的 `0x40..0xbf` 80 字节，`0x49 = 00`。还缺 Android/ABL/关机充电三档。
+- **`build-k273-esp.py` 新增 `--switcher`**：追加 `android`/`android-default`/`macos-default` 三个 action 条目，读回再核对，记录多 `switcher` 段；
+  `tooling/persist/test-k273-only.py` 在 mac 上 `PASS: 0 failure(s)`。
+- **ul19 打好了**：`esp-7ccdd855-k273-ul19.img` 1 GiB `5cde1759b34bbbfe117d0a455b15df6ba6a3cd7b9719bef917c1dfd13940b6d9`，
+  装载行 694 B 不变，ADT 尾巴 492 B 末尾是 `piano-bootflag-write=1`，store 仍 `linux_data` LBA 117735999-124027647（seed `b2583ea5`），
+  连打两次逐字节相同。
+- **两条硬规定记下来**：① 打 ESP / 跑写工具必须 `PIANO_UNIT_PROFILE=out/unit-profile/piano-7ccdd855-shim.json`
+  （合并上游后 `common.py` 的 `DATA_LAST=124552186` 是上游几何，本机等价是 `data_last 124289791`/`esp_first 124289792`，否则存储口自检会把窗口挪到 117998394）；
+  ② `--arg piano-usb-shell=1` 被 `check_userland` 挡（`pianousb-shell cannot read piano-usb-shell through kern.bootargs，要用 k27 0076 重建 kc`），
+  早期 USB shell 归到 kernel collection 那条线。
+- **现在唯一卡住落笔的是进 ABL**：macOS 侧 UFS 只暴露 linux_rootfs/linux_data（`disk0..disk5`），整块 LUN0 和 `misc` 都不在，
+  没法从 macOS dd；三条门里只有电源+音量下当前可用，而这一笔写完 macOS→Android→ABL 就全在软件里了。
+
 ## 2026-11-29 凌晨(3)：窗口普查点出了风暴里的名字，还抓到一次 3 天 11 小时的时钟前跳；F: 清完，只留 9 张出厂分区图；selector 候选已封签待 RAM 验证
 
 装机集不变：`boot_a` macOS `df6d5a18...`、Android `7c444a2d...`、ESP `esp-mac-trial` `42eae0f9...`。这次没有刷写任何东西。

@@ -14,6 +14,7 @@ other payload file, no other OS entry. The new menu:
   macos-27.3-diag   only when the line + piano-reset-after/-to fits the loader-line budget
   fastboot          the same payload, reset into ABL fastboot after 1 s: no UFS root, no Data store (data-persist=0), no piano-* driver
                     and no pstore console (the last run's log stays)
+  android, android-default, macos-default   only with --switcher: the boot-flag actions of firmware/patches/unixnu/0003
   reset, shutdown, tools
 The base files are read twice, by the independent FAT reader (common.fat32_read) and by mtools, and must agree with each other and
 with the base's record. The Data store facts are read from the inputs, never fixed here: the partition and the window's first LBA
@@ -70,6 +71,13 @@ FASTBOOT_TAIL = ['data-persist=0', 'piano-reset-after=1', 'piano-reset-to=bootlo
 ACTIONS = ('[[entry]]\nid = "reset"\ntitle = "Restart"\ntype = "action"\naction = "reset"\n'
            '[[entry]]\nid = "shutdown"\ntitle = "Power off"\ntype = "action"\naction = "shutdown"\n'
            '[[entry]]\nid = "tools"\ntitle = "Tools"\ntype = "action"\naction = "tools"\n')
+# --switcher (T-16, docs/uefi-switch-y12t-rebase.md): the three boot-flag actions of firmware/patches/unixnu/0003. They need an FD
+# with that patch (tooling/switch/check-fd-patch.py) and a boot_a whose kernel field carries the selector
+# (tooling/switch/pack-selector.py); with no request the selector still defaults to macOS, and the SDAM byte is only written
+# by the UEFI when the entry's line says piano-bootflag-write=1.
+SWITCH_ACTIONS = ('[[entry]]\nid = "android"\ntitle = "Boot Android once"\ntype = "action"\naction = "android"\n'
+                  '[[entry]]\nid = "android-default"\ntitle = "Boot Android by default"\ntype = "action"\naction = "android-default"\n'
+                  '[[entry]]\nid = "macos-default"\ntitle = "Boot macOS by default"\ntype = "action"\naction = "macos-default"\n')
 
 
 def h(data):
@@ -120,13 +128,13 @@ def split_line(line, *, force=False):
     return ' '.join(kept), tail or None
 
 
-def config_text(base_name, timeout, entries, store, seed):
+def config_text(base_name, timeout, entries, store, seed, switcher=False):
     text = ('# piano persistent boot (docs/persistent-boot.md): the ESP on UFS LUN 0, partition 37. boot_a holds only BootShim + FD; a\n'
             '# "fastboot boot" image with its own payload still wins (firmware/patches/unixnu/0001).\n'
             f'# macOS 27.3 only (tooling/k273/build-k273-esp.py): the {entries[0]["id"]} entry of {base_name} byte for byte; its Data store\n'
             f'# on {store["partition"]} at LBA {store["first_lba"]} (bound), seed {seed["identity_sha256"][:16]}\n'
             'version = 1\n[boot]\ntimeout = ' + str(timeout) + '\ndefault = "' + entries[0]['id'] + '"\n[kits]\nautoload = false\n')
-    return text + ''.join(entry_text(e) for e in entries) + ACTIONS
+    return text + ''.join(entry_text(e) for e in entries) + (SWITCH_ACTIONS if switcher else '') + ACTIONS
 
 
 def main():
@@ -150,6 +158,8 @@ def main():
     p.add_argument('--split', action='store_true', help='move the piano-* arguments into the ADT (k27 0066) even when the line fits')
     p.add_argument('--diag-reset-after', type=int, default=240, metavar='SECS',
                    help='the -diag entry\'s reset (included when its loader line fits the selected layout)')
+    p.add_argument('--switcher', action='store_true',
+                   help='add the android / android-default / macos-default menu actions (needs the 0003 FD and a selector boot_a)')
     p.add_argument('--firmware-dir', type=Path, metavar='DIR',
                    help='pinned firmware the base lacks, added from DIR/<pin path> (out/firmware\'s layout), size and SHA-256 '
                         'checked against the pin (a private pin\'s hash checked, never shown or recorded)')
@@ -388,7 +398,7 @@ def build(a, base_json, base, base_img, image):
                 raise SystemExit(f'{e["id"]}: invalid kernel command line ({len(args.encode())} bytes)')
         boot_args.check_userland({e['id']: e['args'] for e in entries if e['id'] != 'fastboot'},
                                  adt.read_bytes(), kc, seed=a.seed, live=True)
-        new_text = config_text(base['image'], config['boot']['timeout'], entries, store, seed)
+        new_text = config_text(base['image'], config['boot']['timeout'], entries, store, seed, switcher=a.switcher)
         parsed = common.toml_loads(new_text)
         if parsed['boot']['default'] != a.entry or parsed['entry'][0] != (k_entry if (overrides or edits or a.drop_arg or split) else entry):
             raise SystemExit('the 27.3 entry changed in the new unixnu.toml: refused')
@@ -449,6 +459,12 @@ def build(a, base_json, base, base_img, image):
     back_entry = next((e for e in back_config.get('entry', []) if e['id'] == a.entry), {})
     if back_entry.get('args') != line or back_entry != k_entry or back_config['boot']['default'] != a.entry:
         problems.append(f'the {a.entry} entry read back is not the base\'s (line {len(back_entry.get("args", ""))} bytes)')
+    if a.switcher:
+        want_actions = {'android': 'android', 'android-default': 'android-default', 'macos-default': 'macos-default'}
+        got_actions = {e['id']: e.get('action') for e in back_config.get('entry', []) if e.get('type') == 'action'}
+        missing = {k: v for k, v in want_actions.items() if got_actions.get(k) != v}
+        if missing:
+            problems.append(f'--switcher: the menu read back lacks {missing} (its actions: {sorted(got_actions)})')
     if any(p.startswith(PAYLOADS) and not p.startswith(payload_dir) for p in got):
         problems.append('a payload file outside the 27.3 entry\'s directory')
     if problems:
@@ -466,6 +482,11 @@ def build(a, base_json, base, base_img, image):
         'boot_guard': base.get('boot_guard'), 'charging': base.get('charging'), 'fast_boot': base.get('fast_boot'),
         'kc_has_boot_guard': kc_guard, 'kc_has_rtc_calendar': kc_rtc, 'kc_natives': natives,
         'cmdlines': {e['id']: e['args'] for e in entries},
+        # --switcher: the three boot-flag actions are in the menu; they do their job only with the 0003 FD and a selector boot_a
+        'switcher': ({'entries': ['android', 'android-default', 'macos-default'],
+                      'bootflag_write': ('piano-bootflag-write=1' in (line + ' ' + (split['tail'] if split else ''))),
+                      'needs': 'an FD with firmware/patches/unixnu/0003 (check-fd-patch.py) and a boot_a packed by '
+                               'tooling/switch/pack-selector.py'} if a.switcher else None),
         'line_bytes': len(line.encode()), 'diag': diag_info,
         # XNU's RAM window the ADT asks for: maint-session.py writes the ESP only onto a boot_a whose DarwinBoot takes it
         'ram_window': window,
@@ -496,7 +517,7 @@ def build(a, base_json, base, base_img, image):
     common.write_json(image.with_suffix('.json'), record)
     print(f'{image.name}: {record["bytes"]} bytes sha256 {record["sha256"]}; from {base["image"]}: {a.entry} ({len(line)} bytes, '
           f'byte for byte), payload {payload_dir.removeprefix(ROOT)}, store on {part} LBA {lba}-{store["last_lba"]} bound, seed '
-          f'{seed["identity_sha256"][:16]}; entries {[e["id"] for e in entries]} + actions'
+          f'{seed["identity_sha256"][:16]}; entries {[e["id"] for e in entries]}{" + switcher" if a.switcher else ""} + actions'
           + ('' if diag_info['included'] else f'; no -diag entry ({diag_info["why"]})')
           + ('' if not base_split else f'; the split base reassembled ({base_split["full_bytes"]} B) and split again')
           + f'; dropped {len(dropped)} files of the base (the other payloads)'
