@@ -49,20 +49,46 @@
 
 ## 四、落笔的确切命令（进 ABL 之后，都在这台 Windows 上）
 
+预演已经在本机跑通（`--dry-run`，exit=0），只剩 R1 那道门没填。三条踩过的坑记在这：
+`--boot-image/--esp/--esp-final` 只接 **out/persistent 下的文件名**（带目录会被拼成两层路径，于是"匹配不上哈希 / 找不到构建记录"）；
+账本只认 `boot.json` 与 `boot-v*.json`，所以封签记录改名成了 `boot-v18-sealed.json`（图名不变，`signed` 段的键就是图名）；
+`PIANO_V110` 指向 `out\inputs\v110`（它自己再拼 `release/boot/boot-ram-maintenance.img`），
+另外还要 `PIANO_MAINT_HOST=192.168.88.2`（维护镜像起来后的 USB NCM 地址，2323 端口）。
+
+
 两块都用维护会话的 dd 写，不碰 `fastboot flash`，这样备份、读回、槽位这些检查是工具自己在做：
 
 ```powershell
-$env:PIANO_V110         = "E:\project\UniXNU-xiaomipad8pro\out\inputs\v110\release"   # boot-ram-maintenance.img 54001a50...
+$env:PIANO_V110         = "E:\project\UniXNU-xiaomipad8pro\out\inputs\v110"          # 里面的 release/boot/boot-ram-maintenance.img = 54001a50...
 $env:PIANO_UNIT_PROFILE = "E:\project\UniXNU-xiaomipad8pro\out\unit-profile\piano-7ccdd855-shim.json"
 $env:PIANO_BACKUP_DIR   = "E:\project\UniXNU-xiaomipad8pro\retained\backups"
 $env:PIANO_PERSIST_OUT  = "E:\project\UniXNU-xiaomipad8pro\out\persistent"
+$env:PIANO_MAINT_HOST   = "192.168.88.2"
 python tooling\persist\maint-session.py --new-backup `
   maint-boot map backup boot-a esp-final check maint-exit `
-  --boot-image out\persistent\boot-a-combined-ul18-sealed.img `
-  --esp out\persistent\esp-7ccdd855-k273-ul19.img --esp-final out\persistent\esp-7ccdd855-k273-ul19.img
+  --boot-image boot-a-combined-ul18-sealed.img `
+  --esp esp-7ccdd855-k273-ul19.img --esp-final esp-7ccdd855-k273-ul19.img `
+  --selector-r1 624535ffcbb689403b296dffe7866f5834d41364040feb0a069bc329ae6e9cd2 42eae0f9893f50ad5839e6cedc4fb58930cc617549240b05e69743acfb74e5e5
 ```
 
-先 `--dry-run` 走一遍同样的步序，确认它要写的区域就是 `boot_a` 与 ESP、备份落点还是 `retained\backups`，再真跑。
+`--selector-r1` 是工具的 R1 硬门（`maint-session.py` 要求"见过一次不写字盘的 selector R1 通过"），
+两个值分别是待写的 selector 图和**当时板子上的** ESP 图；ESP 还没写，所以第二个是 `esp-mac-trial` 的 `42eae0f9...`。
+它的实体部分要在 RAM 启动那一步一起做：`fastboot boot boot-a-combined-ul18-sealed.img` 起来到 macOS（写零），
+以及 selector 自己的音量下回 ABL 这条路走通一次。
+
+预演里已经打出来的三条关键判定：
+
+```
+ok  boot-a-combined-ul18-sealed.img ... takes the RAM window of ESP esp-mac-trial.img (13310 MiB): its DarwinBoot's bound is 13312 MiB
+WRITE boot-a-combined-ul18-sealed.img -> /dev/sde13 (100663296 bytes)
+WRITE esp-7ccdd855-k273-ul19.img (default macos, profile daily) -> /dev/sda37 (LUN 0 LBA 124289792, 1 GiB)
+FAIL operator R1 pass names the exact signed selector and live ESP SHA-256 values (--selector-r1)   <-- 只差这一条
+```
+
+`map` 认 A 槽伙伴对：unit profile 里登记的 `7f766f1d`(vendor_boot_a) + `56197797`(init_boot_a) 就是本机这一对，
+selector 的 `boot-a` 还要求 `vendor_boot_a` 等于已知 Android 那颗、并且它和 `init_boot_a` 都有本轮 `backup` 步的已校验备份。
+
+真跑之前先 `--dry-run` 同样步序（上面那条就是预演过的形状），确认备份落点还是 `retained\backups\persistent-boot-<时间>\`。
 `out\persistent` 下没有 `HOLD`（写了才会挡住写），`session/state.json` 是 11-28 20:44 那份。
 `esp-final` 会核对 ADT 要的 RAM 窗口不大于 `boot_a` 里 DarwinBoot 肯接的窗口：ul19 的 ADT 要 13,956,546,560，
 ul18 那颗 FD 给到 0x340000000 = 13,958,643,712，够。
