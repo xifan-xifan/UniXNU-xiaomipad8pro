@@ -1,3 +1,31 @@
+## 2026-11-29 凌晨(3)：窗口普查点出了风暴里的名字，还抓到一次 3 天 11 小时的时钟前跳；F: 清完，只留 9 张出厂分区图；selector 候选已封签待 RAM 验证
+
+装机集不变：`boot_a` macOS `df6d5a18...`、Android `7c444a2d...`、ESP `esp-mac-trial` `42eae0f9...`。这次没有刷写任何东西。
+细节分两篇：`docs/results-2026-11-29-the-census-names-the-boot-window-and-a-clock-step.md`、
+`docs/results-2026-11-29-the-f-drive-sweep-is-done-and-only-the-stock-partitions-survived.md`。
+
+- **峰值仍未被采到，原因确定**：`RunAtLoad` 的普查到 boot+207 s 才被 launchd 拉起，第一条记录已经是
+  `load= 522.54`、`0.0% idle`；风暴里一轮实测 25～45 秒（`top -l 2` 加两次 `timeout` 包住的 `ps`），第一条到第二条隔了 230 秒。
+  衰减 11 分钟走完：01:40:02 `522.54` → 01:44:28 `232.43`（idle 回到 59.75 %）→ 01:50:24 `1.38`（idle 69～82 %）。
+- **`load 522` 还原不出来**：峰值重档 `ps -Ace -M` 数下来 420 进程 / 1158 线程，`R` 只有 33 个进程、77 个线程，`U` 3；
+  同轮 `ps -Arc` 又给 `169 R`。以后开机负载只引用同一记录里的 `top` idle 和 R 计数，不引用 `load1`。
+- **在跑的东西有名字**：%CPU 前五全是 Apple 配件固件升级服务且本机没有可升级配件——
+  `UARPUpdaterServiceHID` 16.1、`USBPD` 15.3、`LegacyAudio` 11.7、`Display` 5.5、`AFU` 4.4；
+  可运行名单前几位 `accessoryupdaterd`/`UARPUpdaterServiceUSBPD`/`routined` 各 4 线程，`suggestd`/`contactsd`/`siriactionsd` 各 3；
+  反复出现 `softwareupdated`、`mobileassetd`、`WallpaperAerials`、`siriinferenced`、`modelmanagerd`、`cloudd`、`mdmclient`、
+  `SetStoreUpdateService`、`trustd`、`systemstats`。另有 `SubmitDiagInfo`(1389) 拉起的 `system_profiler -xml -micro`(1536)
+  挂了约 10 分钟没走。
+- **时钟跳变**：普查 `t0=$(date +%s)` 读到 11-25 13:15:32，同行 `kern.boottime` 是 11-29 01:36:29，
+  `softwareupdated`(111) 的 etime `3-11:58:43`——开机前两百来秒历元停在 11-25，随后整体前跳 ≈3 天 11 小时 43 分，
+  跳变时刻与唯一观测到 `0.0% idle` 的那一分钟重合，也与 Wi-Fi 起来的量级一致。判定实验：先把 RTC 摆正（0078）再跑同一次普查。
+  普查脚本已加 `PIANO_CENSUS_CLOCK_STEP`（默认 900 s）重锚，跳变时打 `### clock-step ...`，否则 `e=` 会带上那 30 万秒。
+- **F: 清完**：`F:\piano-backup` 184.31 GB 已删（平板开工前就恢复过出厂设置，用户明确不再要平板备份），
+  只留 `boot\` 里 9 张出厂分区图 → `retained\backups\stock-dump-20261116\`（9/9 源/目标哈希相同，带 `MANIFEST.json`）。
+  独家性在 `boot_a 019be6f9...`、`init_boot_a e7df8655...`（未改签未打补丁）和整个 B 槽，仓库原有两组都不是出厂态。F: 现 1388.67 GiB 可用。
+- **selector 候选已封签**：`out\persistent\boot-a-combined-ul18-sealed.img` 100663296 B `624535ffcbb689403b296dffe7866f5834d41364040feb0a069bc329ae6e9cd2`，
+  记录 `out\persistent\boot-a-combined-ul18-sealed.json`（基图 `45815d4b...`，selector `a93b1fa8...`，Android `7c444a2d...`，
+  FD `cd43d327...`，`ram_payload_first: true`）。下一步 `pack-selector.py --check-signed`，再 RAM 启动验两条交接（flag 0x00→macOS、音量上→Android），先不刷写。
+
 ## 2026-11-28 材料收进仓库 retained 目录（刷机口的 PIANO_BACKUP_DIR 改了），没用的删掉 19 GB
 
 细节 `docs/results-2026-11-28-the-retained-tree-consolidation.md`。原来摊在 `E:` 根和 `D:\download` 的钢琴材料全部搬进
