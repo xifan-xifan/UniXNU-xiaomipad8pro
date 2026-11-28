@@ -2692,3 +2692,38 @@ tooling\native\switch-round.ps1 -To macos -WriteMarker <新标记> -ExpectMd5Lis
 - 01:04 已 `shutdown -r` 一次（标记 `ul18-curve-a.txt`），让采样器记一条从 boot 0 开始的完整曲线。
 - 待办没变：**设备内切换**（`firmware/selector` + SDAM `0x49`，现在还是出厂 `00`，selector 只会 fail-safe 去 macOS）
   和 **`swap_wait` 速率 / 硬复位在当前 ESP 上复测 / RTC 0078 / 扬声器** 这几项。
+
+
+## 2026-11-29 早上七点前：class A 装上就生效，风暴当场塌掉；正常重启第一次通过
+
+细节在 `docs/results-2026-11-29-class-a-was-only-written-down.md`，这里只记结果和账。
+
+- 05:51 那一发退不下去（boot+55 min 还在 `vm.loadavg` 856、`0.0 % idle`、`ps` / `top` / `launchctl` 全跑不完），
+  把 class A 九个 label 的持久 disable 装上并 bootout 之后，同一发里 load1 从 **856 → 823 → 427 → 210**
+  （22:43Z 到 22:47Z，采样器原始行），不是等到重启才见效。
+- **正常重启第一次通过**：`kern.boottime` 1795902663（05:51:03）→ 1795906164（06:49:24），自己回到 macOS，没人碰按键；
+  sshd 在 boot+257 s 应答（比之前记的"400 s 以后"快）。
+- **Data 跨正常重启读回通过**：`/Users/piano/Desktop/reboot-a.txt` = `20261128-224806`，
+  md5 `8598e8b1493aa04dbf3009e4d277f92f`，重启前后一致。
+- 装机集没动：`boot_a` `624535ff`、ESP ul19 `5cde1759…`。改动只有 Data 上的两个文件
+  （`/usr/local/libexec/piano-classa-policy`、`/Library/LaunchDaemons/com.unixnu.piano-classa-policy.plist`）
+  和 launchd 的持久 override 表；收据 `private/var/db/piano-userland/classa-policy/original` 九个 label 一行一条。
+- 采样器修好了（`tooling/native/piano-load-sampler/`），`ps -Ac` 换成 `kern.num_tasks`，连不上记 `down`，
+  但它这一列恒定 1536，是个上限而不是当前数，下一轮换掉。
+- 还欠的验收：正常重启第二次、三次冷启动、硬复位恢复、双向切换在新装机集上复跑一轮、v2 日用项。
+  冷启动和硬复位要按键，攒成一次给你，不会零敲碎打。
+
+
+## 2026-11-29 早上七点：切换第三轮通过，正常重启第一次通过，峰还在
+
+细节 `docs/results-2026-11-29-the-storm-decays-and-the-switch-round-survives-it.md`。
+
+- 06:49 那一发 `load1`：boot+4.6 min 483 → 8.4 min 16 → 11.4 min **1.3**；boot+10 min `top` 66.87 % idle、
+  `ps` 0 s 出。上一发（class A 没装）到 boot+55 min 还 0 % idle、`ps` / `top` 跑不完。
+  这一发 `cryptexd` / `AppSSODaemon` / `xprotectd` / `watchdogd` 零份新 `.ips`。**峰 483 没削掉，尾巴没了。**
+- **切换第三轮**（class A 之后重跑）：macOS 写 `round3-macos.txt`（md5 `578aeb1f5cf2d53c42787bdf8137e678`）→
+  `piano_bootflag` `0 -> 161` → Android（`OS3.0.309.0.WPYCNXM`）→ `adb reboot bootloader` →
+  ABL fastboot（11 s）→ `fastboot reboot` → macOS，flag 读回 0，两个标记 md5 都和写入时一致，`--check` PASS。
+- **正常重启第一次通过** + **Data 跨重启读回通过**（`reboot-a.txt` md5 `8598e8b1…` 前后一致）。
+  每发还是带一份 `shutdown_stall`（这次 06:48:48），约 40 s 自己走完，不用按键。
+- 还欠：正常重启一发、三次冷启动、硬复位、连续播放的显示实测、把峰压下去、`0078`、扬声器、`swap_wait` 速率。
