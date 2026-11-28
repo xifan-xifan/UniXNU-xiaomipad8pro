@@ -580,6 +580,22 @@ build = "copy"
 dest = "/Library/LaunchDaemons/com.unixnu.piano-watchdog-policy.plist"
 mode = "0644"
 [[unit]]
+name = "piano-classa-policy"
+about = "the class-A labels of docs/policy.md 4.1 disabled and booted out in one pass (watchdogd, xprotectd, mobileactivationd, PerfPowerServices, cryptexd, AppSSODaemon, fskitd, passd, routined: none of them can do their work on piano, and each attempt is a crash, a ReportCrash run and a relaunch, which is what the boot census sees as 29 xpcproxy runnable and pids past 2000; docs/results-2026-11-29-class-a-was-only-written-down.md); the override in place before us is recorded per label and --remove restores every one"
+default_on = true
+
+[[unit.file]]
+source = "tooling/userland/piano-classa-policy.sh"
+build = "copy"
+dest = "/usr/local/libexec/piano-classa-policy"
+mode = "0755"
+
+[[unit.file]]
+source = "tooling/userland/com.unixnu.piano-classa-policy.plist"
+build = "copy"
+dest = "/Library/LaunchDaemons/com.unixnu.piano-classa-policy.plist"
+mode = "0644"
+[[unit]]
 name = "piano-boot-probe"
 about = "diagnostic only, off by default: one CPU/load record every 15 s for 20 min from the moment launchd gets round to it, so a boot can be attributed after the fact (docs/results-2026-11-28-the-boot-storm-measured.md); a 5 s loop with top -l 1 was measured at 12 s per record and pushed the root shell out by ~150 s, so it stays off on a daily boot"
 default_on = false
