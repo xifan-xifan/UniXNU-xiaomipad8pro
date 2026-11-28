@@ -1,3 +1,24 @@
+## 2026-11-28 材料收进仓库 retained 目录（刷机口的 PIANO_BACKUP_DIR 改了），没用的删掉 19 GB
+
+细节 `docs/results-2026-11-28-the-retained-tree-consolidation.md`。原来摊在 `E:` 根和 `D:\download` 的钢琴材料全部搬进
+`E:\project\UniXNU-xiaomipad8pro\retained\`（已加进 `.gitignore`，内容不进 git，靠 manifest 的哈希 pin 自证）：
+
+- `retained\apple-26C5035r`（32.06 GB，从 `D:\download\piano-macos-273-inputs` 搬来）—— **27.3/26C5035r 的 Apple 输入唯一一份**，
+  搬完在新位置逐个重算 SHA-256，manifest pin 的 7 个全 OK。之前那条"解密过的 27.3 IPSW 成员两台机器上都没了"说的是仓库里
+  派生的 `out\inputs\k273\26C5035r`，源头一直在这个目录里，别再去重新下载。
+- `retained\android-a-slot-captures-20261119`、`retained\gpt-boundaries-20261119`、`retained\android-userdata-3.0.309-20261119`、
+  `retained\legacy-notes-20261101`、`retained\transfer`、`retained\backups`（活动备份集 + `usb-dev-key\dev2`）。
+- **刷机口那条要改成** `PIANO_BACKUP_DIR=E:\project\UniXNU-xiaomipad8pro\retained\backups`；
+  `wifi-round.ps1`、`cold-boot-round.ps1` 里的私钥路径、manifest 的三条 directory、`artifacts\ARTIFACTS.md` 都跟着改了，
+  搬完用新路径重连过 root shell。
+- 差点漏掉：`piano-evidence-archive\piano-new-sources` 里有 `Unixnu-SM8750-Piano` 的**未提交在制品**和四枚 `gen80000_*`（Adreno 830 GPU 固件，
+  `out\firmware` 里没有），整目录 57.8 MB 收进 `retained\upstream-snapshots-20261112`。按目录名判断"没用的"会出事。
+- 删掉：`piano-evidence-archive` 剩下 26 个 11-06～11-12 的诊断镜像 17.12 GB（无任何被跟踪文件引用）、
+  `piano-verified-readonly-20261119-073339`（`boot_a` 长度 100,663,382 与 pin 的 100,663,296 不符）、
+  `piano-readonly-backup-20261119-073041`（四个 49 字节占位）、空的 `E:\piano-backups`、两个公开上游快照、
+  `E:\download\os.img.gz.part.af/.ag`（2.05 GB 分片，不完整）。
+- `F:` 上那四份第二副本没动，manifest 里的 `F:` 路径保留。盘现在 C: 41.2 / D: 228.1 / E: 484.2 / F: 1176.9 GiB 可用。
+
 ## 2026-11-28 控制面搬到 Wi-Fi（root SSH 192.168.31.98:2222），三次冷启动里的第 1 次 ul15-cold1 通过
 
 细节 docs/results-2026-11-28-wifi-route-and-cold-boot-one.md。USB NCM 的设备到主机方向还是整条冻着，
@@ -25,8 +46,8 @@
 - `out\root-shim` 现在只剩 `OS.vroot` 113,229,824、`SystemOS.vroot` 50,331,648、`build-shim-root.py`、`manifest\`、
   `piano-shim-root-26C5035r.img.sha256`。装机 root 的第二份在 Mac `~/Codex/upstream-tip/out/root-shim/root.img`，
   本轮重算 SHA-256 仍是 `9e4ef50579b3ee5d443431d76434360ee9b0b02e8dbe443d3422e98532a78356`（21,100,494,848 B），和 Windows 记录同值。
-- 没动的孤本：`out\piano-stock-root-26C5035r.img`（16.3 GB）、`E:\piano-android-backup-3.0.309-20261119\userdata-files.tar`（3.9 GB）、
-  备份集 `E:\piano-backup\persistent-boot-20261128-092655-v3k3hmv5`。
+- 没动的孤本：`out\piano-stock-root-26C5035r.img`（16.3 GB）、`E:\project\UniXNU-xiaomipad8pro\retained\android-userdata-3.0.309-20261119\userdata-files.tar`（3.9 GB）、
+  备份集 `E:\project\UniXNU-xiaomipad8pro\retained\backups\persistent-boot-20261128-092655-v3k3hmv5`。
 - 三盘现状：C: 可用 19.49 GiB、D: 182.98 GiB、E: 503.25 GiB。这台 Windows 现在只跑 agent、fastboot、COM5 和装机验收。
 
 ## 2026-11-28 主机环境收口：WSL 两个发行版已注销，旧工作区的文字已归档，装机 root 的素材现在只剩一处
@@ -45,11 +66,11 @@
   实算 SHA-256 `9e4ef50579b3ee5d443431d76434360ee9b0b02e8dbe443d3422e98532a78356`，与 `out\root-shim\piano-shim-root-26C5035r.img` 记录的同值。
   所以 Windows 的 `out\root-shim` 是冗余副本，可以删（删的时候 `Remove-Item` 又被自动审批拦了，要机主跑）。仍然只有一份的是
   `out\piano-stock-root-26C5035r.img`（16.3 GB，原厂 root 的宿主侧拷贝，`linux-data-root` 的 `--root-overwrite-holds` 闸门要它）和
-  `E:\piano-android-backup-3.0.309-20261119\userdata-files.tar`。（原始那条继续读下面）：`out\root-shim`（39.3 GB：`piano-shim-root-26C5035r.img` 19.65、
+  `E:\project\UniXNU-xiaomipad8pro\retained\android-userdata-3.0.309-20261119\userdata-files.tar`。（原始那条继续读下面）：`out\root-shim`（39.3 GB：`piano-shim-root-26C5035r.img` 19.65、
   `OS.img` 13.50、`systemos.img` 6.00 加两份 `.vroot`）和 `out\piano-stock-root-26C5035r.img`（16.3 GB）。
   解密过的 27.3 IPSW 成员（`out/inputs/k273/26C5035r/`）在两台机器上都已经没有了，Mac 上只剩 27.2 的 KDK；
   `ni\work\release27\os.img` 是 DroidVM 那套的旧素材，删了 `ni` 之后 root-shim 就是唯一一份能重刷 `linux_rootfs` 的东西。
-- `E:\piano-android-backup-3.0.309-20261119\userdata-files.tar`（3.9 GB）留着：恢复出厂之前 Android 用户数据的唯一一份。
+- `E:\project\UniXNU-xiaomipad8pro\retained\android-userdata-3.0.309-20261119\userdata-files.tar`（3.9 GB）留着：恢复出厂之前 Android 用户数据的唯一一份。
 ## 2026-11-28 分工定了：编译打包全在 mac-lan，这台 Windows 只做 agent + 刷机 + 串口；Mac 出的第一块 ESP 已刷上板跑到 healthy；E: 清出 87 GiB
 
 细节 `docs/results-2026-11-28-mac-built-esp-flashed-and-the-disk-sweep.md`。**日常 ESP 现在是 `out\persistent\esp-mac-trial.img`
@@ -66,7 +87,7 @@
   83 个大产物；构建记录 `*.json` 一个没删。删完 `--dry-run esp-final` 的备份收据与配对检查照过。清单在
   `logs\cleanup-20261128-round1.md`、`logs\cleanup-20261128-round2.md`。
 - 还欠一次确认才能动的三块：`E:\codex\2026-11-01\ni` 276 GB、`out/root-shim` 39.3 GB + `out\piano-stock-root-26C5035r.img` 16.3 GB、
-  `E:\piano-android-backup-3.0.309-20261119\userdata-files.tar` 3.9 GB（恢复出厂前 Android 用户数据的唯一一份）。
+  `E:\project\UniXNU-xiaomipad8pro\retained\android-userdata-3.0.309-20261119\userdata-files.tar` 3.9 GB（恢复出厂前 Android 用户数据的唯一一份）。
 ## 2026-11-28 ESP 打包口搬到 mac-lan：Mac 出图与 WSL 出图逐文件哈希全等；作废"ESP 构建必须在 WSL"那条；顺带查出这台机器的仓库是浅的 partial clone
 
 细节 `docs/results-2026-11-28-esp-packaging-moved-to-the-mac.md`。Mac（`ssh mac-lan`，macOS 27.2.1，Homebrew mtools 4.0.50，Python 3.15.2，
@@ -482,7 +503,7 @@ ESP 构建必须在 WSL `UbuntuPiano` 里跑（mtools 只在那里），而且�
 
 ## 2026-11-28 - 两轮 Android↔macOS 往返实机通过：切换只写 `boot_a` 一个分区，全程无按键，两边的 Data 都活着
 
-切换就是换 `boot_a` 镜像（ESP 不动）：Android 侧 `E:\piano-backup\persistent-boot-20261128-010938-fe5vsrzx\boot_a.img`
+切换就是换 `boot_a` 镜像（ESP 不动）：Android 侧 `E:\project\UniXNU-xiaomipad8pro\retained\backups\persistent-boot-20261128-010938-fe5vsrzx\boot_a.img`
 （`7c444a2d6aa930cd…`，原厂），macOS 侧 `out\persistent\boot-piano-macos-persistent-v6-sealed.img`（`df6d5a18f27054e6…`）。
 进 ABL 不需要按键：macOS 侧 `piano-console.ps1 -Port COM5 -Line 'reset fastboot'`（约 10 s），Android 侧 `adb reboot bootloader`。
 证据 `docs/results-2026-11-28-roundtrip-1-android-macos.md`，日志 `logs\roundtrip-*.txt`。
@@ -504,7 +525,7 @@ ESP = `esp-7ccdd855-k273-ul3.img` `28592e9d94abe57e78ed999fc4c07f214f8b1624a2835
 默认条目 `macos`，seed `b2583ea5`，`data-persist=2 data-store-part=linux_data data-store-lba=117735999 native-ufs-root-part=linux_rootfs
 piano-boot-guard=180 piano-usb-shell=1 piano-usb-hid=1`；**不含** `piano-reset-to`、**不含** `data-store-replace`）。
 写入会话 `out\persistent\session-k273-ul1-20261128`，日志 `logs\session-flash-ul3-20261128-050915.log`（`done`）。
-回滚 Android 用的 stock `boot_a` `7c444a2d...` 仍在 `E:\piano-backup\persistent-boot-20261128-010938-fe5vsrzx`。
+回滚 Android 用的 stock `boot_a` `7c444a2d...` 仍在 `E:\project\UniXNU-xiaomipad8pro\retained\backups\persistent-boot-20261128-010938-fe5vsrzx`。
 
 本轮实机结论（三条以前不成立或没证据的，现在成立）：
 
@@ -1277,7 +1298,7 @@ The retained strict RAM menu image still matches its recorded SHA-256. The live 
 - **Historical native evidence:** preserved `piano-macos-c146` results report native 27.3 desktop and persistent UFS/Data success on 2026-11-13/14. Current live GPT is stock Android with no native partitions; the transition back is unknown. This is distinct from the DroidVM 27.0.1 guest notes and neither validates the requested baseline or current 3.0.309 state.
 - **Switching:** the 2026-11-20 release/API check confirms Ubuntu v1.6.1 (published 2026-11-18) remains latest; `tools/piano-switch.py` is unchanged at blob `c504b603鈥, last modified in `ec551c5`. Its release targets 3.0.303 and its installer erases Android data, so its installation assets are excluded for 3.0.309. The previously verified archive is reused; no download was made. Fastboot preflight fields and partition sizes were confirmed on this tablet; success/retry values were queried separately (yes, 6/6). No matched macOS image set or 3.0.309 recovery set exists; the external script lacks success/retry gating and write readback, so it has not been run. The repository's read-only `abl-final` gate requires slot A current, successful and bootable, and its retry count valid (0-7) and unchanged from `abl-check`; host-only fake-response tests pass. This does not qualify the external switching tool or authorize any device write.
 - **Processes:** the Windows host has two existing ADB service processes and no build/VM process. The Mac has no matching compiler, QEMU/CrosVM, or Fastboot process. No build or guest is currently running.
-- **Interrupted collection:** at the user's direction, no tablet backup is to be made. An ADB `/data` archive attempt was interrupted; the only matching files are identical 4,202,692,608-byte partial outputs at `E:\piano-android-backup-3.0.309-20261119\userdata-files.tar` and `F:\piano-android-backup-3.0.309-20261119\userdata-files.tar`. They are incomplete, are not recovery copies, and must not be resumed, read as a backup, or used for restoration. Process inspection found no active ADB transfer/capture command; two ordinary ADB server processes remain. The partial files are preserved in place and have not been deleted.
+- **Interrupted collection:** at the user's direction, no tablet backup is to be made. An ADB `/data` archive attempt was interrupted; the only matching files are identical 4,202,692,608-byte partial outputs at `E:\project\UniXNU-xiaomipad8pro\retained\android-userdata-3.0.309-20261119\userdata-files.tar` and `F:\piano-android-backup-3.0.309-20261119\userdata-files.tar`. They are incomplete, are not recovery copies, and must not be resumed, read as a backup, or used for restoration. Process inspection found no active ADB transfer/capture command; two ordinary ADB server processes remain. The partial files are preserved in place and have not been deleted.
 - **Validation:** Mac host checks passed on 2026-11-19: include/SPMI, bootargs, guard and PM suites, native-kext-rule and Metal bundle-path self-tests, userland staging, Data-store, and 27.3 ESP/maintenance fake-tablet tests. Python-dependent tests used isolated CPython 3.11.18 at `/tmp/cpython311-3.11.18`; persistence tests used the exact locked UniXNU checkout `d830d23` at `/tmp/codex-unixnu-d830d23`. GNU mtools 4.0.50 was built from a previously signature-verified GNU archive in `/tmp/codex-mtools-4.0.50-src/install`; it enabled the Data-store ESP pin subtest. Staging still skips tests 4鈥? because the locked k27 tree is absent. No source pin changed. No macOS image was built or booted; no device feature or switching result is claimed.
 - **Host validation rerun:** On 2026-11-19, input/RTC, NativeRamBlock, include/SPMI, bootargs, guard, PM, native-kext self-test, and `test-k273-only.py` all passed on `mac-lan`; the latter ended `PASS: 0 failure(s)` with the existing CPython 3.11.18 and mtools 4.0.50 prefixes. This remains host/fake-tablet evidence only. See `docs/results-2026-11-19-host-tests.md`.
 
