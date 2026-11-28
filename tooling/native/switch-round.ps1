@@ -1,0 +1,110 @@
+﻿# One switch leg, end to end, no buttons and no questions: get to ABL fastboot from whatever
+# the tablet is running, flash the other OS into boot_a, reboot, then prove the target came up
+# and that the markers written before the switch are still byte-identical.
+# Only boot_a is touched; the ESP, userdata, super and metadata are never written here.
+#   tooling/native/switch-round.ps1 -To android -ReadMarker ul16-rt2-android -ExpectMd5 f0ed8043... -WriteMarker ul16-rt3-android
+#   tooling/native/switch-round.ps1 -To macos   -WriteMarker ul16-rt2-macos -ExpectMd5List "ul15-cold1.txt=5f3d..."
+param([Parameter(Mandatory=$true)][ValidateSet('android','macos')][string]$To,
+      [string]$WriteMarker = "",
+      [string]$ReadMarker = "",
+      [string]$ExpectMd5 = "",
+      [string[]]$ExpectMd5List = @(),
+      [string]$Note = "",
+      [string]$Port = "COM5",
+      [switch]$AlreadyInFastboot)
+$ErrorActionPreference = "Continue"
+$D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$PT = Join-Path $D "out\pt33\platform-tools"
+$F = Join-Path $PT "fastboot.exe"
+$A = Join-Path $PT "adb.exe"
+$SERIAL = if ($env:PIANO_SERIAL) { $env:PIANO_SERIAL } else { "7ccdd855" }
+$MACOS_IMG = Join-Path $D "out\persistent\boot-piano-macos-persistent-v6-sealed.img"
+$ANDROID_IMG = Join-Path $D "retained\backups\persistent-boot-20261128-092655-v3k3hmv5\boot_a.img"
+$MACOS_SHA = "df6d5a18f27054e69a394810e2b4d3452818d428cbed8795ea0b11641c5b1f30"
+$ANDROID_SHA = "7c444a2d6aa930cd79e2d48c569f6c891fbaff054c63fc85c3a57fb61c660ac2"
+$dir = Join-Path $D "logs\switch-rounds"
+if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+$name = (Get-Date -Format "MMdd-HHmmss") + "-to-" + $To + $(if ($WriteMarker) { "-" + $WriteMarker } elseif ($ReadMarker) { "-" + $ReadMarker } else { "" })
+$log = Join-Path $dir ($name + ".md")
+$rows = New-Object Collections.ArrayList
+function Flat([string]$s) { return ($s -replace "\s+", " ").Trim() }
+function Say([string]$s) {
+  $stamp = Get-Date -Format "HH:mm:ss"
+  [void]$rows.Add("- " + $stamp + " " + $s)
+  Write-Output ($stamp + " " + $s)
+  Dump
+}
+function Dump { [IO.File]::WriteAllLines($log, $rows, (New-Object Text.UTF8Encoding($false))) }
+function FastList { ((& $F devices 2>&1) | Out-String) }
+function AdbList { ((& $A devices 2>&1) | Out-String) }
+function Getvar([string]$k) {
+  $o = ((& $F -s $SERIAL getvar $k 2>&1) | Out-String)
+  if ($o -match ([regex]::Escape($k) + ":\s*(\S+)")) { return $Matches[1] }
+  return "?"
+}
+
+[void]$rows.Add("# switch round to $To  " + (Get-Date -Format "s"))
+if ($Note) { [void]$rows.Add("`nNote: " + $Note) }
+[void]$rows.Add("`n## progress")
+Dump
+
+# 1. Which side is it on right now?
+$side = "none"
+if ((FastList) -match $SERIAL) { $side = "fastboot" }
+elseif ((AdbList) -match $SERIAL) { $side = "android" }
+else {
+  $probe = ((& D:\python3\python.exe (Join-Path $D "tooling\native\find-tablet.py") 2>$null) | Out-String).Trim()
+  if ($probe) { $side = "macos at " + (($probe -split "`r?`n")[0]).Trim() }
+}
+Say ("before: tablet side = " + $side)
+
+# 2. Get to ABL fastboot without touching a button.
+if ($side -ne "fastboot") {
+  if ($side -eq "android") {
+    Say ("adb reboot bootloader: " + (Flat ((& $A -s $SERIAL reboot bootloader 2>&1) | Out-String)))
+  } elseif ($side -eq "none") {
+    Say "ABORT: the tablet answers on adb, fastboot or the Wi-Fi SSH port; it needs a power cycle"
+    exit 1
+  } else {
+    $console = Join-Path $dir ($name + "-console.txt")
+    Say ("console reset fastboot on " + $Port + " (captured to " + (Split-Path $console -Leaf) + ")")
+    & (Join-Path $D "tooling\native\piano-console.ps1") -Port $Port -Line "reset fastboot" -WaitSeconds 14 -OutFile $console *>$null
+  }
+  $until = (Get-Date).AddSeconds(120)
+  while ((Get-Date) -lt $until) {
+    if ((FastList) -match $SERIAL) { break }
+    Start-Sleep -Seconds 2
+  }
+  if ((FastList) -notmatch $SERIAL) { Say "FAIL: the tablet did not reach ABL fastboot inside 120 s"; exit 1 }
+  Say ("in ABL fastboot at " + (Get-Date -Format HH:mm:ss))
+}
+
+# 3. Slot state and image identity, both recorded before the write.
+Say ("slot a: successful=" + (Getvar "slot-successful:a") + " unbootable=" + (Getvar "slot-unbootable:a") + " retry=" + (Getvar "slot-retry-count:a"))
+$img = if ($To -eq "macos") { $MACOS_IMG } else { $ANDROID_IMG }
+$pin = if ($To -eq "macos") { $MACOS_SHA } else { $ANDROID_SHA }
+$got = (Get-FileHash -LiteralPath $img -Algorithm SHA256).Hash.ToLower()
+Say ("image " + (Split-Path $img -Leaf) + " sha256=" + $got)
+if ($got -ne $pin) { Say ("ABORT: sha256 does not match the pin " + $pin); exit 1 }
+Say ("flash boot_a: " + (Flat ((& $F -s $SERIAL flash boot_a $img 2>&1) | Out-String)))
+Say ("reboot: " + (Flat ((& $F -s $SERIAL reboot 2>&1) | Out-String)))
+
+# 4. Prove the target came up, read the old marker back, write the new one.
+if ($To -eq "android") {
+  $a = @((Join-Path $D "tooling\native\android-round.py"))
+  if ($ReadMarker) { $a += @("--read", $ReadMarker) }
+  if ($ExpectMd5) { $a += @("--expect-md5", $ExpectMd5) }
+  if ($WriteMarker) { $a += @("--write", $WriteMarker) }
+  $a += @("--boot-wait", "300")
+  & D:\python3\python.exe @a
+  $rc = $LASTEXITCODE
+} else {
+  $a = @{ Marker = $WriteMarker; Note = $Note; GraceSeconds = 300 }
+  if ($ExpectMd5List.Count) { $a["ExpectMd5"] = $ExpectMd5List }
+  & (Join-Path $D "tooling\native\wifi-verify.ps1") @a
+  $rc = $LASTEXITCODE
+}
+$verdict = if ($rc -eq 0) { "PASS" } else { "FAIL" }
+Say ("target check exit code " + $rc + "  " + $verdict)
+Say ("log -> " + $log)
+exit $rc
