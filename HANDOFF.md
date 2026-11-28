@@ -2561,3 +2561,26 @@ tooling\native\switch-round.ps1 -To macos -WriteMarker <新标记> -ExpectMd5Lis
 只刷 `boot_a`、然后验标记，日志落 `logs\switch-rounds\`。退出码 0 就是这一腿过了。
 注意：SSH 私钥的 ACL 必须是只有 SYSTEM 和当前用户（`icacls dev2 /inheritance:r /grant:r "$env:USERNAME:F" /grant SYSTEM:F`），
 否则 OpenSSH 会在服务器已经接受密钥之后才拒绝它，看起来像"开机很慢 shell 起不来"。
+
+
+---
+
+# 2026-11-29 00:45 补：触控方向已对、账号口令已改、E: 收干净
+
+- **触控上下左右都对**（机主手指定的案，装机集 `df6d5a18` / `42eae0f9` 这一版）。v2 日用项里这一条结了。
+- **账号口令已按要求改掉**，走的是直接写 OD 记录：先证明 `pbkdf2_hmac(sha512, 旧值, salt, 10000, 128)` 和记录里的
+  entropy 逐字节相同，再换 salt 重算写回，`authentication_authority` 收成只剩 `SALTED-SHA512-PBKDF2`（SRP verifier
+  反推不出来，留着会指回旧口令），`/private/etc/kcpassword` 同步改掉（种子工具的码是 11 字节循环键异或、补 12 字节块，
+  不是经典 autofit 的 AES），`killall opendirectoryd` 生效。验证：新值 `dscl -authonly` RC 0、错值和空值都 `-14090`，
+  重启一次六标记不变、`who` 有 `piano console`。回滚三件套（`piano.plist` 原件、旧 `kcpassword`、旧口令）在仓库外
+  `private\piano-auth-backup-20261129\`，**不进库也不写进文档**。
+  副作用留意：`login.keychain-db` 还是旧口令锁的，桌面若弹钥匙串提示，把 `~/Library/Keychains/login.keychain-db`
+  挪开让系统重建，别删。
+  正规路为什么不通再记一次：镜像里没有 `localauthenticationd`，连"给一条全新记录设口令"都报 `-14483`，
+  所以这不是权限问题；要修得把那个 daemon 和它依赖的私有框架补进根镜像。
+- **E: 收拾完**：11 个 Codex 空壳会话目录和一个只有 `git init` 骨架的 `E:\codex\MacOS` 已删（删前逐目录数过文件、
+  校验过解析后的绝对路径在允许前缀内）。有内容的四处进 `retained\`：
+  `original-plan-and-research-20261117`（最初的 v2 计划本体 + 11-18/19 上游快照，35 文件）、
+  `upstream-snapshots-20261126`（上游 README/SKILL 中文版 + 刷机前置清单）、
+  `k27-native-candidate-20261119-a`（`xnu-ac9718fb...` 快照，本机唯一）、`mesa-cecc0e9.tar.gz`（105.9 MB，`mac-lan` 没有）。
+  `PIANO_BACKUP_DIR` 仍是 `retained\backups`。
