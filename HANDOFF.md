@@ -1,3 +1,20 @@
+## 2026-11-28 主机环境收口：WSL 两个发行版已注销，旧工作区的文字已归档，装机 root 的素材现在只剩一处
+
+- **Mac 能自己出内核**这条落实了：`~/Codex/k27-tree` 5.9 GB（带 `build-k27-piano.sh`、`patches`、`overlay-piano`），产物
+  `~/Codex/k27-tree/out/k27/kernel-k27-0066-native.macho`（27,557,496 B，11-26 05:52），旁边还有 `~/Codex/k27work` 5.2 GB。
+  这台 Windows 的 `out\k27` 是空的，内核产物从来就在 Mac 上。因此 WSL 里的 k27 树只是重复副本。
+- 注销了 `UbuntuPiano`（`D:\WSL\UbuntuPiano\ext4.vhdx` 117.1 GB）和 `Ubuntu`（`E:\codex\wsl\Ubuntu\ext4.vhdx` 65.4 GB），
+  只剩 `docker-desktop`。**注销前 WSL 起不来了**（`HCS_E_SERVICE_NOT_AVAILABLE`，虚拟机平台服务不可用），所以没能进去清点里面的东西。
+  D: 可用 63.3 → 183.1 GB，E: 71.9 → 137.4 GB。
+- 旧工作区 `E:\codex\2026-11-01\ni`（276 GB，`outputs` 156.6 + `work` 112.9）的文字部分已经搬到
+  `E:\piano-legacy-notes-20261101`：它自己的 9 份 `PIANO-*.md`/`README.md`/`AGENTS.md`（含 `PIANO-DROIDVM-MACOS27-RECIPE-20261117.md`、
+  `PIANO-IPADOS-FORENSICS-20261112.md`）、`outputs` 下 4,275 份小记录、`.research` 全部，共 342.3 MB / 4,642 个文件。
+  目录本体**没删成**：`Remove-Item -Recurse -Force` 被自动审批审查拦下（`rejected: blocked by policy`），要机主自己跑一条。
+- **装机 root 的素材现在只有一处**，别跟着 `ni` 一起删：`out\root-shim`（39.3 GB：`piano-shim-root-26C5035r.img` 19.65、
+  `OS.img` 13.50、`systemos.img` 6.00 加两份 `.vroot`）和 `out\piano-stock-root-26C5035r.img`（16.3 GB）。
+  解密过的 27.3 IPSW 成员（`out/inputs/k273/26C5035r/`）在两台机器上都已经没有了，Mac 上只剩 27.2 的 KDK；
+  `ni\work\release27\os.img` 是 DroidVM 那套的旧素材，删了 `ni` 之后 root-shim 就是唯一一份能重刷 `linux_rootfs` 的东西。
+- `E:\piano-android-backup-3.0.309-20261119\userdata-files.tar`（3.9 GB）留着：恢复出厂之前 Android 用户数据的唯一一份。
 ## 2026-11-28 分工定了：编译打包全在 mac-lan，这台 Windows 只做 agent + 刷机 + 串口；Mac 出的第一块 ESP 已刷上板跑到 healthy；E: 清出 87 GiB
 
 细节 `docs/results-2026-11-28-mac-built-esp-flashed-and-the-disk-sweep.md`。**日常 ESP 现在是 `out\persistent\esp-mac-trial.img`
