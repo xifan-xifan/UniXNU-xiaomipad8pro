@@ -2504,3 +2504,60 @@ data-store-lba=117735999 data-persist=2` ????????????? base??? entry ???????????
 ????ESP ???boot_a ??????/????????????`piano-persist3.txt` ?????????
 Wi-Fi/??/??/???GPU ? `0xe00002bd`?
 
+
+
+---
+
+# 2026-11-29 00:20 交接：双向切换验收已过，剩下设备内菜单和开机风暴
+
+## 0. 现在的状态
+- 平板在 **macOS 27.3**，Wi-Fi `192.168.31.98:2222`（root，密钥 `retained\backups\usb-dev-key\dev2`）。
+  Android 侧走 `out\pt33\platform-tools\adb.exe`，序列号 `7ccdd855`。
+- 装机集没变：macOS `boot_a` `df6d5a18...`、Android `boot_a` `7c444a2d...`（`retained\backups\persistent-boot-20261128-092655-v3k3hmv5\boot_a.img`）、
+  ESP `out\persistent\esp-mac-trial.img` `42eae0f9...`。切换 = 只换 `boot_a`。
+- 仓库 `main` 已推到 `3879e5f7`。
+
+## 1. 验收账（ objective 的那张表）
+- 三次冷启动：过（`ul15-cold1/2/3`，MD5 见 `docs/results-2026-11-28-two-way-switch-on-the-daily-set.md`）。
+- **两轮 Android->macOS->Android：过**，两侧文件各自穿过对面一次后 MD5 不变（同一篇文档有逐条时刻表）。
+- 文件写入后重启校验：过。
+- 硬复位：`docs/results-2026-11-28-ul12-timed-hard-reset-and-the-ab-retry-budget.md` 两轮 PSCI SYSTEM_RESET（boot+900 s，
+  复位瞬间盘上还在写）Data 完好，但那是 ul11/ul12 的 ESP；当前 trial ESP 上没重跑。
+- 单帧硬解 + 连续播放：`docs/results-2026-11-28-avc1-playback-on-our-own-vt-decoder.md`（同一个 `boot_a`，成立）。
+- 电脑端切换：过。
+- **设备内菜单：没过，也没实现**。见下。
+- v2 其余日用项：开机风暴未解（见 `docs/results-2026-11-29-the-storm-persists-and-introspection-is-the-wall.md`），
+  `swap_wait`、触控方向、扬声器、RTC 补丁 0078 都还没结。
+
+## 2. 下一件事：设备内切换 = selector，不是 UEFI 菜单键
+代码都在仓库里，缺的是装机和签名：
+- `tooling/switch/pack-selector.py ANDROID_BOOT SELECTOR_BIN UEFI_BOOT -o OUT.img`
+  把 stock Android boot.img + `firmware/selector` + 持久版 macOS 载荷打成一个 `boot_a`；
+  签名用 `tooling/bootimg/sign-on-remote.sh`（AVB 私钥在签名机上，`private/` 不入库）。
+- 载荷必须是**持久版**（自带 BootShim+FD+DTB，配置从分区 37 拿），RAM 镜像当载荷会变成 `drivers 0 loaded`。
+  `tooling/native/check-image-fd.py` 可以核对里面带的是哪个 FD。
+- 标志位在 PM8550 SDAM 偏移 `0x49`，编码见 `firmware/selector/bootflag.h`，
+  Android 侧 `tooling/switch/bootflag.sh`（要 root/nvmem），macOS 侧 `sysctl machdep.piano_bootflag`
+  （写要启动行带 `piano-bootflag-write=1`）。本机实测 `flag 0x49 = 00`，即出厂空值 -> selector 只会 fail-safe 去 macOS。
+- 上游对这块的原话是"仅 RAM，只读，尚未做过完整切换"（`.tmp-up-readme.md` 第 78 行），
+  本机 RAM 双向已经跑通（`docs/results-2026-11-26-selector-first-runs.md`），缺的就是持久化这一步。
+- Android 侧要写标志就得有 root，stock HyperOS 没有；要么走 Magisk 打进合并 `boot_a` 的 ramdisk，要么承认
+  Android->macOS 这一半仍然要电脑。这个决定要在动手前定下来。
+
+## 3. 再下一件事：开机风暴
+boot+25 min 还 676 且不退，powerlog 策略已生效、watchdogd 本次没崩、日志零增长。
+难处是 `ps -Ac` / `top` / `sample` 全都跑不完（5 min 不返回，手工中止），`pgrep`、`launchctl`、`stat`、点名 `sysctl` 都是秒回。
+也就是说"按 pid 深挖"这条内核路本身堵着，先要有一条不依赖 `proc_pidinfo`/task port 的采样路（内核计数或我们自己的 kext 记账），
+否则这 600 多个可运行线程根本看不清。
+
+## 4. 无人值守跑一轮切换（便宜模型直接用这个）
+```
+# 去 Android（现在在 macOS 时用）
+tooling\native\switch-round.ps1 -To android -ReadMarker <旧标记> -ExpectMd5 <32位> -WriteMarker <新标记>
+# 去 macOS
+tooling\native\switch-round.ps1 -To macos -WriteMarker <新标记> -ExpectMd5List "name.txt=<32位>",...
+```
+脚本自己判断平板在哪一侧、自己回 ABL（`adb reboot bootloader` 或 COM5 的 `reset fastboot`）、自己核对镜像 SHA、
+只刷 `boot_a`、然后验标记，日志落 `logs\switch-rounds\`。退出码 0 就是这一腿过了。
+注意：SSH 私钥的 ACL 必须是只有 SYSTEM 和当前用户（`icacls dev2 /inheritance:r /grant:r "$env:USERNAME:F" /grant SYSTEM:F`），
+否则 OpenSSH 会在服务器已经接受密钥之后才拒绝它，看起来像"开机很慢 shell 起不来"。
