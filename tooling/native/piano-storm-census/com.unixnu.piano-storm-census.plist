@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- UniXNU-piano: census of the boot window (tooling/native/piano-storm-census/piano-storm-census.sh).
+     Diagnostic only: it is not staged by configs/userland.toml, so it runs only where it was put by hand.
+     Install as /Library/LaunchDaemons/com.unixnu.piano-storm-census.plist (root:wheel 644) with the script at
+     /usr/local/libexec/piano-storm-census (root:wheel 755). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.unixnu.piano-storm-census</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>/usr/local/libexec/piano-storm-census</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>LaunchOnlyOnce</key><true/>
+</dict>
+</plist>
