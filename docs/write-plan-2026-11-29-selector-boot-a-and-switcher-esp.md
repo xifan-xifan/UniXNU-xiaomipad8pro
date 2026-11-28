@@ -46,3 +46,34 @@
 - **ESP 写坏**：ESP 不在任何挂载点上，dd 整块回 `42eae0f9...` 就恢复原菜单与原参数（含 `data-store-lba`、seed）。
 - **A/B 重试预算**：macOS 启动会烧 Android 的重试位，每轮都记 `slot-retry-count:a`，必要时按
   `docs/results-2026-11-28-ul8-audio-level-8-and-the-retry-recovery.md` 的流程复位。
+
+## 四、落笔的确切命令（进 ABL 之后，都在这台 Windows 上）
+
+两块都用维护会话的 dd 写，不碰 `fastboot flash`，这样备份、读回、槽位这些检查是工具自己在做：
+
+```powershell
+$env:PIANO_V110         = "E:\project\UniXNU-xiaomipad8pro\out\inputs\v110\release"   # boot-ram-maintenance.img 54001a50...
+$env:PIANO_UNIT_PROFILE = "E:\project\UniXNU-xiaomipad8pro\out\unit-profile\piano-7ccdd855-shim.json"
+$env:PIANO_BACKUP_DIR   = "E:\project\UniXNU-xiaomipad8pro\retained\backups"
+$env:PIANO_PERSIST_OUT  = "E:\project\UniXNU-xiaomipad8pro\out\persistent"
+python tooling\persist\maint-session.py --new-backup `
+  maint-boot map backup boot-a esp-final check maint-exit `
+  --boot-image out\persistent\boot-a-combined-ul18-sealed.img `
+  --esp out\persistent\esp-7ccdd855-k273-ul19.img --esp-final out\persistent\esp-7ccdd855-k273-ul19.img
+```
+
+先 `--dry-run` 走一遍同样的步序，确认它要写的区域就是 `boot_a` 与 ESP、备份落点还是 `retained\backups`，再真跑。
+`out\persistent` 下没有 `HOLD`（写了才会挡住写），`session/state.json` 是 11-28 20:44 那份。
+`esp-final` 会核对 ADT 要的 RAM 窗口不大于 `boot_a` 里 DarwinBoot 肯接的窗口：ul19 的 ADT 要 13,956,546,560，
+ul18 那颗 FD 给到 0x340000000 = 13,958,643,712，够。
+
+维护镜像本身也顺手当 RAM 启动用：它就是 `54001a50...` 那颗，写之前可以先只跑 `maint-boot map backup check maint-exit`
+（只读）把两块区域的当前字节备份 + 哈希做出来，再决定写。
+
+## 五、写完之后立刻要看的四条
+
+1. `getvar all` 里 `slot-retry-count:a` 与写前的差值（维护会话的 dd 不动 A/B 元数据，`fastboot flash` 才会，这就是不走 flash 的原因之一）。
+2. 默认启动仍是 macOS；`sysctl machdep.piano_bootflag` 读出 `0`。
+3. macOS 里 `sysctl -w machdep.piano_bootflag=1` 这次写进去了（`piano-bootflag-write=1` 生效），重启进 Android，
+   再重启自动回 macOS —— 设备内两条腿（菜单 + 软件）都算过。
+4. Data 里的老标记还在（`union` 覆盖层没变，`lba=117735999`、seed `b2583ea5` 不变）。
