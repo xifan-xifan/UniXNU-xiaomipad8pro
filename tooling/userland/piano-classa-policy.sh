@@ -36,7 +36,7 @@ loaded() { $LAUNCHCTL print "$DOMAIN/$1" > /dev/null 2>&1; }
 # One print-disabled call for the whole domain, matched label by label rather than as a regexp; a failed print is an error,
 # never an absent/default override, and a label absent from the answer is `default` (launchd's own word for "no override").
 overrides() { $LAUNCHCTL print-disabled "$DOMAIN" 2> /dev/null; }
-override_of() { printf '%s\n' "$1" | awk -v l="\"$2\"" '$1 == l && $3 != "" { sub(/;.*/, "", $3); print $3; found = 1 } END { if (!found) print "default" }'; }
+override_of() { printf '%s\n' "$1" | awk -v l="\"$2\"" '$1 == l && $3 != "" { v = $3; sub(/;.*/, "", v); if (v == "disabled") v = "true"; else if (v == "enabled") v = "false"; print v; found = 1 } END { if (!found) print "default" }'; }
 case "$MODE" in --install|--apply|--check|--remove) ;; *) say 'invalid mode'; exit 2 ;; esac
 if [ "$MODE" = --install ]; then
   [ "$(id -u)" = 0 ] || [ "${PIANO_CLASSA_POLICY_NOCHOWN:-0}" = 1 ] || { say 'FAIL install requires root'; exit 1; }
@@ -65,6 +65,7 @@ if [ "$MODE" = --remove ]; then
   bad=0
   while IFS="	" read -r label prior; do
     [ -n "$label" ] || continue
+    case "$prior" in disabled) prior=true ;; enabled) prior=false ;; esac
     case "$prior" in true|false|default) ;; *) fail "invalid original for $label; receipt kept" ;; esac
     if [ "$prior" = true ]; then
       $LAUNCHCTL disable "$DOMAIN/$label" || fail "restoring the original disable of $label failed"

@@ -25,8 +25,8 @@ case "$cmd" in
   print-disabled)
     printf '%s\\n' '{'
     while read -r l; do [ -n "$l" ] || continue
-      if has "$l" disabled; then printf '  "%s" => true\\n' "$l"; fi
-      if has "$l" enabled; then printf '  "%s" => false\\n' "$l"; fi
+      if has "$l" disabled; then printf '  "%s" => disabled\\n' "$l"; fi
+      if has "$l" enabled; then printf '  "%s" => enabled\\n' "$l"; fi
     done < "$state/labels"
     printf '%s\\n' '}'
     exit 0 ;;
@@ -67,7 +67,7 @@ def main():
         def disabled_set():
             out = subprocess.run(['/bin/sh', str(stub), 'print-disabled', 'system'],
                                  env=env, capture_output=True, text=True).stdout
-            return {ln.split('"')[1] for ln in out.splitlines() if '=> true' in ln}
+            return {ln.split('"')[1] for ln in out.splitlines() if '=> disabled' in ln}
 
         # Before us: two jobs already disabled, one explicitly enabled, the rest with no override.
         (state / 'disabled').write_text('com.apple.watchdogd\ncom.apple.PerfPowerServices\n')
@@ -109,6 +109,14 @@ def main():
         run('--remove', expect=1)
         assert (receipt / 'original').is_file(), 'the receipt was dropped on a failed restore'
 
+        # A receipt written before the read-back fix holds launchd's own words; a restore still puts them back.
+        run('--apply')
+        (receipt / 'original').write_text('com.apple.watchdogd\tdisabled\ncom.apple.passd\tenabled\n'
+                                          'com.apple.routined\tdefault\n')
+        out = run('--remove')
+        assert 'RESTORED' in out, out
+        # Only the three labels in that receipt are put back; the rest stay as --apply left them.
+        assert disabled_set() == set(LABELS) - {'com.apple.passd', 'com.apple.routined'}, disabled_set()
         print('piano-classa-policy: host test passes')
         return 0
 
