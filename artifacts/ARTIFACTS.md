@@ -657,5 +657,7 @@ plus `k273-store-header.img` `e36018d4...` (the old `bb6dd1c3` store header, sho
 - `esp-mac-trial.img` 1,073,741,824 bytes `42eae0f9893f50ad5839e6cedc4fb58930cc617549240b05e69743acfb74e5e5` - the daily ul14 ESP rebuilt on
   the configured Mac (`ssh mac-lan`, Homebrew GNU mtools 4.0.50, CPython 3.15.2) from the same `esp-7ccdd855-k273-ul11.img` base and the same
   arguments: `files[]` and all 27 other record sections equal to `esp-7ccdd855-k273-ul14.json`, a second build on the same Mac byte for byte
-  this image, the image hash differing only in FAT cluster layout and the OEM name. Built, not flashed. Evidence
+  this image, the image hash differing only in FAT cluster layout and the OEM name. Flashed as the daily ESP in
+  `logs/session-flash-macesp-20261128-204919.log` (`done`, device-side read back `42eae0f9893f50ad58…`), booted at 20:54:32 and reached
+  `piano-boot-guard: healthy after 180 s, restart reason normal` with `Data store state 2 (resumed)` - the first Mac-built image on the tablet. Evidence
   [results-2026-11-28-esp-packaging-moved-to-the-mac.md](../docs/results-2026-11-28-esp-packaging-moved-to-the-mac.md).

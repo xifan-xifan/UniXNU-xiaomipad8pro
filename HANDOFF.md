@@ -1,3 +1,20 @@
+## 2026-11-28 分工定了：编译打包全在 mac-lan，这台 Windows 只做 agent + 刷机 + 串口；Mac 出的第一块 ESP 已刷上板跑到 healthy；E: 清出 87 GiB
+
+细节 `docs/results-2026-11-28-mac-built-esp-flashed-and-the-disk-sweep.md`。**日常 ESP 现在是 `out\persistent\esp-mac-trial.img`
+`42eae0f9893f50ad5839e6cedc4fb58930cc617549240b05e69743acfb74e5e5`**（Mac 构、Mac 拉回、内容与 ul14 逐文件等价），`boot_a` 仍是
+`df6d5a18…`，Data store 不变（`linux_data` LBA 117735999，seed `b2583ea5`，generation 4）。刷完这发判据齐全：guard `armed` →
+`exec of launchd at 2 s` → `healthy after 180 s, restart reason normal`（18 pings，最长间隔 10.0 s），`Data store state 2 (resumed)`，
+`PianoPower: [0s] rtc: … offset 1776516618` 说明 ADT 尾巴照常落地；这发 Wi-Fi 真关联上了（`level 8 while associated`），NCM 回程仍冻。
+
+- 刷机口的两条硬要求，别再摸：`maint-session.py` 要 `--session out\persistent\session-k273-ul1-20261128` 且
+  `PIANO_BACKUP_DIR=E:\piano-backup`（`E:\piano-backups` 是空目录，默认 session 的 state 是 11-27 的旧态，会卡在"no verified NAS backup
+  of linux_rootfs-tail-esp"）。`usb-console.py` 要 `fcntl`，Windows 上发线用 `piano-console.ps1`、抓开机日志用 `capture-com.ps1`。
+- 清盘：round1 205 个文件 48.69 GiB、round2 199 个产物 29.99 GiB 加 8 个被取代的备份集 10.41 GiB，**E: 可用 22.6 → 109.7 GB**。
+  判据是"文件名在 1113 个被跟踪文本里出现过就留"，留了 `esp-mac-trial`/`ul11`（回滚位）/`ul14`、当前备份集 `v3k3hmv5`、以及文档点过名的
+  83 个大产物；构建记录 `*.json` 一个没删。删完 `--dry-run esp-final` 的备份收据与配对检查照过。清单在
+  `logs\cleanup-20261128-round1.md`、`logs\cleanup-20261128-round2.md`。
+- 还欠一次确认才能动的三块：`E:\codex\2026-11-01\ni` 276 GB、`out/root-shim` 39.3 GB + `out\piano-stock-root-26C5035r.img` 16.3 GB、
+  `E:\piano-android-backup-3.0.309-20261119\userdata-files.tar` 3.9 GB（恢复出厂前 Android 用户数据的唯一一份）。
 ## 2026-11-28 ESP 打包口搬到 mac-lan：Mac 出图与 WSL 出图逐文件哈希全等；作废"ESP 构建必须在 WSL"那条；顺带查出这台机器的仓库是浅的 partial clone
 
 细节 `docs/results-2026-11-28-esp-packaging-moved-to-the-mac.md`。Mac（`ssh mac-lan`，macOS 27.2.1，Homebrew mtools 4.0.50，Python 3.15.2，
