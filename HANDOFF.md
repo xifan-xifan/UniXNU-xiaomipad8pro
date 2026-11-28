@@ -1,3 +1,19 @@
+## 2026-11-28 控制面搬到 Wi-Fi（root SSH 192.168.31.98:2222），三次冷启动里的第 1 次 ul15-cold1 通过
+
+细节 docs/results-2026-11-28-wifi-route-and-cold-boot-one.md。USB NCM 的设备到主机方向还是整条冻着，
+但平板在家里 AP 上拿到了 192.168.31.98，sshd 在 2222，所以控制面改成只走 en0，COM 口和 USB 复合设备一概不碰。
+新工具：tooling/native/find-tablet.py（扫 /24 找 2222 端口）和 tooling/native/wifi-round.ps1
+（写标记、shutdown -r +1、等回来、读回、判定，日志写 logs\wifi-rounds\MARKER.md，-DryRun 不重启）。
+
+- ul15-cold1：重启前 kern.boottime 1795870495（20:54:55）、load 750；22:32:26 重启；新 boottime 1795876404（22:33:24），
+  22:38:24 root shell 可用（离关机约 5 分钟）；/Users/piano/Desktop/ul15-cold1.txt 重启前后 md5 -q 都是
+  5f3d08cb6e0e4e3b6086da83cfe9af44 —— 真冷启动 + Data 写入原样活过重启。装机集没动。
+- sw_vers -productVersion 在这发上是 27.3。
+- 修了 wifi-round.ps1 两个坑：远端 printf 要用单引号（双引号丢了会把标记文本里的空格写成字面 n），
+  以及给 SshRemote 的拼接加括号（否则加号被当成 -tries 位置参数）。
+- 还没做：另外两次冷启动、两轮 Android 到 macOS 往返、硬复位恢复、v2 日用项。
+- 重启后 load 525/287/127 这个量级要单独解释，它不是开机风暴的尾巴。
+
 ## 2026-11-28 磁盘清扫收尾：旧工作区 E:\codex\2026-11-01\ni 已删除，E: 可用 503 GiB
 
 - 机主授权由 agent 执行删除。单条 `Remove-Item -Recurse -Force` 仍被自动审批审查拦下（原文 `rejected: blocked by policy`），
