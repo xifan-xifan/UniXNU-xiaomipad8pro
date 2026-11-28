@@ -1,3 +1,18 @@
+## 2026-11-29 凌晨(5)：写前预演跑绿（只差 R1 一条），F: 收干净；现在缺的只有一次实体按键
+
+- 预演：`maint-session.py --dry-run --new-backup maint-boot map backup boot-a esp-final check maint-exit` **exit=0**，
+  写点确认 `boot-a-combined-ul18-sealed.img -> /dev/sde13`（96 MiB）与
+  `esp-7ccdd855-k273-ul19.img -> /dev/sda37`（LUN 0 LBA 124289792，1 GiB），RAM 窗口配对也过（要 13310 MiB / 给 13312 MiB）。
+  只剩 `FAIL operator R1 pass ... (--selector-r1)` 这一条 —— 它的实体就是 `fastboot boot` 那颗 selector 图起来到 macOS（零写入）。
+- 三个坑记牢：`--boot-image/--esp/--esp-final` **只接文件名**；账本只认 `boot.json`/`boot-v*.json`，封签记录因此改名
+  `out\persistent\boot-v18-sealed.json`（图名不变）；`PIANO_V110=out\inputs\v110`（它自己再拼 `release/boot/...`），
+  还要 `PIANO_MAINT_HOST=192.168.88.2`。确切命令在 `docs/write-plan-2026-11-29-selector-boot-a-and-switcher-esp.md` 第四节。
+- ul19 已经 scp 到本机并哈希核对：`out\persistent\esp-7ccdd855-k273-ul19.img` = `5cde1759b34bbbfe117d0a455b15df6ba6a3cd7b9719bef917c1dfd13940b6d9`。
+- F: 收完：`F:\piano-backup` 184.31 GB 删除，只留 9 张出厂分区图进 `retained\backups\stock-dump-20261116\`（含出厂 `boot_a 019be6f9`、
+  出厂 `init_boot_a e7df8655` 和整个 B 槽，都是仓库里原来没有的），F: 现在 1388.67 GiB 可用。
+- **进 ABL 只剩实体一条路**（macOS 侧 UFS 只暴露 linux_rootfs/linux_data，整块 LUN0 和 `misc` 都不在，dd 不了）：
+  电源+音量下。这一笔写完，macOS→Android→ABL 就全在软件里，以后不再需要按键。
+
 ## 2026-11-29 凌晨(4)：切换器不再需要重打 FD（装机 FD 已有菜单动作）；带切换动作的 ESP `ul19` 打好了；两个候选都齐了，只差进 ABL 落笔
 
 细节 `docs/results-2026-11-29-the-installed-fd-already-carries-the-menu-and-the-switcher-esp-is-built.md`，
