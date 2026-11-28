@@ -2584,3 +2584,25 @@ tooling\native\switch-round.ps1 -To macos -WriteMarker <新标记> -ExpectMd5Lis
   `upstream-snapshots-20261126`（上游 README/SKILL 中文版 + 刷机前置清单）、
   `k27-native-candidate-20261119-a`（`xnu-ac9718fb...` 快照，本机唯一）、`mesa-cecc0e9.tar.gz`（105.9 MB，`mac-lan` 没有）。
   `PIANO_BACKUP_DIR` 仍是 `retained\backups`。
+
+
+---
+
+# 2026-11-29 01:10 补：F: 收完、load 会自己退、采样器接管了观测
+
+- **F: 盘收拾完**（`docs/results-2026-11-29-the-f-drive-sweep-and-what-piano-backup-actually-holds.md`）。
+  三个和 `retained\` 逐文件 SHA 相同的重复目录已删；`F:\piano-backup`（184.31 GB / 6298 文件）是恢复出厂前
+  `/data` 的唯一副本，原地留着不动。它的 `verify.log` 把五个大 tar 判成"格式不认识"是错的——抓取时把 tar 的
+  stderr 拼到了归档前面，前 39 字节是 `removing leading / from member names`，**跳过 39 字节后五个都能列出首成员**
+  （`data/data`、`data/user_de`、`data/system`、`data/app`、`data/media`）。谁要读这些数据，记得 `skip=39`。
+  另外 `F:\piano-backup\boot\boot_a.img` 是 `019be6f9...`，和现在装的 Android `7c444a2d...` 不是同一份，是改动之前的原厂 boot。
+- **开机风暴这条要改写**（`docs/results-2026-11-29-the-load-decays-after-all-and-a-sampler-replaces-the-spot-checks.md`）：
+  00:32:58 那次启动到 boot+23..27 min 是 `load1 0.30~0.44 / load15 33`，而且 `ps -Ac`（500 进程）、`top -l 2`、`vm_stat`
+  全部秒回，稳态 CPU 基本空。上一次同样参数下 boot+25 min 还在 675 涨，所以"不退去"不是每次都成立，
+  两次之间唯一确定变化只有目录服务记录那件事。**不能据此说阻塞解除**，只能说存在"load 自己回落"的状态。
+- **观测手段换掉**：MacBook 上装了 launchd 采样器 `com.piano.load-sampler`
+  （`/Users/zhangqi/piano-sampler/sampler.sh`，输出 `load.csv` / `raw.log`），每 45 s 从主机侧连平板一次，
+  平板重启靠重连续记，连不上写 `down`。以后不再手工隔几分钟戳散点——上次就是被散点误导成"不退去"。
+- 01:04 已 `shutdown -r` 一次（标记 `ul18-curve-a.txt`），让采样器记一条从 boot 0 开始的完整曲线。
+- 待办没变：**设备内切换**（`firmware/selector` + SDAM `0x49`，现在还是出厂 `00`，selector 只会 fail-safe 去 macOS）
+  和 **`swap_wait` 速率 / 硬复位在当前 ESP 上复测 / RTC 0078 / 扬声器** 这几项。
