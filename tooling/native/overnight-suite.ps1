@@ -5,7 +5,8 @@
 # Nothing presses a button, nothing asks. Only boot_a and the markers on the Data store are touched.
 #   tooling/native/overnight-suite.ps1 -Prefix ul34 -Note "ul34-wb 38c38b91 (120 Hz, clean-skip, touch 19200, write-back)"
 param([Parameter(Mandatory=$true)][string]$Prefix,[string]$Note = "",[string]$Board = "",[int]$SshPort = 2222,
-      [ValidateSet('yes','no')][string]$HardReset = 'yes')
+      [ValidateSet('yes','no')][string]$HardReset = 'yes',
+      [ValidateSet('all','colds','switches','hard')][string]$Legs = 'all')
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $D
@@ -18,23 +19,26 @@ function OneLeg([string]$file, [string[]]$argv_) {
   return $LASTEXITCODE
 }
 $fail = 0
-L ("=== suite on $Prefix :: $Note")
+# -Note reaches switch-round.ps1 inside an argument array, where an empty string is dropped before binding and the leg
+# then dies on MissingArgument without touching the tablet. The set name is the note a reader wants anyway.
+if (-not $Note) { $Note = $Prefix }
+L ("=== suite on $Prefix :: $Note (legs $Legs)")
 $modes = @('shutdown', 'console', 'abl')
-for ($n = 1; $n -le 3; $n++) {
+for ($n = 1; $n -le 3 -and $Legs -in @('all','colds'); $n++) {
   $argv_ = @("-Marker", "$Prefix-cold$n", "-Name", "$Prefix-cold$n", "-Mode", $modes[$n - 1], "-SshPort", "$SshPort", "-HealthySeconds", "900")
   if ($Board) { $argv_ += @("-Board", $Board) }
   L "cold$n ($($modes[$n - 1])) start"
   $rc = OneLeg (Join-Path $D "tooling\native\cold-boot-round.ps1") $argv_
   L ("cold$n exit=" + $rc); if ($rc) { $fail++ }
 }
-for ($r = 1; $r -le 2; $r++) {
+for ($r = 1; $r -le 2 -and $Legs -in @('all','switches'); $r++) {
   foreach ($to in 'android', 'macos') {
     L "sw$r -> $to start"
     $rc = OneLeg (Join-Path $D "tooling\native\switch-round.ps1") @("-To", $to, "-WriteMarker", "$Prefix-sw$r-$to", "-Note", $Note)
     L ("sw$r-$to exit=" + $rc); if ($rc) { $fail++ }
   }
 }
-if ($HardReset -eq 'yes') {
+if ($HardReset -eq 'yes' -and $Legs -in @('all','hard')) {
   $argv_ = @("-Marker", "$Prefix-hard1", "-Dirty", "-SshPort", "$SshPort")
   if ($Board) { $argv_ += @("-Board", $Board) }
   L "hard reset (mid-write) start"
