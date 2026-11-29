@@ -2951,3 +2951,10 @@ tooling\native\switch-round.ps1 -To macos -WriteMarker <新标记> -ExpectMd5Lis
 - 没查完：22:28:42 那次自发重启（无 `.panic`，时间上和我挂的 gop-shot 连拍后台重叠）。下一轮起串口抓取常驻。
 - 流程门槛（又踩）：`build-k273-esp.py` 必须带 `PIANO_UNIT_PROFILE=out/unit-profile/piano-7ccdd855-shim.json`；
   `maint-session` 的 `esp-final` 要 `out/persistent` 里同时有同名 `.json` 构建记录，`esp-write-round.ps1` 只搬 `.img`。
+
+
+## 机主的安静时段（2026-11-29 23:51 起长期有效）
+
+**音频相关的实机测试只在 09:00-22:00 之间做**，其余时间不许 `say` / `afplay` / 放样本 / 任何走喇叭的动作，也不许为了验收去制造可听噪声。
+不发声的工作照做：拉校准文件（`tooling/audio/pull-spk-calibration.ps1` 全程不放声）、构建、静态检查、往返切换、重启、硬复位、抓串口。
+需要耳朵判定的项目（音量档位、连续播放的听感）排进第二天白天，在那之前结果文档里写"待机主白天确认"，不要盖章。
