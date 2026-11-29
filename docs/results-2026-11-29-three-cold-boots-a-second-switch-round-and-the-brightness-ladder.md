@@ -128,6 +128,22 @@ HEVC 的原生准入写死在 1920x1080 / coded 高 1088 / level 120，4K 的 SP
 （`docs/BACKLOG-hardware.md` 内存行：待机主核验、分层与驱动池定格未完成）。所以这条不是差一个小补丁，是要先把额外内存那条资格链定完；
 改一行数把门放开不算定格。板上现状仍是：Safari 的 4K HEVC 走软件（11-25 那次 600 帧全解出来、0 丢帧），1080p 的 HEVC/AVC 走 Iris。
 
+## A/B 那个 retry 额度：可逆的缓解，实测过（12:16 追加）
+
+装机集当前的值（12:11:38 进 ABL fastboot 读 getvar）：`slot-successful:a: no`、`slot-unbootable:a: no`、`slot-retry-count:a: 5`。
+把它补回去只要一条命令，而且不需要维护会话：
+
+    fastboot -s 7ccdd855 --set-active=a      ->  Setting current slot to 'a' OKAY
+    再读三项：                                 slot-successful:a no / slot-unbootable:a no / slot-retry-count:a 7
+
+也就是说这台 ABL 的 `set_active` 会把额度抬回 7，但**不**把 successful 标成 yes —— 标 successful 得写 boot_a 的 GPT 属性位 54
+（`tooling/persist/maint-session.py` 的 `slot-success-crc` 那一步，主机测在 `tooling/persist/test-slot-success-crc.py`）。
+补完之后 12:12:14 `fastboot reboot`，12:12:38 板上已经在起 macOS（`kern.boottime` 12:12:38），
+`ul23-hard1` `d9e73732`、`ul23-sw2-macos` `9f75fd83`、`ul23-cold1` `0339ee1b` 读回一致 —— 这条缓解不改启动的是哪个 OS，随时可做。
+
+也别把"retry 走到 0 会怎样"当成已知：没测，也**不该**故意去测（macOS 这条是靠 `boot_a`，里面是 sealed 的 macOS 启动镜像，
+ABL 会不会因为额度耗尽拒绝加载它未知）。现在能用的做法就是别让它见底，隔一阵 `--set-active=a` 抬回 7。
+
 ## 还欠
 
 - 装机集上的硬复位见本页“补”那一节，已经过了，不用再切一块带 `piano-reset-after` 的 ESP。

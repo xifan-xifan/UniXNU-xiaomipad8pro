@@ -5,7 +5,7 @@
 `piano-pon-history=1` 的快照里那段 `reset-trigger=PS_HOLD` → OFF(trim/PMIC-check/armed triggers) → `PON-sequence-start` → `warm-count=0` → `PON-success`
 说明 PS_HOLD 真放掉、PMIC 完整下电再上电 —— 这三次冷启动是能自证的，不需要实体键。坑：冷启动头几分钟板上时钟没同步，标记的 mtime 会显示几天前。
 装机集上两轮 macOS↔HyperOS 3.0.309 往返（`ul23-sw1-*`、`ul23-sw2-*`）两边标记都读回一致。A/B 元数据实测：`fastboot flash` 把 retry 复位成 6、Android 启动标 `successful=yes`、
-macOS 这条路上没人标 —— 三轮 macOS 冷启动把 retry 从 6 吃到 3、`successful` 停在 no；retry 掉到 0 之后 ABL 怎么做没实测，按日用风险记着。
+macOS 这条路上没人标 —— 三轮 macOS 冷启动把 retry 从 6 吃到 3、`successful` 停在 no；retry 掉到 0 之后 ABL 怎么做没实测（也别故意去测）。可用的缓解实测过：`fastboot --set-active=a` 把 retry 从 5 抬回 7（successful 仍是 no），抬完 `fastboot reboot` 12:12:38 正常回 macOS、三个标记读回一致；要真标 successful 得写 boot_a 的 GPT 属性位 54（`slot-success-crc` 那一步）。
 亮度：`C 70`/`C 6f` 必须配 `C 0` 释放才每按一步（按住只算一次）；实测 47→41→36→30→24 %（code 968→488，一级 120，每步 4 次写）再原路回 47 %，`lit` 全程 Yes；内核侧齐了，肉眼确认还欠。
 连续运动：拖窗时 `PianoDpu: flips` 从 idle 1/67 s 变成 234/280/283/174 每 60 s（累计 974 次），latch mean 4936→4757 us、refused 全 0；
 同段那条 `swap_wait(...) = 0xe00002d5 (20000 failures)` 是非阻塞问"换完没"，不是错误率（`NativeGopDisplay.cpp:1554-1567`）。
