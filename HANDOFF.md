@@ -1,3 +1,10 @@
+## 2026-11-30 凌晨(3)：装机集换成 ul35-touch（只换 PianoTouch 的内核集合 + `flip=2`），ul35 的整条验收链在跑；另查清"新的坏帧分类不进控制台"是 `note()` 的 400 字符上限
+
+- 装机集 `ul35-touch` `233dc609…`（= ul34c 的 macos 条目 + `kc-ul35-touch.bin` `2d239a7d…` + 命令行 `piano-touch-flip=2`），回滚件 `out/persistent/ul34c-nowb.img` `f9dcf04e…`。03:59:48 写入、04:07:44 `maint-session exit=0`、04:08:10 首次启动正常：`write_back=0`、`state=2`、种子 `b2583ea5`、换盘前标记读回、`gop-shot` 出图 5,131,482 B。写后 A/B 是 `retry 5` / `successful no`。
+- 触摸还是 77 %（`ok 4172 / bad 1242`、`counter gaps 1047`、`read 2400 us avg`，`logs/usb-console/ul35-first-com.log`）。这次能确定原因不是"没编进去"：`note()` 单行缓冲 400 字符，统计行恰好占满，上游 `15143ece` 追加的新字段全被截断。已把统计拆成第二行，分类数据要等下一轮装机集。
+- `piano-touch-reread` 默认关、装机集没加，所以 `fReread` 恒 0；`flip=2` 之后的 Y 轴方向仍未客观判定（白天用 `tooling/native/touch-axis-probe.ps1`）。
+- 验收：`tooling/native/overnight-suite.ps1 -Prefix ul35 -Board 192.168.31.98` 04:23:13 起在跑（三次冷启动 + 两轮往返 + 跨写盘硬复位），日志 `logs/ul35-suite.log`。ul34c 那次的 `failures=0` 不能代替 ul35。
+- 上游：两台机器的 https 443 都不通，但 `git fetch upstream`（ssh）通——`upstream/main` 现在只比本地多两个 README 提交；mac 侧 `~/Codex/upstream-tip` 的本地提交 `fec6d0b7` 就是上游 `15143ece` 的三个触摸文件，以后改用 ssh 拉取，别再手工拷贝。
 ## 2026-11-30 凌晨(2)：ul34c 把 M5 写退回掉，整套无人值守验收第一次零失败；另有一个"从今天的树重打内核集合会静默换掉 NativeUfs 验证版"的坑
 
 - 装机集 `ul34c-nowb` `f9dcf04e...`（= `ul34-wb` 逐字节同、只去掉 `data-store-write-back`），板上 `machdep.piano_data_io` 报 `write_back=0`、`state=2 (resumed)`。

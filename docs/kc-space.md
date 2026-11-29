@@ -340,3 +340,29 @@ still makes it a unit's own).
 - 0001 moves native segments to other addresses (as every kext change does); 0002 moves relocation-free constant data into `__TEXT`
   (read only in both places). Both are off without their switch, and `KC_NATIVE_PLACEMENT=first-fit` returns to the old placement.
 - Private pins (unit data) put that unit's file on its ESP and into its RAM images (as the sensor pack does): keep those images local.
+
+## 2026-11-30: rebuilding the collection is not one command on this host
+
+The install line's collection (`kernel.macho`, `d4892e26d367f003c297632acee1e0840b01e1eff5b579dae581ba1b1a25c427`) was built on
+2026-11-28 00:04 in `~/Codex/upstream-tip` at tree `1b6a2b28`, whose `package/` is identical to `63a64bba`'s. Rebuilding it here
+needs the environment of `tooling/k273/recipes/a830-shot.sh:28-59`, not just `build-k273-image.sh`; three inputs change the
+collection silently when left at their default:
+
+| Input | Default here | What the install line used | Effect when missed |
+| --- | --- | --- | --- |
+| `PIANO_UFS_VERIFIED` + `PIANO_ROOT_POLICY_SOURCE` | unset | `1` + `out/root-policy-src-shim/root-policies.cpp` | NativeUfs compiles `NATIVE_UFS_UNVERIFIED_ROOT`: 5 symbols gone (`authenticatesVolume`, `signedVolumeUuid`, `configureVerification`, `_boot_progress_poll`, `_native_ufs_block_authenticates`) and the owner root chain loses its verification |
+| `PIANO_TOUCH_FW_DIR` | `.../xiaomipad-8pro-mainline/firmware/novatek/piano`, which does not exist | `.../firmware/novatek` | `gen/PianoTouchFirmware.c` becomes two `.quad 0` stubs (`sha "none"`, 864-byte object): the collection carries no touch firmware and step 5 stops with "no usable image" |
+| `PIANO_GPU_FW` | `~/Downloads/.../firmware/qcom/sm8750/xiaomi/piano`, whose `gen80000_zap.mbn` no longer matches its pin | `~/Codex/piano-gpu-fw` | the A830 stage aborts, so nothing after it is rebuilt at all |
+
+With all three set the rebuild (`out/k27/kc-replay3.bin`, `bbb1a3f024f7b969ce59e4727a004bb3a410d13c1b55769ef12518007c29957d`)
+still is not the installed collection: about 2 MB in 1869 ranges, and every symbol whose value moved sits at or above
+PianoTouch's lowest address (`0xfffffff0070fdc44`), 2647 symbols identical below it. PianoTouch's own text is 24 bytes shorter
+and its firmware/const block 156 bytes shorter than the installed one, while both files carry the same pinned firmware image at
+the same offset (`16428088`). So the installed `PianoTouch.o` came from a tree with PianoTouch edits that are not in any
+commit we can find; the installed collection is not byte-reproducible from a committed state on this host.
+
+Practical rule, until that changes: gate a new collection against the **previous build made with the same recorded
+environment**, not against the installed one. Build the environment baseline once (`kc-replay3`), change one kext, relink, and
+require that the symbol delta stays inside that kext — everything below its lowest address must be identical. That is what
+`ul35-touch` does with `out/k27/kc-ul35-touch.bin`, and the ESP builder's own checks (`kc_bundles`, store guard, RAM window)
+run over the new collection as usual.

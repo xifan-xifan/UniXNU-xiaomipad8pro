@@ -812,3 +812,23 @@ plus `k273-store-header.img` `e36018d4...` (the old `bb6dd1c3` store header, sho
   跨写盘 PMIC 硬复位 62 s 回 macOS、`restart reason: 0`、复位前标记 `cabb545d7c73ae7249de8580eca9d7df` 原样读回。见
   [结果](../docs/results-2026-11-30-the-suite-passed-with-m5-write-back-out-of-the-install-set.md)。
 - 还欠：触摸校验率（要新内核集合）、夜览的 `pcc en`、亮屏 120 Hz 的 `gop-shot`、连续播放与单帧硬解、机主白天四项。
+
+## 2026-11-30 凌晨(3)的装机集：ul35-touch（在 ul34c 之上只换内核集合，另加 `piano-touch-flip=2`）
+
+- `out/persistent/ul35-touch.img` 1073741824 B SHA-256 `233dc609b3770a71cd1dbb77157cb8ed0f585722d6a1fb521c5bf61708d2547f`；出图记录
+  `/Users/zhangqi/Codex/piano-esp/out/persistent/ul35-touch.json`：macos 条目取自 `ul34c-nowb.img`（`f9dcf04e…`，它本身是这一轮的回滚件），
+  唯一的 payload 变化是 `EFI/UniXNU/Payloads/kernel.macho` 从 `d4892e26d367f003c297632acee1e0840b01e1eff5b579dae581ba1b1a25c427` 换成
+  `2d239a7d0fe4ea41db519e6e888068087b5b3c67ff1c9f4e49075089e18c4dfa`（= mac `~/Codex/upstream-tip/out/k27/kc-ul35-touch.bin`：ul34c 的集合 + 上游
+  `15143ece` 的三个 PianoTouch 文件），ADT 随之 `0d7d8384…` → `b1647507…`；`arg_edits.add` 多一条 `piano-touch-flip=2`（`piano-touch-reread` 保持默认关），
+  命令行 700 B / 尾部 784 B / 合计 1463 B（ul34c 是 808 / 1487）。ESP LUN 0 分区 37 LBA 124289792、store `linux_data` LBA 117735999、
+  种子 `b2583ea517732505`、`boot_a` `df6d5a18…` 都不动。
+- 写入：`esp-write-round.ps1 -ESP ul35-touch.img`（03:59:48 起）→ `maint-session --new-backup … check maint-exit` **exit=0**（04:07:44）；
+  写后 `slot-retry-count:a 5` / `slot-successful:a no`（首次 Android 启动成功后应回到 6 / yes，验收里盯）。
+- 板上（boot 04:08:10）：`machdep.piano_data_io` `write_back=0`、`state=2`、种子 `b2583ea5` 三项保持；换盘前写的标记 `30e34968079e1a70831af09fa91a117e` 原样读回；
+  `gop-shot` 出图 5,131,482 B（`source=flip format=&BGA layout=8-bit`）。
+- 触摸 326 s 读数：`reads 5416`、`checksum ok 4172 / bad 1242 / inconsistent 2` = 77 %（门限 99 %）、`counter gaps 1047`、`read 2400 us avg / 2958 max`、
+  `types {3:4172}`，见 `logs/usb-console/ul35-first-com.log`。上游 `15143ece` 的坏帧分类（`reread`、`bad on edge/level/blind`、
+  `first-diff front/middle/tail/no-whole`）一条都没出现：`note()` 的单行缓冲是 400 字符（`package/PianoTouch/PianoTouch.cpp:286`），
+  这些字段追加在恰好占满 400 字符的统计行尾，被 `vsnprintf` 截掉——诊断代码在集合里，只是打印不出来。见随后的 `input:` 拆分提交。
+- 还欠：ul35 上的整条验收链（`logs/ul35-suite.log`、标记前缀 `ul35`）、Y 轴方向的客观判定（`tooling/native/touch-axis-probe.ps1`，白天）、
+  夜览的 `pcc en`、亮屏 `gop-shot` 的 120 Hz、连续播放与单帧硬解、机主白天四项（音频只在 09:00–22:00 测）。
