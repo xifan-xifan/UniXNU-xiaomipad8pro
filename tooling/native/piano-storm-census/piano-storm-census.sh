@@ -32,6 +32,30 @@ mkdir -p "$heavy_dir" 2>/dev/null
   echo "### census start pid=$$ t0=$t0 clock_step=$CLOCK_STEP window=$WINDOW sleep=${SLEEP}s load_trigger=$LOAD_TRIGGER heavy_max=$HEAVY_MAX"
   echo "### boottime: $(sysctl -n kern.boottime) now: $(date)"
 } >> "$out" 2>&1
+# A second, cheap sampler for the boot minutes, because the loop below cannot answer the question the census exists for.
+# `top -l 2` costs seconds, the heavy `ps -Ace -M` dump can take a minute, and a 15 s cadence with a load that decays in
+# two minutes gives a handful of instants: load1 345 has been recorded next to a dump with 17 runnable threads, and that
+# pair cannot be judged. FAST runs first, once every FAST_EVERY seconds for FAST_WINDOW seconds, and its one line costs one
+# `top -l 1 -n 0` (Processes/Threads totals, plus the "stuck" count, which is the uninterruptible number the load average
+# is supposed to be counting) and one `iostat -w N -c 2`, whose second sample is the honest us/sy/id for that interval:
+# `top`'s CPU line lies here in both directions (it reads cumulative since boot at -l 1, and on 2026-11-29 18:56 a machine
+# iostat called 90% idle read "86.84% sys" to top). The clock still steps under us, so a negative elapsed re-anchors.
+# The block runs before the slow loop, so it costs the first FAST_WINDOW seconds of it; the heavy owner dumps then land after that window.
+FAST=${PIANO_CENSUS_FAST:-1}
+FAST_WINDOW=${PIANO_CENSUS_FAST_WINDOW:-180}
+FAST_EVERY=${PIANO_CENSUS_FAST_EVERY:-5}
+if [ "$FAST" = 1 ] && [ "$FAST_WINDOW" -gt 0 ]; then
+  ft0=$(date +%s)
+  while :; do
+    fnow=$(date +%s); fe=$((fnow - ft0))
+    if [ "$fe" -lt 0 ]; then ft0=$fnow; fe=0; fi
+    [ "$fe" -ge "$FAST_WINDOW" ] && break
+    fproc=$(timeout 4 top -l 1 -n 0 2>/dev/null | awk '/Processes:/{for (i=1; i<=NF; i++) {if ($i=="total,") p=$(i-1); if ($i=="running,") r=$(i-1); if ($i=="stuck,") s=$(i-1); if ($i=="threads") th=$(i-1)} printf "proc=%d run=%d stuck=%d threads=%d", p+0, r+0, s+0, th+0}')
+    fio=$(timeout $((FAST_EVERY + 4)) iostat -w "$FAST_EVERY" -c 2 2>/dev/null | tail -1 | awk '{printf "us=%s sy=%s id=%s", $10, $11, $12}')
+    echo "fast e=${fe}s load=$(sysctl -n vm.loadavg 2>/dev/null | tr -d \"{}\") $fproc $fio" >> "$out" 2>&1
+  done
+fi
+
 prev=0
 while [ "$i" -lt "$WINDOW" ]; do
   now=$(date +%s)
