@@ -1,4 +1,19 @@
 
+## 2026-11-29 早：ESP 换成 ul20-flip，DPU 零拷贝接管面板
+
+装机 ESP `esp-7ccdd855-k273-ul20-flip.img` `4388d97a...`，只比 ul19 多 `piano-dpu=2 piano-dpu-flip=4 native-gop-display-flip-lossless=1`。
+先在本机把 ul19 逐字节复现（`5cde1759...`）再改：`--base esp-mac-trial.json --entry macos --switcher --root-part linux_rootfs --arg piano-bootflag-write=1`
+加 `PIANO_UNIT_PROFILE`（不给 `--root-part linux_rootfs` 会被上游几何判定拒）。写全程无按键（bootflag→Android→`adb reboot bootloader`→维护会话），
+备份集 `retained\backups\persistent-boot-20261129-074524-4uhsrxh8`，A/B 元数据没动（`slot-retry-count:a` 2→2）。
+`installed.json` 之前落后一次装机（ul19 那次是手工 96 MiB 分块写的），已补正再写新图。
+证据：`machdep.piano_dpu_clean_threads=1`、`machdep.native_gop_flip_lossless=1`、
+`PianoDpu: flips 920 in all，latch mean 3701 us max 8341 us，七种 refused 全 0，clean 921 次 0 失败`；对照 ul19 的 `swaps completed mean 63585 us`。
+Data 标记 `round3-macos.txt` md5 跨过 ESP 重写不变。
+坑：维护会话的 `tablet.sh` 报 404 是 04:20 残留的 `python -m http.server 8000 --bind 192.168.88.10` 占着端口（Windows 的 `SO_REUSEADDR` 让第二次 bind 也成功），
+先 `Get-NetTCPConnection -LocalPort 8000` 看谁在听。
+待办：机主确认画面与手感、连续播放实测、`idle-quiet`（`8a79a9a8`）装到板上（风暴前两名 `ReportMemoryException 25.3 %`、`fairplaydeviceidentityd 19.2 %` 不在 class A 的九个 label 里）。
+详见 `docs/results-2026-11-29-the-dpu-takes-the-panel-from-the-copy.md`。
+
 ## 2026-11-29 下午(2)：第二轮软件切换 + Data 持久化通过
 
 macOS 写 `/var/tmp/round2-marker.txt`（时间戳 20261129-054907），
