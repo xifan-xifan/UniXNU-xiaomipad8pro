@@ -4,7 +4,7 @@
 #   by touching logs\usb-console\.busy for the duration. A spontaneous reboot is exactly the thing a round cannot catch, so
 #   between rounds run one resident capture: -Resident holds the port indefinitely, rotates the file every $RotateMinutes,
 #   and hands the ports back within a second while a foreground capture wants them.
-param([string]$OutFile='ufs227-com.log',[int]$Seconds=200,[string[]]$ExcludePorts=@(),[switch]$Resident,[int]$RotateMinutes=30)
+param([string]$OutFile='ufs227-com.log',[int]$Seconds=200,[string[]]$ExcludePorts=@(),[switch]$Resident,[int]$RotateMinutes=30,[int]$HeartbeatSeconds=30)
 $ErrorActionPreference='Continue'
 $pause = Join-Path (Split-Path -Parent (Join-Path (Get-Location).Path 'logs\usb-console\x')) '.busy'
 function Pause-Wanted {
@@ -16,6 +16,7 @@ function Segment([string]$path, [int]$secs) {
   function Log($s) { $sw.WriteLine(('### {0:HH:mm:ss.fff} {1}' -f (Get-Date), $s)); $sw.Flush() }
   $ports = @{}
   $failed = @{}
+  $lastBeat = Get-Date; $beatBytes = 0
   $deadline = (Get-Date).AddSeconds($secs)
   Log "capture start, ${secs}s"
   while ((Get-Date) -lt $deadline) {
@@ -52,9 +53,15 @@ function Segment([string]$path, [int]$secs) {
           $buf = New-Object byte[] $n
           $r = $sp.Read($buf, 0, $n)
           if ($r -le 0) { break }
-          $sw.Write([Text.Encoding]::ASCII.GetString($buf, 0, $r)); $sw.Flush()
+          $sw.Write([Text.Encoding]::ASCII.GetString($buf, 0, $r)); $sw.Flush(); $beatBytes += $r
         }
       } catch { Log ("read error $k : " + $_.Exception.Message); try { $sp.Close() } catch {}; $ports.Remove($k) }
+    }
+    if (((Get-Date) - $lastBeat).TotalSeconds -ge $HeartbeatSeconds) {
+      # The beat is what tells a reader whether the capture is alive but idle or wedged inside a port call:
+      # a boot that prints nothing and a loop that never returns used to look identical in these files.
+      Log ("alive: " + $ports.Count + " port(s) open, " + $beatBytes + " byte(s) since the last beat")
+      $lastBeat = Get-Date; $beatBytes = 0
     }
     Start-Sleep -Milliseconds 40
   }

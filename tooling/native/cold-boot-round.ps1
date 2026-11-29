@@ -60,9 +60,14 @@ $dev = $found
 "board: $dev ssh port $SshPort"
 
 "### round $Name mode=$Mode host=$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
-$m = SshRemote "printf 'PIANO-$Marker-20261128 host=WIN01\n' > /Users/piano/Desktop/$Marker.txt; sync; md5 /Users/piano/Desktop/$Marker.txt; date '+%F %T'; sysctl kern.boottime; uptime"
+$m = SshRemote "printf 'PIANO-$Marker-20261128 host=WIN01\n' > /Users/piano/Desktop/$Marker.txt; sync; md5 /Users/piano/Desktop/$Marker.txt; date '+%F %T'; sysctl kern.boottime; uptime; date +%s"
 if(-not $m.ok){ "MARKER FAILED: $($m.text.Trim())"; exit 1 }
 "M wrote: $($m.text.Trim() -replace '\s+',' ')"
+# What the round has to see again to call itself a pass: the marker's md5, and the board's own clock at the moment
+# of the trigger (it survives the reboot, so a kern.boottime later than it proves the boot being read back is a new one).
+$want = [regex]::Match($m.text,'= ([0-9a-fA-F]{32})').Groups[1].Value
+$preEpoch = [int64]([regex]::Match($m.text,'(\d{10})\s*$').Groups[1].Value)
+"verdict inputs: want=$want pre-boot epoch=$preEpoch"
 switch($Mode){
   'console' { & (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line 'reset' -WaitSeconds 3 | Out-Null; "console reset sent $(Get-Date -Format HH:mm:ss)" }
   'abl'     { & (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line 'reset fastboot' -WaitSeconds 25 | Out-Null; "ABL requested $(Get-Date -Format HH:mm:ss)" }
@@ -77,7 +82,7 @@ if($Mode -eq 'abl'){
   & $fastboot -s $Serial reboot 2>&1 | Out-String | ForEach-Object { "fastboot reboot: $($_.Trim())" }
 }
 if($Mode -eq 'shutdown'){ Start-Sleep -Seconds 70 }
-$healthy=''; $store=''; $launchd=''; $armed=''
+$healthy=''; $store=''; $launchd=''; $armed=''; $inferred=''
 $deadline=(Get-Date).AddSeconds(420)
 while((Get-Date) -lt $deadline){
   if(Test-Path $log){
@@ -86,6 +91,18 @@ while((Get-Date) -lt $deadline){
             if(-not $store   -and $t -match '(?m)^.*NativeRamBlock: Data store state.*$'){ $store=$Matches[0] }
             if(-not $launchd -and $t -match '(?m)^.*piano-boot-guard: exec of launchd.*$'){ $launchd=$Matches[0] }
             if(-not $healthy -and $t -match '(?m)^.*piano-boot-guard: healthy after.*$'){ $healthy=$Matches[0]; break } }
+  }
+  # The gadget's CDC-ACM function re-enumerates mid-boot, and a capture that loses the handle mid-reset then never sees the
+  # healthy line even though the boot completed (ul34x-cold2). Two minutes without a byte says "console lost", and the board
+  # itself answers over ssh: a kern.boottime after the trigger is a boot that got somewhere.
+  $age = 999.0
+  if(Test-Path $log){ $age = ((Get-Date) - (Get-Item $log).LastWriteTime).TotalSeconds }
+  if($age -gt 120){
+    $p = SshRemote "sysctl -n kern.boottime; date +%s" 1 8
+    if($p.ok){
+      $bs = [regex]::Match($p.text,'sec = (\d+)').Groups[1].Value
+      if($bs -and [int64]$bs -gt $preEpoch){ $inferred = "console silent $([int]$age)s, kern.boottime $bs is after the trigger $preEpoch and ssh answers"; break }
+    }
   }
   Start-Sleep -Seconds 10
 }
@@ -102,6 +119,15 @@ if (-not $healthy) {
 "store:   $(if($store){ ($store -replace '^.*Data store state','Data store state').Substring(0,[Math]::Min(150,$store.Length)) }else{'MISSING'})"
 "launchd: $launchd"
 "healthy: $(if($healthy){$healthy}else{'MISSING'})"
-$r = SshRemote "date '+%F %T'; sysctl kern.boottime; uptime; cd /Users/piano/Desktop; md5 *.txt" 12
-if($r.ok){ "READBACK at $(Get-Date -Format HH:mm:ss)`n$($r.text)" } else { "READBACK FAILED after retries: $($r.text.Trim())" }
-"### round $Name done $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
+$r = SshRemote "date '+%F %T'; sysctl kern.boottime; uptime; cd /Users/piano/Desktop; md5 $Marker.txt; ls | wc -l" 12
+if(-not $r.ok){ "READBACK FAILED after retries: $($r.text.Trim())"; "### round $Name FAIL no ssh read-back $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"; exit 1 }
+"READBACK at $(Get-Date -Format HH:mm:ss)`n$($r.text)"
+$rbBoot = [regex]::Match($r.text,'sec = (\d+)').Groups[1].Value
+$reasons = @()
+if(-not $want){ $reasons += 'the written marker md5 was never parsed' }
+elseif($r.text -notmatch [regex]::Escape($want)){ $reasons += "the marker $Marker.txt does not read back as $want" }
+if(-not $rbBoot -or [int64]$rbBoot -le $preEpoch){ $reasons += "kern.boottime $(if($rbBoot){$rbBoot}else{'unreadable'}) is not after the trigger $preEpoch" }
+if(-not $healthy -and -not $inferred){ $reasons += 'no healthy line and no ssh inference' }
+if($reasons){ "### round $Name FAIL $('; ' -join $reasons) $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"; exit 1 }
+"### round $Name PASS marker $want read back, boot $rbBoot after $preEpoch, healthy $(if($healthy){'console'}else{'inferred'}) $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
+exit 0
