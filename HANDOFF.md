@@ -1,3 +1,17 @@
+## 2026-11-29 中午：装机集上三次冷启动、第二轮切换、亮度阶梯、连续运动都过了
+
+`ul23-pon.img` `affd1dab...` 仍是装机集，ESP 这轮没再动。三轮 `cold-boot-round.ps1 -Mode shutdown`：`ul23-cold1/2/3` `0339ee1b`/`3bf86bbe`/`cf3bb7eb` 全部跨启动读回一致，
+每轮 `exec of launchd at 2 s` → `healthy after 180 s, restart reason normal`，Data 每次 `state 2 (resumed)` seed `b2583ea5` 不变（没换 seed、没重建）。
+`piano-pon-history=1` 的快照里那段 `reset-trigger=PS_HOLD` → OFF(trim/PMIC-check/armed triggers) → `PON-sequence-start` → `warm-count=0` → `PON-success`
+说明 PS_HOLD 真放掉、PMIC 完整下电再上电 —— 这三次冷启动是能自证的，不需要实体键。坑：冷启动头几分钟板上时钟没同步，标记的 mtime 会显示几天前。
+装机集上两轮 macOS↔HyperOS 3.0.309 往返（`ul23-sw1-*`、`ul23-sw2-*`）两边标记都读回一致。A/B 元数据实测：`fastboot flash` 把 retry 复位成 6、Android 启动标 `successful=yes`、
+macOS 这条路上没人标 —— 三轮 macOS 冷启动把 retry 从 6 吃到 3、`successful` 停在 no；retry 掉到 0 之后 ABL 怎么做没实测，按日用风险记着。
+亮度：`C 70`/`C 6f` 必须配 `C 0` 释放才每按一步（按住只算一次）；实测 47→41→36→30→24 %（code 968→488，一级 120，每步 4 次写）再原路回 47 %，`lit` 全程 Yes；内核侧齐了，肉眼确认还欠。
+连续运动：拖窗时 `PianoDpu: flips` 从 idle 1/67 s 变成 234/280/283/174 每 60 s（累计 974 次），latch mean 4936→4757 us、refused 全 0；
+同段那条 `swap_wait(...) = 0xe00002d5 (20000 failures)` 是非阻塞问"换完没"，不是错误率（`NativeGopDisplay.cpp:1554-1567`）。
+工具：`switch-round.ps1` 不再依赖 `Get-FileHash`（它在这台机器上不解析，害得一条腿停在 ABL），两个 ssh 脚本加 `-o LogLevel=ERROR`（`de877538`，之前 ssh 告警被 `2>&1` 混进标记正文）。
+见 `docs/results-2026-11-29-three-cold-boots-a-second-switch-round-and-the-brightness-ladder.md`。
+还欠：装机集上的硬复位自己回、retry 到 0 的行为、音频真出声和亮度肉眼的机主确认、4K HEVC `native-reserve 0 status -12910`。
 ## 2026-11-29 上午(2)：桌面是 Adreno 在合成（旧结论作废）、GUI 自动化通了、正常重启过了；亮度键仍未接上
 
 纠正：`ioreg` 的 `busy 0` 不是"没用显卡"。`NativeAdrenoGpu`/`AGXAccelerator` 都是 `registered, matched, active`，
