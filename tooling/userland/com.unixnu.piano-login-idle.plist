@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- UniXNU-piano: the system-wide screensaver idle time, so the lock window does not sleep the panel thirty seconds after a wake
+     (tooling/userland/piano-login-idle.sh). Install as /Library/LaunchDaemons/com.unixnu.piano-login-idle.plist (root:wheel 644)
+     with the script at /usr/local/libexec/piano-login-idle (root:wheel 755): configs/userland.toml, docs/userland.md. One run per
+     boot (LaunchOnlyOnce); it returns at once once idleTime is there. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.unixnu.piano-login-idle</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>/usr/local/libexec/piano-login-idle</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>LaunchOnlyOnce</key><true/>
+</dict>
+</plist>

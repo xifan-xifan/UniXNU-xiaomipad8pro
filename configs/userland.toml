@@ -302,6 +302,22 @@ dest = "/Library/LaunchDaemons/com.unixnu.piano-pmset-defaults.plist"
 mode = "0644"
 
 [[unit]]
+name = "piano-login-idle"
+about = "the system-wide screensaver idleTime, only where the domain has none: the lock window sleeps the panel on the screensaver's default idle time (30 s after every wake, with pmset displaysleep 0 and a PreventUserIdleDisplaySleep assertion held), and the nearer domains the owner can set are not what it reads - the file that matters is /Library/Preferences/com.apple.screensaver (2026-11-29)"
+default_on = true
+
+[[unit.file]]
+source = "tooling/userland/piano-login-idle.sh"
+build = "copy"
+dest = "/usr/local/libexec/piano-login-idle"
+mode = "0755"
+
+[[unit.file]]
+source = "tooling/userland/com.unixnu.piano-login-idle.plist"
+build = "copy"
+dest = "/Library/LaunchDaemons/com.unixnu.piano-login-idle.plist"
+mode = "0644"
+[[unit]]
 name = "piano-keyboard-type"
 about = "the keyboard cover, the touch screen and the USB debug keyboard known to loginwindow as ANSI (missing keys of /Library/Preferences/com.apple.keyboardtype.plist only), so a Data store without them never opens Keyboard Setup Assistant (2026-11-21)"
 default_on = true

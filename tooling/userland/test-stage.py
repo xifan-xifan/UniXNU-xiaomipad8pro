@@ -14,6 +14,8 @@
               the owner's timers first, the owner's change after a partial run, once and only once;
               piano-keyboard-type.sh with the real defaults(1): the four keys into an absent file, nothing on the second run, the
               owner's other keyboards and an owner's own type for one of ours kept, a non-dictionary refused and left as it was
+              piano-login-idle.sh with the real defaults(1): idleTime 0 into an absent domain, nothing on the second run, the
+              owner's own idleTime and every other key kept, a file without idleTime given it, no Library/Preferences refused
 4. trust      add_trust: one module first with the missing CDHashes only; none when all are there (byte for byte the input)
 5. cdhash     stage-soft-metal.py's cdhash against codesign's CDHash for a fresh ad hoc (linker-signed) binary
 6. seed       stage.py on a 64 MiB APFS image made here with hdiutil (packed as a DBRDISK1 seed): the staged files, modes and
@@ -723,6 +725,55 @@ def keyboard_tests(tmp):
     shutil.rmtree(tmp, ignore_errors=True)
 
 
+def login_idle_tests(tmp):
+    print('3c. the lock window idle time')
+    script = HERE / 'piano-login-idle.sh'
+    # under /tmp: this Mac's cfprefsd accepts a write to a path in the per-user temporary directory (/var/folders) and drops it
+    tmp = Path(tempfile.mkdtemp(prefix='userland-idle-', dir='/tmp'))
+    for shell in SHELLS:
+        tag = Path(shell).name
+        case = 0
+
+        def rig(plist=None):
+            nonlocal case
+            case += 1   # a fresh path per case: cfprefsd caches a domain by its path
+            base = tmp / f'idle-{tag}-{case}'
+            write(base / 'bin/logger', '#!/bin/sh\nexit 0\n', 0o755)
+            prefs = base / 'root/Library/Preferences/com.apple.screensaver.plist'
+            prefs.parent.mkdir(parents=True)
+            if plist is not None:
+                prefs.write_bytes(plistlib.dumps(plist))
+            env = {**os.environ, 'PATH': f'{base / "bin"}:{os.environ["PATH"]}', 'PIANO_USERLAND_ROOT': str(base / 'root')}
+            return prefs, env
+
+        def run(env):
+            r = sh([shell, str(script)], timeout=120, env=env, capture_output=True, text=True)
+            return r.returncode, r.stdout
+
+        def read(prefs, key):
+            r = sh(['defaults', 'read', str(prefs.with_suffix('')), key], timeout=60, capture_output=True, text=True)
+            return r.stdout.strip() if r.returncode == 0 else None
+
+        prefs, env = rig()
+        code, out = run(env)
+        check(code == 0 and read(prefs, 'idleTime') == '0' and 'idleTime set to 0' in out, f'{tag}: no file: idleTime added as 0')
+        code, out = run(env)
+        check(code == 0 and 'idleTime is 0 already' in out and read(prefs, 'idleTime') == '0', f'{tag}: the second run changes nothing')
+        prefs, env = rig({'idleTime': 60, 'other': 'kept'})
+        code, out = run(env)
+        check(code == 0 and read(prefs, 'idleTime') == '60' and "the owner's" in out, f'{tag}: the owner\'s idleTime kept')
+        check(read(prefs, 'other') == 'kept', f'{tag}: every other key of the file kept')
+        prefs, env = rig({'tokenRemovalAction': 0})
+        code, out = run(env)
+        check(code == 0 and read(prefs, 'idleTime') == '0' and read(prefs, 'tokenRemovalAction') == '0',
+              f'{tag}: a file without idleTime gets it added and keeps its own key')
+        prefs, env = rig()
+        shutil.rmtree(prefs.parent)
+        code, out = run(env)
+        check(code == 1 and 'nothing written' in out and not prefs.exists(), f'{tag}: no Library/Preferences: refused, nothing written')
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
 # ---- 4-7: trust cache, cdhash, seed, live ------------------------------------------------------------------------------------
 
 def btm_tests(tmp):
@@ -1137,11 +1188,12 @@ def live_tests(tmp):
                 f'gui/{rig.uid}/com.unixnu.piano-passd-policy', f'gui/{rig.uid}/com.unixnu.piano-slim-session',
                 f'gui/{rig.uid}/com.unixnu.piano-camera-default', f'gui/{rig.uid}/com.unixnu.piano-coreimage-restore',
                 'system/com.unixnu.piano-brightness-sync', 'system/com.unixnu.piano-charge-config', 'system/com.unixnu.piano-keyboard-type',
-                'system/com.unixnu.piano-lw-quiet', 'system/com.unixnu.piano-wifi-controls'}
+                'system/com.unixnu.piano-lw-quiet', 'system/com.unixnu.piano-wifi-controls',
+                'system/com.unixnu.piano-login-idle'}
         check(code == 0 and rig.loaded() == want and rig.root('/usr/local/bin/piano-torch').is_file() and
               rig.root('/usr/local/bin/piano-ir').is_file() and
               rig.root('/usr/local/share/piano/wallpaper/still.png').read_bytes()[:8] == b'\x89PNG\r\n\x1a\n',
-              f'the real staging installed on a scratch root ({sorted(rig.loaded() ^ want) or "as wanted"}): fourteen daemons (the '
+              f'the real staging installed on a scratch root ({sorted(rig.loaded() ^ want) or "as wanted"}): fifteen daemons (the '
               'airportd-kick of 88f4171e counted) and the six agents loaded (the slim session poster counted; the retired coreimage-compat off), piano-torch and piano-ir in /usr/local/bin, '
               'the still picture in /usr/local/share/piano/wallpaper')
         code, out = rig.run('--check')
@@ -1180,6 +1232,7 @@ def main():
         installer_tests(tmp / 'i')
         pmset_tests(tmp / 'p')
         keyboard_tests(tmp / 'k')
+        login_idle_tests(tmp / 'o')
         btm_tests(tmp / 'b')
         link_tests(tmp / 'l')
         if quick:
