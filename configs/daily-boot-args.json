@@ -1,0 +1,23 @@
+{
+  "about": "The boot arguments the owner-approved daily set has to carry. An ESP rebuild starts from the previous ESP, so a knob that was approved once and then dropped in one rebuild stays dropped in silence; this file is the list a build record is checked against. Each entry names the decision that put it in the daily set.",
+  "check": "tooling/k273/check-daily-args.py <out/persistent/NAME.json>",
+  "required": [
+    { "name": "piano-dpu", "value": "2", "why": "the native DPU scanout path itself (docs/drivers/dpu.md)" },
+    { "name": "piano-dpu-flip", "value": "4", "why": "DPU serves the flips, so a frame is not copied per refresh (docs/drivers/dpu.md)" },
+    { "name": "piano-dpu-modes", "value": "120", "why": "120 Hz is the approved daily refresh: OWNER-0748, installed on v13.1y12u (docs/BACKLOG-hardware.md B1/M3); without it CoreGraphics publishes 60 Hz while the panel scans at 120" },
+    { "name": "piano-dpu-clean-skip", "value": "1", "why": "DPU M2 write-combined clean skip: OWNER-0749, installed on v13.1y12u (docs/BACKLOG-hardware.md B1)" },
+    { "name": "piano-gpu", "value": "2", "why": "the Adreno path the desktop composes on (docs/results-2026-11-29-the-adreno-was-compositing-all-along.md)" },
+    { "name": "piano-thermal-adc-s", "value": "5", "why": "30 s held the GPU at its floor clock (docs/results-2026-11-29-the-thermal-adc-period-was-holding-the-gpu-at-160-mhz.md)" },
+    { "name": "smp", "value": "1", "why": "brings all eight CPUs up (docs/results-2026-11-29-the-smp-knob-was-renamed-and-smp-1-brought-all-eight-cpus-up.md)" },
+    { "name": "piano-touch", "value": "2", "why": "the panel as a HID pointer (docs/drivers/touch.md)" },
+    { "name": "piano-audio", "value": "9", "why": "level 9 is the daily level, 231 ceiling; 8 is a test level and came back quiet (docs/results-2026-11-29-the-quiet-speaker-was-boot-level-8-and-ul30-audio9-runs-level-9.md)" },
+    { "name": "piano-usb", "value": "2", "why": "the CDC-ACM console and the network the rounds ssh over (docs/usb-device-debug.md)" },
+    { "name": "piano-wifi", "value": "8", "why": "built-in en0 (docs/drivers/wifi.md)" },
+    { "name": "data-persist", "value": "2", "why": "Data survives the boot (docs/data-store.md)" }
+  ],
+  "opt_in": [
+    { "name": "native-gop-display-night-shift", "value": "1", "why": "Night Shift routing, on in the author's v13.1y12u but documented as opt-in (docs/drivers/dpu-m4-pcc-colour.md)" },
+    { "name": "data-store-write-back", "value": "1", "why": "M5 write-back, approved daily on v13.1y12u (docs/BACKLOG-hardware.md) but it changes write durability, so it goes in on its own round" },
+    { "name": "piano-touch-mt", "value": "1", "why": "the multitouch path, host-tested and not yet run (docs/drivers/touch.md §17)" }
+  ]
+}

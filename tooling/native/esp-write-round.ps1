@@ -19,6 +19,11 @@ if (-not (Test-Path "out\persistent\$ESP")) { L "FAIL-0 $ESP missing"; exit 5 }
 $got = Sha "out\persistent\$ESP"
 L ("sha256 $ESP = $got")
 if ($got -ne $Expect) { L "FAIL-0 sha mismatch, expected $Expect"; exit 6 }
+$rec = 'out\persistent\' + $ESP.Replace('.img', '.json')
+if (Test-Path $rec) {
+  $d = (& python tooling\k273\check-daily-args.py $rec 2>&1)
+  L ('daily-args: ' + (($d | Select-Object -Last 1)))
+} else { L 'daily-args: no build record beside the image, not checked' }
 if ($FromAbl) {
   if (-not (Fb)) { L 'FAIL-0b -FromAbl but no fastboot device on the wire'; exit 8 }
   L 'phase 1/2 skipped (-FromAbl): already in ABL, so the markers already on Data are the ones read back in phase 4'
