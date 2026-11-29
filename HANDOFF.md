@@ -2967,3 +2967,17 @@ tooling\native\switch-round.ps1 -To macos -WriteMarker <新标记> -ExpectMd5Lis
 一次跨写盘的硬复位（61 s 自己回来）、Wi-Fi 真流量、喇叭音量（机主"声音大了"）。
 白天 09:00 以后再做：`piano-play-probe`（单帧硬解 + 连续播放）、触摸上下/左右的手感确认、设备内菜单能不能选条目。
 下一件工程活：用维护镜像把 `persist` 拉下来取 `fsalgo_rdc.bin`，和已到手 ACDB `spk-prot.bin`（`273d8650…`）一起喂进构建，才谈 243。
+
+
+## 01:55 交还状态（ul34-wb，装机集第三次改动）
+
+板上是 macOS 27.3，boot `01:45:09`；装机集 ESP `ul34-wb.img` `38c38b91...` + `boot_a` `df6d5a18...`；HyperOS `OS3.0.309.0.WPYCNXM` 原样。
+链：ul31-touch0 `a1cc246a` -> ul32-120 `785c2634` -> ul33-touch192 `0d33d296` -> **ul34-wb `38c38b91`**（每一发都只加词，种子 `b2583ea517732505` / store `linux_data` LBA 117735999 不变）。
+
+- 新增并已实测：M5 写回缓存生效 —— `machdep.piano_data_io` `write_back=1 dirty=1 cached=13734 flushes=506 errors=0`，`piano_data_concurrent: 0`（M5-queue 仍关）。
+- 120 Hz 与 clean-skip 在 ul32 已补回，ul34 快照仍是 `mode: live 120 Hz` / `skip 68 failed 0`；`gop-shot` 这次 5,329,187 B（01:26 那发 90,540 B 是面板休眠读 boot framebuffer 的黑帧，不是花屏）。
+- **验收链正在跑**：`tooling/native/overnight-suite.ps1 -Prefix ul34x`（pid 见 `logs/ul34x-suite.log`），三次冷启动 shutdown/console/ABL + 两轮往返 + 一次写盘途中 PMIC 硬复位。
+  前缀是 `ul34x` 而不是 `ul34`：`Start-Process -File` 把带空格的 `-Note` 拆成了多余位置参数，第一次 ul34 立刻退出（板子没动），重跑时换了前缀。日志和标记都以 `ul34x` 为准。
+- 还欠：夜览（快照 `dspp0/1 pcc en 00000000`，要看 `piano-dpu-night-shift-matrix-calls`）、触摸 `checksum ok` 69~76 %（门限 99 %，重编 kext 要 macosx27.3 SDK）、
+  22:28:42 那次无因重启未归因、`zero_presented` 全帧属 `m120d` HOLD、机主白天四项（`touch-axis-probe` / 连续播放与单帧硬解 / 音量听感 / `abl-menu-probe`，09:00-22:00 才出声）。
+- 上游：`upstream/main` 最新 `5ba8df86`，与我们合并基线 `751a0a12` 相比只有两个 README 二维码提交；PR #3/#4/#5 是 actions 版本升级，PR #2 的技术内容（`piano-wifi-sheng` 绑定位、NativeGopDisplay 并行行拷贝、开机升温热回退、首包电量保护）全在我们树里，其唯一独有提交新增的 `scripts/fetch-pins.py` 树里也有。**没有需要合的上游内容。**
