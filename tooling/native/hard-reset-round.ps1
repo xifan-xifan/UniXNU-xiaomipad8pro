@@ -1,0 +1,45 @@
+# One unattended hard-reset round on the installed set: marker, optional mid-write, PMIC-level reset over the
+# console, wait for the same macOS to come back, read every marker written so far. No key presses, no questions.
+#   tooling/native/hard-reset-round.ps1 -Marker ul29-hard1 -Board 192.168.31.98
+#   ... -Dirty keeps a writer on the Data volume busy across the reset, which is the case that loses data if
+#       the store is not resumable, so the round also compares the writer's line count against what survived.
+param([Parameter(Mandatory=$true)][string]$Marker,[string]$Board='192.168.31.98',[int]$SshPort=2222,
+      [string]$Port='COM5',[switch]$Dirty,[string[]]$Expect=@(),[int]$BackSeconds=1200)
+$ErrorActionPreference='Continue'
+$D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$LOG = Join-Path $D ("logs\" + $Marker + "-hard.log")
+function L([string]$m){ Add-Content -Path $LOG -Encoding ascii -Value ((Get-Date -Format 'HH:mm:ss') + ' | ' + $m) }
+$K = Join-Path $D 'retained\backups\usb-dev-key\dev2'
+$KH = Join-Path $D '.tmp-known-hosts'
+$SSH = @('-i',$K,'-p',"$SshPort",'-o','StrictHostKeyChecking=no',"-o","UserKnownHostsFile=$KH",'-o','BatchMode=yes','-o','ConnectTimeout=8',"root@$Board")
+function SH([string]$c){ return ((& ssh @SSH $c 2>&1 | Out-String).Trim()) }
+function Alive(){ if(-not (Test-NetConnection -ComputerName $Board -Port $SshPort -InformationLevel Quiet -WarningAction SilentlyContinue)){ return $false }; return ((SH 'echo PONG') -match 'PONG') }
+L ("round $Marker dirty=$Dirty board=$Board")
+if(-not (Alive)){ L 'FAIL-0 no macOS shell before the reset'; exit 1 }
+$pre = "PIANO-$Marker"
+L ('pre: ' + (SH ("printf '" + $pre + " %s\n' `$(date +%s) > /Users/piano/Desktop/" + $Marker + ".txt; sync; md5 -q /Users/piano/Desktop/" + $Marker + ".txt; sysctl -n kern.boottime")))
+if($Dirty){
+  # A writer that never stops: the reset lands mid-write, so the file's tail is the store's resume proof.
+  L ('writer: ' + (SH 'rm -f /private/var/tmp/dirty.txt; (i=0; while :; do i=$((i+1)); echo "line $i $(date +%s)" >> /private/var/tmp/dirty.txt; done) >/dev/null 2>&1 & echo started'))
+  Start-Sleep 20
+  L ('writer lines before reset: ' + (SH 'wc -l < /private/var/tmp/dirty.txt'))
+}
+L 'reset: COM5'
+& (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line 'reset' -WaitSeconds 5 | Out-Null
+$down = $null
+for($i=0; $i -lt 40; $i++){ Start-Sleep 5; if(-not (Alive)){ $down = Get-Date; L ("gone after " + (($i+1)*5) + " s -> reset seen"); break } }
+if(-not $down){ L 'FAIL-2 the board never went down'; exit 2 }
+$back = $false
+for($i=0; $i -lt [int]($BackSeconds/20); $i++){ Start-Sleep 20; if(Alive){ $back=$true; L ("macOS back " + [int]((Get-Date)-$down).TotalSeconds + " s after the reset"); break } }
+if(-not $back){ L 'FAIL-3 no macOS after the reset'; exit 3 }
+L ('post: ' + (SH 'sysctl -n kern.boottime; uptime'))
+L ('restart reason: ' + (SH 'sysctl -n machdep.piano_bootflag 2>/dev/null | head -1'))
+$check = "cd /Users/piano/Desktop; for f in *.txt; do printf '%s %s\n' `$f `$(md5 -q `$f); done"
+L ('markers: ' + ((SH $check) -replace "`r?`n",'; '))
+if($Dirty){ L ('writer after reset: ' + (SH 'wc -l < /private/var/tmp/dirty.txt; tail -1 /private/var/tmp/dirty.txt')) }
+foreach($e in $Expect){
+  $pair = $e.Split('='); $want = (SH ("md5 -q /Users/piano/Desktop/" + $pair[0]))
+  if($want -eq $pair[1]){ L ("intact " + $pair[0]) } else { L ("MISMATCH " + $pair[0] + " got=" + $want + " want=" + $pair[1]); exit 4 }
+}
+L 'DONE-HARDRESET'
+

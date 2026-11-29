@@ -8,6 +8,12 @@
   boot+3 min `load 4.69`（ul28 第一刻度 190）。细节、两条写盘规则（slot successful 位、boot_a/ESP 成对）和新的 `piano_cpuidle`
   待办见 [结果](docs/results-2026-11-29-the-smp-knob-was-renamed-and-smp-1-brought-all-eight-cpus-up.md)。
 - **换装之后要重跑**：三次冷启动、两轮 macOS↔HyperOS、Data 重启读回、正常重启与硬复位、单帧硬解/连续播放/GPU 连续运动，
+- **ul29-smp 上的验收轮已经跑过一遍**：三次冷启动、两轮 macOS↔HyperOS（上一轮 Android 标记跨一趟 macOS 读回 intact）、
+  五次重启后 70+ 个标记全部原样、硬复位（复位时正在写盘，1950 行文件与标记无损）、单帧硬解（`avc1`→BGRA IOSurface，帧 SHA-256 `afc32c16…`）、
+  连续播放 `played=30.00 s of 30.00 s wall=30.25 s stalls=0 rate=0.99`、Wi-Fi 真流量、DPU `live 120 Hz`。
+  两个新问题：**第二次硬复位停在 ABL 不自己引导**（怀疑 A/B 重试次数被没走干净的启动扣光，下次进 ABL 先记 `slot-retry-count:a`）、
+  播放时面板抓取几乎不变（遮挡还是 GPU 合成没进 clean 计数，主机侧分不开）。见
+  [结果](docs/results-2026-11-29-the-acceptance-rounds-on-ul29-smp-and-the-second-hard-reset-that-stayed-in-abl.md)。
   以及机主报的"画面不断循环"要在新装机集上看是否复发。ul28 上已过的验收项目前只在 ul28 有效。
 ## 2026-11-29 ??(7)?**???????? CPU ???**?`sheng-smp=1` ?????????? CPU0 ?????????????????????????
 
@@ -2919,6 +2925,7 @@ tooling\native\switch-round.ps1 -To macos -WriteMarker <新标记> -ExpectMd5Lis
 - **正常重启第一次通过** + **Data 跨重启读回通过**（`reboot-a.txt` md5 `8598e8b1…` 前后一致）。
   每发还是带一份 `shutdown_stall`（这次 06:48:48），约 40 s 自己走完，不用按键。
 - 还欠：正常重启一发、三次冷启动、硬复位、连续播放的显示实测、把峰压下去、`0078`、扬声器、`swap_wait` 速率。
+
 
 
 
