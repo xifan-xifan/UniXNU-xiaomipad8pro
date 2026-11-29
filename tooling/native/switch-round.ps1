@@ -37,6 +37,14 @@ function Say([string]$s) {
 function Dump { [IO.File]::WriteAllLines($log, $rows, (New-Object Text.UTF8Encoding($false))) }
 function FastList { ((& $F devices 2>&1) | Out-String) }
 function AdbList { ((& $A devices 2>&1) | Out-String) }
+function Sha256File([string]$p) {
+  try { return (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLower() } catch {
+    $h = [Security.Cryptography.SHA256]::Create()
+    $fs = [IO.File]::OpenRead($p)
+    try { $b = $h.ComputeHash($fs) } finally { $fs.Dispose() }
+    return (($b | ForEach-Object { $_.ToString("x2") }) -join "")
+  }
+}
 function Getvar([string]$k) {
   $o = ((& $F -s $SERIAL getvar $k 2>&1) | Out-String)
   if ($o -match ([regex]::Escape($k) + ":\s*(\S+)")) { return $Matches[1] }
@@ -83,7 +91,7 @@ if ($side -ne "fastboot") {
 Say ("slot a: successful=" + (Getvar "slot-successful:a") + " unbootable=" + (Getvar "slot-unbootable:a") + " retry=" + (Getvar "slot-retry-count:a"))
 $img = if ($To -eq "macos") { $MACOS_IMG } else { $ANDROID_IMG }
 $pin = if ($To -eq "macos") { $MACOS_SHA } else { $ANDROID_SHA }
-$got = (Get-FileHash -LiteralPath $img -Algorithm SHA256).Hash.ToLower()
+$got = Sha256File $img
 Say ("image " + (Split-Path $img -Leaf) + " sha256=" + $got)
 if ($got -ne $pin) { Say ("ABORT: sha256 does not match the pin " + $pin); exit 1 }
 Say ("flash boot_a: " + (Flat ((& $F -s $SERIAL flash boot_a $img 2>&1) | Out-String)))
