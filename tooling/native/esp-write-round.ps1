@@ -4,7 +4,7 @@
 # -> console-captured first boot -> marker read back -> the diagnostics the caller asked for. -Board is the Wi-Fi address,
 # because after `fastboot reboot` the link-local 169.254.80.2 stops answering for minutes (logs/../../docs/results-2026-11-29-the-install-set-is-ul25-quiet-*.md).
 param([Parameter(Mandatory=$true)][string]$ESP,[Parameter(Mandatory=$true)][string]$Expect,[string]$Tag='ul',
-      [string]$Board='192.168.31.98',[string[]]$Diag=@('dpu-snapshot','shot'))
+      [string]$Board='192.168.31.98',[string[]]$Diag=@('dpu-snapshot','shot'),[switch]$FromAbl)
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $LOG = "logs\$Tag-flash.log"
 function L([string]$m) { Add-Content -Path $LOG -Value ((Get-Date -Format 'HH:mm:ss') + ' | ' + $m) }
@@ -19,15 +19,21 @@ if (-not (Test-Path "out\persistent\$ESP")) { L "FAIL-0 $ESP missing"; exit 5 }
 $got = Sha "out\persistent\$ESP"
 L ("sha256 $ESP = $got")
 if ($got -ne $Expect) { L "FAIL-0 sha mismatch, expected $Expect"; exit 6 }
-L 'phase 1: the board in macOS, the pre marker'
-if (-not (Wait-Board 300)) { L 'FAIL-1 board not reachable'; exit 1 }
-L ('pre boottime: ' + (Board 'sysctl -n kern.boottime'))
-L ('pre marker: ' + (Board ('printf "PIANO-' + $Tag + '-pre\n" > /Users/piano/Desktop/' + $Tag + '-pre.txt; sync; md5 -q /Users/piano/Desktop/' + $Tag + '-pre.txt')))
-L 'phase 2: into ABL over the console'
-& tooling\native\piano-console.ps1 -Port COM5 -Line 'reset fastboot' -WaitSeconds 5 | Out-Null
-$ok = $false; $e = (Get-Date).AddSeconds(180); while ((Get-Date) -lt $e) { if (Fb) { $ok = $true; break }; Start-Sleep 3 }
-if (-not $ok) { L 'FAIL-2 no fastboot after the console reset'; exit 2 }
-foreach ($v in 'current-slot', 'slot-retry-count:a', 'slot-successful:a') { L ('pre ' + $v + ' = ' + ((Str (& $F -s $ID getvar $v 2>&1)) -replace ' Finished.*','')) }
+if ($FromAbl) {
+  if (-not (Fb)) { L 'FAIL-0b -FromAbl but no fastboot device on the wire'; exit 8 }
+  L 'phase 1/2 skipped (-FromAbl): already in ABL, so the markers already on Data are the ones read back in phase 4'
+  foreach ($v in 'current-slot', 'slot-retry-count:a', 'slot-successful:a') { L ('pre ' + $v + ' = ' + ((Str (& $F -s $ID getvar $v 2>&1)) -replace ' Finished.*','')) }
+} else {
+  L 'phase 1: the board in macOS, the pre marker'
+  if (-not (Wait-Board 300)) { L 'FAIL-1 board not reachable'; exit 1 }
+  L ('pre boottime: ' + (Board 'sysctl -n kern.boottime'))
+  L ('pre marker: ' + (Board ('printf "PIANO-' + $Tag + '-pre\n" > /Users/piano/Desktop/' + $Tag + '-pre.txt; sync; md5 -q /Users/piano/Desktop/' + $Tag + '-pre.txt')))
+  L 'phase 2: into ABL over the console'
+  & tooling\native\piano-console.ps1 -Port COM5 -Line 'reset fastboot' -WaitSeconds 5 | Out-Null
+  $ok = $false; $e = (Get-Date).AddSeconds(180); while ((Get-Date) -lt $e) { if (Fb) { $ok = $true; break }; Start-Sleep 3 }
+  if (-not $ok) { L 'FAIL-2 no fastboot after the console reset'; exit 2 }
+  foreach ($v in 'current-slot', 'slot-retry-count:a', 'slot-successful:a') { L ('pre ' + $v + ' = ' + ((Str (& $F -s $ID getvar $v 2>&1)) -replace ' Finished.*','')) }
+}
 L 'phase 3: maint-session, ESP only'
 $R = (Get-Location).Path
 $env:PIANO_V110 = "$R\out\inputs\v110"
