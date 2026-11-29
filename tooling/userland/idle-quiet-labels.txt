@@ -33,3 +33,11 @@ com.apple.modelmanagerd
 com.apple.cloudd
 com.apple.mdmclient.daemon
 com.apple.mdmclient.daemon.runatboot
+
+# The two that topped the 2026-11-29 07:52 boot, both real LaunchDaemons (checked on the tablet by grepping
+# /System/Library/LaunchDaemons for the binary name): ReportMemoryException at 25.3 %CPU is the memory-exception reporter
+# (class A already has watchdogd, and the crash reports have nowhere to go), and fairplaydeviceidentityd at 19.2 %CPU asks a
+# Secure Key Manager this machine does not have for a device identity, so its answer is never usable. Remove the group before
+# playing FairPlay-licensed media, which this port cannot do anyway.
+com.apple.ReportMemoryException
+com.apple.fairplaydeviceidentityd
