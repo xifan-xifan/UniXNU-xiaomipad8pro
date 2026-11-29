@@ -1,3 +1,10 @@
+## 2026-11-29 下午(5)：装机集换成 ul28-gpu（`piano-thermal-adc-s` 30→5），GPU 从 160 MHz 硬顶回到 ceiling 13
+
+`R3b LV lvl=1 mhz=160 cap=1 cause=hard` + `healthy=0` + `period=30000`：ul25-quiet 为压串口把 ADC 轮询设成 30 s，`board` 读数永不新鲜，A830 走 hard 分支——11-28 第 642 行那条 `PianoThermalAdc.cpp:447` 的老坑换了触发方式。改回 5 s 后 `machdep.piano_gpu_state: lvl=2 mhz=222 cap=13 cap_mhz=1050 why=demand bind=skinband`，开机 6 min `ps -r` 第一名 5.5 %（sshd），`WindowServer` 0.3 %。
+ESP `ul28-gpu.img` `ca663eb6…`（ul27-snap 的 `macos` 条目逐字节 + 这一个参数），只写 ESP，备份集 `persistent-boot-20261129-165322-mwbul1_x`，pre marker `b925488c…` 跨启动读回，桌面 56 个标记都在，Data seed `b2583ea5` 不变。
+画面核对：`gop-shot` 桌面四张逐张不同；QuickTime 播 `/private/var/tmp/piano-1080p-30s.mp4`（实为 H.264 High 1080p）四张 md5 全不同，并与第 10 s 参考帧逐块对上一致——画面正确、帧在往前走，不是同一小段在循环。
+`idleTime=0` 已落盘（16:06）并跨 17:00 重启仍在，`pmset -g log` 16:03:38 之后再无 `Display is turned off`；但 `piano-login-idle`（`1d2c64fc`）尚未随装机集装上板（要 `--layer`），这条没结。
+见 `docs/results-2026-11-29-the-thermal-adc-period-was-holding-the-gpu-at-160-mhz.md`。
 ## 2026-11-29 下午(4)：面板能截到真图了；"循环"对应的是内屏每 30 s 自己关，DPU 目标回到 boot 帧缓冲
 
 装机集换 `ul26-shot.img` `17fa24a1...` = ul25-quiet + `native-gop-display-shot=1`（进 ADT 尾，macos 条目 694 B 逐字节不变）；`boot_a` 不变 `df6d5a18...`。

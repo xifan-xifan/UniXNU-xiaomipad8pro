@@ -713,3 +713,13 @@ plus `k273-store-header.img` `e36018d4...` (the old `bb6dd1c3` store header, sho
 - 面板抓取（不是产物，是判据）：`logs/shots/w1.png` 8584805 B `source=flip format=&BGA`，是真·面板内容（锁屏＋航拍壁纸）；
   `logs/shots/t1.png` 89711 B `source=boot format=BGRA` 是 DPU 目标回到 boot 帧缓冲时的全黑帧（底部中间一个启动进度点）。
   静止连拍 6 张逐字节相同。见 [结果](../docs/results-2026-11-29-the-panel-was-capturable-and-the-display-goes-dark-every-30-s.md)。
+
+## 2026-11-29 下午(5) 的装机集：ul28-gpu（`piano-thermal-adc-s` 改回 5，GPU 脱离硬顶）
+
+- `out/persistent/ul28-gpu.img` 1073741824 B SHA-256 `ca663eb663ca9f98ff9954c45792a1fa63d2802e96eb9044dbd869d52c9e5f13`
+  —— `tooling/k273/build-k273-esp.py --base out/persistent/ul27-snap.json --entry macos --arg piano-thermal-adc-s=5`，
+  `macos` 条目 694 B 逐字节不变，`--root-part linux_rootfs --expect-store-part linux_data --expect-store-lba 117735999 --split`，
+  带 `PIANO_UNIT_PROFILE=/Users/zhangqi/Codex/piano-unit/piano-7ccdd855-shim.json`（不带它按参考机算出 `data-store-lba=117998394`，直接拒）。
+  17:00 只写 ESP，备份集 `persistent-boot-20261129-165322-mwbul1_x`，`boot_a` 仍 `df6d5a18…`，pre marker `b925488c…` 跨启动逐字节读回，
+  Data seed `b2583ea5…` 不变，首启 `machdep.piano_gpu_state` 的 `cap` 从 1 回到 13（`cap_mhz=1050`，`why=demand`）。**这是当前装机集**。
+  见 [结果](../docs/results-2026-11-29-the-thermal-adc-period-was-holding-the-gpu-at-160-mhz.md)。
