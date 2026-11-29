@@ -8,7 +8,7 @@
 真故障：**内屏点亮后固定 30 s 被关掉**，`pmset -g log` 两次实测 15:53:41→15:54:12、15:58:11→15:58:41；`displaysleep 0`、屏保域为空、
 `caffeinate -d`（PreventUserIdleDisplaySleep）都拦不住；串口链是 `request_power_change fId 17 ... powerstate 0 fdisplaytype 1` → `NativeGopDisplay: display off`
 → `PianoBacklight: display power: system 1, WindowServer 0: off` → 清 BL_EN → `PianoTouch: display off: touch muted`。
-最可疑是 `docs/drivers/presented-time.md` 那条 HOLD（`presentedTime` 全零、latch-time 没传）让家族判定这块显示无进展而下电。
+根因已定位并隔离验证：登录窗按屏保的默认空闲时间关屏，起作用的是系统域 ``/Library/Preferences/com.apple.screensaver`` 的 ``idleTime=0``（``defaults write /Library/Preferences/com.apple.screensaver idleTime -int 0``）；piano 用户域那条从 11-27 就在但登录窗不吃用户域。16:03:38 点亮后连测到 16:15:00，锁屏四轮全 ``source=flip`` 不再关屏。这条要落进 userland 让出图带上。
 `kern.piano_bootargs` 在 v6-sealed 这个 kernel 里是 unknown oid（缺 0076），启动参数只能从串口反推。`ul27-snap.img` `d192ae7a80...` 已出图未刷。
 见 `docs/results-2026-11-29-the-panel-was-capturable-and-the-display-goes-dark-every-30-s.md`。
 ## 2026-11-29 下午(3)：装机集换成 ul25-quiet（触摸 Y 翻回来 + 调试遥测降档），"太卡"的大头是串口日志本身

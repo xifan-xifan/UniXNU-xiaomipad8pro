@@ -103,3 +103,9 @@ defaults write /Users/piano/Library/Preferences/com.apple.screensaver idleTime -
 **没有**机主先前报的左上角绿紫块，也没有扫描带或撕裂。唯一看出来的一处不对：Safari 两个标签标题都在（`UL24 SAFARI OK`、`Example Domain`），
 正文区域整块空白——WebContent 那块 surface 没画出来，和 `docs/drivers/soft-metal.md` 里"非 Metal 合成器下 detached / flattened layer 会走
 `TODO: software compositor support.` 跳过"那条对得上，单独记一笔。
+
+隔离实验（16:13）：把 root 的 host 域那份 ``/var/root/Library/Preferences/ByHost/com.apple.screensaver.<UUID>.plist`` 移走（现在在 ``/Users/Shared/byhost-screensaver.bak.plist``），
+只剩系统域 ``/Library/Preferences/com.apple.screensaver`` 的 ``idleTime=0``，锁屏后 16:13:45→16:15:00 连拍四张仍全 ``source=flip``，没有再关屏。
+所以起作用的是**系统域那一条**：``defaults write /Library/Preferences/com.apple.screensaver idleTime -int 0``。
+piano 自己用户域里的 ``idleTime=0`` 从 11-27 就在（``docs/results-2026-11-27-touch-serves-frames-and-no-password-change.md:41-42`` 那次写的），单独它不够——
+登录窗不吃用户域。这条得进 userland 落盘，出图时带上；写进镜像之前，本机这行是持久生效的（系统域 plist 就在根卷上，重启不丢）。
