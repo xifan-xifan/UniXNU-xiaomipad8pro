@@ -686,3 +686,16 @@ plus `k273-store-header.img` `e36018d4...` (the old `bb6dd1c3` store header, sho
   —— ul23 全部参数 + `piano-touch-flip=0`（这台 BOE 在原生 macOS 这条路上 Y 要正向；`piano-touch-flip` 压过构建里的
   `PIANO_TOUCH_INVERT_Y=1`）。ADT 尾巴带这条，`kernel.macho` `d4892e26...`、trust cache `12c24bc4...`、seed `a1d64f60...`
   与 ul23 逐字节相同，Data 存储口不变（`linux_data` LBA 117735999、seed `b2583ea517732505`）；在 mac `~/Codex/piano-esp` 构，scp 过来 SHA 相同。
+
+## 2026-11-29 下午(3) 的装机集：ul25-quiet
+
+- `out/persistent/ul25-quiet.img` 1073741824 B SHA-256 `372a4f5b4c78eb99ca4db0606dc73bf3ea24b866b10545a7819aa2a80424bc96`
+  —— ul23-pon 全部参数 + `piano-touch-flip=2` + `piano-wifi-l8status=600000` + `piano-thermal-adc-s=30`（split 的 tail 640 B）。
+  在 mac `~/Codex/piano-esp` 从 `ul23-pon.json` 出图，`--root-part linux_rootfs --expect-store-lba 117735999`，
+  并且必须带 `PIANO_UNIT_PROFILE=out/unit-profile/piano-7ccdd855-shim.json`（不带就用参考机的 `DATA_LAST=124552186`，
+  算出 `data-store-lba=117998394`，会把 Data 窗口盖到 ESP 上）。scp 到本机后 SHA 相同。
+  14:44 只写 ESP（`maint-boot map backup esp-final check maint-exit`，备份集 `persistent-boot-20261129-143825-jqf0c4jr`），
+  `boot_a` 仍是 `df6d5a18f27054e69a394810e2b4d3452818d428cbed8795ea0b11641c5b1f30`，回读 `ok ESP = ul25-quiet.img`。
+- 上面 ul24 那条写的"这台 BOE 在原生 macOS 这条路上 Y 要正向"是错的，作废：这台机器的正解是 Y 翻，
+  串口同时打 `this unit's Y reversed by the build (PIANO_TOUCH_INVERT_Y=1)` 与 `flip X 0, Y 1 (piano-touch-flip; panel BOE by gpio100)`。
+  判据与前后测量见 [结果](../docs/results-2026-11-29-the-install-set-is-ul25-quiet-and-the-console-was-eating-the-cpu.md)。

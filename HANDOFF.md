@@ -1,3 +1,21 @@
+## 2026-11-29 下午(3)：装机集换成 ul25-quiet（触摸 Y 翻回来 + 调试遥测降档），"太卡"的大头是串口日志本身
+
+装机 ESP `ul25-quiet.img` `372a4f5b...` = ul23 基线 + `piano-touch-flip=2` + `piano-wifi-l8status=600000` + `piano-thermal-adc-s=30`；`boot_a` 不变（`df6d5a18...`）。
+只写 ESP：`maint-boot map backup esp-final check maint-exit --esp E --esp-final E --new-backup`，而且要 `PIANO_SERIAL=7ccdd855`——不设它就拿字面量 `<PIANO_SERIAL>`
+去匹配 fastboot，报的是"ABL fastboot not found，请按电源键"。备份集 `persistent-boot-20261129-143825-jqf0c4jr`，回读 `ok ESP = ul25-quiet.img`，
+Data `state 2 (resumed)` seed `b2583ea5` generation 4，`root manifest` / `vendor_boot_a` / `init_boot_a` / `boot_b` 检查全 ok。
+触摸：串口 `orientation: flip X 0, Y 1 (piano-touch-flip; panel BOE by gpio100)`，同段还打 `this unit's Y reversed by the build (PIANO_TOUCH_INVERT_Y=1)`——
+ul24 的 `piano-touch-flip=0` 是把正确方向反向压掉了，ARTIFACTS 里那条"这台 BOE Y 要正向"已作废；机主手感确认仍欠。
+前后实测：串口 75.6→46 行/秒（`PianoWifi: level 8 while associated` 每 5 s 一整段转储归零）；WindowServer 开机 8 min 累计 CPU 0:07.60 / CSW 226 617
+（ul24 是 23 min 9:49 / CSW 5 849 580）；第二采样 `3 % user 6 % sys 91 % idle`；load1 boot+9 min 4.48（ul24 boot+21 min 仍 103～122）。
+坑一：`top -l 1` 那行 CPU 是从开机累计的，只看它会把已经空闲的机器读成满载——要 `top -l 2` 的第二采样或 `iostat` 的 `us sy id`。
+坑二：`fastboot reboot` 回 macOS 后 `169.254.80.2` 有几分钟不应（Windows 侧网卡 Up 但只有 APIPA），冷启动没这问题；那段时间可走 Wi-Fi `192.168.31.98:22`。
+出图三门记牢：不带 `PIANO_UNIT_PROFILE` 会用参考机 `DATA_LAST=124552186` 算出 `data-store-lba=117998394`（把 Data 窗口盖到 ESP 上，必须拒）；
+不带 `--root-part linux_rootfs` 报 `entries that would use linux_rootfs`；再加 `native-gop-display-120=1`（25 B）就顶爆 `macos-diag`——
+`piano-usb-net` 被挤到 legacy clip 之后，而 `staged_readers()` 要 `PIANO_BOOTARGS_LIVE_DIR` 指向带 `userland-update.tar`+`live.json` 的目录，本机没有；
+`--diag-reset-after 0` 不解决，`--drop-arg piano-gpu-delay` 能过但那是测试里 daily `DRIVERS` 的一项，不该为省字节动它。所以 120 Hz 契约留到下一块 ESP 单独验。
+验收：`tooling/native/acceptance-rounds.ps1`（每条腿独立 `powershell.exe -File`；`&` 调 `.ps1` 不更新 `$LASTEXITCODE`，这就是 ul24 那"四条切换腿同秒 exit=0"假过的根因）
+正在跑 `logs\ul25-rounds.log`。见 `docs/results-2026-11-29-the-install-set-is-ul25-quiet-and-the-console-was-eating-the-cpu.md`。
 ## 2026-11-29 下午(2)：装机集换成 ul24-touch（触摸 Y 取反方向），Safari 与 Wi-Fi 拿到"页真开出来"级证据
 
 装机 ESP `ul24-touch.img` `d26867a2...` = ul23 + `piano-touch-flip=0`（这台 BOE 在原生 macOS 这条路上 Y 要正向；构建里那个 `PIANO_TOUCH_INVERT_Y=1` 是 11-27 那次的方向，这次机主又报反，`piano-touch-flip` 压过它）。

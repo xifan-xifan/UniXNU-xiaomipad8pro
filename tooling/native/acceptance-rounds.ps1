@@ -1,0 +1,43 @@
+# One unattended acceptance run on the installed set: cold boots, then macOS <-> HyperOS rounds.
+# Every leg runs in its own powershell.exe so $LASTEXITCODE means something: calling a .ps1 with & leaves the
+# previous external command's code in place, which is how four switch legs were once logged as exit=0 in one second.
+# Nothing here writes outside boot_a and the markers on the Data store.
+#   tooling/native/acceptance-rounds.ps1 -Prefix ul25 -Note "ul25-quiet 372a4f5b (flip 2, l8status 600000, adc 30)"
+param([Parameter(Mandatory=$true)][string]$Prefix,
+      [string]$Note = "",
+      [int]$ColdBoots = 3,
+      [int]$SwitchRounds = 2,
+      [string]$LogName = "")
+$ErrorActionPreference = "Continue"
+$D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$PS = "C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe"
+if ($LogName) { $log = Join-Path $D $LogName } else { $log = Join-Path $D ("logs\" + $Prefix + "-rounds.log") }
+function L([string]$m) { Add-Content -Path $log -Encoding ascii -Value ((Get-Date -Format 'HH:mm:ss') + ' | ' + $m) }
+function OneLeg([string]$file, [string[]]$argv_) {
+  $out = & $PS -NoProfile -ExecutionPolicy Bypass -File $file @argv_ 2>&1
+  foreach ($line in $out) {
+    $flat = ($line -replace '\s+', ' ')
+    Add-Content -Path $log -Encoding ascii -Value ("    " + $flat)
+  }
+  return $LASTEXITCODE
+}
+L ("=== acceptance on " + $Prefix + " :: " + $Note)
+$fail = 0
+for ($n = 1; $n -le $ColdBoots; $n++) {
+  L "cold$n start"
+  $rc = OneLeg (Join-Path $D "tooling\native\cold-boot-round.ps1") @("-Marker", "$Prefix-cold$n", "-Name", "$Prefix-cold$n", "-Mode", "shutdown")
+  L ("cold$n exit=" + $rc)
+  if ($rc) { $fail++ }
+}
+for ($r = 1; $r -le $SwitchRounds; $r++) {
+  L "sw$r -> android start"
+  $rc = OneLeg (Join-Path $D "tooling\native\switch-round.ps1") @("-To", "android", "-WriteMarker", "$Prefix-sw$r-android", "-Note", $Note)
+  L ("sw$r-android exit=" + $rc)
+  if ($rc) { $fail++ }
+  L "sw$r -> macos start"
+  $rc = OneLeg (Join-Path $D "tooling\native\switch-round.ps1") @("-To", "macos", "-WriteMarker", "$Prefix-sw$r-macos", "-Note", $Note)
+  L ("sw$r-macos exit=" + $rc)
+  if ($rc) { $fail++ }
+}
+L ("rounds done, failures=" + $fail)
+exit $fail
