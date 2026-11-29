@@ -49,3 +49,14 @@ fast e=175s load= 34.87  139.26 84.36  proc=499 run=8   stuck=5 threads=1537 us=
 [results-2026-11-29-one-cpu-runs-everything-while-sheng-smp-asks-for-eight.md](results-2026-11-29-one-cpu-runs-everything-while-sheng-smp-asks-for-eight.md)）。
 `run=316` 与 `load1 536` 对得上、饱和约一分钟——这两条不变；变的是它们描述的是**一个核**上的排队，
 所有 `us/sy/id` 百分比也是按一个核算的。因此"该静音哪些单元"在这台机器上不是性能的第一杠杆。
+
+## 谁在烧这唯一的一颗 CPU（`ul28-fast4`，第一个刻度）
+
+`owners.1.txt`（`ps -o time` 两刻度之差，单位 CPU 秒）：`dasd 2.66`、`notifyd 2.03`、`WindowServer 1.82`、
+`launchd 1.23`、`Safari 0.94`、`networkserviceproxy 0.89`、`analyticsd 0.84`；第二个刻度往后就散成每人 0.2–0.6 秒的长尾
+（`com.apple.WebKit`、`appstoreagent`、`corepersonalizationd`、`spotlightknowledge`、`routined`……）。
+`dasd`/`analyticsd`/`spotlightknowledge` 这几路正是 `idle-quiet` 那类单元覆盖的对象，所以静音清单不是没用，
+但**它排 second**：先解决只有一个核在跑活这件事。
+
+同一轮里 `portcpu`（`iostat`）在 `run=7` 的刻度上仍报 `us=67 sy=33 id=0`，而 `pssec` 只有 4.0 CPU 秒——
+这台机器的 CPU 百分比读数不可信这一点，被独立复现了一次（见同日晚上(7) 那份单核结果文件）。
