@@ -699,3 +699,17 @@ plus `k273-store-header.img` `e36018d4...` (the old `bb6dd1c3` store header, sho
 - 上面 ul24 那条写的"这台 BOE 在原生 macOS 这条路上 Y 要正向"是错的，作废：这台机器的正解是 Y 翻，
   串口同时打 `this unit's Y reversed by the build (PIANO_TOUCH_INVERT_Y=1)` 与 `flip X 0, Y 1 (piano-touch-flip; panel BOE by gpio100)`。
   判据与前后测量见 [结果](../docs/results-2026-11-29-the-install-set-is-ul25-quiet-and-the-console-was-eating-the-cpu.md)。
+
+## 2026-11-29 下午(4) 的装机集：ul26-shot（面板抓取口），ul27-snap 备着未刷
+
+- `out/persistent/ul26-shot.img` 1073741824 B SHA-256 `17fa24a1aea711431c71361cd6e686a300ec884d1b4876b831b26f3d01ad541c`
+  —— ul25-quiet 全部参数 + `native-gop-display-shot=1`（进 ADT 尾，`macos` 条目仍 694 B 逐字节不变，`line_bytes` 没涨）。
+  在 mac `~/Codex/piano-esp` 从 `ul25-quiet.json` 出图，`--root-part linux_rootfs --expect-store-part linux_data --expect-store-lba 117735999`，
+  带 `PIANO_UNIT_PROFILE=/Users/zhangqi/Codex/piano-unit/piano-7ccdd855-shim.json`。15:40 只写 ESP，备份集
+  `persistent-boot-20261129-153347-cgjkazeq`，`boot_a` 仍 `df6d5a18…`，写完 `slot-retry-count:a` 6、`slot-successful:a` yes，
+  15:40:31 起来后桌面 58 个标记 md5 全读回。**这是当前装机集。**
+- `out/persistent/ul27-snap.img` 1073741824 B SHA-256 `d192ae7a80f0e6410342a9b427dcf14e0cfe1c2f0bff5aa4a1666439166f63ce`
+  —— ul26-shot + `piano-dpu-snapshot=1`（`machdep.piano_dpu_snapshot`，以及 `gop-shot` 被拒时的 `EBUSY reason=` 诊断）。已 scp 到本机，**未刷**。
+- 面板抓取（不是产物，是判据）：`logs/shots/w1.png` 8584805 B `source=flip format=&BGA`，是真·面板内容（锁屏＋航拍壁纸）；
+  `logs/shots/t1.png` 89711 B `source=boot format=BGRA` 是 DPU 目标回到 boot 帧缓冲时的全黑帧（底部中间一个启动进度点）。
+  静止连拍 6 张逐字节相同。见 [结果](../docs/results-2026-11-29-the-panel-was-capturable-and-the-display-goes-dark-every-30-s.md)。

@@ -1,3 +1,16 @@
+## 2026-11-29 下午(4)：面板能截到真图了；"循环"对应的是内屏每 30 s 自己关，DPU 目标回到 boot 帧缓冲
+
+装机集换 `ul26-shot.img` `17fa24a1...` = ul25-quiet + `native-gop-display-shot=1`（进 ADT 尾，macos 条目 694 B 逐字节不变）；`boot_a` 不变 `df6d5a18...`。
+只写 ESP，备份集 `persistent-boot-20261129-153347-cgjkazeq`，写完 retry 6 / successful yes，桌面 58 个标记全读回。刷 ESP 的全流程落成 `tooling/native/esp-write-round.ps1`。
+抓取口：`screencapture` 在这台机永远 `could not create image from display`（root / `launchctl asuser 501` / 从 GUI 会话 `osascript do shell script` 四种都试过，不是 TCC），
+只有驱动的 `machdep.native_gop_display_shot` + 板上 `/usr/local/bin/gop-shot` 能拿像素。面板亮时 `source=flip format=&BGA`（8584805 B，锁屏真图），
+灭时 `source=boot format=BGRA`（89711 B，全黑＋启动进度点）；静止连拍 6 张逐字节相同——"循环"不在合成画面里。
+真故障：**内屏点亮后固定 30 s 被关掉**，`pmset -g log` 两次实测 15:53:41→15:54:12、15:58:11→15:58:41；`displaysleep 0`、屏保域为空、
+`caffeinate -d`（PreventUserIdleDisplaySleep）都拦不住；串口链是 `request_power_change fId 17 ... powerstate 0 fdisplaytype 1` → `NativeGopDisplay: display off`
+→ `PianoBacklight: display power: system 1, WindowServer 0: off` → 清 BL_EN → `PianoTouch: display off: touch muted`。
+最可疑是 `docs/drivers/presented-time.md` 那条 HOLD（`presentedTime` 全零、latch-time 没传）让家族判定这块显示无进展而下电。
+`kern.piano_bootargs` 在 v6-sealed 这个 kernel 里是 unknown oid（缺 0076），启动参数只能从串口反推。`ul27-snap.img` `d192ae7a80...` 已出图未刷。
+见 `docs/results-2026-11-29-the-panel-was-capturable-and-the-display-goes-dark-every-30-s.md`。
 ## 2026-11-29 下午(3)：装机集换成 ul25-quiet（触摸 Y 翻回来 + 调试遥测降档），"太卡"的大头是串口日志本身
 
 装机 ESP `ul25-quiet.img` `372a4f5b...` = ul23 基线 + `piano-touch-flip=2` + `piano-wifi-l8status=600000` + `piano-thermal-adc-s=30`；`boot_a` 不变（`df6d5a18...`）。
