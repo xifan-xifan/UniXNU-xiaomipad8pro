@@ -60,6 +60,17 @@ $dev = $found
 "board: $dev ssh port $SshPort"
 
 "### round $Name mode=$Mode host=$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
+# Never trigger the reboot inside the boot guard's healthy window: a shutdown before the guard marks this boot healthy is an
+# unverified boot, and the guard answers that by dropping the entry into ABL (ul36-cold1: the shutdown landed 5 s before the
+# healthy line, and the board came back only through the slot refresh and the ABL rescue). The round is unattended, so wait it out.
+$bt = SshRemote "sysctl -n kern.boottime" 1 8
+if ($bt.ok) {
+  $bs0 = [regex]::Match($bt.text, 'sec = (\d+)').Groups[1].Value
+  if ($bs0) {
+    $left = 200 - ([DateTimeOffset]::Now.ToUnixTimeSeconds() - [int64]$bs0)
+    if ($left -gt 0) { "guard window: $left s of the 200 s healthy window left on this boot, waiting it out"; Start-Sleep -Seconds ([int]$left + 5) }
+  }
+}
 $m = SshRemote "printf 'PIANO-$Marker-20261128 host=WIN01\n' > /Users/piano/Desktop/$Marker.txt; sync; md5 /Users/piano/Desktop/$Marker.txt; date '+%F %T'; sysctl kern.boottime; uptime; date +%s"
 if(-not $m.ok){ "MARKER FAILED: $($m.text.Trim())"; exit 1 }
 "M wrote: $($m.text.Trim() -replace '\s+',' ')"
