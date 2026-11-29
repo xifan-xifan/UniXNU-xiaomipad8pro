@@ -1,3 +1,12 @@
+## 2026-11-29 下午(2)：装机集换成 ul24-touch（触摸 Y 取反方向），Safari 与 Wi-Fi 拿到"页真开出来"级证据
+
+装机 ESP `ul24-touch.img` `d26867a2...` = ul23 + `piano-touch-flip=0`（这台 BOE 在原生 macOS 这条路上 Y 要正向；构建里那个 `PIANO_TOUCH_INVERT_Y=1` 是 11-27 那次的方向，这次机主又报反，`piano-touch-flip` 压过它）。
+COM5 发 `reset fastboot` 直接进 ABL（不绕 Android、不按键）→ `maint-session.py ... esp-final ... exit=0`，备份集 `retained\backups\persistent-boot-20261129-130117-sjajjyxn`；
+写完 A/B 元数据不动（retry 6 / successful yes）。开机串口：`flip 0 (none)` → `orientation: flip X 0, Y 0 (piano-touch-flip; panel BOE by gpio100)`、Data `state 2 (resumed)` seed `b2583ea5` generation 4、
+`healthy after 180 s, restart reason normal`，`ul24-pre.txt` 跨这次换 ESP 原样读回。机主手感确认还欠。
+Safari：本机页标题 `UL24 SAFARI OK`、联网页 `https://example.com/` 标题 `Example Domain`、`WebContent` 3 个；Safari 不答自身 Apple 事件（`-1712`），标题走 System Events，osascript 必须包 `with timeout` 否则挂死 ssh。
+Wi-Fi：`en0` `192.168.31.98`、网关 `192.168.31.1` 4/4 通 6.98 ms、`generate_204` `code=204` 0.114 s、`dig apple.com` 出地址 —— 网络这条从"关联上"升级到"走真流量"。
+见 `docs/results-2026-11-29-the-touch-y-goes-the-other-way-and-safari-loads-a-page.md`。
 ## 2026-11-29 下午：boot_a 的属性位 54 扛住了三次 macOS 启动，retry 预算不再被吃掉
 
 `slot-success-crc` 把 bit 54 写进 boot_a 之后，新入库的 `tooling/native/slot-hold-check.ps1` 连跑两轮"在 macOS → COM5 发 `reset fastboot` 进 ABL → 读三条 → `fastboot reboot` 回 macOS"，
