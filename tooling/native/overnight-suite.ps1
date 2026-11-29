@@ -21,7 +21,7 @@ $fail = 0
 L ("=== suite on $Prefix :: $Note")
 $modes = @('shutdown', 'console', 'abl')
 for ($n = 1; $n -le 3; $n++) {
-  $argv_ = @("-Marker", "$Prefix-cold$n", "-Name", "$Prefix-cold$n", "-Mode", $modes[$n - 1], "-SshPort", "$SshPort")
+  $argv_ = @("-Marker", "$Prefix-cold$n", "-Name", "$Prefix-cold$n", "-Mode", $modes[$n - 1], "-SshPort", "$SshPort", "-HealthySeconds", "900")
   if ($Board) { $argv_ += @("-Board", $Board) }
   L "cold$n ($($modes[$n - 1])) start"
   $rc = OneLeg (Join-Path $D "tooling\native\cold-boot-round.ps1") $argv_

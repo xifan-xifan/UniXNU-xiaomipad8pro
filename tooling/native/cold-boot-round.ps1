@@ -7,7 +7,7 @@
 # the Wi-Fi one keeps working. -SshPort is the root SSH port (2222 on the daily set, 22 on a plain macOS install).
 param([Parameter(Mandatory=$true)][string]$Marker,[Parameter(Mandatory=$true)][string]$Name,
       [ValidateSet('shutdown','console','abl')][string]$Mode='shutdown',[int]$CaptureSeconds=900,
-      [string]$Port='COM5',[string]$Serial='7ccdd855',[string]$Board='',[int]$SshPort=2222)
+      [string]$Port='COM5',[string]$Serial='7ccdd855',[string]$Board='',[int]$SshPort=2222,[int]$HealthySeconds=900)
 $ErrorActionPreference='Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent   # tooling/native -> repo root
 $find = Join-Path $D 'tooling\native\find-tablet.py'
@@ -83,7 +83,7 @@ if($Mode -eq 'abl'){
 }
 if($Mode -eq 'shutdown'){ Start-Sleep -Seconds 70 }
 $healthy=''; $store=''; $launchd=''; $armed=''; $inferred=''
-$deadline=(Get-Date).AddSeconds(420)
+$deadline=(Get-Date).AddSeconds($HealthySeconds)
 while((Get-Date) -lt $deadline){
   if(Test-Path $log){
     $t = Get-Content $log -Raw -ErrorAction SilentlyContinue
