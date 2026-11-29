@@ -41,3 +41,11 @@ fast e=175s load= 34.87  139.26 84.36  proc=499 run=8   stuck=5 threads=1537 us=
 
 - 不知道这 316 个线程属于谁（`fast-owners.txt` 是这一条的下一步），所以还谈不上"该静音哪些单元"。
 - 板上现存 `idle-quiet` 清单只覆盖 LaunchDaemon；`mediaanalysisd`/`duetexpertd`/`siriinferenced` 这些核实过不是 LaunchDaemon，要动得做用户域单元。
+
+## 更正（同日晚上(7)追加）
+
+这份文件里"us 44–71%、sy 29–59%、`id=0`，所以饱和是真的"要加限定：**这台机器只有一个 CPU 在执行**
+（`hw.activecpu=1`，八份并行循环不比一份快，见
+[results-2026-11-29-one-cpu-runs-everything-while-sheng-smp-asks-for-eight.md](results-2026-11-29-one-cpu-runs-everything-while-sheng-smp-asks-for-eight.md)）。
+`run=316` 与 `load1 536` 对得上、饱和约一分钟——这两条不变；变的是它们描述的是**一个核**上的排队，
+所有 `us/sy/id` 百分比也是按一个核算的。因此"该静音哪些单元"在这台机器上不是性能的第一杠杆。
