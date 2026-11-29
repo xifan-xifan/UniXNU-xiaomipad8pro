@@ -4,7 +4,7 @@
 # menu's banner shows. It never sends a menu selection.
 param([string]$Port = 'COM5', [string]$OutFile = 'logs\usb-console\abl-menu-com.log', [int]$ListenSeconds = 170,
       [string]$Trigger = 'console-reset', [string]$ConsoleLine = 'reset', [string]$Key = ' ',
-      [string]$Banner = '(?i)any key|press a key|boot menu|select|timeout', [switch]$NoKey)
+      [string]$Banner = '(?i)press any key|press a key to|boot menu|choose an entry|timeout: \d|select an entry', [switch]$NoKey)
 $ErrorActionPreference = 'Continue'
 Set-Location $PSScriptRoot\..\..
 if (-not [IO.Path]::IsPathRooted($OutFile)) { $OutFile = Join-Path (Get-Location).Path $OutFile }
@@ -13,7 +13,7 @@ $sw = New-Object IO.StreamWriter($OutFile, $false, [Text.Encoding]::UTF8)
 function Log($s) { $sw.WriteLine(('### {0:HH:mm:ss.fff} {1}' -f (Get-Date), $s)); $sw.Flush() }
 $sp = $null; $buf = New-Object Text.StringBuilder; $sent = $false; $triggered = $false; $opened = 0
 $deadline = (Get-Date).AddSeconds($ListenSeconds)
-Log "probe start ${ListenSeconds}s, port $Port, trigger $Trigger, key send $(if ($NoKey) { 'off' } { 'on on banner /' + $Banner + '/' })"
+Log ("probe start ${ListenSeconds}s, port $Port, trigger $Trigger, key send " + $(if ($NoKey) { "off" } { "on banner: $Banner" }))
 while ((Get-Date) -lt $deadline) {
   if (-not $sp -or -not $sp.IsOpen) {
     if ($sp) { try { $sp.Dispose() } catch { }; $sp = $null }
