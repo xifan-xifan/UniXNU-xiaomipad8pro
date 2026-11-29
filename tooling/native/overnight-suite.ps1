@@ -1,0 +1,45 @@
+# One unattended acceptance pass on the installed set, with the three reset paths deliberately different:
+#   cold1 = `shutdown -r +1` (what a user does), cold2 = the console's `reset`, cold3 = through ABL fastboot;
+#   then two macOS <-> HyperOS round trips, each writing and reading a marker, then one PMIC-level hard reset
+#   with a writer still busy on the Data volume (the case that loses data if the store is not resumable).
+# Nothing presses a button, nothing asks. Only boot_a and the markers on the Data store are touched.
+#   tooling/native/overnight-suite.ps1 -Prefix ul34 -Note "ul34-wb 38c38b91 (120 Hz, clean-skip, touch 19200, write-back)"
+param([Parameter(Mandatory=$true)][string]$Prefix,[string]$Note = "",[string]$Board = "",[int]$SshPort = 2222,
+      [ValidateSet('yes','no')][string]$HardReset = 'yes')
+$ErrorActionPreference = 'Continue'
+$D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+Set-Location $D
+$PS = "C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe"
+$log = Join-Path $D ("logs\" + $Prefix + "-suite.log")
+function L([string]$m) { Add-Content -Path $log -Encoding ascii -Value ((Get-Date -Format 'HH:mm:ss') + ' | ' + $m) }
+function OneLeg([string]$file, [string[]]$argv_) {
+  & $PS -NoProfile -ExecutionPolicy Bypass -File $file @argv_ 2>&1 |
+    ForEach-Object { Add-Content -Path $log -Encoding ascii -Value ("    " + (($_ -replace '\s+', ' '))) }
+  return $LASTEXITCODE
+}
+$fail = 0
+L ("=== suite on $Prefix :: $Note")
+$modes = @('shutdown', 'console', 'abl')
+for ($n = 1; $n -le 3; $n++) {
+  $argv_ = @("-Marker", "$Prefix-cold$n", "-Name", "$Prefix-cold$n", "-Mode", $modes[$n - 1], "-SshPort", "$SshPort")
+  if ($Board) { $argv_ += @("-Board", $Board) }
+  L "cold$n ($($modes[$n - 1])) start"
+  $rc = OneLeg (Join-Path $D "tooling\native\cold-boot-round.ps1") $argv_
+  L ("cold$n exit=" + $rc); if ($rc) { $fail++ }
+}
+for ($r = 1; $r -le 2; $r++) {
+  foreach ($to in 'android', 'macos') {
+    L "sw$r -> $to start"
+    $rc = OneLeg (Join-Path $D "tooling\native\switch-round.ps1") @("-To", $to, "-WriteMarker", "$Prefix-sw$r-$to", "-Note", $Note)
+    L ("sw$r-$to exit=" + $rc); if ($rc) { $fail++ }
+  }
+}
+if ($HardReset -eq 'yes') {
+  $argv_ = @("-Marker", "$Prefix-hard1", "-Dirty", "-SshPort", "$SshPort")
+  if ($Board) { $argv_ += @("-Board", $Board) }
+  L "hard reset (mid-write) start"
+  $rc = OneLeg (Join-Path $D "tooling\native\hard-reset-round.ps1") $argv_
+  L ("hard exit=" + $rc); if ($rc) { $fail++ }
+}
+L ("suite done, failures=" + $fail)
+exit $fail
