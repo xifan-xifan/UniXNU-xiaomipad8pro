@@ -28,3 +28,25 @@
   09:00–22:00 做（见 HANDOFF）。ul29 上那两项的证据仍然有效，但不算在这套装机集上。
 - Wi-Fi 真流量、`swap_wait` 速率、RTC `0078`、扬声器保护校准、设备内菜单 selectable，都还没在这套上跑。
 - 22:28:42 那次自发重启仍然没原因（无 `.panic`）；本轮三次冷启动和一次硬复位都没复现。
+
+
+## 四、半夜补的两项（都不发声）
+
+**Wi-Fi 真流量，ul30 上过**（00:09-00:10，boot 00:00:12）：网关 `192.168.31.1` 4/4，avg 6.03 ms；
+`captive.apple.com/hotspot-detect.html` 200 用 0.042 s；`1.1.1.1` 3/3（193 ms）；`machdep.piano_wifi_link_drop` 0；
+en0 还拿到两个公网 IPv6（SLAAC 正常）。`wifi-verify.ps1 -Marker ul30-wifi1` exit=0，
+标记 `718bf322441091e25eb02c6e0809e3c4`，日志 `logs\wifi-rounds\ul30-wifi1.md`。这台 dig 不认 `+time`，域名解析那一条改用别的办法记。
+
+**喇叭校准拉回来一半**（`tooling/audio/pull-spk-calibration.ps1`，00:05，Android `BP2A.250605.031.A3` / `25091RP04C`）：
+
+- `/odm/etc/acdbdata/Mi/Mi_acdb_cal.acdb` 拉到并解出 `spk-prot.bin`：6780 B、27 个参数
+  （子图 `0xb0000002` 15 个 / 6352 B，`0xb00000d5` 12 个 / 86 B），SHA-256 `273d8650efea0fbe3922977de8821a0975c585fc5152e67ae1b28121b87e9610`，
+  1 个参数超出常规范围（脚本标了 out of band，构建前先看它）。要放到构建机的 `private/audio/`。
+- `fsalgo_rdc.bin`（本机四只喇叭的 Re25）**没拿到**：`/persist` 在未 root 的 Android 里是 `Permission denied`
+  （`/mnt/vendor/persist` 同样拒绝），只有 `/dev/block/by-name/persist -> /dev/block/sdf7` 看得见。
+  走法写清楚，别再试 adb 侧的路径：用 root 的维护镜像把 `persist` 整分区 `receive` 到主机（`maint-session.py` 的
+  `receive(dev, skip, count, bs, dests)` 就是干这个的），再在主机上挂载取文件。
+  两份都齐之前，功放上限保持 231，不要为了响一点去动 243。
+
+顺带：这一晚在 ul30 上多跑了一趟 macOS→HyperOS→macOS（`ul30-cal-android` / `ul30-cal-macos`，
+回程 `markers-checked=1 mismatches=0`，`ul30-hard1.txt` `2c5e3b97…` intact），所以切换验收是两轮整 + 一轮附加。
