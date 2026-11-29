@@ -1,3 +1,10 @@
+## 2026-11-29 下午：boot_a 的属性位 54 扛住了三次 macOS 启动，retry 预算不再被吃掉
+
+`slot-success-crc` 把 bit 54 写进 boot_a 之后，新入库的 `tooling/native/slot-hold-check.ps1` 连跑两轮"在 macOS → COM5 发 `reset fastboot` 进 ABL → 读三条 → `fastboot reboot` 回 macOS"，
+一轮不碰盘：12:35:13（标完立刻读）、12:43:45、12:51:39、12:55:46 四次读数，`slot-successful:a` 一直 yes、`slot-unbootable:a` 一直 no、`slot-retry-count:a` 一直 6，
+中间是三次原生 macOS 启动（12:44:09 那次的 `kern.boottime 1795927449` 是明确的）。对照之前三次冷启动把 retry 从 6 吃到 3，差别就是这一位：
+以后不用每次启动再标，也不用再靠 `--set-active` 把 retry 抬回去。这条从"还欠"划掉；retry 到 0 的行为仍然不测（这条路不再吃预算）。
+见 `docs/results-2026-11-29-the-slot-stays-successful-across-a-native-macos-boot.md`，日志 `logs\slot-hold-20261129-125129.log`。
 ## 2026-11-29 中午：装机集上三次冷启动、第二轮切换、亮度阶梯、连续运动都过了
 
 `ul23-pon.img` `affd1dab...` 仍是装机集，ESP 这轮没再动。三轮 `cold-boot-round.ps1 -Mode shutdown`：`ul23-cold1/2/3` `0339ee1b`/`3bf86bbe`/`cf3bb7eb` 全部跨启动读回一致，
