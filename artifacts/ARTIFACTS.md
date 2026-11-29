@@ -672,3 +672,7 @@ plus `k273-store-header.img` `e36018d4...` (the old `bb6dd1c3` store header, sho
   （只缺 `piano-efi-map-audit` 取证标记，属内存归属审计那条线）。
   [实机前的这一轮](../docs/results-2026-11-29-the-installed-fd-already-carries-the-menu-and-the-switcher-esp-is-built.md) ·
   [写计划](../docs/write-plan-2026-11-29-selector-boot-a-and-switcher-esp.md)
+- `out/persistent/esp-7ccdd855-k273-ul21-reset.img` 1073741824 B SHA-256 `3bf80f9c9d261656ed798636039ea6432aaf1f7a94547ca53df2e65d95a21577`
+  —— ul20-flip + `piano-reset-after=900`；2026-11-29 09:03 装机，09:22:17 到点硬复位后 ABL 自动回 macOS（[实机记录](../docs/results-2026-11-29-the-hard-reset-comes-back-on-its-own.md)）。
+- `out/persistent/ul22-ps.img` 1073741824 B SHA-256 `558fecebf3303a16eb4c6be93a479340751f2389df4eb04684148aca6d2616fb`
+  —— ul20-flip 全部参数 + `piano-power-ps=1`（补 `AppleSmartBattery`，让 `pmset` 报电量），装载行仍 694 B，RAM 窗口 13310 MiB。

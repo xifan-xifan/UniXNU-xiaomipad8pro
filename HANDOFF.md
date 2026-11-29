@@ -1,3 +1,13 @@
+## 2026-11-29 09:26：ul21-reset 的硬复位到点自己回了 macOS，五个 Data 标记一个没丢
+
+装机集换成 `esp-7ccdd855-k273-ul21-reset.img` `3bf80f9c...`（ul20-flip + `piano-reset-after=900`），写全程无按键，
+备份集 `retained\backups\persistent-boot-20261129-085841-kpbug3rg\`，`slot-retry-count:a` 2 不动，`installed.json` 09:03:39。
+boottime `1795914437`（09:07:17）起算，09:13:51（boot+394 s）写 `ul21-hard-pre.txt` `fbbc0753`，
+09:22:26 掉线（到点时刻按 boottime 算是 09:22:17），新 boottime `1795915360`（09:22:40，只比复位晚 23 s），09:26:04 shell 回来（掉线 218 s），
+五个标记（`8c08bc73`/`c659733f`/`25f555fc`/`2dae2df9`/`fbbc0753`）跨这次硬复位全部读回一致，`piano_dpu_clean_threads=1`、`native_gop_flip_lossless=1`、bootflag 0。
+顺带答了那张照片的问题：ESP `timeout = 3`，ABL 数完自己走默认项，"Press any key" 那一屏不会卡住无人值守。
+硬复位这一条在当前集上过了；接着换 `ul22-ps.img` `558feceb...`（ul20-flip + `piano-power-ps=1`，补 `pmset` 没有电量那一条）。
+见 `docs/results-2026-11-29-the-hard-reset-comes-back-on-its-own.md`。
 
 ## 2026-11-29 08:36：第二轮双向切换补完，当前装机集的"两轮 + 正常重启 + Data 读回"齐了
 
@@ -2763,3 +2773,4 @@ tooling\native\switch-round.ps1 -To macos -WriteMarker <新标记> -ExpectMd5Lis
 - **正常重启第一次通过** + **Data 跨重启读回通过**（`reboot-a.txt` md5 `8598e8b1…` 前后一致）。
   每发还是带一份 `shutdown_stall`（这次 06:48:48），约 40 s 自己走完，不用按键。
 - 还欠：正常重启一发、三次冷启动、硬复位、连续播放的显示实测、把峰压下去、`0078`、扬声器、`swap_wait` 速率。
+
