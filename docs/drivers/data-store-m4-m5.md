@@ -504,3 +504,21 @@ Checks: ours-OK in the host models for the bound store format, stage and range o
 Root cause: M1 measured a whole-request Data gate, 15,696 QD8 read IOPS against 15,580 at QD1 and an 85 → 2,325 µs mixed-reader p99. The gate covers all writer stages and bitmap publications. It can hide free transport slots. M1 Data also incurs FUA on every overwrite, which is a candidate for part of the 6,494 vs 36,693 QD1 write gap. M1 did not measure the share of time spent in FUA writes. WriteBooster was already enabled.
 
 ONE change: M5 caches only ordinary overwrites of fully present request ranges behind `data-store-write-back=1`, with synchronous whole-LUN fences and the existing first-touch protocol. The independent `data-store-queue=1` scratch run used bounded off-caller dispatch and completion with write-through. Both switches default to `0` on `main`.
+
+## Installed A/B, 2026-11-30 (night): write-back stays out of the install set
+
+`ul34c-nowb` is `ul34-wb` with one dropped argument (`data-store-write-back`), the four payloads byte-identical, seed
+`b2583ea517732505` and the store at `linux_data` LBA 117735999 unchanged. The installed read-back is
+`machdep.piano_data_io: ... write_back=0 ... store_wr=14234/1869391us store_sync=0/0us state=2`, so ordinary overwrites are
+back to synchronous FUA and nothing else about the run changed.
+
+Six resets on that set, all healthy: three cold boots (`shutdown -r +1`, console `reset`, through ABL fastboot) each reporting
+`piano-boot-guard: healthy after 180 s, restart reason normal` after 90/27/33 s, two macOS to HyperOS round trips, and one
+PMIC hard reset issued while a writer was busy (62 s to a macOS shell, `restart reason: 0`, the mid-write marker read back
+byte-identical). The write-back set earlier the same night left the board dark for minutes on 2 of 4 resets, with the CDC-ACM
+ports gone and ping, ssh and fastboot all empty.
+
+Decision: M5 stays as `main` ships it, `data-store-write-back=0` and `data-store-queue=0`. The promotion step of
+`OWNER-0748` (put `=1` in the install package) is withdrawn: the cost is not throughput but a reboot path that silences the
+board for minutes, and its mechanism is still unknown. Evidence:
+[results-2026-11-30-the-suite-passed-with-m5-write-back-out-of-the-install-set.md](../results-2026-11-30-the-suite-passed-with-m5-write-back-out-of-the-install-set.md).

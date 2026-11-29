@@ -1,3 +1,11 @@
+## 2026-11-30 凌晨(2)：ul34c 把 M5 写退回掉，整套无人值守验收第一次零失败；另有一个"从今天的树重打内核集合会静默换掉 NativeUfs 验证版"的坑
+
+- 装机集 `ul34c-nowb` `f9dcf04e...`（= `ul34-wb` 逐字节同、只去掉 `data-store-write-back`），板上 `machdep.piano_data_io` 报 `write_back=0`、`state=2 (resumed)`。
+- 验收 `overnight-suite.ps1 -Prefix ul34c -Board 192.168.31.98` → `suite done, failures=0`（02:53:08→03:18:55）：三次冷启动 90/27/33 s 全 `healthy after 180 s, restart reason normal`；两轮 macOS↔HyperOS 往返（HyperOS 侧 `OS3.0.309.0.WPYCNXM`）；跨写盘 PMIC 硬复位 62 s 回 macOS，复位前标记原样读回。证据见 `docs/results-2026-11-30-the-suite-passed-with-m5-write-back-out-of-the-install-set.md`。
+- 判定：M5 保持 `main` 的 opt-in（`data-store-write-back=0`）不进装机集，`OWNER-0748` 的"下一步把 =1 放进装机集"作废——带它那一晚 4 次复位里 2 次暗板好几分钟，机制未明。
+- 坑：在 mac `~/Codex/upstream-tip` 用默认环境跑 `tooling/k273/build-k273-image.sh`，NativeUfs 会编成 `NATIVE_UFS_UNVERIFIED_ROOT` 版（少 `authenticatesVolume` 等 5 个符号），KC 与装机的 `d4892e26...` 不等。装机那条线的环境写在 `tooling/k273/recipes/a830-shot.sh:28-59`：`PIANO_UFS_VERIFIED=1` + `PIANO_ROOT_POLICY_SOURCE`、`K273_INPUTS=out/inputs/k273-shim`、`PIANO_K27_TREE=/Users/zhangqi/Codex/k27-tree`、`PIANO_GPU_FW=~/Codex/piano-gpu-fw`、`PIANO_A830_HOST_TESTS=0`。按这套重打正在跑，哈希对上才动板子。
+- 下一步：replay 哈希 == `d4892e26` → 只换 PianoTouch 重打 KC（坏帧诊断 + `piano-touch-reread`）→ `ul35-touch` 装机 → 白天补机主四项、亮屏 120 Hz `gop-shot`、夜览 `pcc en`。
+- 环境事实：此刻两台机器都连不上 github 443（AdrenoFirmware kit 拉不动），装机那条线本来就靠 `PIANO_A830_HOST_TESTS=0` 绕过，别把仓库当成能同步上游的状态。
 ## 2026-11-29 晚上(8)：装机集换成 ul29-smp——八个 CPU 真的在跑了（旧装机集只有 CPU0）
 
 - **当前装机集**：ESP [out/persistent/ul29-smp.img](out/persistent/ul29-smp.img) `8d2bba25ce1634c99feeb31913f05790763358b1268aa63c975306c2180f48be`，

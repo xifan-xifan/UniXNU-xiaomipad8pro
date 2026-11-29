@@ -796,3 +796,19 @@ plus `k273-store-header.img` `e36018d4...` (the old `bb6dd1c3` store header, sho
   快照 `mode: live 120 Hz`、`clean passes 3 init 3 skip 68 failed 0`；`shot` 5,329,187 B。见
   [结果](../docs/results-2026-11-30-the-write-back-cache-went-into-the-install-set-and-reported-write-back-1.md)。
 - 还欠：ul34 上的整条验收链（三次冷启动 / 两轮往返 / 跨写盘硬复位，日志 `logs/ul34x-suite.log`，标记前缀 `ul34x`）、夜览的 `pcc en`、触摸校验率、机主白天四项。
+
+## 2026-11-30 凌晨的装机集：ul34c-nowb（把 M5 写回退回 opt-in），整套无人值守验收零失败
+
+- `out/persistent/ul34c-nowb.img` 1073741824 B SHA-256 `f9dcf04e2b4f446d53340fc2825420f0753335277dec8c54b4e8684d7b36c731`
+  —— 在 mac `~/Codex/piano-esp` 从 `ul34-wb.json` 出图，只 `--drop-arg data-store-write-back`，四个 payload 与 ul34-wb 逐字节相同，
+  种子 `b2583ea517732505`、store `linux_data` LBA 117735999 不变。
+- 写入：`esp-write-round.ps1 -ESP ul34c-nowb.img`（02:36:49 起），`maint-session --new-backup maint-boot map backup esp-final check maint-exit`
+  **exit=0**（02:44:50），`boot_a` 不动 `df6d5a18...`；救援之后 A/B 是 `retry 6` / `successful no`，第一轮 Android 启动成功后自己回到
+  `retry 6` / `successful yes`。首次启动 02:45:17，`ul34c-pre.txt` `a5664d73cc4270e2adc0df8ee40e3f2d` 读回。
+- 板上：`machdep.piano_data_io` = `write_back=0`、`store_wr=14234/1869391us`、`store_sync=0/0us`、`state=2`。
+- 验收：`tooling/native/overnight-suite.ps1 -Prefix ul34c -Board 192.168.31.98` → `suite done, failures=0`（02:53:08 → 03:18:55）：
+  三次冷启动（shutdown / 控制台 reset / 经 ABL）都在 90/27/33 s 回来并报 `healthy after 180 s, restart reason normal`；
+  两轮 macOS↔HyperOS 往返（HyperOS 侧 `OS3.0.309.0.WPYCNXM`、`slot_suffix=_a`、`/data` 挂载、标记写入校验）；
+  跨写盘 PMIC 硬复位 62 s 回 macOS、`restart reason: 0`、复位前标记 `cabb545d7c73ae7249de8580eca9d7df` 原样读回。见
+  [结果](../docs/results-2026-11-30-the-suite-passed-with-m5-write-back-out-of-the-install-set.md)。
+- 还欠：触摸校验率（要新内核集合）、夜览的 `pcc en`、亮屏 120 Hz 的 `gop-shot`、连续播放与单帧硬解、机主白天四项。
