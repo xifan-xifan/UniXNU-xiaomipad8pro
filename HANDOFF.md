@@ -1,3 +1,14 @@
+## 2026-11-29 晚上(8)：装机集换成 ul29-smp——八个 CPU 真的在跑了（旧装机集只有 CPU0）
+
+- **当前装机集**：ESP [out/persistent/ul29-smp.img](out/persistent/ul29-smp.img) `8d2bba25ce1634c99feeb31913f05790763358b1268aa63c975306c2180f48be`，
+  `boot_a` 仍是 macOS `df6d5a18…`（`out\persistent\boot-piano-macos-persistent-v6-sealed.img`），Android 侧 `7c444a2d…`，
+  Data 种子 `b2583ea5`、store `linux_data` LBA 117735999。ul29 与 ul28 的差别只有命令行多一个 `smp=1`（694→700 B）。
+- **为什么之前只有一个核**：装机内核不解析 `sheng-smp`（`kernel.macho` 里该串 0 次命中），`ArmCpu::probe()` 要的是 `smp=1`，
+  非 boot CPU 拿不到 nub。加这一个词之后 `hw.activecpu=8`、cpu1..7 `running`；八个 spinner 从 33.807 s 变 3.459 s，
+  boot+3 min `load 4.69`（ul28 第一刻度 190）。细节、两条写盘规则（slot successful 位、boot_a/ESP 成对）和新的 `piano_cpuidle`
+  待办见 [结果](docs/results-2026-11-29-the-smp-knob-was-renamed-and-smp-1-brought-all-eight-cpus-up.md)。
+- **换装之后要重跑**：三次冷启动、两轮 macOS↔HyperOS、Data 重启读回、正常重启与硬复位、单帧硬解/连续播放/GPU 连续运动，
+  以及机主报的"画面不断循环"要在新装机集上看是否复发。ul28 上已过的验收项目前只在 ul28 有效。
 ## 2026-11-29 ??(7)?**???????? CPU ???**?`sheng-smp=1` ?????????? CPU0 ?????????????????????????
 
 - **??**??? 300000 ??? `real 4.726s`????? 8 ??? `33.807s`???????`hw.activecpu/logicalcpu/physicalcpu=1`?
@@ -2908,6 +2919,7 @@ tooling\native\switch-round.ps1 -To macos -WriteMarker <新标记> -ExpectMd5Lis
 - **正常重启第一次通过** + **Data 跨重启读回通过**（`reboot-a.txt` md5 `8598e8b1…` 前后一致）。
   每发还是带一份 `shutdown_stall`（这次 06:48:48），约 40 s 自己走完，不用按键。
 - 还欠：正常重启一发、三次冷启动、硬复位、连续播放的显示实测、把峰压下去、`0078`、扬声器、`swap_wait` 速率。
+
 
 
 

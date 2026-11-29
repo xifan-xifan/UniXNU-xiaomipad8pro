@@ -723,3 +723,16 @@ plus `k273-store-header.img` `e36018d4...` (the old `bb6dd1c3` store header, sho
   17:00 只写 ESP，备份集 `persistent-boot-20261129-165322-mwbul1_x`，`boot_a` 仍 `df6d5a18…`，pre marker `b925488c…` 跨启动逐字节读回，
   Data seed `b2583ea5…` 不变，首启 `machdep.piano_gpu_state` 的 `cap` 从 1 回到 13（`cap_mhz=1050`，`why=demand`）。**这是当前装机集**。
   见 [结果](../docs/results-2026-11-29-the-thermal-adc-period-was-holding-the-gpu-at-160-mhz.md)。
+
+## 2026-11-29 晚上(8) 的装机集：ul29-smp（命令行多一个 `smp=1`，八个 CPU 上线）
+
+- `out/persistent/ul29-smp.img` 1073741824 B SHA-256 `8d2bba25ce1634c99feeb31913f05790763358b1268aa63c975306c2180f48be`
+  —— `build-k273-esp.py --base out/persistent/ul28-gpu.json --entry macos --name ul29-smp --root-part linux_rootfs --split
+  --expect-store-part linux_data --expect-store-lba 117735999 --expect-seed b2583ea5 --arg smp=1`；
+  `macos` 条目只差这一个词（694→700 B，31 参数），四个 payload 与基线逐字节相同，种子 `b2583ea517732505`，`macos-diag` 748 B 仍在。
+- 写入：`maint-session.py map backup boot-a esp-final check maint-exit --boot-image boot-piano-macos-persistent-v6-sealed.img
+  --esp ul29-smp.img --esp-final ul29-smp.img --allow-unsigned-boot --new-backup`，21:09:42 exit=0。
+  前置是一趟 Android 启动把 `slot-successful:a` 从 `no` 写回 `yes`（否则维护镜像 `Load Error`）。
+- 板上读出：`hw.activecpu/logicalcpu/physicalcpu=8`、`machdep.cpu.core_count/thread_count=8`、cpu1..cpu7 `state=running`；
+  一个 spinner 1.592 s、八个 3.459 s；boot+2/+3 min `load 8.87/4.69`；`ul28-pre`、`ul28-cold1/2/3`、`ul28-sw1/2-macos`、`ul29-pre`
+  全部逐字节读回；DPU `mode: live 120 Hz`；GPU `cap=13 cap_mhz=1050`。见 [结果](../docs/results-2026-11-29-the-smp-knob-was-renamed-and-smp-1-brought-all-eight-cpus-up.md)。
