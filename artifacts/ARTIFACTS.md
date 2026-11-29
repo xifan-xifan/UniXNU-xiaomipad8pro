@@ -833,6 +833,18 @@ plus `k273-store-header.img` `e36018d4...` (the old `bb6dd1c3` store header, sho
 - 还欠：ul35 上的整条验收链（`logs/ul35-suite.log`、标记前缀 `ul35`）、Y 轴方向的客观判定（`tooling/native/touch-axis-probe.ps1`，白天）、
   夜览的 `pcc en`、亮屏 `gop-shot` 的 120 Hz、连续播放与单帧硬解、机主白天四项（音频只在 09:00–22:00 测）。
 
+## 2026-11-30 ??(1)?ul37-no-ns ??????????????????? 120 Hz ??
+
+- `out/persistent/ul37-no-ns.img` 1073741824 B SHA-256 `031b1acab8895a8679c2c83d8c9cd872685023f1b88135b36ae5d92d54642647`????? `out/persistent/ul37-no-ns.json`
+  ?? mac `~/Codex/piano-esp` ? `tooling/k273/build-k273-esp.py --base out/persistent/ul36-touch2.json --entry macos --drop-arg native-gop-display-night-shift
+  --root-part linux_rootfs --expect-seed b2583ea517732505 --expect-store-part linux_data --expect-store-lba 117735999`?
+  ?? `PIANO_UNIT_PROFILE=~/Codex/piano-unit/piano-7ccdd855-shim.json`?`PIANO_DATA_STORE_RELAYOUT=1`?????????? store ?????????
+- ? ul36-touch2 ????????? 33 B?805?772?????? `47f1b1a6?`??? `b2583ea517732505`?store `linux_data` LBA 117735999 ????
+  ????? `ul36-touch2.img` `5ace7009?`??? `esp-write-round.ps1 -ESP ul37-no-ns.img -Expect 031b1aca? -Tag ul37`?`logs/ul37-flash.log`??
+  maint-session ?? `boottime` 06:46 ?????????
+- ???`piano-frametime --fps 120 --seconds 60 --load 16`?????? 59.94 Hz ? **118.78 Hz**?p50 17.02 ? **8.333 ms**?`missed_vsync` 3603 ? 74?
+  `submitted 7127 / gpu_completed 7127 / gpu_errors 0`??????? `docs/results-2026-11-30-the-night-shift-argument-was-halving-the-desktop-to-60-hz.md`?
+
 ## 2026-11-30 ??(4)?????ul36-touch2?ul35 + ??????? + `piano-touch-reread=1`??????? 77 % ? 100 %
 
 - `out/persistent/ul36-touch2.img` 1073741824 B SHA-256 `5ace70095192a1a53e8c516c76ced74f88a8a1be6c3f49780b707602f6eb12f0`????? `out/persistent/ul36-touch2.json`?
