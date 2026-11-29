@@ -111,6 +111,23 @@ A/B 元数据这几个时刻的实测（每次进 fastboot 都读三个 getvar�
 - PMK8550 的这次记录（`logs\usb-console\ul23-hard1-com.log`）：`RESET reset-trigger=PS_HOLD` → `RESET reset-type=HARD` → OFF 段 → `PON PON-sequence-start` → `warm-count=0` → `PON-success`，
   和 ul21-reset 那次定时硬复位逐条同形，所以"装机集上硬复位能不能自己回 macOS、Data 还在不在"这一条不用再另做一块带 `piano-reset-after` 的 ESP。
 
+## 那条 4K HEVC 的 decline 到底拦在哪一步（读代码读出来的）
+
+控制台那句 `PianoVideoVT V9d: HEVC decline ... native-reserve 0 ... status -12910` 里的 `native-reserve 0` 和 `-12910` 都是
+`package/PianoVideo/vt/PianoVideoVTHost.cpp:679-680` 那行日志里的字面量（`-12910` 就是该文件的 `kUnsupported`），不是运行时量出来的资源数，
+所以顺着这两个词去找"内存不够"是找错方向。真正拦下 4K 的是格式准入：
+
+    PianoVideoVTContract.h:281-282   r.decision = "hevc-native-envelope"; if (!codec::nativeAdmitted(parsed)) return false;
+    PianoVideoCodec.h:10             kHevcMaxLevel=120, kHevcMaxWidth=1920, kHevcMaxHeight=1080, kHevcMaxCodedHeight=1088
+
+HEVC 的原生准入写死在 1920x1080 / coded 高 1088 / level 120，4K 的 SPS 一进 `nativeAdmitted` 就退；维度检查本身放行到 3840x2160
+（`PianoVideoVTContract.h:270`），所以这不是解析失败，是**故意的资格边界**：`PianoVideo.cpp:1241-1242` 自己写着 V8 是
+"bounded AVC ... geometry1920x1080"（已定格），V9 是 "HEVC Main/Main10 geometry3840x2160 ... candidate-unqualified"（还没定格）。
+4K Main10 的 24/24 金样本只在 RAM 启动的 `ram16g-hevc1` 混合区上过一次（`docs/drivers/video.md` 顶部、`results-2026-11-26.md`），
+装机集上这条路要连着 684 MiB 额外内存区一起定格，而 `piano-extra-ram`/`piano-gpu-tier` 是刻意关着的
+（`docs/BACKLOG-hardware.md` 内存行：待机主核验、分层与驱动池定格未完成）。所以这条不是差一个小补丁，是要先把额外内存那条资格链定完；
+改一行数把门放开不算定格。板上现状仍是：Safari 的 4K HEVC 走软件（11-25 那次 600 帧全解出来、0 丢帧），1080p 的 HEVC/AVC 走 Iris。
+
 ## 还欠
 
 - 装机集上的硬复位见本页“补”那一节，已经过了，不用再切一块带 `piano-reset-after` 的 ESP。
