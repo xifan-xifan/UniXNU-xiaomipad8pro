@@ -1,3 +1,10 @@
+## 2026-11-29 晚上(2)：第二次"画面不断循环"查到内容本身：无人值守留下的 QuickTime 全屏测试片在反复播，不是显示故障
+
+机主第二次报同一症状。这次手里有面板像素：DPU 连拍 10 张全 `source=flip`，`pmset -g log` 从 16:03:38 起再没有 `Display is turned off`，`last` 只有 17:35/17:43 两次脚本化关机 —— 内屏自关和 DPU 回退 boot 帧缓冲都排除。
+藏掉 Safari 后整屏是深蓝底 + 等距竖线 + 一个移动黄块 + 一行方块，`System Events` 报 `QuickTime Player` 的窗口标题 `piano-1080p-30s.mp4`，与 `logs/shots/ref10.png` 逐块一致：下午做帧核对时打开的自建测试片还在循环播，并且铺满整屏把桌面盖住。
+退掉 QuickTime 后 18:24:56 的抓取（6,279,161 B）回到正确桌面：Golden Gate 壁纸、Dock、桌面上成排的验收标记文件都在，没有花屏。定一条规矩：全屏播放器类检查在交还机主之前必须把播放器退掉。
+顺带（机主可见）：uid 501 的桌面图片从苹果默认 aerial 换成静态 `/Users/piano/Pictures/static-desktop.png`，画面相同，aerial 的软解路径不再被这条选择驱动；覆盖机主的选择仍按"待定"记，退回命令写在结果文件里。boot+28 min `load averages: 4.53 7.12 25.74`。
+见 `docs/results-2026-11-29-the-looping-picture-was-a-leftover-fullscreen-test-clip.md`。
 ## 2026-11-29 晚上：ul28-gpu 上两轮 macOS↔HyperOS 往返过了，顺带把切换验收里"零条校验也算 PASS"的洞补上
 
 ul28-gpu 两轮切换，全程无人值守：第一轮 `macOS(17:44:02) → HyperOS(17:50:17) → macOS(17:51:01)`，第二轮 `→ HyperOS(17:56:48) → macOS(17:57:36)`；Android 侧 `boot_a` 用备份 `7c444a2d…`、macOS 侧用 `df6d5a18…`，脚本每次先本地校验 SHA-256 再 `fastboot flash boot_a`，两侧只动 boot_a。HyperOS 侧核对 `ro.build.version.incremental = OS3.0.309.0.WPYCNXM`、`ro.product.model = 25091RP04C`、`ro.boot.slot_suffix = _a`；Android 上的 `ul28-sw1-droid.txt` 跨一趟 macOS 逐字节读回（`f8748fce…`）。回 macOS 后 `ul28-sw1-macos`、`ul28-cold1/2/3`、`ul28-pre` 五条全 `intact`，`markers-checked=5 mismatches=0`，`idleTime=0` 与 Data 卷索引关闭状态都还在。
