@@ -1,4 +1,17 @@
 
+## 2026-11-29 上午：idle-quiet 上板、正常重启与一轮双向切换在 ul20-flip 上重跑过
+
+17 条 idle-quiet（含补进去的 `com.apple.ReportMemoryException`、`com.apple.fairplaydeviceidentityd`，`ced525c3`）按 `configs/userland.toml` 落点装到板上，
+`--apply`/`--check` 都 PASS，且跨过重启和切换仍 PASS；class A 仍 PASS(9)。
+风暴的 CPU 那一半没了：boot+5~6 min 最热的是 `logd 0.8 %CPU`（装之前同一时刻是 `ReportMemoryException 25.3`、`fairplaydeviceidentityd 19.2`）；
+`load1` 峰值没动（boot+3 min 仍 502.9），和"这堵墙只是调度"那条一致，要再往下得按线程取数。
+正常重启（`ul20-reboot.txt` `8c08bc73` 读回一致）和一轮 macOS→HyperOS→macOS（`ul20-switch.txt` `c659733f`，bootflag 回 0，
+A/B 元数据 `retry-count:a` 2→2）都在当前装机集上重跑通过，flip 模式跨重启跨切换仍在。
+新拦路：`osascript` 的 accessibility 被拒（-25211/-1719），`tell application "Finder" to open ...` 直接不返回，所以"自己动的画面"这条实测做不了；
+桌面期间 `PianoA830 ... busy=0`，合成没走 Adreno，下一步看 `NativeSoftMetal`。
+`esp-7ccdd855-k273-ul21-reset.img` `3bf80f9c...`（ul20-flip + `piano-reset-after=900`）已构建待刷，用来在当前集上复测硬复位。
+详见 `docs/results-2026-11-29-idle-quiet-lands-and-the-switch-round-reruns.md`。
+
 ## 2026-11-29 早：ESP 换成 ul20-flip，DPU 零拷贝接管面板
 
 装机 ESP `esp-7ccdd855-k273-ul20-flip.img` `4388d97a...`，只比 ul19 多 `piano-dpu=2 piano-dpu-flip=4 native-gop-display-flip-lossless=1`。
