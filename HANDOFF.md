@@ -1,3 +1,12 @@
+## 2026-11-29 上午(2)：桌面是 Adreno 在合成（旧结论作废）、GUI 自动化通了、正常重启过了；亮度键仍未接上
+
+纠正：`ioreg` 的 `busy 0` 不是"没用显卡"。`NativeAdrenoGpu`/`AGXAccelerator` 都是 `registered, matched, active`，
+`MetalPluginClassName=NativeAdrenoMetalDevice`，`Adreno830Status` 解出来 `MEM pool ... WindowSe:521+163`、提交计数随界面动作增长（3810→3817），
+`AGXDeviceUserClient=14` —— v2 的 GPU 合成按这条证据算成立，见 `docs/results-2026-11-29-the-adreno-was-compositing-all-along.md`。
+新通路：TCC.db 可直接写（这台没强制 SIP），给 `osascript` 发 accessibility 之后 `launchctl asuser 501 osascript ...` 能用（返回 45 个进程），以后界面实测能自己跑。
+新限制：`screencapture` 在这条显示路上必然 `could not create image from display`（`AppleDisplay=0`/`IOFramebuffer=0`）。
+正常重启在 ul22-ps 上过了（`ul22-reboot.txt` `224717f1` 读回）。`piano-display-power`/`lit` 跟随显示睡眠，是对的。
+欠：亮度键 `144/145` 四次都没让 `code/percent/writes` 动，用户可见的亮度调节还没接上；三次冷启动仍等 PON 键（下一块 ESP 加 `piano-pon-history=1`）。
 ## 2026-11-29 10:00：装机集换成 ul22-ps（+`piano-power-ps=1`），电量、音频、连续播放、两轮切换都在它上面过了
 
 `ul22-ps.img` `558feceb...`，维护会话 09:37 写完（备份集 `retained\backups\persistent-boot-20261129-093215-x317bcyc\`，其余分区逐张"不变"，retry-count 2 不动）。
@@ -2781,5 +2790,6 @@ tooling\native\switch-round.ps1 -To macos -WriteMarker <新标记> -ExpectMd5Lis
 - **正常重启第一次通过** + **Data 跨重启读回通过**（`reboot-a.txt` md5 `8598e8b1…` 前后一致）。
   每发还是带一份 `shutdown_stall`（这次 06:48:48），约 40 s 自己走完，不用按键。
 - 还欠：正常重启一发、三次冷启动、硬复位、连续播放的显示实测、把峰压下去、`0078`、扬声器、`swap_wait` 速率。
+
 
 
