@@ -113,6 +113,15 @@ if (-not $healthy) {
     Refresh-Slot "no healthy line arrived and the tablet is answering in fastboot"
     ((& $fastboot -s $Serial reboot 2>&1) | Out-String) -split "`r?`n" | Where-Object { $_.Trim() } | ForEach-Object { "fastboot reboot after the slot refresh: $($_.Trim())" }
     Start-Sleep -Seconds 200
+    # A boot that needed the guard's reset into ABL and this rescue still has to be judged: the capture window is over, so the
+    # evidence here is the board itself. Say which path it took instead of calling it a missing healthy line.
+    if (-not $inferred) {
+      $p2 = SshRemote "sysctl -n kern.boottime" 3 10
+      if ($p2.ok) {
+        $bs2 = [regex]::Match($p2.text,'sec = (\d+)').Groups[1].Value
+        if ($bs2 -and [int64]$bs2 -gt $preEpoch) { $inferred = "the boot needed the guard reset and the ABL rescue; kern.boottime $bs2 is after the trigger $preEpoch and ssh answers" }
+      }
+    }
   }
 }
 "armed:   $armed"
