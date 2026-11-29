@@ -60,6 +60,15 @@ if [ "$FAST" = 1 ] && [ "$FAST_WINDOW" -gt 0 ]; then
     fproc=$(awk '/Processes:/{for (i=1; i<=NF; i++) {if ($i=="total,") p=$(i-1); if ($i=="running,") r=$(i-1); if ($i=="stuck,") s=$(i-1); if ($i=="threads") th=$(i-1)} printf "proc=%d run=%d stuck=%d threads=%d", p+0, r+0, s+0, th+0}' "$top_file" 2>/dev/null)
     rm -f "$top_file"
     echo "fast e=$((n * FAST_EVERY))s load=$(sysctl -n vm.loadavg 2>/dev/null | tr -d "{}") $fproc $fio" >> "$out" 2>&1
+    # The counts say how many threads were runnable; only a per-process CPU sample says whose. On
+    # 2026-11-29 ul28-fast2 the first tick read load1 536 with run=316 and id=0, which is the whole
+    # storm, and the heavy `ps -Ace -M` dumps land minutes later, after it. So take one bounded
+    # instantaneous owner sample inside the window: top -l 2 -n 24 -o cpu, whose second sample is the
+    # per-process CPU for the interval, kept raw under the heavy directory.
+    if [ "$n" = 1 ]; then
+      timeout 60 top -l 2 -n 24 -o cpu >"$heavy_dir/fast-owners.txt" 2>/dev/null
+      echo "fast-owners e=$((n * FAST_EVERY))s -> $heavy_dir/fast-owners.txt ($(wc -l <"$heavy_dir/fast-owners.txt" 2>/dev/null) lines)" >> "$out" 2>&1
+    fi
     n=$((n + 1))
   done
 fi
