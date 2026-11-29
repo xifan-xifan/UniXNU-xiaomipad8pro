@@ -752,3 +752,47 @@ plus `k273-store-header.img` `e36018d4...` (the old `bb6dd1c3` store header, sho
   `machdep.piano_audio_ledger` `written=10`（`fill_before 2880→3600`、`want/got 480/480`）；
   `piano_audio_spk_state` 仍报没有 `spk-prot.bin` / `spk-re25.bin` 的 pin，故增益上限是 231（-9 dB）不是 243。见
   [结果](../docs/results-2026-11-29-the-quiet-speaker-was-boot-level-8-and-ul30-audio9-runs-level-9.md)。
+
+## 2026-11-30 凌晨的装机集：ul31-touch0（`piano-touch-flip=0`）
+
+- `out/persistent/ul31-touch0.img` 1073741824 B SHA-256 `a1cc246a2c76137c1374e25ccf68f741696d304e327ebde8cb3d1559664e4bcc`
+  —— 在 mac `~/Codex/piano-esp` 上 `PIANO_UNIT_PROFILE=$PWD/out/unit-profile/piano-7ccdd855-shim.json
+  build-k273-esp.py --base out/persistent/ul30-audio9.json --entry macos --name ul31-touch0 --root-part linux_rootfs --split
+  --expect-store-part linux_data --expect-store-lba 117735999 --expect-seed b2583ea5 --arg piano-touch-flip=0`；
+  可见入口行 700 B 与 ul30 逐字节同，ADT 尾巴 36 个词只差 `piano-touch-flip`（`2`→`0`，换词后落到尾巴末尾，kext 读合并行不看顺序），
+  种子 `b2583ea517732505`、store `linux_data` LBA 117735999 不变。
+- 为什么是 0：三次手感证据（11-27 构建常量 `PIANO_TOUCH_INVERT_Y=1` 时、11-29 早上装机集、11-30 在 ul30 上）都报"上下反、左右对"，
+  而 `flip=0` 这一档从来没被手感实测否掉过——11-29 从 0 改回 2 是照构建常量推的，那次改动的日志里就写着"机主手感确认仍欠"。
+- 写入：机子当时已经在 ABL（23:36 自复位），所以走 `esp-write-round.ps1 -FromAbl`（新加的开关，跳过"先上 macOS 写标记"两阶段），
+  `maint-session --new-backup maint-boot map backup esp-final check maint-exit` **exit=0**（00:40:03→00:47:53），
+  备份集 `retained\backups\persistent-boot-20261130-004138-6r5hs16n\`；A/B 元数据不动：写前写后都是 `retry 6` / `successful yes`。
+- 板上读出：boot `00:48:19`；串口 `flip 0 (none)` + `orientation: flip X 0, Y 0 (piano-touch-flip; panel BOE by gpio100)`；
+  Data 未动（`/Users/piano/Desktop` 92 个标记，`ul30-hard1.txt` `2c5e3b97dffd65f03d30fad486653071` 与记录一致，
+  `ul30-cal-macos.txt` `c91db1202dddd10e37736ee07a284f46`）；`piano-boot-guard: armed; restart reason bootloader`。
+- 还欠：机主摸玻璃的方向确认 + `tooling/native/touch-axis-probe.ps1` 两下点按的客观读数（点顶边/点底边各一次）。
+
+## 2026-11-30 凌晨的装机集：ul32-120（补回批准过的 120 Hz 与 clean-skip）、ul33-touch192（触摸 SPI 19200 kHz）
+
+- `out/persistent/ul32-120.img` 1073741824 B SHA-256 `785c2634e6c135c89e8012c020a1afe45fd3771a7bd76ee5469ecb499c7aa073`
+  —— 同一 recipe，base `ul31-touch0.json`，`--arg piano-dpu-modes=120 --arg piano-dpu-clean-skip=1`；尾巴 36→38 个词，其余一字未动。
+  写入 `maint-session ... --new-backup ... esp-final check maint-exit` **exit=0**（00:57:30→01:05:18），备份 `retained\backups\persistent-boot-20261130-005730-*`；
+  写前在 macOS 写 `ul32-pre.txt` `8968275920c4edb50b1bba678261e8dc`，换 ESP 重启后原样读回；A/B `retry 6` / `successful yes` 前后一样。
+  板上：boot `01:05:43`，串口 `mode: piano-dpu-modes=120` 与 `piano-dpu-clean-skip=1: strict WC policy`，快照 `skip 83 / passes 3 / underruns 0`；
+  `piano-frametime --fps 120 --seconds 90` 实测 119.900 Hz、p50/p95/p99 8.333 ms、最长 18.41 ms、离网格 2、`gpu_errors 0`，WindowServer 73.7 %（ul31 同一发是 107.8 %）。见
+  [结果](../docs/results-2026-11-30-the-daily-set-had-lost-its-120-hz-and-the-clean-skip.md)。
+- `out/persistent/ul33-touch192.img` 1073741824 B SHA-256 `0d33d2964e5a8ee5e0dc10db0d0afe53c71ac5298a3f3ee880efd30f53c89c24`
+  —— base `ul32-120.json`，`--arg piano-touch-khz=19200 --arg native-gop-display-night-shift=1`（触摸 SPI 9600→19200 治串口里近一半校验坏的帧；夜览是 v13.1y12u 日用里带的那条）。判据：串口 `19200 kHz`、`checksum ok >= 99 %`、快照 `dspp0/1 pcc en 1`。
+
+## 2026-11-30 凌晨的装机集：ul34-wb（补上批准过的 M5 写回缓存）
+
+- `out/persistent/ul34-wb.img` 1073741824 B SHA-256 `38c38b91e3718f5a8f1ccd5a7f54d6607bf164f0a6e9463509cd4c9f16b22e55`
+  —— 同一 recipe，base `ul33-touch192.json` 的 macos 入口，`--arg data-store-write-back=1 --arg native-ufs-root-part=linux_rootfs --arg data-store-part=linux_data`
+  （后两个是把 base 的 UFS 根与 store 显式写回，不是改动：种子 `b2583ea517732505`、`linux_data` 首 LBA 117735999、`data-persist=2` 一字未动）；
+  可见入口行 700 B 与 ul33 同，尾巴 52 个词。阶段 0 日用参数闸门 PASS。
+- 写入：`esp-write-round.ps1 -ESP ul34-wb.img`（01:36:43 起），`maint-session --new-backup maint-boot map backup esp-final check maint-exit` **exit=0**（01:44:43），
+  `boot_a` 不动 `df6d5a18...`，A/B 写前写后都是 `retry 6` / `successful yes`；换盘前在 macOS 写的 `ul34-pre.txt` `d12f95d29958948b508e54c53a94145c` 重启后原样读回。
+- 板上（boot 01:45:09）：`machdep.piano_data_io` `write_back=1 dirty=1 cached=13734 flushes=506 forced=0 errors=0`、
+  `store_wr=13734/485747us store_sync=506/81702us store_max=10649us`；`machdep.piano_data_concurrent: 0`（M5-queue 仍关，单独一轮）。
+  快照 `mode: live 120 Hz`、`clean passes 3 init 3 skip 68 failed 0`；`shot` 5,329,187 B。见
+  [结果](../docs/results-2026-11-30-the-write-back-cache-went-into-the-install-set-and-reported-write-back-1.md)。
+- 还欠：ul34 上的整条验收链（三次冷启动 / 两轮往返 / 跨写盘硬复位，日志 `logs/ul34x-suite.log`，标记前缀 `ul34x`）、夜览的 `pcc en`、触摸校验率、机主白天四项。
