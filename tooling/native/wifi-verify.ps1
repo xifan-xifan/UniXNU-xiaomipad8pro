@@ -72,7 +72,13 @@ $lines = $st.text -split "\r?\n"
 if ($lines.Count -ge 2) { $boot = $lines[1].Trim() }
 
 $bad = 0
-foreach ($pair in $ExpectMd5) {
+# A caller may hand the list over as one comma-joined token (the splat through switch-round.ps1 and a bare
+# -ExpectMd5List a=1,b=2 on the command line both do that), which used to be reported as one bad expectation and
+# then "PASS" with nothing checked; split it here and count only the pairs that were really read back.
+$pairs = @($ExpectMd5 | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+$checked = 0
+foreach ($pair in $pairs) {
+  $checked++
   if ($pair -notmatch "^(.+)=([0-9a-f]{32})$") { Say ("SKIP bad expectation: " + $pair); continue }
   $name = $Matches[1]; $want = $Matches[2]
   $c = SshRemote $ip ("md5 -q /Users/piano/Desktop/" + $name) 2 12
@@ -87,7 +93,8 @@ $line = "PIANO-" + $Marker + " host=WIN01 wifi=" + $ip + " boottime=" + $boot + 
 $w = SshRemote $ip ("printf " + $sq + "%s\n" + $sq + " " + $sq + $line + $sq + " > /Users/piano/Desktop/" + $Marker + ".txt; sync; md5 -q /Users/piano/Desktop/" + $Marker + ".txt; cat /Users/piano/Desktop/" + $Marker + ".txt") 2 15
 Say ("marker written: " + (Flat $w.text))
 Dump
-Say ("verdict: boottime=" + $boot + "  markers-checked=" + $ExpectMd5.Count + " mismatches=" + $bad)
+if ($ExpectMd5.Count -gt 0 -and $checked -eq 0) { $bad++; Say ("no expectation was parseable: " + ($ExpectMd5 -join ' |')) }
+Say ("verdict: boottime=" + $boot + "  markers-checked=" + $checked + " mismatches=" + $bad)
 [void]$rows.Add("")
 [void]$rows.Add("## raw state")
 [void]$rows.Add($st.text.Trim())

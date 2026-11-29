@@ -1,3 +1,7 @@
+## 2026-11-29 晚上：ul28-gpu 上两轮 macOS↔HyperOS 往返过了，顺带把切换验收里"零条校验也算 PASS"的洞补上
+
+ul28-gpu 两轮切换，全程无人值守：第一轮 `macOS(17:44:02) → HyperOS(17:50:17) → macOS(17:51:01)`，第二轮 `→ HyperOS(17:56:48) → macOS(17:57:36)`；Android 侧 `boot_a` 用备份 `7c444a2d…`、macOS 侧用 `df6d5a18…`，脚本每次先本地校验 SHA-256 再 `fastboot flash boot_a`，两侧只动 boot_a。HyperOS 侧核对 `ro.build.version.incremental = OS3.0.309.0.WPYCNXM`、`ro.product.model = 25091RP04C`、`ro.boot.slot_suffix = _a`；Android 上的 `ul28-sw1-droid.txt` 跨一趟 macOS 逐字节读回（`f8748fce…`）。回 macOS 后 `ul28-sw1-macos`、`ul28-cold1/2/3`、`ul28-pre` 五条全 `intact`，`markers-checked=5 mismatches=0`，`idleTime=0` 与 Data 卷索引关闭状态都还在。
+补的洞：`tooling/native/wifi-verify.ps1` 收到的 `-ExpectMd5` 如果被调用方合成一长串（`switch-round.ps1` 的 splat 和命令行上 `-ExpectMd5List a=1,b=2` 都会），整串按一条坏期望 SKIP 掉，然后照旧 PASS 并写 `markers-checked=1`——第二轮第一次跑就暴露成 MISMATCH，改完按逗号拆开、只统计真正读回的条数，一条都解析不出来时直接记 mismatch。这类"零条校验也算过"的洞对验收是致命的。
 ## 2026-11-29 下午(6)：ul28-gpu 上三次冷启动过；开机风暴的新嫌疑人是 Data 卷的 Spotlight 索引；userland 测试从红到绿
 
 ul28-gpu 装机集上三轮 `cold-boot-round.ps1 -Mode shutdown`：`ul28-cold1` `f624893d…`、`ul28-cold2` `e421f4d1…`、`ul28-cold3` `306d7bed…` 全部跨启动逐字节读回，`ul28-pre` `b925488c…` 不动，桌面 56 个标记齐；每轮 `exec of launchd at 2 s` → `healthy after 180 s, restart reason normal`，Data 每次 `state 2 (resumed)`、seed `b2583ea5`、`first LBA 117735999` 不变。冷启动时刻 17:15:05 / 17:36:37 / 17:44:02，无按键。
