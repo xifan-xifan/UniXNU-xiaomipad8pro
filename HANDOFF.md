@@ -2945,7 +2945,7 @@ tooling\native\switch-round.ps1 -To macos -WriteMarker <新标记> -ExpectMd5Lis
 - 机主报"音量最大还是很轻"。根因：命令行 `piano-audio=8` 是测试级，功放被 160（-35.6 dB）封顶、数字满幅又压 -20 dBFS。
   9 才是日用级（上限 231 = -9 dB，并启用内核主音量）。已换：ESP `ul30-audio9.img` `d87195f0…`，`boot_a` 没动 `df6d5a18…`。
 - 生效证据：22:53:08 起来，`piano-audio-live` 报 `level 9`，`afplay` 之后 `piano_audio_ledger` `written=10` 且真的在出帧。
-  **音量大小还没机主确认**，这一条没盖章。DSP 喇叭保护仍缺两份私有校准，所以上限是 231 不是 243。
+  **机主 23:00 已确认"声音大了"**，音量这条盖章。DSP 喇叭保护仍缺两份私有校准，所以上限是 231 不是 243。
 - 装机集变了 ⇒ ul29-smp 上那批验收作废，三次冷启动、两轮往返、Data 读回、正常重启、硬复位要在 ul30 上重跑。
 - 仪表纠正：`piano_dpu_snapshot` 的 `shown` 数的是"合成次数"，桌面静止时也以 ~30/s 涨；判画面循环只看帧 md5 取值个数。
 - 没查完：22:28:42 那次自发重启（无 `.panic`，时间上和我挂的 gop-shot 连拍后台重叠）。下一轮起串口抓取常驻。

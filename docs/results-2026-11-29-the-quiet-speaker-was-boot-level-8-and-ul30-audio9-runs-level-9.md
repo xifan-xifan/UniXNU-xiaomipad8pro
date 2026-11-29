@@ -35,7 +35,7 @@ ESP 写入并回读：`/dev/sda37` 与 `/dev/sda` 两条路径都读出同一个
 - `machdep.piano_audio_spk_state` 仍然报 `built without private/audio/spk-prot.bin and spk-re25.bin`，
   即 DSP 喇叭保护依旧缺席 —— 这是"上限取 231 而不是 243"的原因，不是本次改动引入的。
 
-**音量本身要机主的耳朵判定**，见 HANDOFF 待办；这一条在机主确认之前不算过。
+**机主已确认：`23:00` 前后放了 `say` + `Ping`/`Funk` 之后回答"声音大了"** —— 音量这条盖章，level 9 是这台机器的日用级。DSP 保护缺席时不要再往 243 抬：那需要 `spk-prot.bin` 与本机 `spk-re25.bin`，见 §12 与 `tooling/audio/pull-spk-calibration.ps1`。
 
 ## 三、装机集换了，验收要重跑
 
