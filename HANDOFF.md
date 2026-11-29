@@ -1,3 +1,11 @@
+## 2026-11-29 晚上(3)：ul28-gpu 上两轮硬复位过了（第二轮复位时正在写盘），装机种子的 base 钉住，userland 信任检查通了
+
+`ul28-hard1` 18:29:20 COM5 `reset` → `PS_HOLD`/`HARD`/`warm-count=0`/`PON-success` 一次上电，`exec of launchd at 2 s` → `healthy after 180 s, restart reason normal`，18:33:59 `a083eb62…` 原样读回。
+`ul28-hard2` 18:36:55 同法复位，但复位那一刻正在往 Data 卷写：`ul28-dirty2.log` 4120 行按行号核对 `bad=0`，最后一行就是复位那一秒；18:41:35 桌面 58 个标记全读回，含 `ul28-hard1`、`ul28-cold1/2/3`、`ul28-pre`、`ul28-sw1/2-macos`，0 mismatch；Data 仍 `state 2 (resumed)`、`first LBA 117735999, 6291456 pages`、seed `b2583ea5`。
+硬复位恢复这一条在 ul28-gpu 上齐了（v2 其余日用项：GPU 连续运动、单帧硬解、音频、Wi-Fi 真流量复跑仍未在 ul28 上做）。
+`INSTALLED_STORE_PAGES` 停在长大之前的 12 GiB，害得 `base-seed.py pin` 与 `stage.py --live` 都拒绝装机几何；按板子报的 24 GiB 改掉（`777e1086`）后 `out/base/b2583ea517732505` 钉住（信任缓存 18,813 个 CDHash），`stage.py --live --installed-trust out/base/b2583ea517732505/kernel.macho.trustcache` 把 15 个 Mach-O 全判成 `live` —— 装机集带 `piano-login-idle`/`piano-spotlight-quiet` 的前置条件通了。
+观测：风暴峰值（load1 280~392）下 root SSH 会几十秒不可达，验收靠脚本重试扛过去；COM 抓取在复位后约 3 分钟就断流，判读要认轮子自己打印的四行。
+见 `docs/results-2026-11-29-two-hard-resets-on-ul28-one-of-them-mid-write.md`。
 ## 2026-11-29 晚上(2)：第二次"画面不断循环"查到内容本身：无人值守留下的 QuickTime 全屏测试片在反复播，不是显示故障
 
 机主第二次报同一症状。这次手里有面板像素：DPU 连拍 10 张全 `source=flip`，`pmset -g log` 从 16:03:38 起再没有 `Display is turned off`，`last` 只有 17:35/17:43 两次脚本化关机 —— 内屏自关和 DPU 回退 boot 帧缓冲都排除。
