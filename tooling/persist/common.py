@@ -299,10 +299,14 @@ def seed_info(path):
 
 SELF_CONTAINED = 1   # PersistOverlay.h kSelfContained
 BOUND = 2            # PersistOverlay.h kBound: the store belongs to the window at its bound_lba (data-store-lba)
-# The installed store's page count (a 12 GiB Data disk). The window's place depends on its size (store_first), so a seed of another
+# The installed store's page count (a 24 GiB Data disk): the installed boot resumes it as
+# `Data store state 2 (resumed), header 0, first LBA 117735999, 6291456 pages, direct 1`, and the unit profile records the
+# same window as `store_first_lba=117735999` (docs/results-2026-11-26-k273-data-store-on-this-unit.md). The count grew with
+# the store, and a constant left at the pre-growth 12 GiB refuses the installed geometry while waving through a 12 GiB seed.
+# The window's place depends on its size (store_first), so a seed of another
 # size looks for its header elsewhere, finds a "blank" window inside the installed store and initialises it over the owner's pages:
 # the store guard cannot see that. The tools refuse data-persist=2 for such a seed unless PIANO_DATA_STORE_RELAYOUT=1.
-INSTALLED_STORE_PAGES = 3145728
+INSTALLED_STORE_PAGES = 6291456
 
 
 def k273_store_first(seed):

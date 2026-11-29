@@ -148,8 +148,8 @@ def main():
           'same_seed with a prefix')
 
     print('== build-ram-images.py data_store_args')
-    seed_x = packed_seed(tmp / 'x.img', 12 << 30, {0: 1, 5: 2, 9000: 3})              # 12 GiB logical, as the installed store
-    seed_y = packed_seed(tmp / 'y.img', 12 << 30, {0: 1, 5: 2, 9000: 4})
+    seed_x = packed_seed(tmp / 'x.img', 24 << 30, {0: 1, 5: 2, 9000: 3})              # 24 GiB logical, as the installed store
+    seed_y = packed_seed(tmp / 'y.img', 24 << 30, {0: 1, 5: 2, 9000: 4})
     seed_z = packed_seed(tmp / 'z.img', 8 << 30, {0: 1, 5: 2, 9000: 4})               # another size: another window place
     check(seed_x['identity_sha256'] != seed_y['identity_sha256'], 'two seeds, two identities')
     check(seed_x['pages'] == common.INSTALLED_STORE_PAGES and seed_z['pages'] != common.INSTALLED_STORE_PAGES, 'seed sizes')
