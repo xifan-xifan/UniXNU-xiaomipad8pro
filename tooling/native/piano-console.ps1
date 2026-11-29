@@ -5,7 +5,16 @@
 param([Parameter(Mandatory=$true)][string]$Port,[Parameter(Mandatory=$true)][string]$Line,[int]$WaitSeconds=15,[string]$OutFile='')
 $sp=New-Object IO.Ports.SerialPort -ArgumentList @($Port,115200,'None',8,'One')
 $sp.ReadBufferSize=1048576; $sp.ReadTimeout=200; $sp.WriteTimeout=3000; $sp.DtrEnable=$true; $sp.RtsEnable=$true
-$sp.Open()
+# A resident console capture (capture-com.ps1 -Resident) may be holding the ports; announce ourselves with the same
+# marker it watches, give it a moment to let go, and only then open.
+$pause = Join-Path (Split-Path -Parent (Join-Path (Get-Location).Path 'logs\usb-console\x')) '.busy'
+$giveup = (Get-Date).AddSeconds(30)
+while ($true) {
+  if (-not (Test-Path (Split-Path -Parent $pause))) { New-Item -ItemType Directory -Path (Split-Path -Parent $pause) | Out-Null }
+  Set-Content -Path $pause -Value ("$PID piano-console $Port")
+  Start-Sleep -Milliseconds 700
+  try { $sp.Open(); break } catch { if ((Get-Date) -gt $giveup) { throw } }
+}
 try{
   $sp.DiscardInBuffer()
   $sp.Write($Line + "`r")
@@ -20,4 +29,4 @@ try{
   $text=$sb.ToString()
   if($OutFile -ne ''){ [IO.File]::AppendAllText($OutFile,$text) }
   $text
-} finally { $sp.Close() }
+} finally { $sp.Close(); if (Test-Path $pause) { Remove-Item $pause -Force -ErrorAction SilentlyContinue } }
