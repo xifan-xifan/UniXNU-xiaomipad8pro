@@ -7,7 +7,8 @@
 // landed in an IOSurface, the pixel buffer's creation attributes and a SHA-256 of the bytes, so a
 // decoded frame is identified by content rather than by a counter. Part B plays the same clip in a
 // real on-screen AVPlayer window and prints the played position every two seconds, so a run either
-// reaches the end within its wall-clock budget or names where it stopped.
+// reaches the end within its wall-clock budget or names where it stopped. -A stops after Part A, so a
+// nightly pass can ask the decode question without putting a window on the panel or making sound.
 #import <AppKit/AppKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
@@ -47,11 +48,13 @@ int main(int argc, const char *argv[]) {
   @autoreleasepool {
     NSString *path = @"/tmp/clip.mp4";
     double budget = 45.0;
+    int partAOnly = 0;
     for (int i = 1; i + 1 < argc; ++i) {
       if (!strcmp(argv[i], "-f")) path = [NSString stringWithUTF8String:argv[++i]];
       else if (!strcmp(argv[i], "-t")) budget = atof(argv[++i]);
+      else if (!strcmp(argv[i], "-A")) partAOnly = 1;   // the decode leg alone: no window, no sound
     }
-    printf("probe: start clip=%s budget=%.0f s\n", [path UTF8String], budget); fflush(stdout);
+    printf("probe: start clip=%s budget=%.0f s partAOnly=%d\n", [path UTF8String], budget, partAOnly); fflush(stdout);
     AVURLAsset *asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:path] options:nil];
     AVAssetTrack *video = [[asset tracksWithMediaType:AVMediaTypeVideo] firstObject];
     if (!video) { printf("probe: FAIL no video track\n"); return 2; }
@@ -77,6 +80,7 @@ int main(int argc, const char *argv[]) {
       else printf("probe: FAIL frame0 no sample (%s)\n", [[[reader error] localizedDescription] UTF8String]);
       [reader cancelReading];
     } else printf("probe: FAIL reader start (%s)\n", [[[reader error] localizedDescription] UTF8String]);
+    if (partAOnly) return 0;
 
     // Part B: continuous playback in an on-screen window.
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1280, 800)
