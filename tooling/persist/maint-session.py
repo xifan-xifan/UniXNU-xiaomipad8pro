@@ -987,6 +987,31 @@ def rollback(name):
     return wrap
 
 
+@step('dump', 'step')
+def dump_region(s):
+    """Read-only partitions off the tablet: each --dump LABEL=DEV:FIRST:BLOCKS (4096-byte blocks of /dev/DEV, any LUN's node)
+    is streamed into OUT/dump-LABEL.img, hashed twice (once as it arrives, once by the tablet's own `hash` of the same region)
+    and recorded in OUT/dump-LABEL.json. Nothing is written to the tablet. This is how a partition that Android will not show
+    a shell - persist, or the ABL's own persistent variables - ever reaches this repository."""
+    for spec in s.a.dump:
+        label, _, geom = spec.partition('=')
+        parts = geom.split(':')
+        s.need(len(parts) == 3 and label, f'--dump {spec}: want LABEL=DEV:FIRST:BLOCKS')
+        dev, first, blocks = parts[0], int(parts[1]), int(parts[2])
+        s.need(0 < blocks <= 512 * MiB, f'--dump {spec}: {blocks} blocks is not a sane region for one step')
+        dest = OUT / f'dump-{label}.img'
+        want = s.t('hash', dev, first, blocks, B, timeout=3600)['sha256']
+        n, got = s.receive(dev, first, blocks, B, [dest])
+        s.need(n == blocks * B, f'{label}: {n} bytes arrived, want {blocks * B}')
+        s.need(got == want, f'{label}: received sha256 {got} is not the tablet\'s {want}')
+        again = s.sha_nocache(dest)
+        s.need(again == want, f'{label}: {dest.name} read back without cache: {again}')
+        common.write_json(OUT / f'dump-{label}.json', {'file': dest.name, 'dev': dev, 'first': first, 'blocks': blocks,
+                                                      'bs': B, 'bytes': n, 'sha256': want,
+                                                      'time': time.strftime('%Y-%m-%d %H:%M:%S')})
+        s.log(f'  ok    dumped {dev}+{first}..{first + blocks - 1} ({n} bytes) to {dest.name}, sha256 {want[:16]}')
+
+
 def map_nodes(s):
     r = s.t('map')
     if not r:
@@ -3311,6 +3336,8 @@ def main():
                    help='let --boot-image be a pad-boot-image.py image: partition-sized and with NO AVB seal, the owner-approved '
                         'route for a unit that does not hold the boot_a signing key (WRITE-PLAN.md, Slot A boot triplet write). '
                         'Every use is printed twice, and rollback boot-a still restores the verified backup.')
+    p.add_argument('--dump', action='append', default=[], metavar='LABEL=DEV:FIRST:BLOCKS',
+                   help='one read-only region for the dump step: 4096-byte blocks of /dev/DEV; repeatable')
     p.add_argument('--selector-r1', nargs=2, metavar=('BOOT_SHA256', 'ESP_SHA256'),
                    help='attest an observed write-free selector R1 pass for the signed boot image and live ESP')
     p.add_argument('--dump-image', default=str(D / 'out/ram-dump/boot-piano-macos-ram-A-bundled.img'))
