@@ -4,8 +4,8 @@
      tooling/userland/idle-quiet-labels.txt). Same script as class A, different list, different receipt directory and different
      printed tag, so the two units never overwrite each other.
      Install as /Library/LaunchDaemons/com.unixnu.piano-idle-quiet-policy.plist (root:wheel 644), with the script at
-     /usr/local/libexec/piano-classa-policy (root:wheel 755) and the list at /usr/local/share/piano/idle-quiet-labels (644):
-     configs/userland.toml, docs/userland.md. One run per boot; --remove restores every label to the override it had before us. -->
+     /usr/local/libexec/piano-classa-policy (root:wheel 755) and the list at /usr/local/share/piano/policy/idle-quiet-labels (644):
+     configs/userland.toml, docs/userland.md. One run per boot; its remove option restores every label to the override it had before us. -->
 <plist version="1.0">
 <dict>
   <key>Label</key><string>com.unixnu.piano-idle-quiet-policy</string>
@@ -17,7 +17,7 @@
   </array>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>PIANO_CLASSA_LABELS_FILE</key><string>/usr/local/share/piano/idle-quiet-labels</string>
+    <key>PIANO_CLASSA_LABELS_FILE</key><string>/usr/local/share/piano/policy/idle-quiet-labels</string>
     <key>PIANO_CLASSA_STATE</key><string>idle-quiet-policy</string>
     <key>PIANO_CLASSA_TAG</key><string>idlequiet1</string>
   </dict>

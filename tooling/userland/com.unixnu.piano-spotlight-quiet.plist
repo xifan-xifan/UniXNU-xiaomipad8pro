@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- UniXNU-piano: leave Spotlight indexing off on the Data volume, so a boot does not burn its first minutes in
+     mdworker_shared (tooling/userland/piano-spotlight-quiet.sh). Install as
+     /Library/LaunchDaemons/com.unixnu.piano-spotlight-quiet.plist (root:wheel 644) with the script at
+     /usr/local/libexec/piano-spotlight-quiet (root:wheel 755): configs/userland.toml, docs/userland.md.
+     One run per boot (LaunchOnlyOnce). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.unixnu.piano-spotlight-quiet</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>/usr/local/libexec/piano-spotlight-quiet</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>LaunchOnlyOnce</key><true/>
+</dict>
+</plist>

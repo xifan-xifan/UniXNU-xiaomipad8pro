@@ -1,6 +1,6 @@
 # Idle-quiet group: what the boot census caught spending CPU on a machine that can never use the answer.
 # Read by tooling/userland/piano-classa-policy.sh through PIANO_CLASSA_LABELS_FILE (one label per line, # starts a comment),
-# installed as /usr/local/share/piano/idle-quiet-labels. Every label here is a real /System/Library/LaunchDaemons name, checked
+# installed as /usr/local/share/piano/policy/idle-quiet-labels. Every label here is a real /System/Library/LaunchDaemons name, checked
 # on the tablet on 2026-11-29 by listing that directory, and every one has a measured cost from
 # docs/results-2026-11-29-the-census-names-the-boot-window-and-a-clock-step.md or the 2026-11-29 05:51 boot.
 # Not here on purpose: dasd (the scheduler docs/policy.md 4.1 leans on), trustd (certificate validation, and the Wi-Fi supplicant

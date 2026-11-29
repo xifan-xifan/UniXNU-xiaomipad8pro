@@ -127,8 +127,10 @@ def manifest_tests(tmp):
     check(names['piano-wifi']['planned'] and not any(u['planned'] for n, u in names.items() if n != 'piano-wifi'),
           'piano-wifi is the one planned unit')
     # cikl1 (2026-11-22): the legacy CIKL policy is retired (off; its binary stays for piano-coreimage-restore's --remove)
-    check(all(u['on'] for u in plan['units'] if u['name'] != 'piano-coreimage-compat') and not names['piano-coreimage-compat']['on']
-          and names['piano-coreimage-restore']['on'], 'every unit is on in the installed profile but the retired piano-coreimage-compat')
+    OFF_BY_DESIGN = {'piano-coreimage-compat', 'piano-boot-probe'}   # the retired CIKL policy and the diagnostic boot probe
+    check(all(u['on'] for u in plan['units'] if u['name'] not in OFF_BY_DESIGN)
+          and all(not names[n]['on'] for n in OFF_BY_DESIGN) and names['piano-coreimage-restore']['on'],
+          'every unit is on in the installed profile but the retired piano-coreimage-compat and the diagnostic piano-boot-probe')
     dests = [f['dest'] for u in plan['units'] for f in u['files']]
     check(len(dests) == len(set(dests)) and all(d.rsplit('/', 1)[0] in stage.DIRS for d in dests), 'destinations unique, in the allowed directories')
     out = io.StringIO()
@@ -250,13 +252,13 @@ def manifest_tests(tmp):
     check(all(stage.dest_kind(d) == 'file' for d in hok) and not any(stage.dest_kind(d) for d in hno),
           'dest_kind: a HAL plug-in\'s Contents/Info.plist, MacOS/, Resources/ and _CodeSignature/ files only')
     ok = ['/Library/GPUBundles/A.bundle/Contents/Info.plist', '/Library/GPUBundles/A.bundle/Contents/MacOS/A',
-          '/Library/GPUBundles/A.bundle/Contents/Resources/x.metallib', '/usr/local/bin/x', '/usr/local/share/piano/wallpaper/x.png']
+          '/Library/GPUBundles/A.bundle/Contents/Resources/x.metallib', '/usr/local/bin/x', '/usr/local/share/piano/wallpaper/x.png', '/usr/local/share/piano/policy/idle-quiet-labels']
     no = ['/Library/GPUBundles/A.bundle/Info.plist', '/Library/GPUBundles/A.bundle/Contents/MacOS/../../x',
           '/Library/GPUBundles/A.bundle/Contents/MacOS/.hidden', '/Library/GPUBundles/x', '/Library/GPUBundles/A.kext/Contents/Info.plist',
           '/Library/GPUBundles/A.bundle/Contents/MacOS/sub/x', '/System/Library/Extensions/A.bundle/Contents/Info.plist',
           '/usr/local/share/x', '/usr/local/share/piano/x', '/usr/local/share/piano/wallpaper/sub/x']
     check(all(stage.dest_kind(d) == 'file' for d in ok) and not any(stage.dest_kind(d) for d in no),
-          'dest_kind: a bundle\'s Contents/Info.plist, MacOS/ and Resources/ files only; /usr/local/share/piano/wallpaper/ only')
+          'dest_kind: a bundle\'s Contents/Info.plist, MacOS/ and Resources/ files only; the wallpaper and policy directories under /usr/local/share/piano only')
 
 
 # ---- 2. the installer --------------------------------------------------------------------------------------------------------
@@ -776,6 +778,45 @@ def login_idle_tests(tmp):
 
 # ---- 4-7: trust cache, cdhash, seed, live ------------------------------------------------------------------------------------
 
+def spotlight_tests(tmp):
+    print('3d. the volume under /Users keeps Spotlight off')
+    script = HERE / 'piano-spotlight-quiet.sh'
+    for shell in SHELLS:
+        tag = Path(shell).name
+        base = tmp / f'spot-{tag}'
+        state = base / 'state'
+        stub = base / 'mdutil'
+        base.mkdir(parents=True)
+        write(stub, '#!/bin/sh\n'
+                    'case "$1" in\n'
+                    '  -s) printf "%s:\\n" "$2"; case "$(cat "$PIANO_STORM_STATE" 2> /dev/null)" in\n'
+                    '        enabled)  printf "\\tIndexing enabled. \\n" ;;\n'
+                    '        off)      printf "\\tIndexing disabled.\\n" ;;\n'
+                    '        *)        printf "\\tIndexing state unknown.\\n" ;;\n'
+                    '      esac ;;\n'
+                    '  -i) [ "$2" = off ] && echo off > "$PIANO_STORM_STATE"; echo "mdutil: disabling" >&2 ;;\n'
+                    'esac\n'
+                    'exit 0\n', 0o755)
+        env = {**os.environ, 'PIANO_MDUTIL': str(stub), 'PIANO_VOLUME': '/Fake/Data',
+               'PIANO_STORM_STATE': str(state),
+               'PATH': f'/usr/bin:/bin:/usr/sbin:/sbin'}
+
+        def run():
+            r = sh([shell, str(script)], timeout=60, env=env, capture_output=True, text=True)
+            return r.returncode, r.stdout
+
+        state.write_text('enabled', encoding='utf-8')
+        code, out = run()
+        check(code == 0 and state.read_text(encoding='utf-8').strip() == 'off' and 'indexing off on /Fake/Data' in out,
+              f'{tag}: an enabled volume gets indexing turned off')
+        code, out = run()
+        check(code == 0 and 'already' in out, f'{tag}: the second run changes nothing')
+        state.write_text('unreadable', encoding='utf-8')
+        code, out = run()
+        check(code == 1 and 'not readable' in out and state.read_text(encoding='utf-8') == 'unreadable',
+              f'{tag}: an unreadable state is reported, not fought')
+
+
 def btm_tests(tmp):
     print('3a. BTM-stable launcher (docs/userland.md section 3a)')
     dests = {'/usr/local/libexec/tool', '/usr/local/libexec/tool.sh'}
@@ -1159,8 +1200,8 @@ def live_tests(tmp):
                               '/usr/local/libexec/piano-wifi-supplicant', '/usr/local/bin/piano-camera-default',
                               '/usr/local/bin/piano-camera-runtime', '/usr/local/bin/piano-charge-config',
                               '/usr/local/bin/piano-coreimage-compat', '/usr/local/libexec/piano-brightness-sync',
-                              '/usr/local/libexec/piano-login-readiness', '/usr/local/libexec/piano-wifi-controls'},
-              'fourteen Mach-Os with CDHashes: ' + ', '.join(f'{Path(d).name} {h[:12]}' for d, h in sorted(machos.items())))
+                              '/usr/local/libexec/piano-login-readiness', '/usr/local/libexec/piano-wifi-controls', '/usr/local/bin/gop-shot'},
+              'fifteen Mach-Os with CDHashes: ' + ', '.join(f'{Path(d).name} {h[:12]}' for d, h in sorted(machos.items())))
         jobs = {}
         for f in real['files']:
             if f['kind'] in ('daemon', 'agent'):
@@ -1189,11 +1230,13 @@ def live_tests(tmp):
                 f'gui/{rig.uid}/com.unixnu.piano-camera-default', f'gui/{rig.uid}/com.unixnu.piano-coreimage-restore',
                 'system/com.unixnu.piano-brightness-sync', 'system/com.unixnu.piano-charge-config', 'system/com.unixnu.piano-keyboard-type',
                 'system/com.unixnu.piano-lw-quiet', 'system/com.unixnu.piano-wifi-controls',
-                'system/com.unixnu.piano-login-idle'}
+                'system/com.unixnu.piano-login-idle', 'system/com.unixnu.piano-spotlight-quiet',
+                'system/com.unixnu.piano-classa-policy', 'system/com.unixnu.piano-idle-quiet-policy',
+                'system/com.unixnu.piano-powerlog-policy', 'system/com.unixnu.piano-sshd', 'system/com.unixnu.piano-watchdog-policy'}
         check(code == 0 and rig.loaded() == want and rig.root('/usr/local/bin/piano-torch').is_file() and
               rig.root('/usr/local/bin/piano-ir').is_file() and
               rig.root('/usr/local/share/piano/wallpaper/still.png').read_bytes()[:8] == b'\x89PNG\r\n\x1a\n',
-              f'the real staging installed on a scratch root ({sorted(rig.loaded() ^ want) or "as wanted"}): fifteen daemons (the '
+              f'the real staging installed on a scratch root ({sorted(rig.loaded() ^ want) or "as wanted"}): twenty-one daemons (the '
               'airportd-kick of 88f4171e counted) and the six agents loaded (the slim session poster counted; the retired coreimage-compat off), piano-torch and piano-ir in /usr/local/bin, '
               'the still picture in /usr/local/share/piano/wallpaper')
         code, out = rig.run('--check')
@@ -1233,6 +1276,7 @@ def main():
         pmset_tests(tmp / 'p')
         keyboard_tests(tmp / 'k')
         login_idle_tests(tmp / 'o')
+        spotlight_tests(tmp / 'o')
         btm_tests(tmp / 'b')
         link_tests(tmp / 'l')
         if quick:

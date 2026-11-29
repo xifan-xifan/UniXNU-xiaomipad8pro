@@ -94,6 +94,7 @@ from boot_args import merged_reader_destinations  # noqa: E402
 FORMAT = 3   # optional captured camera approval and signed apps exist before launchd
 INSTALLER = D / 'tooling/userland/install.sh'
 DIRS = {'/Library/LaunchDaemons': 'daemon', '/Library/LaunchAgents': 'agent', '/usr/local/bin': 'file', '/usr/local/libexec': 'file',
+        '/usr/local/share/piano/policy': 'file',   # the idle-quiet label list (unit piano-idle-quiet-policy)
         '/usr/local/share/piano/wallpaper': 'file'}   # the last: the still wallpaper's data files (unit piano-still-wallpaper)
 # A Metal plugin bundle's files (IOGPU looks for <MetalPluginName>.bundle in /Library/GPUBundles first; docs/data-store.md section 5):
 # Contents/Info.plist, Contents/MacOS/<file>, Contents/Resources/<file>.
