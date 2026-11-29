@@ -25,6 +25,17 @@ function FindBoard {
 $key = 'E:\project\UniXNU-xiaomipad8pro\retained\backups\usb-dev-key\dev2'
 $log = Join-Path $D "logs\usb-console\$Name-com.log"
 $fastboot = Join-Path $D 'out\pt33\platform-tools\fastboot.exe'
+# The A/B bookkeeping is a trap for unattended rounds: ABL spends one slot-retry-count:a on every boot attempt and only an
+# Android boot ever marks the slot successful, so each macOS boot costs one retry. At zero ABL marks slot A unbootable and the
+# tablet waits in fastboot until a host touches it, which is what stopped the ul29 second hard reset and the ul30 cold2 round.
+# `fastboot --set-active=a` puts the count back to 7 and clears unbootable without writing any partition, so a round that finds
+# the tablet stuck in ABL refreshes the slot and reboots instead of leaving it there.
+function SlotGet([string]$v) { ((((& $fastboot -s $Serial getvar $v 2>&1) | Out-String) -split "`r?`n") | Where-Object { $_ -match ":" } | Select-Object -First 1).Trim() }
+function Refresh-Slot([string]$why) {
+  "slot: refreshing because $why; pre $(SlotGet "slot-retry-count:a") / $(SlotGet "slot-unbootable:a")"
+  ((& $fastboot -s $Serial --set-active=a 2>&1) | Out-String) -split "`r?`n" | Where-Object { $_.Trim() } | ForEach-Object { "slot: $($_.Trim())" }
+  "slot: post $(SlotGet "slot-retry-count:a") / $(SlotGet "slot-unbootable:a")"
+}
 $swaps = 0
 function SshRemote([string]$cmd,[int]$tries=1,[int]$waitS=12){
   for($i=1;$i -le $tries;$i++){
@@ -79,6 +90,14 @@ while((Get-Date) -lt $deadline){
   Start-Sleep -Seconds 10
 }
 StopCapture $capture
+if (-not $healthy) {
+  $inbox = (((& $fastboot devices 2>&1) | Out-String) -match $Serial)
+  if ($inbox) {
+    Refresh-Slot "no healthy line arrived and the tablet is answering in fastboot"
+    ((& $fastboot -s $Serial reboot 2>&1) | Out-String) -split "`r?`n" | Where-Object { $_.Trim() } | ForEach-Object { "fastboot reboot after the slot refresh: $($_.Trim())" }
+    Start-Sleep -Seconds 200
+  }
+}
 "armed:   $armed"
 "store:   $(if($store){ ($store -replace '^.*Data store state','Data store state').Substring(0,[Math]::Min(150,$store.Length)) }else{'MISSING'})"
 "launchd: $launchd"
