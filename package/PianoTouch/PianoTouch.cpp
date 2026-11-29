@@ -2267,12 +2267,16 @@ void PianoTouch::stats(uint64_t now)
   types[0] = 0;
   for (unsigned k = 0; k < 8 && fTypeCount[k]; ++k) append(types, sizeof types, used, "%s%u:%u", used ? " " : "", fTypes[k], fTypeCount[k]);
   note("frames at %llu s: %llu reads/s, %llu edges/s; edges %u, reads %u (data %u: checksum ok %u, bad %u, inconsistent %u; handshake %u, "
-       "watchdog %u), read errors %u, counter gaps %u; types {%s}; read %llu us avg, %u max; matrix %s, decoded %u, peak %d; contacts %u; reread %u (%u taken back), bad on edge/level/blind %u/%u/%u, bad first-diff front/middle/tail/no-whole %u/%u/%u/%u",
+       "watchdog %u), read errors %u, counter gaps %u; types {%s}; read %llu us avg, %u max; matrix %s, decoded %u, peak %d; contacts %u",
        (unsigned long long)((now - fStartMs) / 1000), (unsigned long long)(fReadsSinceStats * 1000ull / span),
        (unsigned long long)(fEdgesSinceStats * 1000ull / span), fEdges, fReads, fData, fGood, fBad, fInconsistent, fHand, fWdt,
        fReadErrors, fGaps, types, (unsigned long long)(fReads ? fReadUsSum / fReads : 0), fReadUsMax,
        fMatrix->haveReference ? "referenced" : fMatrix->refType >= 0 ? "learning the reference" : "learning the type", fMatrix->frames,
-       fMatrix->maxDelta, fTracker.downs,
+       fMatrix->maxDelta, fTracker.downs);
+  // The bad-frame breakdown rides on its own line: note() caps a line at 400 characters, so appended here it sat past the cap and
+  // never reached the console, which is why a run reported the bad count without ever saying what the bad frames were made of.
+  note("frames bad detail: reread %u (%u taken back), bad on edge/level/blind %u/%u/%u, first-diff front/middle/tail/no-whole "
+       "%u/%u/%u/%u",
        fReread, fRereadOk, fBadEdge, fBadLevel, fBadBlind, fBadFront, fBadMiddle, fBadTail, fBadNoWhole);
   // The pace's evidence (TouchPace.h): reads no edge started (by the line's level, by the timeout), the line now, the watchdog.
   note("frames: reads %u: %u on an edge, %u on the line still high, %u without either; gpio162 now %u; watchdog frames %u, downloads "
