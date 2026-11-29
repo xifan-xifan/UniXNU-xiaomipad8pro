@@ -100,10 +100,20 @@ A/B 元数据这几个时刻的实测（每次进 fastboot 都读三个 getvar�
   `wifi-verify.ps1` 和 `cold-boot-round.ps1` 都加了 `-o LogLevel=ERROR`。
 - `cold-boot-round.ps1` 之前只在本地，这次才进仓库。
 
+
+## 补：装机集上的硬复位也过了（12:07 追加）
+
+同一块 `ul23-pon` ESP，不靠 `piano-reset-after`，直接在 COM5 的启动守卫控制口发 `reset` 强制一次硬复位（`cold-boot-round.ps1 -Mode console`）：
+
+- 复位前 11:57:55 写 `ul23-hard1.txt` `d9e7373287aec52749ea8b8af1e1b2df`；11:57:56 发出 `reset`；11:58:21 板上已经在起 macOS（`kern.boottime` 11:58:21，掉线 25 秒）。
+- 守卫：`armed` → `exec of launchd at 2 s` → `healthy after 180 s, restart reason normal`；Data 仍是 `state 2 (resumed)`，seed `b2583ea5`。
+- 12:07:50 读回：`ul23-hard1` `d9e73732`、`ul23-cold3` `cf3bb7eb`、`ul23-sw2-macos` `9f75fd83` 全部一致。
+- PMK8550 的这次记录（`logs\usb-console\ul23-hard1-com.log`）：`RESET reset-trigger=PS_HOLD` → `RESET reset-type=HARD` → OFF 段 → `PON PON-sequence-start` → `warm-count=0` → `PON-success`，
+  和 ul21-reset 那次定时硬复位逐条同形，所以"装机集上硬复位能不能自己回 macOS、Data 还在不在"这一条不用再另做一块带 `piano-reset-after` 的 ESP。
+
 ## 还欠
 
-- 装机集上的"硬复位自己回 macOS"：当前集没有 `piano-reset-after`，要么临时做一块 `ul24 = ul23 + piano-reset-after=900` 走完再换回，
-  要么按 ul21-reset 那次算（那一集和当前集只差这一个参数，见 `results-2026-11-29-the-hard-reset-comes-back-on-its-own.md`）。
+- 装机集上的硬复位见本页“补”那一节，已经过了，不用再切一块带 `piano-reset-after` 的 ESP。
 - macOS 一直启动时 retry-count 只减不加（6→3 实测），掉到 0 之后 ABL 的行为没实测；日用要不要定期去标一次 successful。
 - 音频真出声、亮度肉眼变暗：只有机主能确认。
 - 4K HEVC：`PianoVideoVT V9d: HEVC decline ... native-reserve 0 ... status -12910` 还没追。

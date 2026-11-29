@@ -11,7 +11,8 @@ macOS 这条路上没人标 —— 三轮 macOS 冷启动把 retry 从 6 吃到 
 同段那条 `swap_wait(...) = 0xe00002d5 (20000 failures)` 是非阻塞问"换完没"，不是错误率（`NativeGopDisplay.cpp:1554-1567`）。
 工具：`switch-round.ps1` 不再依赖 `Get-FileHash`（它在这台机器上不解析，害得一条腿停在 ABL），两个 ssh 脚本加 `-o LogLevel=ERROR`（`de877538`，之前 ssh 告警被 `2>&1` 混进标记正文）。
 见 `docs/results-2026-11-29-three-cold-boots-a-second-switch-round-and-the-brightness-ladder.md`。
-还欠：装机集上的硬复位自己回、retry 到 0 的行为、音频真出声和亮度肉眼的机主确认、4K HEVC `native-reserve 0 status -12910`。
+装机集上的硬复位也过了：12:07 那次在 COM5 控制口发 `reset` 强制硬复位，`reset-trigger=PS_HOLD`/`reset-type=HARD` → `warm-count=0` → `PON-success`，掉线 25 秒自己回 macOS，`ul23-hard1` `d9e73732` 连同 `ul23-cold3`、`ul23-sw2-macos` 一起读回一致（不用再切带 `piano-reset-after` 的 ESP）。
+还欠：retry 到 0 的行为、音频真出声和亮度肉眼的机主确认、4K HEVC `native-reserve 0 status -12910`。
 ## 2026-11-29 上午(2)：桌面是 Adreno 在合成（旧结论作废）、GUI 自动化通了、正常重启过了；亮度键仍未接上
 
 纠正：`ioreg` 的 `busy 0` 不是"没用显卡"。`NativeAdrenoGpu`/`AGXAccelerator` 都是 `registered, matched, active`，
