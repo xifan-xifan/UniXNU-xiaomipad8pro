@@ -84,3 +84,22 @@ PianoTouch: display off: touch muted (nothing reported), the latch looked at onc
 2. `ul27-snap.img`（`d192ae7a80…`）还没刷。刷了以后 `gop-shot` 被拒时才会打 `EBUSY reason=` 带 DPU 前后目标样本，`machdep.piano_dpu_snapshot` 也才有。
 3. 三轮冷启动 + 两轮双向切换仍要在装机集上跑（`tooling/native/acceptance-rounds.ps1`，走 Wi-Fi 那条腿）。
 4. 串口遥测仍约 4 KB/s（`PianoPower` 每 seq 十行上下 + `PianoA830` 一整组），COM5 缓冲落后 3–4 分钟；`live off` 只是关这条口的转发。
+
+## 六、根因就是屏保的空闲计时器，一行用户态设置修掉（16:06 实测）
+
+上面写"屏保域是空的"没有说全：空域等于**没有覆盖默认值**，而登录窗用的是屏保的默认空闲时间。把空闲时间显式设成 0 之后，同一条锁屏路径不再关屏：
+
+```
+defaults -currentHost write com.apple.screensaver idleTime -int 0        # 登录窗看的是 host 域
+defaults write /Library/Preferences/com.apple.screensaver idleTime -int 0
+defaults write /Users/piano/Library/Preferences/com.apple.screensaver idleTime -int 0; launchctl asuser 501 killall -u piano cfprefsd
+```
+
+改完之后 `CGSession -suspend` 锁屏，从 16:06:18 起连拍五张全 `source=flip`；再补用户域之后 16:08:16 到 16:10:01 又连拍六张仍全 `source=flip`，
+`pmset -g log` 里 16:03:38 `Display is turned on` 之后没有再出现 `turned off`（对比改之前 15:53:41→15:54:12、15:58:11→15:58:41 两次 30 s 关）。
+同一时段 `load averages 1.79`，也就是这不靠持续喂帧维持。这条要落到 userland 里，别让下一次出图又变回去。
+
+顺带第一次看到真·桌面像素（`logs/shots/desktop-k1.png`，`source=flip`）：菜单栏、Dock 全套图标、Finder 侧栏、桌面上的标记文件都正常，
+**没有**机主先前报的左上角绿紫块，也没有扫描带或撕裂。唯一看出来的一处不对：Safari 两个标签标题都在（`UL24 SAFARI OK`、`Example Domain`），
+正文区域整块空白——WebContent 那块 surface 没画出来，和 `docs/drivers/soft-metal.md` 里"非 Metal 合成器下 detached / flattened layer 会走
+`TODO: software compositor support.` 跳过"那条对得上，单独记一笔。
