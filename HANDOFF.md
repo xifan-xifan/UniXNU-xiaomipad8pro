@@ -1,4 +1,12 @@
 
+## 2026-11-29 08:36：第二轮双向切换补完，当前装机集的"两轮 + 正常重启 + Data 读回"齐了
+
+`ul20-switch2.txt` `25f555fc` → bootflag 161 → HyperOS 3.0.309 → `adb reboot bootloader` → ABL → `fastboot reboot` → 08:36:09 回 macOS，flag 回 0，
+四个 Data 标记（`25f555fc`/`c659733f`/`8c08bc73`/`578aeb1f`）全部读回一致，两套策略 PASS，flip 模式仍在。
+坑：`nohup shutdown -r now &` 挂在 ssh 上不会执行（ssh 一断就没跑），要用同步的 `sync; shutdown -r now`；bootflag 是先落盘的持久位，补一条重启就照常切。
+还欠：三次冷启动（要实体键）、当前集上的硬复位恢复（`esp-7ccdd855-k273-ul21-reset.img` `3bf80f9c...` 已备好待刷）、v2 日用项（显示连续运动实测被 `osascript` accessibility 授权挡住）。
+见 `docs/results-2026-11-29-idle-quiet-lands-and-the-switch-round-reruns.md` 第六节。
+
 ## 2026-11-29 上午：idle-quiet 上板、正常重启与一轮双向切换在 ul20-flip 上重跑过
 
 17 条 idle-quiet（含补进去的 `com.apple.ReportMemoryException`、`com.apple.fairplaydeviceidentityd`，`ced525c3`）按 `configs/userland.toml` 落点装到板上，

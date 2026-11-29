@@ -70,3 +70,17 @@ flip 模式跨过重启和切换都还在：`machdep.native_gop_flip_lossless=1`
 `esp-7ccdd855-k273-ul21-reset.img` `3bf80f9c9d261656ed798636039ea6432aaf1f7a94547ca53df2e65d95a21577`：
 ul20-flip 再加 `piano-reset-after=900`（装载行 694→716 B，和 11-28 那次"无人值守硬复位走通"用的同一个开关），
 用来在当前装机集上复测硬复位恢复。没刷，因为日常镜像每 15 min 自复位不适合长期装机；要跑验收窗口时再刷。
+
+## 六、第二轮双向切换也过了（08:31-08:36，同一份 ul20-flip）
+
+08:31:28 写 `ul20-switch2.txt`（`switch2-20261129-083128`，md5 `25f555fc05fc186b24bb559df7b6559e`）→ `machdep.piano_bootflag: 0 -> 161`。
+这里踩到一个自己的坑：把 `shutdown -r now` 用 `nohup ... &` 挂在 ssh 上，ssh 一断它就没跑，板子原地不动
+（`sysctl machdep.piano_bootflag` 仍是 161、标记还在、uptime 连续）——请求位是持久在 SDAM 里的，所以补一条
+同步的 `sync; shutdown -r now` 就照常切过去了。这一点值得记住：**bootflag 是先落盘的动作，重启是后一步，两者分开可恢复**。
+
+`shutdown -r now` → +75 s adb 见到 `OS3.0.309.0.WPYCNXM`、`sys.boot_completed=1`、`ro.boot.slot_suffix=_a` →
+`adb reboot bootloader` → 14 s 后 ABL（`current-slot:a`、`slot-successful:a:yes`、`slot-retry-count:a:2`）→ `fastboot reboot` →
+08:36:09 回 macOS，`machdep.piano_bootflag` 读回 `0`，四个标记全部一致：
+`25f555fc`（本轮）、`c659733f`（上一轮）、`8c08bc73`（正常重启那发）、`578aeb1f`（round3）。
+两套策略仍 PASS（`labels=9 policy=classa1` / `labels=17 policy=idlequiet1`），flip 模式仍在（`native_gop_flip_lossless=1`、`piano_dpu_clean_threads=1`）。
+验收口径：两轮 macOS→HyperOS→macOS 软件切换在当前装机集 `624535ff + 4388d97a` 上成立，Data 跨这两轮和一次正常重启读回全部一致。
