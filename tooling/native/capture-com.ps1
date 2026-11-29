@@ -1,41 +1,83 @@
 # Captures the tablet's PianoDwc3 CDC-ACM ports (piano-usb=2) on Windows, without external packages.
 # Ports appear/disappear with the gadget; every byte is written raw and the open/close events are logged inline.
-param([string]$OutFile='ufs227-com.log',[int]$Seconds=200,[string[]]$ExcludePorts=@())
+# Foreground (the default, what a round calls): one capture of $Seconds, and it tells any resident capture to stand aside
+#   by touching logs\usb-console\.busy for the duration. A spontaneous reboot is exactly the thing a round cannot catch, so
+#   between rounds run one resident capture: -Resident holds the port indefinitely, rotates the file every $RotateMinutes,
+#   and hands the ports back within a second while a foreground capture wants them.
+param([string]$OutFile='ufs227-com.log',[int]$Seconds=200,[string[]]$ExcludePorts=@(),[switch]$Resident,[int]$RotateMinutes=30)
 $ErrorActionPreference='Continue'
-if([IO.Path]::IsPathRooted($OutFile)){ $log=$OutFile } else { $log=Join-Path (Get-Location).Path $OutFile }   # Join-Path in 5.1 glues an absolute child onto the cwd instead of using it, which used to throw here and leave the boot uncaptured
-$sw=New-Object IO.StreamWriter($log,$false,[Text.Encoding]::UTF8)
-function Log($s){ $sw.WriteLine(('### {0:HH:mm:ss.fff} {1}' -f (Get-Date),$s)); $sw.Flush() }
-$ports=@{}
-$deadline=(Get-Date).AddSeconds($Seconds)
-Log "capture start, ${Seconds}s"
-while((Get-Date) -lt $deadline){
-  foreach($name in [IO.Ports.SerialPort]::GetPortNames()){
-    if($ExcludePorts -contains $name){ continue }
-    if(-not $ports.ContainsKey($name)){
-      try{
-        $sp=New-Object IO.Ports.SerialPort -ArgumentList @($name,115200,'None',8,'One')
-        $sp.ReadBufferSize=65536; $sp.ReadTimeout=100; $sp.DtrEnable=$true; $sp.RtsEnable=$true
-        $sp.Open()
-        $ports[$name]=$sp
-        Log "OPEN $name"
-      }catch{ Log ("open failed $name : " + $_.Exception.Message) }
-    }
-  }
-  foreach($k in @($ports.Keys)){
-    $sp=$ports[$k]
-    if(-not $sp.IsOpen){ Log "CLOSED $k"; $ports.Remove($k); continue }
-    try{
-      while($sp.BytesToRead -gt 0){
-        $n=$sp.BytesToRead
-        $buf=New-Object byte[] $n
-        $r=$sp.Read($buf,0,$n)
-        if($r -le 0){break}
-        $sw.Write([Text.Encoding]::ASCII.GetString($buf,0,$r)); $sw.Flush()
-      }
-    }catch{ Log ("read error $k : " + $_.Exception.Message) }
-  }
-  Start-Sleep -Milliseconds 40
+$pause = Join-Path (Split-Path -Parent (Join-Path (Get-Location).Path 'logs\usb-console\x')) '.busy'
+function Pause-Wanted {
+  if (-not (Test-Path $pause)) { return $false }
+  return ((Get-Date) - (Get-Item $pause).LastWriteTime).TotalMinutes -lt 10      # an older marker is a crashed capture, not a round
 }
-foreach($sp in $ports.Values){ try{$sp.Close()}catch{} }
-Log "capture end"
-$sw.Close()
+function Segment([string]$path, [int]$secs) {
+  $sw = New-Object IO.StreamWriter($path, $false, [Text.Encoding]::UTF8)
+  function Log($s) { $sw.WriteLine(('### {0:HH:mm:ss.fff} {1}' -f (Get-Date), $s)); $sw.Flush() }
+  $ports = @{}
+  $failed = @{}
+  $deadline = (Get-Date).AddSeconds($secs)
+  Log "capture start, ${secs}s"
+  while ((Get-Date) -lt $deadline) {
+    $stand = $Resident -and (Pause-Wanted)
+    if ($stand) {
+      foreach ($p in @($ports.Values)) { try { $p.Close() } catch {} }
+      if ($ports.Count -gt 0 -or -not $yielded) { Log 'yielding the ports to a foreground capture'; $yielded = $true }
+      $ports.Clear(); Start-Sleep -Milliseconds 500; $deadline = (Get-Date).AddSeconds($secs); continue
+    }
+    $yielded = $false
+    foreach ($name in [IO.Ports.SerialPort]::GetPortNames()) {
+      if ($ExcludePorts -contains $name) { continue }
+      if (-not $ports.ContainsKey($name)) {
+        try {
+          $sp = New-Object IO.Ports.SerialPort -ArgumentList @($name, 115200, 'None', 8, 'One')
+          $sp.ReadBufferSize = 65536; $sp.ReadTimeout = 100; $sp.DtrEnable = $true; $sp.RtsEnable = $true
+          $sp.Open()
+          $ports[$name] = $sp
+          Log "OPEN $name"
+          if ($failed.Remove($name) -and $Resident) { Log "back after $name" }
+        } catch {
+          if ((-not $failed.ContainsKey($name)) -or (((Get-Date) - $failed[$name]).TotalSeconds -gt 20)) {
+            Log ('open failed ' + $name + ' : ' + $_.Exception.Message); $failed[$name] = Get-Date
+          }
+        }
+      }
+    }
+    foreach ($k in @($ports.Keys)) {
+      $sp = $ports[$k]
+      if (-not $sp.IsOpen) { Log "CLOSED $k"; $ports.Remove($k); continue }
+      try {
+        while ($sp.BytesToRead -gt 0) {
+          $n = $sp.BytesToRead
+          $buf = New-Object byte[] $n
+          $r = $sp.Read($buf, 0, $n)
+          if ($r -le 0) { break }
+          $sw.Write([Text.Encoding]::ASCII.GetString($buf, 0, $r)); $sw.Flush()
+        }
+      } catch { Log ("read error $k : " + $_.Exception.Message); try { $sp.Close() } catch {}; $ports.Remove($k) }
+    }
+    Start-Sleep -Milliseconds 40
+  }
+  foreach ($sp in @($ports.Values)) { try { $sp.Close() } catch {} }
+  Log 'capture end'
+  $sw.Close()
+}
+if ($Resident) {
+  $dir = Join-Path (Get-Location).Path 'logs\usb-console\resident'
+  if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+  while ($true) {
+    while (Pause-Wanted) { Start-Sleep -Seconds 2 }                      # a round owns the console; stay off it
+    $f = Join-Path $dir ("com-" + (Get-Date -Format 'MMdd-HHmm') + '.log')
+    Segment $f ([math]::Max(60, $RotateMinutes * 60))
+    Start-Sleep -Seconds 2
+  }
+} else {
+  try {
+    if (-not (Test-Path (Split-Path -Parent $pause))) { New-Item -ItemType Directory -Path (Split-Path -Parent $pause) | Out-Null }
+    Set-Content -Path $pause -Value ("$PID $OutFile")
+    if ([IO.Path]::IsPathRooted($OutFile)) { $log = $OutFile } else { $log = Join-Path (Get-Location).Path $OutFile }   # Join-Path in 5.1 glues an absolute child onto the cwd instead of using it, which used to throw here and leave the boot uncaptured
+    Segment $log $Seconds
+  } finally {
+    if (Test-Path $pause) { Remove-Item $pause -Force -ErrorAction SilentlyContinue }
+  }
+}
