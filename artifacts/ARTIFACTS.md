@@ -676,3 +676,13 @@ plus `k273-store-header.img` `e36018d4...` (the old `bb6dd1c3` store header, sho
   —— ul20-flip + `piano-reset-after=900`；2026-11-29 09:03 装机，09:22:17 到点硬复位后 ABL 自动回 macOS（[实机记录](../docs/results-2026-11-29-the-hard-reset-comes-back-on-its-own.md)）。
 - `out/persistent/ul22-ps.img` 1073741824 B SHA-256 `558fecebf3303a16eb4c6be93a479340751f2389df4eb04684148aca6d2616fb`
   —— ul20-flip 全部参数 + `piano-power-ps=1`（补 `AppleSmartBattery`，让 `pmset` 报电量），装载行仍 694 B，RAM 窗口 13310 MiB。
+
+## 2026-11-29 中午起的装机集与触摸方向候选
+
+- `out/persistent/ul23-pon.img` 1073741824 B SHA-256 `affd1dabbdd6813aeb6d7470851529abbdea82d5d23777296ef2c5a08f40f1ea`
+  —— ul22-ps 全部参数 + `piano-pon-history=1`（PON 原因自证，冷启动那条判据靠它）；10:34 装机，`out/persistent/installed.json`。
+  三次冷启动、两轮双向切换、硬复位自回都在它上面过（[结果](../docs/results-2026-11-29-three-cold-boots-a-second-switch-round-and-the-brightness-ladder.md)）。
+- `out/persistent/ul24-touch.img` 1073741824 B SHA-256 `d26867a22f1830bd2be2cec5e02f0ed5f8d45cc0f5e518b59a32a8a7c7c49d21`
+  —— ul23 全部参数 + `piano-touch-flip=0`（这台 BOE 在原生 macOS 这条路上 Y 要正向；`piano-touch-flip` 压过构建里的
+  `PIANO_TOUCH_INVERT_Y=1`）。ADT 尾巴带这条，`kernel.macho` `d4892e26...`、trust cache `12c24bc4...`、seed `a1d64f60...`
+  与 ul23 逐字节相同，Data 存储口不变（`linux_data` LBA 117735999、seed `b2583ea517732505`）；在 mac `~/Codex/piano-esp` 构，scp 过来 SHA 相同。
