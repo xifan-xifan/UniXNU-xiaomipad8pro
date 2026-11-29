@@ -37,7 +37,8 @@ foreach ($intf in 'intf1', 'intf2') {
 }
 
 # 3. Night Shift: the callbacks macOS made, the PCC it last asked for, and what the two DSPP halves hold.
-L ('night shift calls: ' + (Board 'ioreg -l -c PianoDpu | grep night-shift-' -replace "`r?`n", ' '))
+$ns = Board 'ioreg -l -c PianoDpu | grep night-shift-' -replace "`r?`n", ' '
+L ('night shift calls: ' + $(if ($ns.Trim()) { $ns } else { 'no counters: native-gop-display-night-shift is out of ul37 on purpose - with it on, the desktop presented at 59.94 Hz instead of 118.78 Hz' }))
 L 'night shift: a non-zero pair above means the slice is in the install set; the dspp line below says whether macOS asks for anything (en 00000000 = identity = the switch is off in macOS)'
 L ('dspp in the snapshot: ' + (([regex]::Matches($s2, 'dspp[01][^\n]*') | ForEach-Object { $_.Value }) -join ' // '))
 L 'note: read the dspp line again with Night Shift switched on in macOS before calling the colour path dead'
