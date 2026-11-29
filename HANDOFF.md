@@ -1,3 +1,9 @@
+## 2026-11-29 晚上(4)：ul28-gpu 的日用仪表：DPU 计数器证明 120 Hz 连续扫描，电池/背光正常，外放是硬缺口
+
+`machdep.piano_dpu_snapshot` 两张隔 9.09 s：`intf1/intf2` 的 `frame` 65064→66156 = **1092 帧 = 120.1 Hz**，DSI `lanes/clk-status/fifo` 同步在变、`phy-err` 不累加——连续运动这条现在是 INTF 计数器级别的证据。GPU 在干活（`piano_gpu_busy busy_us 6556465 submits 6272 bursts 124`、`lvl=2 mhz=222 cap=13 cap_mhz=1050`）；电池 `95% charging 2:27 remaining present: true`；背光 `percent 45 writes 4 readbacks 1 errors 0`（键盘调亮度那档要机主手感确认，合成的 `key code 144/145` 不改 percent）。Wi-Fi 在硬复位之后复跑：网关 4/4、`captive.apple.com` `Success` code=200 0.049 s、`dig apple.com` 出地址。
+**外放现在是硬缺口**：`piano_audio_spk_state` 直说 `built without private/audio/spk-prot.bin and spk-re2…`，Windows 的 `private/`、`retained/` 和 mac-lan 的 `private/audio/` 都没有这两份校准，功放按设计上电不了——解除条件是 Android FSADSP `SP_RX/SP_TX` 的 V/I 校准（docs/drivers/audio.md 12/14 节），不是改参数。
+装机集带 `piano-login-idle`/`piano-spotlight-quiet` 那条要看清一件事：`build-k273-esp.py` 的设计是"这个 ESP 只有四个 payload 文件，多一个都拒"，而 `--layer` 是 `build-esp.py` 的能力；两个单元现在活在 Data 卷的 `/private/var/piano/userland/`，跨两次换 ESP、两次硬复位都还在，缺的是"从空 Data 重新装配"这条路，需要给 k273 builder 加层支持（含入口行字节预算，`macos-diag` 已经 1008/1023）。
+见 `docs/results-2026-11-29-daily-instruments-on-ul28-dpu-counters-battery-backlight-and-the-audio-gap.md`。
 ## 2026-11-29 晚上(3)：ul28-gpu 上两轮硬复位过了（第二轮复位时正在写盘），装机种子的 base 钉住，userland 信任检查通了
 
 `ul28-hard1` 18:29:20 COM5 `reset` → `PS_HOLD`/`HARD`/`warm-count=0`/`PON-success` 一次上电，`exec of launchd at 2 s` → `healthy after 180 s, restart reason normal`，18:33:59 `a083eb62…` 原样读回。
