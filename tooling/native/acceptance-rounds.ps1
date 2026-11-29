@@ -18,8 +18,8 @@ function L([string]$m) { Add-Content -Path $log -Encoding ascii -Value ((Get-Dat
 # Every line reaches the log as it arrives: a cold-boot leg runs ten minutes, and collecting the leg's whole output before writing
 # any of it left the log empty for all of them, which reads exactly like a hung tablet.
 function OneLeg([string]$file, [string[]]$argv_) {
-  if ($Board)   { $argv_ = $argv_ + @("-Board", $Board) }
-  if ($SshPort) { $argv_ = $argv_ + @("-SshPort", "$SshPort") }
+# The board address and the SSH port go only to the legs that declare them (see the cold leg below): switch-round.ps1
+# speaks fastboot and adb and has neither parameter, so appending -SshPort to it killed all four switch legs in one second (ul30b, 23:41).
   & $PS -NoProfile -ExecutionPolicy Bypass -File $file @argv_ 2>&1 |
     ForEach-Object { Add-Content -Path $log -Encoding ascii -Value ("    " + (($_ -replace '\s+', ' '))) }
   return $LASTEXITCODE
@@ -28,7 +28,10 @@ L ("=== acceptance on " + $Prefix + " :: " + $Note)
 $fail = 0
 for ($n = 1; $n -le $ColdBoots; $n++) {
   L "cold$n start"
-  $rc = OneLeg (Join-Path $D "tooling\native\cold-boot-round.ps1") @("-Marker", "$Prefix-cold$n", "-Name", "$Prefix-cold$n", "-Mode", "shutdown")
+  $argv_ = @("-Marker", "$Prefix-cold$n", "-Name", "$Prefix-cold$n", "-Mode", "shutdown")
+  if ($Board)   { $argv_ += @("-Board", $Board) }
+  if ($SshPort) { $argv_ += @("-SshPort", "$SshPort") }
+  $rc = OneLeg (Join-Path $D "tooling\native\cold-boot-round.ps1") $argv_
   L ("cold$n exit=" + $rc)
   if ($rc) { $fail++ }
 }
