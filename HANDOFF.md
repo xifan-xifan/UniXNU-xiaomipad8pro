@@ -1,3 +1,9 @@
+## 2026-11-29 下午(6)：ul28-gpu 上三次冷启动过；开机风暴的新嫌疑人是 Data 卷的 Spotlight 索引；userland 测试从红到绿
+
+ul28-gpu 装机集上三轮 `cold-boot-round.ps1 -Mode shutdown`：`ul28-cold1` `f624893d…`、`ul28-cold2` `e421f4d1…`、`ul28-cold3` `306d7bed…` 全部跨启动逐字节读回，`ul28-pre` `b925488c…` 不动，桌面 56 个标记齐；每轮 `exec of launchd at 2 s` → `healthy after 180 s, restart reason normal`，Data 每次 `state 2 (resumed)`、seed `b2583ea5`、`first LBA 117735999` 不变。冷启动时刻 17:15:05 / 17:36:37 / 17:44:02，无按键。
+"太卡"还剩一条：`mdutil -s /` 是 disabled，`mdutil -s /System/Volumes/Data` 是 enabled——真正在被索引的是 /Users 所在那块卷，开机风暴的 census 在 boot+5 min 打到 `11 mdworker_shared` 可运行、`55.8 % user 44.2 % sys 0.0 % idle`、load1 272~539。新增单元 `piano-spotlight-quiet`（`7fce82e8`）每次开机把它关掉，已手装到板上并跑过一遍；关掉之后 boot+4 min 的 load1 仍是 460，所以风暴不止它一个，`piano-storm-census.txt` 继续挂着。
+`tooling/userland/test-stage.py` 从 8a7ae9a8 起就是红的，红的地方把后面所有段都挡住了：`piano-idle-quiet-policy` 既发了 `piano-classa-policy` 拥有的脚本，又把标签清单装在 manifest 不允许的目录。现在清单改到 `/usr/local/share/piano/policy/`，脚本回到一个所有者，plist 注释里那个 plistlib 不接受的双横线去掉，被遮住的三处过期期望（`piano-boot-probe` 本就默认关、`gop-shot` 是第 15 个 Mach-O、这周新加的 5 个 daemon）补齐——276 项全绿，`test-classa-policy.py` 也过。
+还欠：装机集带 `--layer` 把 `piano-login-idle` / `piano-spotlight-quiet` 随集装上（现在是手装，开机效果在，但没走装机集）；ul28 上两轮 macOS↔HyperOS 切换、硬复位恢复、v2 其余日用项。
 ## 2026-11-29 下午(5)：装机集换成 ul28-gpu（`piano-thermal-adc-s` 30→5），GPU 从 160 MHz 硬顶回到 ceiling 13
 
 `R3b LV lvl=1 mhz=160 cap=1 cause=hard` + `healthy=0` + `period=30000`：ul25-quiet 为压串口把 ADC 轮询设成 30 s，`board` 读数永不新鲜，A830 走 hard 分支——11-28 第 642 行那条 `PianoThermalAdc.cpp:447` 的老坑换了触发方式。改回 5 s 后 `machdep.piano_gpu_state: lvl=2 mhz=222 cap=13 cap_mhz=1050 why=demand bind=skinband`，开机 6 min `ps -r` 第一名 5.5 %（sshd），`WindowServer` 0.3 %。
