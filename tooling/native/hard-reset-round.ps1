@@ -13,6 +13,12 @@ $K = Join-Path $D 'retained\backups\usb-dev-key\dev2'
 $KH = Join-Path $D '.tmp-known-hosts'
 $SSH = @('-i',$K,'-p',"$SshPort",'-o','StrictHostKeyChecking=no',"-o","UserKnownHostsFile=$KH",'-o','BatchMode=yes','-o','ConnectTimeout=8',"root@$Board")
 function SH([string]$c){ return ((& ssh @SSH $c 2>&1 | Out-String).Trim()) }
+# The A/B trap: ABL spends one slot-retry-count:a per boot attempt and nothing on the macOS side ever marks the slot
+# successful, so a hard reset that lands badly can leave the slot unbootable and the board sitting in fastboot (this is what
+# stopped ul29-hard2). A round that cannot find macOS again checks for that and refreshes the slot instead of failing.
+$F = Join-Path $D 'out\pt33\platform-tools\fastboot.exe'
+$SER = '7ccdd855'
+function SlotGet([string]$v) { ((((& $F -s $SER getvar $v 2>&1) | Out-String) -split "`r?`n") | Where-Object { $_ -match ':' } | Select-Object -First 1).Trim() }
 function Alive(){ if(-not (Test-NetConnection -ComputerName $Board -Port $SshPort -InformationLevel Quiet -WarningAction SilentlyContinue)){ return $false }; return ((SH 'echo PONG') -match 'PONG') }
 L ("round $Marker dirty=$Dirty board=$Board")
 if(-not (Alive)){ L 'FAIL-0 no macOS shell before the reset'; exit 1 }
@@ -31,6 +37,16 @@ for($i=0; $i -lt 40; $i++){ Start-Sleep 5; if(-not (Alive)){ $down = Get-Date; L
 if(-not $down){ L 'FAIL-2 the board never went down'; exit 2 }
 $back = $false
 for($i=0; $i -lt [int]($BackSeconds/20); $i++){ Start-Sleep 20; if(Alive){ $back=$true; L ("macOS back " + [int]((Get-Date)-$down).TotalSeconds + " s after the reset"); break } }
+if(-not $back){
+  $inbox = (((& $F devices 2>&1) | Out-String) -match $SER)
+  if($inbox){
+    L ('slot: refreshing because no macOS came back; pre ' + (SlotGet 'slot-retry-count:a') + ' / ' + (SlotGet 'slot-unbootable:a'))
+    ((& $F -s $SER --set-active=a 2>&1) | Out-String) -split "`r?`n" | Where-Object { $_.Trim() } | ForEach-Object { L ('slot: ' + $_.Trim()) }
+    L ('slot: post ' + (SlotGet 'slot-retry-count:a') + ' / ' + (SlotGet 'slot-unbootable:a'))
+    (& $F -s $SER reboot 2>&1) | Out-Null
+    for($i=0; $i -lt 15; $i++){ Start-Sleep 20; if(Alive){ $back=$true; L ('macOS back after the slot refresh, ' + [int]((Get-Date)-$down).TotalSeconds + ' s after the reset'); break } }
+  }
+}
 if(-not $back){ L 'FAIL-3 no macOS after the reset'; exit 3 }
 L ('post: ' + (SH 'sysctl -n kern.boottime; uptime'))
 L ('restart reason: ' + (SH 'sysctl -n machdep.piano_bootflag 2>/dev/null | head -1'))
