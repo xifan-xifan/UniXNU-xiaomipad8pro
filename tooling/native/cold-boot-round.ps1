@@ -2,20 +2,36 @@
 #   tooling/native/cold-boot-round.ps1 -Marker ul14-cold2 -Mode shutdown -Name ul14-cold2
 # Modes: shutdown (ssh /sbin/shutdown -r +1), console (COM5 line 'reset'), abl (COM5 'reset fastboot', then fastboot reboot).
 # Nothing here waits for a person: the console trigger needs COM5 free, so it fires before the capture opens the ports.
+# -Board pins the address; left empty the round asks find-tablet.py each time it cannot connect, because the address comes from
+# the router's DHCP and moves, and because after `fastboot reboot` the link-local 169.254.80.2 stops answering for minutes while
+# the Wi-Fi one keeps working. -SshPort is the root SSH port (2222 on the daily set, 22 on a plain macOS install).
 param([Parameter(Mandatory=$true)][string]$Marker,[Parameter(Mandatory=$true)][string]$Name,
       [ValidateSet('shutdown','console','abl')][string]$Mode='shutdown',[int]$CaptureSeconds=900,
-      [string]$Port='COM5',[string]$Serial='7ccdd855')
+      [string]$Port='COM5',[string]$Serial='7ccdd855',[string]$Board='',[int]$SshPort=2222)
 $ErrorActionPreference='Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent   # tooling/native -> repo root
-$dev = '169.254.80.2'
+$find = Join-Path $D 'tooling\native\find-tablet.py'
+$dev = $Board
+function FindBoard {
+  if ($Board) { return $Board }
+  $seen = ''
+  for ($i = 1; $i -le 6; $i++) {
+    $seen = ((& D:\python3\python.exe $find 2>$null) | Out-String).Trim()
+    if ($seen) { return (($seen -split "`r?`n")[0]).Trim() }
+    Start-Sleep -Seconds 10
+  }
+  return ''
+}
 $key = 'E:\project\UniXNU-xiaomipad8pro\retained\backups\usb-dev-key\dev2'
 $log = Join-Path $D "logs\usb-console\$Name-com.log"
 $fastboot = Join-Path $D 'out\pt33\platform-tools\fastboot.exe'
+$swaps = 0
 function SshRemote([string]$cmd,[int]$tries=1,[int]$waitS=12){
   for($i=1;$i -le $tries;$i++){
-    arp -d $dev 2>$null | Out-Null
-    $out = & ssh -p 2222 -i $key -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=$waitS "root@$dev" $cmd 2>&1 | Out-String
-    if($out -notmatch 'refused|timed out|No route|closed'){ return @{ok=$true;text=$out} }
+    $out = & ssh -p $SshPort -i $key -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=$waitS -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "root@$dev" $cmd 2>&1 | Out-String
+    if($out -notmatch 'refused|timed out|No route|closed|Could not resolve'){ return @{ok=$true;text=$out} }
+    $fresh = FindBoard                      # the address moves across a reboot: re-ask instead of hammering the old one
+    if ($fresh -and $fresh -ne $dev -and $swaps -lt 2) { $script:dev = $fresh; $script:swaps = $swaps + 1; $i = $i - 1 }
     if($i -lt $tries){ Start-Sleep -Seconds 25 }
   }
   return @{ok=$false;text=$out}
@@ -27,7 +43,11 @@ function StartCapture([int]$seconds){
     (Join-Path $D 'tooling\native\capture-com.ps1'),'-OutFile',$log,'-Seconds',$seconds
 }
 function StopCapture($p){ if($p -and -not $p.HasExited){ Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }; Start-Sleep -Seconds 2 }
-$stamp = Get-Date -Format 'HH:mm:ss'
+$found = FindBoard
+if (-not $found) { "no tablet on the LAN (find-tablet.py, port $SshPort) and no -Board given"; exit 1 }
+$dev = $found
+"board: $dev ssh port $SshPort"
+
 "### round $Name mode=$Mode host=$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
 $m = SshRemote "printf 'PIANO-$Marker-20261128 host=WIN01\n' > /Users/piano/Desktop/$Marker.txt; sync; md5 /Users/piano/Desktop/$Marker.txt; date '+%F %T'; sysctl kern.boottime; uptime"
 if(-not $m.ok){ "MARKER FAILED: $($m.text.Trim())"; exit 1 }

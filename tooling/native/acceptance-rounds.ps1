@@ -7,18 +7,21 @@ param([Parameter(Mandatory=$true)][string]$Prefix,
       [string]$Note = "",
       [int]$ColdBoots = 3,
       [int]$SwitchRounds = 2,
-      [string]$LogName = "")
+      [string]$LogName = "",
+      [string]$Board = "",
+      [int]$SshPort = 2222)
 $ErrorActionPreference = "Continue"
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $PS = "C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe"
 if ($LogName) { $log = Join-Path $D $LogName } else { $log = Join-Path $D ("logs\" + $Prefix + "-rounds.log") }
 function L([string]$m) { Add-Content -Path $log -Encoding ascii -Value ((Get-Date -Format 'HH:mm:ss') + ' | ' + $m) }
+# Every line reaches the log as it arrives: a cold-boot leg runs ten minutes, and collecting the leg's whole output before writing
+# any of it left the log empty for all of them, which reads exactly like a hung tablet.
 function OneLeg([string]$file, [string[]]$argv_) {
-  $out = & $PS -NoProfile -ExecutionPolicy Bypass -File $file @argv_ 2>&1
-  foreach ($line in $out) {
-    $flat = ($line -replace '\s+', ' ')
-    Add-Content -Path $log -Encoding ascii -Value ("    " + $flat)
-  }
+  if ($Board)   { $argv_ = $argv_ + @("-Board", $Board) }
+  if ($SshPort) { $argv_ = $argv_ + @("-SshPort", "$SshPort") }
+  & $PS -NoProfile -ExecutionPolicy Bypass -File $file @argv_ 2>&1 |
+    ForEach-Object { Add-Content -Path $log -Encoding ascii -Value ("    " + (($_ -replace '\s+', ' '))) }
   return $LASTEXITCODE
 }
 L ("=== acceptance on " + $Prefix + " :: " + $Note)
