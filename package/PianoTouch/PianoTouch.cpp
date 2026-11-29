@@ -168,7 +168,7 @@ struct Args {
   uint32_t level, stop, bus, khz, seirq, smmu, loopback, mode, baseline, stylus, threshold, flip, pollMs, trace, idleMs, irq, rotate;
   uint32_t gestures, holdMs, slopPx, dragDelayMs, scrollPx, scrollRes, scrollInvert, pinch, palmNodes, confirm, fastPeak, cpuHoldUs,
       noEdgeMs;
-  uint32_t pm, display;
+  uint32_t pm, display, reread;
   uint32_t mt, mtRefused, mtScale, mtTap, mtTrace, inject, injectMs;
   uint32_t native, nativeAxes;
   char nativeUuid[40];
@@ -205,6 +205,7 @@ void readArgs()
     if (v <= 3) gArgs.flip = uint32_t(v);
   }
   gArgs.pollMs = clampArg(bootArg("piano-touch-poll", 1), 1, 50);
+  gArgs.reread = bootArg("piano-touch-reread", 0);
   gArgs.trace = bootArg("piano-touch-trace", 0);
   gArgs.idleMs = TouchPace::clampIdle(bootArg("piano-touch-idle", kIdleReadMs));
   gArgs.irq = bootArg("piano-touch-irq", 0);
@@ -639,6 +640,7 @@ class PianoTouch : public IOService {
   uint32_t fFwBytes = 0;
   const char *fFwName = "none";
   uint8_t *fFrame = nullptr;
+  uint8_t *fLastWhole = nullptr;   // the last packet whose checksum matched, what a bad one is compared against (Nt36532.h tornAgainst)
   Matrix *fMatrix = nullptr;
   // The contacts and their gestures (TouchTrack.h, TouchGesture.h); at level 2 the reports go to fHid.
   Tracker fTracker;
@@ -672,6 +674,11 @@ class PianoTouch : public IOService {
   bool fLastReadDecoded = false;
   uint32_t fEdges = 0, fReads = 0, fData = 0, fGood = 0, fBad = 0, fInconsistent = 0, fHand = 0, fWdt = 0, fReadErrors = 0;
   uint32_t fConsecutive = 0, fWdtRun = 0, fDownloads = 0, fGaps = 0, fShown = 0, fSent = 0, fSendErrors = 0;
+  // What a bad checksum is made of: whether a second read takes it back (piano-touch-reread), what started the read, and where
+  // the frame differs from the last whole one (docs/drivers/touch.md §13).
+  uint32_t fReread = 0, fRereadOk = 0;
+  uint32_t fBadEdge = 0, fBadLevel = 0, fBadBlind = 0;
+  uint32_t fBadFront = 0, fBadMiddle = 0, fBadTail = 0, fBadNoWhole = 0, fTornNoted = 0;
   uint32_t fTypes[8] = {}, fTypeCount[8] = {};
   uint64_t fReadUsSum = 0;
   uint32_t fReadUsMax = 0, fReadsSinceStats = 0, fEdgesSinceStats = 0;
@@ -879,8 +886,9 @@ bool PianoTouch::start(IOService *provider)
   fChip.tx = static_cast<uint8_t *>(IOMallocData(fChip.txBytes));
   fChip.rx = static_cast<uint8_t *>(IOMallocData(fChip.rxBytes));
   fFrame = static_cast<uint8_t *>(IOMallocData(kMaxFrame + 8));
+  fLastWhole = static_cast<uint8_t *>(IOMallocData(kMaxPayload));
   fMatrix = static_cast<Matrix *>(IOMallocData(sizeof(Matrix)));
-  if (!fChip.tx || !fChip.rx || !fFrame || !fMatrix) {
+  if (!fChip.tx || !fChip.rx || !fFrame || !fLastWhole || !fMatrix) {
     stage(-3, "buffers");
     return true;
   }
@@ -2184,10 +2192,28 @@ void PianoTouch::frame(uint32_t readUs)
   fWdtRun = 0;
   ++fFramesSinceStart;
   ++fData;
-  const int sum = packetChecksum(packet, fChip.payload);
+  int sum = packetChecksum(packet, fChip.payload);
+  // One more read is what tells a torn frame from a wrong one: the controller can commit a frame while our own transfer is still
+  // clocking its buffer out, and that same buffer, read again once our transfer has ended, is whole. Opt-in
+  // (piano-touch-reread=1), once per announced frame, on the frame thread that is the only reader. The extra read is not counted
+  // among the reads/s but beside the checksum counts, so a run says how many bad frames the second read took back.
+  if (sum == 0 && gArgs.reread) {
+    ++fReread;
+    const uint64_t rereadAt = nowUs();
+    if (!readFrame(fChip, fFrame)) {
+      const uint32_t us = uint32_t(nowUs() - rereadAt);
+      fReadUsSum += us;
+      if (us > fReadUsMax) fReadUsMax = us;
+      if (frameKind(fFrame) == FrameKind::data) {
+        const int again = packetChecksum(packet, fChip.payload);
+        if (again > 0) { sum = again; ++fRereadOk; }
+      }
+    }
+  }
   const PacketFields f = packetFields(packet);
   if (sum > 0) {
     ++fGood;
+    if (fLastWhole) copy(fLastWhole, packet, fChip.payload);
     if (fHaveCounter && uint16_t(fLastCounter + 1) != f.counter) ++fGaps;
     fLastCounter = f.counter;
     fHaveCounter = true;
@@ -2199,6 +2225,15 @@ void PianoTouch::frame(uint32_t readUs)
     }
   } else if (sum == 0) {
     ++fBad;
+    if (fReadOn == ReadOn::edge) ++fBadEdge; else if (fReadOn == ReadOn::level) ++fBadLevel; else ++fBadBlind;
+    const TornEvidence torn = fLastWhole ? tornAgainst(packet, fLastWhole, fChip.payload) : TornEvidence{0, 0, 0};
+    if (!torn.usable()) ++fBadNoWhole;
+    else if (torn.first < torn.words / 4) ++fBadFront;
+    else if (torn.first < torn.words * 3 / 4) ++fBadMiddle;
+    else ++fBadTail;
+    if (torn.usable() && ++fTornNoted <= 3)
+      note("frame %u: %u of %u covered words differ from the last whole packet, the first at word %u", fReads, torn.diff,
+           torn.words, torn.first);
   } else {
     ++fInconsistent;
   }
@@ -2232,12 +2267,13 @@ void PianoTouch::stats(uint64_t now)
   types[0] = 0;
   for (unsigned k = 0; k < 8 && fTypeCount[k]; ++k) append(types, sizeof types, used, "%s%u:%u", used ? " " : "", fTypes[k], fTypeCount[k]);
   note("frames at %llu s: %llu reads/s, %llu edges/s; edges %u, reads %u (data %u: checksum ok %u, bad %u, inconsistent %u; handshake %u, "
-       "watchdog %u), read errors %u, counter gaps %u; types {%s}; read %llu us avg, %u max; matrix %s, decoded %u, peak %d; contacts %u",
+       "watchdog %u), read errors %u, counter gaps %u; types {%s}; read %llu us avg, %u max; matrix %s, decoded %u, peak %d; contacts %u; reread %u (%u taken back), bad on edge/level/blind %u/%u/%u, bad first-diff front/middle/tail/no-whole %u/%u/%u/%u",
        (unsigned long long)((now - fStartMs) / 1000), (unsigned long long)(fReadsSinceStats * 1000ull / span),
        (unsigned long long)(fEdgesSinceStats * 1000ull / span), fEdges, fReads, fData, fGood, fBad, fInconsistent, fHand, fWdt,
        fReadErrors, fGaps, types, (unsigned long long)(fReads ? fReadUsSum / fReads : 0), fReadUsMax,
        fMatrix->haveReference ? "referenced" : fMatrix->refType >= 0 ? "learning the reference" : "learning the type", fMatrix->frames,
-       fMatrix->maxDelta, fTracker.downs);
+       fMatrix->maxDelta, fTracker.downs,
+       fReread, fRereadOk, fBadEdge, fBadLevel, fBadBlind, fBadFront, fBadMiddle, fBadTail, fBadNoWhole);
   // The pace's evidence (TouchPace.h): reads no edge started (by the line's level, by the timeout), the line now, the watchdog.
   note("frames: reads %u: %u on an edge, %u on the line still high, %u without either; gpio162 now %u; watchdog frames %u, downloads "
        "for it %u", fReads, fReads - fLevelReads - fBlindReads, fLevelReads, fBlindReads, fIrqArmed ? unsigned(level(kIrq)) : 9u, fWdt,

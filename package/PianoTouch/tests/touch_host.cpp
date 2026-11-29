@@ -2199,6 +2199,36 @@ static void testPace()
 
 // The reference of a controller that went quiet (TouchMatrix.h matrixSettle): the type from at least kQuietFrames probe frames, then
 // the median of at least kQuietFrames samples; a touch afterwards decodes as with a full reference.
+// The bad-checksum breakdown (Nt36532.h tornAgainst, PianoTouch's frame loop): a frame the controller committed while our own
+// transfer was still clocking its buffer out differs in a suffix, and a bus that lost bytes shifts everything after the loss.
+static void testTornEvidence()
+{
+  const auto whole = packet(3, 4, blob);
+  const uint32_t words = le32(whole.data() + 8);
+  CHECK(words && 20 + words * 4 <= whole.size());
+  CHECK(tornAgainst(whole.data(), whole.data(), uint32_t(whole.size())).diff == 0);
+  auto tail = whole;                                              // torn: the last quarter is the frame it was rewriting
+  for (uint32_t w = words * 3 / 4; w < words; ++w) {
+    const uint32_t o = 20 + w * 4;
+    tail[o] = uint8_t(w); tail[o + 1] = uint8_t(w >> 8); tail[o + 2] = 0x5a; tail[o + 3] = 0xa5;
+  }
+  const TornEvidence t = tornAgainst(tail.data(), whole.data(), uint32_t(tail.size()));
+  CHECK(t.usable() && t.words == words && t.first == words * 3 / 4 && t.diff == words - words * 3 / 4);
+  CHECK(t.first >= t.words * 3 / 4);                              // the driver counts this one as a late first difference
+  auto shifted = whole;                                           // lost bytes: everything after word 3 differs
+  for (uint32_t w = 3; w < words; ++w) {
+    const uint32_t o = 20 + w * 4;
+    shifted[o] = uint8_t(~whole[o]); shifted[o + 2] = uint8_t(whole[o + 2] ^ 0xff);
+  }
+  const TornEvidence e = tornAgainst(shifted.data(), whole.data(), uint32_t(shifted.size()));
+  CHECK(e.usable() && e.first == 3 && e.first < e.words / 4 && e.diff > words * 3 / 4);
+  CHECK(!tornAgainst(nullptr, whole.data(), uint32_t(whole.size())).usable());
+  CHECK(!tornAgainst(whole.data(), nullptr, uint32_t(whole.size())).usable());
+  auto lying = whole;                                             // a length field beyond the buffer is not evidence of anything
+  put32(lying.data() + 8, (whole.size() - 20) / 4 + 9);
+  CHECK(!tornAgainst(lying.data(), whole.data(), uint32_t(lying.size())).usable());
+}
+
 static void testSettle()
 {
   static ChipModel cm;
@@ -2249,6 +2279,7 @@ int main(int argc, char **argv)
   testClock();
   testPace();
   testSettle();
+  testTornEvidence();
   if (failures) {
     std::printf("PianoTouch host tests: %d FAILED\n", failures);
     return 1;
