@@ -13,6 +13,11 @@
   连续播放 `played=30.00 s of 30.00 s wall=30.25 s stalls=0 rate=0.99`、Wi-Fi 真流量、DPU `live 120 Hz`。
   两个新问题：**第二次硬复位停在 ABL 不自己引导**（怀疑 A/B 重试次数被没走干净的启动扣光，下次进 ABL 先记 `slot-retry-count:a`）、
   播放时面板抓取几乎不变（遮挡还是 GPU 合成没进 clean 计数，主机侧分不开）。见
+- **机主报的"一段画面不断循环"已经查到根并当场停掉**：左上角那一列桌面小组件在两张缓存快照之间一遍遍重播淡入动画——
+  面板连拍在两个 md5 之间来回跳、`shown` 18 张/秒、15 s 里只有 WindowServer 在吃 CPU（12.83 s，一个核的 85%），
+  像素差把变化限定在 `x 32..720, y 92..2084` 那一竖条。`launchctl asuser 501 sudo -u piano kill <NotificationCenter pid>` 让 launchd 重拉宿主之后：
+  连拍 10 张同一个 md5、`shown` 65 s 走 1 张、WindowServer 只走 0.39 s、`load 1.04`。触发者（WidgetKit 反复重试的那条路）还没查到实处，
+  `ul29-cold4` 用来看它会不会自己回来。见 [结果](docs/results-2026-11-29-the-looping-picture-was-the-desktop-widgets-cross-fading-forever.md)。
   [结果](docs/results-2026-11-29-the-acceptance-rounds-on-ul29-smp-and-the-second-hard-reset-that-stayed-in-abl.md)。
   以及机主报的"画面不断循环"要在新装机集上看是否复发。ul28 上已过的验收项目前只在 ul28 有效。
 ## 2026-11-29 ??(7)?**???????? CPU ???**?`sheng-smp=1` ?????????? CPU0 ?????????????????????????
@@ -2930,3 +2935,19 @@ tooling\native\switch-round.ps1 -To macos -WriteMarker <新标记> -ExpectMd5Lis
 
 
 
+
+
+
+## 2026-11-29 晚上(11)：装机集换成 ul30-audio9（`piano-audio=9`），声音小的根因是启动级停在 8
+
+细节 `docs/results-2026-11-29-the-quiet-speaker-was-boot-level-8-and-ul30-audio9-runs-level-9.md`。
+
+- 机主报"音量最大还是很轻"。根因：命令行 `piano-audio=8` 是测试级，功放被 160（-35.6 dB）封顶、数字满幅又压 -20 dBFS。
+  9 才是日用级（上限 231 = -9 dB，并启用内核主音量）。已换：ESP `ul30-audio9.img` `d87195f0…`，`boot_a` 没动 `df6d5a18…`。
+- 生效证据：22:53:08 起来，`piano-audio-live` 报 `level 9`，`afplay` 之后 `piano_audio_ledger` `written=10` 且真的在出帧。
+  **音量大小还没机主确认**，这一条没盖章。DSP 喇叭保护仍缺两份私有校准，所以上限是 231 不是 243。
+- 装机集变了 ⇒ ul29-smp 上那批验收作废，三次冷启动、两轮往返、Data 读回、正常重启、硬复位要在 ul30 上重跑。
+- 仪表纠正：`piano_dpu_snapshot` 的 `shown` 数的是"合成次数"，桌面静止时也以 ~30/s 涨；判画面循环只看帧 md5 取值个数。
+- 没查完：22:28:42 那次自发重启（无 `.panic`，时间上和我挂的 gop-shot 连拍后台重叠）。下一轮起串口抓取常驻。
+- 流程门槛（又踩）：`build-k273-esp.py` 必须带 `PIANO_UNIT_PROFILE=out/unit-profile/piano-7ccdd855-shim.json`；
+  `maint-session` 的 `esp-final` 要 `out/persistent` 里同时有同名 `.json` 构建记录，`esp-write-round.ps1` 只搬 `.img`。

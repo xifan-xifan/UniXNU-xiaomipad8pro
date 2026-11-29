@@ -736,3 +736,19 @@ plus `k273-store-header.img` `e36018d4...` (the old `bb6dd1c3` store header, sho
 - 板上读出：`hw.activecpu/logicalcpu/physicalcpu=8`、`machdep.cpu.core_count/thread_count=8`、cpu1..cpu7 `state=running`；
   一个 spinner 1.592 s、八个 3.459 s；boot+2/+3 min `load 8.87/4.69`；`ul28-pre`、`ul28-cold1/2/3`、`ul28-sw1/2-macos`、`ul29-pre`
   全部逐字节读回；DPU `mode: live 120 Hz`；GPU `cap=13 cap_mhz=1050`。见 [结果](../docs/results-2026-11-29-the-smp-knob-was-renamed-and-smp-1-brought-all-eight-cpus-up.md)。
+
+
+## 2026-11-29 晚上(11) 的装机集：ul30-audio9（命令行把 `piano-audio` 从 8 改成 9，功放上限 160→231）
+
+- `out/persistent/ul30-audio9.img` 1073741824 B SHA-256 `d87195f02b5ae7542c7cce86d7826386f90e78a8c2722796085acdf287887657`
+  —— 在 mac `~/Codex/piano-esp` 上 `PIANO_UNIT_PROFILE=$PWD/out/unit-profile/piano-7ccdd855-shim.json
+  build-k273-esp.py --base out/persistent/ul28-gpu.json --entry macos --name ul30-audio9 --root-part linux_rootfs --split
+  --expect-store-part linux_data --expect-store-lba 117735999 --expect-seed b2583ea5 --arg smp=1 --arg piano-audio=9`；
+  `macos` 条目只差 8→9（仍 700 B、31 参数），四个 payload 与基线逐字节相同，种子 `b2583ea517732505`。
+- 写入：`maint-session.py --new-backup map backup esp-final check`（`esp-write-round.ps1` 的第一次跑在 `esp-final` 之前
+  被"没有构建记录"挡住，ESP 未被改动），22:52 exit=0；`maint-exit` 后 `fastboot reboot`。
+- 板上读出：ESP 两条路径回读都是 `d87195f0…`；boot 22:53:08；`piano-audio-live` = `level 9: ...`；
+  `piano-audio-levels` = `4 passed, 5 passed, 6 passed, 7 skipped`；`afplay Glass.aiff` 之后
+  `machdep.piano_audio_ledger` `written=10`（`fill_before 2880→3600`、`want/got 480/480`）；
+  `piano_audio_spk_state` 仍报没有 `spk-prot.bin` / `spk-re25.bin` 的 pin，故增益上限是 231（-9 dB）不是 243。见
+  [结果](../docs/results-2026-11-29-the-quiet-speaker-was-boot-level-8-and-ul30-audio9-runs-level-9.md)。
