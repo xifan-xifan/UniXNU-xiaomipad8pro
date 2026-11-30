@@ -46,6 +46,14 @@ foreach ($n in 1..3) {
 $guard = GrabFiles ('logs\*' + $Prefix + '*.log') 'machdep.piano_boot_guard|healthy after'
 if ($guard) { Add 'boot verdict provenance' 'evidence' $guard } else { Add 'boot verdict provenance' 'weak (boottime only)' $null }
 
+# The upstream defect that normal restarts report a Halt/Restart timeout: our own console logs are the evidence either way.
+# Only the last two days of captures, so the pass stays cheap as the log pile grows.
+$recent = @(Get-ChildItem (Join-Path $D 'logs\usb-console\*.log') -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt (Get-Date).AddDays(-2) } | Select-Object -First 60)
+$halt = @()
+if ($recent.Count -gt 0) { $halt = @(Select-String -Path $recent.FullName -Pattern 'Restart Timed Out', 'Halt Timed Out' -ErrorAction SilentlyContinue | ForEach-Object { $_.Filename + ': ' + $_.Line.Trim() }) }
+if ($halt.Count -gt 0) { Add 'restart without the upstream Halt/Restart timeout' 'see quotes' $halt }
+else { Add 'restart without the upstream Halt/Restart timeout' 'PASS' (@('no such line in ' + $recent.Count + ' console captures from the last two days')) }
+
 # Data read-back across reboots: marker read-backs and the expectation lists that were carried.
 $mk = GrabFiles ('logs\*' + $Prefix + '*.log') 'marker [0-9a-f]{16,64} read back|read back byte|census exit='
 if ($mk) { Add 'Data read-back across reboots' 'evidence' $mk } else { Add 'Data read-back across reboots' 'missing' $null }

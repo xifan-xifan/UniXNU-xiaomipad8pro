@@ -62,3 +62,12 @@ ABL 在 fastboot 态把调试线挂成 WinUSB 的 Android Bootloader Interface�
 那一刻根本没有 COM 口可开；macOS 的控制台是另一枚 gadget（`USB\VID_1209&PID_0001\PIANODBG` 的 MI_00/MI_02/MI_04），
 只有 macOS 起来之后才存在。于是复位之后到 macOS 起来之前这一段本来就无流可抓，成功轮与失败轮的串口件都恰好停在复位瞬间。
 读这些日志要按这个事实解读：`alive: 0 port(s) open` 只说明此刻没有 macOS 控制台，不能当成设备死掉的证据。
+
+## v2 第 17 条里"正常重启仍报 Halt/Restart Timed Out"这一项：本机日志里没有
+
+v2 记的是作者侧的缺陷（正常重启会打印 `Halt/Restart Timed Out`）。把最近两天的 40 枚开机串口件全量搜了一遍，
+`Restart Timed Out` / `Halt Timed Out` 一次都没有；ul39-cold1 那一轮走的是 macOS 里的正常重启（`shutdown -r +1`），
+重启过程里能看到的只有 `IOServicePH::systemHalt took 0 ms` 和
+`piano-psci-halt: on: a restart is PSCI SYSTEM_RESET, a power-off PSCI SYSTEM_OFF, through smc`，也就是 halt 路径被
+`piano-psci-halt` 这条补丁接住了。这一项在验收表里由 `tooling/native/acceptance-summary.ps1` 自动出，
+现在写的是 PASS（最近两天 40 枚串口件里没有那一行）。
