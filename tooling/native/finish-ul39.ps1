@@ -1,0 +1,91 @@
+# Finish the ul39 acceptance where overnight-suite stopped, without anyone watching.
+# The suite lost the tablet mid second-switch-to-android (see the 2026-11-30 result file about the three cold boots),
+# so phase A waits for the tablet to reappear on any of the three paths, phase B gets it back onto macOS and records the
+# slot bits either way, and phases C-F run the legs that never ran: a marker census across the stall, the second full
+# HyperOS round trip carrying the earlier markers as expectations, the mid-write hard reset, and the daily instruments.
+#   tooling/native/finish-ul39.ps1 [-WaitMinutes 240] [-Board 192.168.31.98] [-SkipHard] [-Audio]
+param([int]$WaitMinutes = 240, [string]$Board = '192.168.31.98', [int]$SshPort = 2222,
+      [switch]$SkipHard, [switch]$Audio)
+$ErrorActionPreference = 'Continue'
+$D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+Set-Location $D
+$PS = 'C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe'
+$PT = Join-Path $D 'out\pt33\platform-tools'
+$F = Join-Path $PT 'fastboot.exe'
+$A = Join-Path $PT 'adb.exe'
+$SERIAL = '7ccdd855'
+$MAC_IMG = Join-Path $D 'out\persistent\boot-piano-macos-persistent-v6-sealed.img'
+$MAC_SHA = 'df6d5a18f27054e69a394810e2b4d3452818d428cbed8795ea0b11641c5b1f30'
+$AND_MD5 = '85dbefa32d9327eed1d91e264422a19e'
+$EXPECT = @('ul39-cold1.txt=c4f90f84339660fb6733d84fc9465513', 'ul39-cold2.txt=80035ce0ffd8b1adfca7a6924872ce7f',
+            'ul39-cold3.txt=377d926e9e23b4f55b813d6c967008f7')
+$log = Join-Path $D 'logs\ul39-finish.log'
+function L([string]$m) { Add-Content -Path $log -Value ((Get-Date -Format 'HH:mm:ss') + ' | ' + $m) }
+function Flat([string]$s) { return ($s -replace "\s+", ' ').Trim() }
+function OneLeg([string]$file, [string[]]$argv_) {
+  & $PS -NoProfile -ExecutionPolicy Bypass -File $file @argv_ 2>&1 |
+    ForEach-Object { Add-Content -Path $log -Encoding ascii -Value ('    ' + (($_ -replace '\s+', ' '))) }
+  return $LASTEXITCODE
+}
+function Getvar([string]$v) { return (Flat ((& $F -s $SERIAL getvar $v 2>&1) | Out-String)) }
+$fail = 0
+L ('=== finish ul39 start (wait ' + $WaitMinutes + ' min, board ' + $Board + ', hard=' + (-not $SkipHard) + ', audio=' + [bool]$Audio + ')')
+
+# A. Wait for the tablet, logging each distinct visibility state once.
+$end = (Get-Date).AddMinutes($WaitMinutes); $seen = @{}; $where = ''
+while ((Get-Date) -lt $end) {
+  $fb = ((Flat ((& $F devices 2>&1) | Out-String)) -match $SERIAL)
+  $ab = ((Flat ((& $A devices 2>&1) | Out-String)) -match "`tdevice")
+  $sh = (Test-Connection $Board -Count 1 -Quiet -TimeoutSeconds 2)
+  $key = 'visible: fastboot=' + $fb + ' adb=' + $ab + ' ssh=' + $sh
+  if (-not $seen.ContainsKey($key)) { L $key; $seen[$key] = 1 }
+  if ($fb) { $where = 'fastboot'; break }
+  if ($ab) { $where = 'adb'; break }
+  if ($sh) { $where = 'ssh'; break }
+  Start-Sleep -Seconds 5
+}
+if (-not $where) { L 'A: still invisible after the wait; the tablet side needs eyes or a power-key hold'; L '=== finish ul39 ended without a tablet ==='; exit 2 }
+L ('A: tablet answers on ' + $where)
+
+# B. Back onto macOS with the slot bits recorded before and after and the image identity pinned.
+if ($where -eq 'fastboot') {
+  L ('B: slot before: ' + (Getvar 'slot-successful:a') + ' :: ' + (Getvar 'slot-unbootable:a') + ' :: ' + (Getvar 'slot-retry-count:a'))
+  L ('B: slot refreshed: ' + (Flat ((& $F -s $SERIAL --set-active=a 2>&1) | Out-String)))
+  $got = (Get-FileHash -Algorithm SHA256 $MAC_IMG).Hash.ToLower()
+  if ($got -ne $MAC_SHA) { L ('B: ABORT image sha ' + $got + ' is not the pinned ' + $MAC_SHA); exit 3 }
+  L ('B: flash boot_a macos: ' + (Flat ((& $F -s $SERIAL flash boot_a $MAC_IMG 2>&1) | Out-String)))
+  L ('B: reboot: ' + (Flat ((& $F -s $SERIAL reboot 2>&1) | Out-String)))
+  Start-Sleep -Seconds 90
+}
+if ($where -eq 'adb') {
+  L 'B: HyperOS answered; identity and the first android marker are read back before boot_a is touched'
+  $ar = & D:\python3\python.exe (Join-Path $D 'tooling\native\android-round.py') --read ul39-sw1-android --expect-md5 $AND_MD5 --write ul39-fix-android --boot-wait 120 2>&1
+  $ar | ForEach-Object { L ('    ' + ($_ -replace '\s+', ' ')) }
+  if ($LASTEXITCODE) { L 'B: android identity or marker read failed'; $fail++ }
+  $rc = OneLeg (Join-Path $D 'tooling\native\switch-round.ps1') @('-To', 'macos', '-WriteMarker', 'ul39-fix1-macos', '-Note', 'ul39 recovery onto macos')
+  L ('B: switch to macos exit=' + $rc); if ($rc) { $fail++ }
+}
+
+# C. Marker census: every macOS marker written earlier on ul39 must still read back byte-identical.
+$rc = OneLeg (Join-Path $D 'tooling\native\wifi-verify.ps1') @('-Marker', 'ul39-census', '-ExpectMd5', ($EXPECT -join ','), '-Note', 'census after the stall', '-Port', "$SshPort")
+L ('C: census exit=' + $rc); if ($rc) { $fail++ }
+
+# D. The second full round trip, carrying the earlier markers on both sides.
+$rc = OneLeg (Join-Path $D 'tooling\native\switch-round.ps1') @('-To', 'android', '-WriteMarker', 'ul39-sw2-android', '-ReadMarker', 'ul39-sw1-android', '-ExpectMd5', $AND_MD5, '-Note', 'ul39 second trip to android')
+L ('D: sw2 android exit=' + $rc); if ($rc) { $fail++ }
+$rc = OneLeg (Join-Path $D 'tooling\native\switch-round.ps1') @('-To', 'macos', '-WriteMarker', 'ul39-sw2-macos', '-ExpectMd5List', $EXPECT, '-Note', 'ul39 second trip back to macos')
+L ('D: sw2 macos exit=' + $rc); if ($rc) { $fail++ }
+
+# E. Hard reset while a write is in flight.
+if (-not $SkipHard) {
+  $rc = OneLeg (Join-Path $D 'tooling\native\hard-reset-round.ps1') @('-Marker', 'ul39-hard1', '-Dirty', '-Board', $Board, '-SshPort', "$SshPort")
+  L ('E: hard reset exit=' + $rc); if ($rc) { $fail++ }
+}
+
+# F. Daily instruments; the audio leg inside its own window, plus the class A (passd) qualification.
+$argv_d = @('-Tag', 'ul39f', '-Board', $Board, '-SshPort', "$SshPort")
+if ($Audio) { $argv_d += '-Audio' }
+$rc = OneLeg (Join-Path $D 'tooling\native\daily-checks.ps1') $argv_d
+L ('F: daily checks exit=' + $rc); if ($rc) { $fail++ }
+L ('=== finish ul39 done, failures=' + $fail + ' ===')
+exit $fail
