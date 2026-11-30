@@ -63,3 +63,17 @@ Observation plus one tooling change. Nothing was installed on the tablet by this
 - `tooling/native/switch-round.ps1` now refreshes before the write whenever `unbootable=yes` or the retry count is below 3 (`--set-active=a`,
   which restores the count without writing any partition) and, when an Android wait times out with the tablet back in ABL fastboot, refreshes
   once and waits again instead of failing the round. Built and syntax-checked; to be run on the tablet with the next round.
+## Host test gate at `b6859324`: green on the build host, and one real patch defect fixed
+
+- Ran the self-contained host tests on the Mac in a fresh worktree of our pushed `main` (`~/Codex/wt-main`):
+  `test-bootargs-adt-boundaries.py`, `test-policy-checks.py`, `test-native-image.py`, `test-piano-source-mirrors.py` and
+  `test-warm-seed.py` all exit 0. On Windows the same files fail only at `os.symlink` (`WinError 1314`, the account may not create
+  symlinks) with no assertion failures, so they belong to the Mac gate and the Windows red is environmental.
+- The one genuine defect the run exposed was in our own tree: `patches/k27/0077-k27-gpu-tier-normal-write-combining.patch` carried five blank
+  context lines inside its hunks with no leading space, and the object store held them that way (`crlf=0`), so `git apply` stopped at
+  "corrupt patch at ... 0077 ...:21" and the patch-sequence test could not run at all from a Windows checkout. Restored the five spaces and
+  pinned `*.patch text eol=lf` so the checkout stops rewriting patches to CRLF (`b6859324`); the sequence test passes on both hosts now.
+- `run-a830-host-tests.py` (Adreno830 host tests, `xcrun clang++ -fsanitize=address,undefined`, fetching the Adreno830 pin) did not finish
+  inside 240 s and had produced no output at the timeout, so it now runs in the background on the Mac with the log at
+  `~/Codex/wt-main/out-a830-host.log`. That gate matters because the two unexplained stalls both end at the GPU, and it is the only place the
+  GPU userspace gets exercised without the tablet.
