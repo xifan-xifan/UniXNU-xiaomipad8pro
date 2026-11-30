@@ -12,7 +12,7 @@ function Grab([string]$path, [string]$pattern) {
   (Select-String -Path $path -Pattern $pattern | ForEach-Object { $_.Line.Trim() })
 }
 function GrabFiles([string]$filter, [string]$pattern) {
-  $files = Get-ChildItem -Path $filter -ErrorAction SilentlyContinue
+  $files = Get-ChildItem -Path $filter -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
   if (-not $files) { return @() }
   (Select-String -Path $files.FullName -Pattern $pattern | ForEach-Object { ($_.Filename + ': ' + $_.Line.Trim()) })
 }
@@ -55,7 +55,8 @@ if ($halt.Count -gt 0) { Add 'restart without the upstream Halt/Restart timeout'
 else { Add 'restart without the upstream Halt/Restart timeout' 'PASS' (@('no such line in ' + $recent.Count + ' console captures from the last two days')) }
 
 # Data read-back across reboots: marker read-backs and the expectation lists that were carried.
-$mk = GrabFiles ('logs\*' + $Prefix + '*.log') 'marker [0-9a-f]{16,64} read back|read back byte|census exit='
+$mk = GrabFiles ('logs\android-rounds\*' + $Prefix + '*.md') 'intact: [0-9a-f]{32}'
+$mk += GrabFiles ('logs\*' + $Prefix + '*.log') 'marker [0-9a-f]{16,64} read back|read back byte|census exit='
 if ($mk) { Add 'Data read-back across reboots' 'evidence' $mk } else { Add 'Data read-back across reboots' 'missing' $null }
 
 # Two round trips between macOS and HyperOS, with the slot bits recorded before the flash and HyperOS identity after.
