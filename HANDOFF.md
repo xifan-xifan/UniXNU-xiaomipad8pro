@@ -1,3 +1,17 @@
+## 2026-12-01 01:00 ul45 装机集（触摸 Y 已回正）＋两件待办
+
+- 装机集 `out/persistent/ul45-touchflip.img` `eb5d80bb8fea291795f87c96c44112f44f2d57c6715048ecba0b2fcada433afb`
+  ＋ boot_a `boot-a-combined-ul18-sealed.img` `624535ff...`；它就是 ul44-pool1280 只把 `piano-touch-flip` 从 0 改回 2。
+  首发串口确认 `flip X 0, Y 1`，机主判定触摸落点与手指一致；证据与逐装机集参数对照见
+  docs/results-2026-12-01-the-touch-flip-regression-and-the-1280-mib-pool.md。
+- GPU 池 1280 MiB 之后：空载 `pool=897/1280M`、`alloc pool fails=0`、`alloc mapped n=0`（池外路径零流量），
+  但 B 站小屏↔全屏仍略卡，且播放器控制条那排白色按钮平时透明、鼠标悬停才可见——同样是 CA filter 图层。
+  下一刀砍 filter 路径本身，不再调池子大小。
+- 待办 1（跑腿之前必须做）：`slot-retry-count:a` 已 6→4，每次 macOS 启动白扣一次，扣到 0 ABL 就不起内核；
+  先用 `tooling/persist/maint-session.py` 的 `slot-success-crc` 补 boot_a GPT bit 54，再跑 ul45 的验收腿。
+- 待办 2：触摸轴仍是"机主目视＋参数考古"，`tooling/native/touch-axis-probe.ps1 -Judge` 因为 root over ssh 的
+  Apple event 会挂，从来没真量过；需要一个不经 System Events 的量法（页面回报 clientY，别用 osascript）。
+
 ## 2026-11-30 23:5x：卡顿和三帧循环钉在池外那条路上；ul43 换 user-vm 兜底，实测全路径 fails=0
 
 细节 `docs/results-2026-11-30-the-idle-desktop-starves-the-gpu-fallback-path-and-loops-three-frames.md`。

@@ -918,3 +918,14 @@ plus `k273-store-header.img` `e36018d4...` (the old `bb6dd1c3` store header, sho
   `PianoA830: gpu bo backing: user fallback=unmapped-vm; kernel objects=mapped; pool=unchanged; gpuoom-vm1`，
   开机 2.5 分钟 `machdep.piano_gpu_paged` 四条路径 `fails=0`（对照 ul42 同期 `alloc mapped` 每秒 +490）。
   回滚件不变：`ul42-switch.img` `d44cb9c2…`、`ul41-touch0.img` `cbd00eca…`。
+
+## ul44 / ul45 (2026-11-30 late, 2026-12-01 early)
+
+- `out/persistent/ul44-pool1280.img` 1073741824 B SHA-256 `3fb4506c6c81747351a52b800240c104d7c1acd6a1557b805fb4bdeac1240da8`
+  —— `build-k273-esp.py --base out/persistent/ul43-uservm.json --entry macos --root-part linux_rootfs --name ul44-pool1280 --switcher
+  --arg piano-gpu-pool=1280 --expect-seed b2583ea517732505 --expect-store-part linux_data --expect-store-lba 117735999`。
+- `out/persistent/ul45-touchflip.img` 1073741824 B SHA-256 `eb5d80bb8fea291795f87c96c44112f44f2d57c6715048ecba0b2fcada433afb`
+  —— 同上，`--base out/persistent/ul44-pool1280.json --name ul45-touchflip --arg piano-touch-flip=2`；构建机
+  `mac-lan:~/Codex/piano-esp`@`45ef4b3a`，boot_a 沿用 `boot-a-combined-ul18-sealed.img`（`624535ff...`）。
+  首发 `logs/ul45-flash.log`、`logs/usb-console/ul45-first-com.log`：`flip X 0, Y 1`，`pool=839/1280M` 空载，
+  ESP 写盘读回 `eb5d80bb...`，boot_a/init_boot_a/boot_b 逐张不变。
