@@ -80,4 +80,13 @@ L ('class A listed: ' + ((Board "launchctl asuser 501 launchctl print-disabled g
 L ('class A policy on disk: ' + ((Board "ls -l /usr/local/libexec/piano-passd-policy /Library/LaunchAgents/com.unixnu.piano-passd-policy.plist 2>&1 | tail -2") -join ' '))
 L ('class A crash reports: ' + ((Board "ls /Library/Logs/DiagnosticReports 2>/dev/null | grep -icE 'passd|watchdogd|xprotectd|mobileactivationd|PerfPowerServices|cryptexd|AppSSODaemon|fskitd|routined'; ls /Library/Logs/DiagnosticReports 2>/dev/null | wc -l") -join ' '))
 
+# 9. The continuous on-screen playback that v2 asks for: part B of the same probe, a real AVPlayer window for 30 s, so the
+# run either reaches the end inside its wall-clock budget or names where it stopped. It puts a window on the panel and plays
+# the clip's audio, so it shares the -Audio gate and the owner's 09:00-22:00 window.
+if ($Audio) {
+  $h2 = (Get-Date).Hour
+  if ($h2 -ge 9 -and $h2 -lt 22) { L ('playback: ' + ((Board "launchctl asuser 501 sudo -u piano /Users/Shared/piano-play-probe -f /Users/Shared/piano-1080p30.mp4 -t 30 2>&1 | grep -E 'end played|stalled|error' | tail -3") -join ' ')) }
+  else { L "playback: SKIPPED outside 09:00-22:00 (hour $h2), the clip plays sound" }
+} else { L 'playback: not asked for (-Audio)' }
+
 L '=== daily checks done ==='
