@@ -123,3 +123,16 @@ Observation plus one tooling change. Nothing was installed on the tablet by this
   macOS does not come back).
 - Consequence for the acceptance record: the hard-reset requirement is covered against an unsynced reset, and the bite variant stays an
   open item with a named route (one boot-arg image, then the same leg), not something to be claimed from the current leg.
+## The GPU host gate, made reproducible on a fresh tree
+
+- The A830 host suite is the only place the GPU userspace is exercised without the tablet. Run fresh on the Mac it reported
+  "59 passed, 1 known, 1 failed: unclassified suite failure" twice over, which was two separate things: the wrapper classified
+  failures by looking for lines the suite never prints (the suite names them as "test_x: exit 1" and "test_sha256: <path> missing"),
+  and the fresh worktree had no staged gen80000 images, so four `test_sha256` legs could not run.
+- The supported staging step is `tooling/k27/stage-piano-gpu-firmware.py --source DIR`, which pin-checks the four images against
+  `package/PianoA830/board/piano-gpu-firmware.json` and copies them into the ignored `out/native-kexts/PianoA830/firmware`. On this
+  Mac the source is `~/Codex/piano-gpu-fw` (the stock vendor_a/odm_a copies), which staged all four pinned images at 11:47.
+- With the wrapper parsing the markers the suite really prints, the gate re-runs against staged firmware, and a missing input now
+  reads as `test_sha256 (gen80000_gmu.bin)` and stays red rather than hiding behind the one documented known difference
+  (`test_a830regs`: compares `A830Regs.h` against upstream's Mesa export, which the published Adreno830 does not carry - the Mac's
+  `~/Codex/mesa-pinned` has no `docs/inputs/regs`, so 182 register names cannot be checked by anyone yet).
