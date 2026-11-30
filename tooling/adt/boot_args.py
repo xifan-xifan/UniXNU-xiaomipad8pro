@@ -90,7 +90,9 @@ def line_max(args):
 
 def movable_long(arg):
     name = name_of(arg)
-    if name in ADT_DISPLAY_KEYS:
+    if name in ADT_DISPLAY_KEYS or name.startswith('native-gop-display-'):
+        # Every NativeGopDisplay key is read by PE_parse_boot_argn, so the ADT tail reaches it the
+        # same way the loader line does (night shift in the tail demonstrably changes the driver).
         return True
     return (movable(arg) and name not in LEGACY_KEYS and name != LONG_ARG
             and not name.startswith(('piano-metal-', 'piano-tu-')))
