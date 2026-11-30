@@ -1,0 +1,40 @@
+# 2026-11-30 上午：ul39 的前三次冷启动和第一轮双向切换过了；第二次切回安卓时安卓起不来，平板在主机上彻底看不见
+
+装机集 **ul39-120** `d5fa97b2e277eb71bab434074298cf9e4e2e90f29cc214851ad8a495bfdc5f99`（= ul37-no-ns + `native-gop-display-120=1`）。
+`boot_a` 在 macOS 侧是 `df6d5a18f27054e69a394810e2b4d3452818d428cbed8795ea0b11641c5b1f30`，安卓侧是
+`7c444a2d6aa930cd79e2d48c569f6c891fbaff054c63fc85c3a57fb61c660ac2`（`retained/backups/persistent-boot-20261128-092655-v3k3hmv5/boot_a.img`）。
+跑的是 `tooling/native/overnight-suite.ps1 -Prefix ul39 -Board 192.168.31.98 -Legs all`，日志 `logs/ul39-suite.log`，
+串口件 `logs/usb-console/ul39-cold1-com.log`（1 460 509 B）与 `logs/switch-rounds/1130-09*`。
+
+## 过了的部分
+
+| 轮次 | 触发 | 判定 | 证据 |
+|---|---|---|---|
+| cold1 | macOS 里 `shutdown` | PASS | marker `c4f90f84…` 读回，`kern.boottime 1796001613 > 1796001511`，串口 `piano-boot-guard: healthy after 180 s` |
+| cold2 | macOS 串口 `reset` | PASS | marker `80035ce0…` 读回，boot `1796002757 > 1796001819`，健康位走 ssh 推断：这一轮落在 ABL fastboot 等待位，脚本 `--set-active=a` + `fastboot reboot` 捞回来 |
+| cold3 | ABL `fastboot reboot` | PASS | marker `377d926e…` 读回，boot `1796002996 > 1796002964`，串口健康位 |
+| sw1 到安卓 | 串口 `reset fastboot` + `flash boot_a`(安卓) + `reboot` | PASS | `sys.boot_completed=1`、`ro.build.version.incremental = OS3.0.309.0.WPYCNXM`、`release = 16`、`model = 25091RP04C`、`slot_suffix = _a`、`/data` 已挂载（376 G 用 13 G），`/data/local/tmp/ul39-sw1-android.txt` `85dbefa32d9327eed1d91e264422a19e` 写入并读回 |
+| sw1 到 macOS | 串口 `reset fastboot` + `flash boot_a`(macOS) + `reboot` | PASS | exit=0，marker `ul39-sw1-macos.txt` 读回（09:52:21） |
+
+写盘前的槽位读回：sw1 `slot a: successful=no unbootable=no retry=5`，sw2 `retry=6`。`successful=no` 是设计如此——macOS 这一侧不会去设 A/B 成功位，`retry` 由 `--set-active=a` 复位。
+
+## 第二次切安卓：安卓 300 s 没起来，之后平板在主机上不存在
+
+sw2 的安卓腿同样换 `boot_a`（SHA 与 pin 一致）后 `reboot`，`09:57:38` 报 `boot_completed=` 空、`FAIL: Android not booted inside 300 s`。
+接着 `sw2-macos` 在 `09:57:40` 直接 ABORT（"the tablet answers on adb, fastboot or the Wi-Fi SSH port"），硬复位腿 23 s 后 exit=1，套件以 `failures=3` 结束。
+
+到 10:03 为止主机侧的全部观测：`fastboot devices` 空、`adb devices` 空、`192.168.31.98` 不响应、
+`[System.IO.Ports.SerialPort]::GetPortNames()` 为空、`Get-PnpDevice -PresentOnly` 里 `VID_2717|18D1|05C6|1209` 一个都没有，
+ARP 里 31 段剩下的六台机器在 2222/22/5555 上没有平板该有的组合（只有两台 22 开着，是别的机器）。
+复位前最后一帧串口是 09:52:26 的常规 macOS 温度打印（`at-us=143699782`，`healthy=1`），没有 panic、没有关机流水。
+
+观测上的两个事实值得记下来，免得下次误读：一，`reset` 之后 macOS 的 CDC 控制台立刻消失，ABL 的控制台是**另一个新枚举的 COM 口**，
+所以"串口 0 字节"不等于设备死了；二，安卓启动过程中平板本来就不呈现任何 USB 功能，adbd 起来之前 `adb devices` 空是正常态。
+真正异常的是这两条同时持续 25 分钟：既没有 fastboot、也没有 adb、也没有 Wi-Fi。
+
+## 现在的判断和未解除的点
+
+`reset fastboot` → 刷安卓 `boot_a` → `reboot` 这条链在 09:46 那一次 24 s 就进安卓并读回属性，09:52 那次同样步骤起不来，
+差别只在 macOS 那一次会话里多写了 `ul39-sw1-macos.txt` 标记和一轮仪表读数。现在还没有证据能区分三种解释：
+安卓在内核/ramdisk 早期卡住（主机看不见任何接口符合这个）、设备掉进需要长按电源的电源态、以及 PC 的 USB 口在几十次重枚举后不再给设备枚举。
+解除条件是拿到一次人眼读屏或一次强制电源复位之后的主机可见性，因此这一轮不算失败终局，先记状态。

@@ -1,3 +1,13 @@
+## 2026-11-30 上午(5)：ul39 三次冷启动 + 第一轮双向切换 PASS；第二次切安卓安卓 300 s 起不来，之后平板在主机上完全不存在
+
+套件 `overnight-suite.ps1 -Prefix ul39 -Legs all`，`logs/ul39-suite.log`，详见
+`docs/results-2026-11-30-the-three-colds-and-the-first-switch-pass-on-ul39-and-the-second-switch-to-android-did-not.md`。
+
+- PASS：cold1（`shutdown`，marker `c4f90f84…`，串口健康位 180 s）、cold2（串口 `reset`，落在 ABL 等待位，脚本 `--set-active=a`+`fastboot reboot` 捞回，marker `80035ce0…`，健康位走 ssh 推断）、cold3（ABL reboot，marker `377d926e…`）、sw1→安卓（`boot_completed=1`、`OS3.0.309.0.WPYCNXM`、`release 16`、`model 25091RP04C`、`slot _a`、`/data` 376 G/13 G、写读 `85dbefa32d9327eed1d91e264422a19e`）、sw1→macOS（`ul39-sw1-macos.txt` 读回）。写盘前槽位：`successful=no unbootable=no retry=5/6`。
+- FAIL：sw2→安卓 `boot_completed=` 空（300 s）；随后主机侧 `fastboot`/`adb`/ping/COM 口/`Get-PnpDevice` 全空，ARP 段里也没有平板。复位前最后一帧串口是 09:52:26 的正常 macOS 温度打印。
+- 两条读数纪律：`reset` 之后 macOS 的 CDC 控制台立刻消失，ABL 控制台是**新枚举的另一个 COM**，所以"0 字节"≠死机；安卓启动早期本来就不呈现任何 USB，`adb` 空是正常态。异常在于三者同时持续 25 分钟。
+- 现在等一次人眼读屏 + 必要时的强制电源复位；`tooling/native/presence-watch.ps1 -Minutes 40` 在盯 `logs/ul39-presence.log`，一露头就 `--set-active=a` 并把 macOS 的 `boot_a`（`df6d5a18…`）刷回去。恢复后先补 sw2/sw3 与硬复位腿，再跑 `daily-checks -Tag ul39 -Audio`（含新加的 class A/passd 资格腿，`21c9f404`）和 `touch-axis-probe.ps1`。
+- 已推：`a8dc417f`（daily-checks 音频腿改读真实 OID）、`21c9f404`（class A 资格腿）。上游 `lenzhang/...` 只多两枚 README 二维码提交，不合并。
 ## 2026-11-30 早(4)：夜览 + 120 Hz 结案（要改驱动）；ul37 早上那组 118.78 Hz 复现不出来了
 
 - 装机集写回 **ul37-no-ns** `031b1aca…`（`logs/ul37final-flash.log`，marker `753bd265…` 读回一致，出图正常），
