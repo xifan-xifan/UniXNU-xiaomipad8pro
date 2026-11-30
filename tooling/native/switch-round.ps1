@@ -1,4 +1,4 @@
-﻿# One switch leg, end to end, no buttons and no questions: get to ABL fastboot from whatever
+# One switch leg, end to end, no buttons and no questions: get to ABL fastboot from whatever
 # the tablet is running, flash the other OS into boot_a, reboot, then prove the target came up
 # and that the markers written before the switch are still byte-identical.
 # Only boot_a is touched; the ESP, userdata, super and metadata are never written here.
@@ -89,6 +89,16 @@ if ($side -ne "fastboot") {
 
 # 3. Slot state and image identity, both recorded before the write.
 Say ("slot a: successful=" + (Getvar "slot-successful:a") + " unbootable=" + (Getvar "slot-unbootable:a") + " retry=" + (Getvar "slot-retry-count:a"))
+# ABL spends one slot-retry-count:a on every boot attempt and only an Android boot ever marks the slot successful, so every
+# macOS boot on this install costs one retry. At zero ABL marks slot A unbootable and starts no kernel at all, which is why the
+# second switch to Android on 2026-11-30 reported boot_completed empty: Android was never started. --set-active=a puts the
+# count back and clears unbootable without writing any partition, the same remedy cold-boot-round uses after a stuck round.
+$succ = Getvar "slot-successful:a"; $unb = Getvar "slot-unbootable:a"; $retry = Getvar "slot-retry-count:a"
+if ($unb -eq "yes" -or ($retry -match "^\d+$" -and [int]$retry -lt 3)) {
+  Say ("slot refresh: --set-active=a with unbootable=" + $unb + " retry=" + $retry)
+  Say ("slot refresh: " + (Flat ((& $F -s $SERIAL --set-active=a 2>&1) | Out-String)))
+  Say ("slot a after refresh: successful=" + (Getvar "slot-successful:a") + " unbootable=" + (Getvar "slot-unbootable:a") + " retry=" + (Getvar "slot-retry-count:a"))
+}
 $img = if ($To -eq "macos") { $MACOS_IMG } else { $ANDROID_IMG }
 $pin = if ($To -eq "macos") { $MACOS_SHA } else { $ANDROID_SHA }
 $got = Sha256File $img
@@ -106,6 +116,14 @@ if ($To -eq "android") {
   $a += @("--boot-wait", "300")
   & D:\python3\python.exe @a
   $rc = $LASTEXITCODE
+  if ($rc -and (FastList) -match $SERIAL) {
+    # The wait timed out and the tablet is sitting in ABL: that is the spent-retry signature, not a broken Android image.
+    Say ("android wait rc=" + $rc + " with the tablet back in ABL fastboot; refreshing the slot and giving boot one more try")
+    Say ("slot refresh: " + (Flat ((& $F -s $SERIAL --set-active=a 2>&1) | Out-String)))
+    Say ("reboot after refresh: " + (Flat ((& $F -s $SERIAL reboot 2>&1) | Out-String)))
+    & D:\python3\python.exe @a
+    $rc = $LASTEXITCODE
+  }
 } else {
   $a = @{ Marker = $WriteMarker; Note = $Note; GraceSeconds = 300 }
   if ($ExpectMd5List.Count) { $a["ExpectMd5"] = $ExpectMd5List }

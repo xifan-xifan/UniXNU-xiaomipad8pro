@@ -52,3 +52,14 @@ Observation plus one tooling change. Nothing was installed on the tablet by this
 - New: `tooling/native/board-pulse.ps1` samples the published `machdep.piano_*` OIDs, `kern.boottime` and `pmset -g batt` over ssh every 45 s
   and keeps the line on the host, with LOST/BACK and boot-counter transitions logged. This is what makes the next stall attributable, which
   is what both losses this week failed to do.
+## Slot budget: the reason a switch to Android can come back empty, fixed in the switch leg
+
+- `docs/boot-guard.md` and the comment in `cold-boot-round.ps1` both carry the same ABL rule: every boot attempt spends one
+  `slot-retry-count:a`, and only an Android boot ever marks the slot successful, so each macOS boot on this install costs one retry. At zero
+  ABL marks slot A unbootable and starts no kernel at all - the tablet simply waits in fastboot.
+- That fits the 2026-11-30 second switch to Android: the slot read `retry=5/6` before the first switch, the morning spent three cold boots and
+  a macOS boot on the way, and `switch-round.ps1` recorded the bits but never refreshed them, so `boot_completed` stayed empty because Android
+  was never started rather than because the Android image is wrong.
+- `tooling/native/switch-round.ps1` now refreshes before the write whenever `unbootable=yes` or the retry count is below 3 (`--set-active=a`,
+  which restores the count without writing any partition) and, when an Android wait times out with the tablet back in ABL fastboot, refreshes
+  once and waits again instead of failing the round. Built and syntax-checked; to be run on the tablet with the next round.
