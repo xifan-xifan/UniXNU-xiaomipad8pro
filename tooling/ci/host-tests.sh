@@ -6,7 +6,9 @@
 #   tooling/ci/host-tests.sh [NAME ...]      all of them, or only the named ones (with or without the test- prefix)
 #   PER_TEST_TIMEOUT=300 PYTHON=python3 tooling/ci/host-tests.sh
 #
-# One line per test, then a summary; exit status 0 only when nothing failed or timed out. Two kinds of test cannot run like
+# One line per test, then a summary; exit status 0 only when nothing failed or timed out.
+# The budget is 600 s because test-piano-policy-agent measured 306 s on 2026-11-30 (CI gives each command 1,500 s),
+# so a 300 s default reported a suite that passes as TIMEOUT. Two kinds of test cannot run like
 # this and are reported SKIP with the command that does cover them, because the point of the script is that nothing is quietly
 # left out of a review. Tests needing a built tool are listed in NEEDS below. The full gate, which also builds and runs the
 # shell and C/C++ suites under package/, firmware/ and scripts/, is scripts/ci/self-tests.py (docs/ci.md).
@@ -17,7 +19,7 @@ set -uo pipefail
 D=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$D" || exit 1
 PY=${PYTHON:-python3}
-TMO=${PER_TEST_TIMEOUT:-300}
+TMO=${PER_TEST_TIMEOUT:-600}
 
 # test path -> the command that runs it properly
 NEEDS='tooling/native/piano-mic-check/test-mic-check.py=make -C tooling/native/piano-mic-check SDK=macosx test
