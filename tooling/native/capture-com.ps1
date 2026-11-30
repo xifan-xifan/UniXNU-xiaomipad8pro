@@ -79,12 +79,24 @@ if ($Resident) {
     Start-Sleep -Seconds 2
   }
 } else {
+  # A port call can wedge inside the serial driver with the handle held, and a wedged capture then
+  # denies COM5 to the next round's piano-console.ps1 ("Access to the path 'COM5' is denied") while
+  # writing nothing itself. Nothing inside this process can unwind that, so a detached guard ends it.
+  # A job runs in its own process: it survives a wedge here and dies with a normal exit. Start-Process
+  # -PassThru hands back nothing once -WindowStyle is used, which left a guard alive after the capture.
+  $guard = $null
   try {
     if (-not (Test-Path (Split-Path -Parent $pause))) { New-Item -ItemType Directory -Path (Split-Path -Parent $pause) | Out-Null }
     Set-Content -Path $pause -Value ("$PID $OutFile")
+    $guard = Start-Job -ArgumentList $PID, ($Seconds + 120) -ScriptBlock {
+      param($target, $wait)
+      Start-Sleep -Seconds $wait
+      Stop-Process -Id $target -Force -ErrorAction SilentlyContinue
+    }
     if ([IO.Path]::IsPathRooted($OutFile)) { $log = $OutFile } else { $log = Join-Path (Get-Location).Path $OutFile }   # Join-Path in 5.1 glues an absolute child onto the cwd instead of using it, which used to throw here and leave the boot uncaptured
     Segment $log $Seconds
   } finally {
+    if ($guard) { Remove-Job $guard -Force -ErrorAction SilentlyContinue }  # Stop-Job waits for Start-Sleep to end
     if (Test-Path $pause) { Remove-Item $pause -Force -ErrorAction SilentlyContinue }
   }
 }
