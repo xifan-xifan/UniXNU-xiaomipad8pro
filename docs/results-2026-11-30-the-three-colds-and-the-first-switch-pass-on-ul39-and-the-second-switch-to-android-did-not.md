@@ -71,3 +71,12 @@ v2 记的是作者侧的缺陷（正常重启会打印 `Halt/Restart Timed Out`�
 `piano-psci-halt: on: a restart is PSCI SYSTEM_RESET, a power-off PSCI SYSTEM_OFF, through smc`，也就是 halt 路径被
 `piano-psci-halt` 这条补丁接住了。这一项在验收表里由 `tooling/native/acceptance-summary.ps1` 自动出，
 现在写的是 PASS（最近两天 40 枚串口件里没有那一行）。
+
+## 等平板的这段时间把 host 侧的半条 passd/class A 先跑绿了
+
+class A 的实机资格腿要等平板，但它的前提是策略脚本本身没错，所以把 HEAD 整棵树 `git archive` 到 mac 上重跑：
+`tooling/userland/test-passd-policy.py` → `OK`；`tooling/userland/test-classa-policy.py` → `piano-classa-policy: host test passes`；
+`tooling/userland/test-stage.py` → `PASS: 0 failure(s)`。这三条在 Windows 上跑不了（要 `fcntl`），
+所以之前只有作者环境的结果，现在本机也有一份。`tooling/switch/test-switch-safety.py` 在本机 Windows 直接 `OK`。
+`tooling/persist/test-switch-pair.py` 这一轮跑到第六分钟还没结束（它拿文件背书的假平板跑整套传输与参考夹具），我先停掉了，
+不算通过也不算失败，下一轮单独给它时间。
