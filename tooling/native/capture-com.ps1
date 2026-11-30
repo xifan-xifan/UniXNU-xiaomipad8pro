@@ -6,7 +6,9 @@
 #   and hands the ports back within a second while a foreground capture wants them.
 param([string]$OutFile='ufs227-com.log',[int]$Seconds=200,[string[]]$ExcludePorts=@(),[switch]$Resident,[int]$RotateMinutes=30,[int]$HeartbeatSeconds=30)
 $ErrorActionPreference='Continue'
-$pause = Join-Path (Split-Path -Parent (Join-Path (Get-Location).Path 'logs\usb-console\x')) '.busy'
+# Anchored on this script's own directory rather than the caller's working directory, so the marker is the same file the
+# resident capture watches even when a round is started from somewhere else.
+$pause = Join-Path (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'logs\usb-console') '.busy'
 function Pause-Wanted {
   if (-not (Test-Path $pause)) { return $false }
   return ((Get-Date) - (Get-Item $pause).LastWriteTime).TotalMinutes -lt 10      # an older marker is a crashed capture, not a round

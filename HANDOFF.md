@@ -1,3 +1,8 @@
+## 2026-11-30 15:0x：串口让步协议不再看调用者的当前目录
+
+- `piano-console.ps1` 和 `capture-com.ps1` 靠 `logs/usb-console/.busy` 这个标记协调：常驻采集看到标记就松开 COM 口，前台那发（`switch-round` 的 `reset fastboot`、`hard-reset-round` 的 `reset`）才挤得进去。原来两边的落点都从 `(Get-Location)` 推，只要哪一发不是从仓库根启动，标记就写到别处，常驻采集不松手，前台 `Open()` 重试 30 s 后抛错——正是无人值守最不该踩的坑。现在两边都以 `$PSScriptRoot` 反推仓库根，固定落在 `E:\project\UniXNU-xiaomipad8pro\logs\usb-console\.busy`（两枚 .ps1 过 PSParser 各 0 error）。
+- 在跑的常驻采集(15548)是从仓库根启动的，内存里那版算出来的落点与新路径同一个文件，所以不用重启它；`piano-console.ps1` 每次前台新起，直接吃到新逻辑。`finish-ul39`(10984) 的音频腿仍守 09:00–22:00 窗口。
+
 ## 2026-11-30 14:5x：验收表改成每条腿一行、只认最终判决；第二轮去 HyperOS 那腿改走切换工具
 
 - 等待链按新脚本重开：老链 88636(11:48) 与漏杀的一发 86736(10:39，`-WaitMinutes 300`) 都已结束——那两发进程内存里跑的还是改之前的 leg D，而且同时有两发链会让板子回来时被刷两次。现在只剩 pid 10984（14:48:30 起，`-WaitMinutes 600 -GiveUpMinutes 600 -Audio`）加 rearm 守望 86632；`logs/ul39-finish.log` 最后一行是 `14:48:30 | === finish ul39 start (wait 600 min, board 192.168.31.98, hard=True, audio=True)`。

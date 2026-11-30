@@ -7,7 +7,9 @@ $sp=New-Object IO.Ports.SerialPort -ArgumentList @($Port,115200,'None',8,'One')
 $sp.ReadBufferSize=1048576; $sp.ReadTimeout=200; $sp.WriteTimeout=3000; $sp.DtrEnable=$true; $sp.RtsEnable=$true
 # A resident console capture (capture-com.ps1 -Resident) may be holding the ports; announce ourselves with the same
 # marker it watches, give it a moment to let go, and only then open.
-$pause = Join-Path (Split-Path -Parent (Join-Path (Get-Location).Path 'logs\usb-console\x')) '.busy'
+# Anchored on this script's own directory rather than the caller's working directory, so the marker is the same file the
+# resident capture watches even when a round is started from somewhere else.
+$pause = Join-Path (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'logs\usb-console') '.busy'
 $giveup = (Get-Date).AddSeconds(30)
 while ($true) {
   if (-not (Test-Path (Split-Path -Parent $pause))) { New-Item -ItemType Directory -Path (Split-Path -Parent $pause) | Out-Null }
