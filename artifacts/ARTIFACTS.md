@@ -862,3 +862,21 @@ plus `k273-store-header.img` `e36018d4...` (the old `bb6dd1c3` store header, sho
   `front/middle/tail/no-whole` ? 0 ??????"?????"??????
 - ???ul36 ????????`logs/ul36-suite.log`??? `ul36`??Y ???????????????? `night shift: ? base` ?? macOS ???????????????? `dspp pcc en`??
   ?????? 120 Hz???? `tooling/native/daily-checks.ps1`??????????????????????? 09:00?22:00 ???
+
+## 2026-11-30 早：夜览 / 120 Hz 契约的四枚下游集（都从 ul37-no-ns 派生，payload 与 Data store 不动）
+
+构建机 `mac-lan:~/Codex/piano-esp`，`PIANO_UNIT_PROFILE=$HOME/Codex/piano-unit/piano-7ccdd855-shim.json`，
+三条 `--expect-seed/--expect-store-lba/--expect-store-part` 每次都带；共同底座 ul37-no-ns
+`031b1acab8895a8679c2c83d8c9cd872685023f1b88135b36ae5d92d54642647`，store `b2583ea517732505` 绑 `linux_data` LBA 117735999。
+
+| 集 | SHA-256 | 相对 ul37 的参数 | 状态 |
+| --- | --- | --- | --- |
+| ul38-ns120 | `d9e5e458dc932acd9fa28a896637c4d97988636a69fe7b0b6d33659ce9e2d1d5` | + 夜览，+ `native-n=1`（驱动不认的键名，无效轮） | 写过一次，59.9945 Hz，已弃用 |
+| ul38b-ns120 | `2e029c45caa0ef84a8e1718115e3269e242cd84ac1daf71a6795873b41858fa0` | + 夜览，+ `native-gop-display-120=1`（尾串） | 写过一次，59.9333 Hz：夜览这半边契约救不回来 |
+| **ul39-120** | `d5fa97b2e277eb71bab434074298cf9e4e2e90f29cc214851ad8a495bfdc5f99` | + `native-gop-display-120=1`（尾串，头段仍 700 B） | 09:01 起，契约已发布，112.10 Hz / p50 8.333 ms，GPU 0 错 |
+| ul40-vbl0 | `3a4fff59ace78439adbc358bd4678d8edeb5150529c1f877a225670a733bf9ad` | + `native-gop-display-vbl=0`（尾串） | 已构建待测，只有 ul39 的掉帧需要压时才用 |
+
+三轮 ESP 写入的证据：`logs/ul38-flash.log`（marker `16deddc7328e2f142e5a5a99a2e85dfc`）、
+`logs/ul38b-flash.log`（`9c88768976af8fa68f882239edce65a6`）、`logs/ul39-flash.log`（`ef8c316dfb91576dbe4c524e212222cf`），
+写回 ul37 的那轮是 `logs/ul37final-flash.log`（`753bd265ac14b88ed08e9718bfc717b9`）；
+`piano-frametime` 原始 JSON 留在板上 `/tmp/ft-ul39.json`、`/tmp/ft-ul39b.json`。

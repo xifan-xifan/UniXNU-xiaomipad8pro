@@ -1,3 +1,19 @@
+## 2026-11-30 早(4)：夜览 + 120 Hz 结案（要改驱动）；ul37 早上那组 118.78 Hz 复现不出来了
+
+- 装机集写回 **ul37-no-ns** `031b1aca…`（`logs/ul37final-flash.log`，marker `753bd265…` 读回一致，出图正常），
+  但 `piano-frametime --fps 120 --seconds 60 --load 16` 今早四次（08:34、08:38、08:42、08:44 一次整机重启后）
+  都是 **59.86–59.97 Hz**、p50 16.88–18.78 ms、`missed_vsync` ≈3600、GPU 0 错——不是 06:4x 那组的 118.78 Hz。
+  同时 `refresh-hz = 120`、DPU `mode: live 120 Hz`、INTF 帧计数 119.97 Hz、`lowpowermode=0`、AC 供电 95 %、`skin_ok=1`，
+  串口 `period 10000 ms: 549 VBL ticks, 599 times the tick stopped while nothing moved`（早上那组是 `1198 / 1`）：
+  面板和驱动在 120，掉的是 WindowServer 的提交节拍。细节与四组数据在
+  `docs/results-2026-11-30-the-refresh-contract-did-not-give-night-shift-its-120-hz-back.md`。
+- 夜览结案：ul38b（夜览 + `native-gop-display-120=1`）仍旧 59.93 Hz，所以契约救不了夜览那半边；
+  早先那个 `native-n=1` 是我自己 `rg -r n` 把命中词替换掉造成的错键名，ul38 那轮无效，键名已由 `602c9610` 改回。
+- 工具：`native-gop-display-*` 现在全部可以进 ADT 尾串（`45ef4b3a`，主机测试绿），25 B 那条预算限制解除；
+  候选集已构建待测：**ul39-120** `d5fa97b2…`（只加契约）、**ul40-vbl0** `3a4fff59…`（只让 VBL tick 不停，`native-gop-display-vbl=0`）。
+- 串口：`capture-com.ps1` 的抓取会攥住 COM5 不放手（一次过期抓取顶死两轮 phase 2，报 `Access to the path 'COM5' is denied`），
+  已加 job 看门狗（`3c9b9fce`）；热轮（从 macOS 复位）的开机抓取仍是 0 字节，冷启动轮正常（~1 MB），怀疑是重新枚举后抱着死句柄。
+
 ## 2026-11-30 ??(3)?ul37-no-ns ????????????????? 3 / ???? 2 / ??? / ??????????? 120 Hz ??
 
 - `logs/ul37-suite.log`?cold1/cold2/cold3?shutdown???? reset?? ABL?? PASS?`healthy after 180 s, restart reason normal`?
