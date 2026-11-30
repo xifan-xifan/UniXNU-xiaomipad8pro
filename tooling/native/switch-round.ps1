@@ -18,7 +18,10 @@ $PT = Join-Path $D "out\pt33\platform-tools"
 $F = Join-Path $PT "fastboot.exe"
 $A = Join-Path $PT "adb.exe"
 $SERIAL = if ($env:PIANO_SERIAL) { $env:PIANO_SERIAL } else { "7ccdd855" }
-$MACOS_IMG = Join-Path $D "out\persistent\boot-piano-macos-persistent-v6-sealed.img"
+# PIANO_MACOS_BOOT_A names the macOS-side boot image when the installed set is the combined selector one:
+# that image boots macOS by default and HyperOS on a one-shot flag, so the PC-side path keeps its meaning
+# instead of trading the selector away.
+$MACOS_IMG = if ($env:PIANO_MACOS_BOOT_A) { if ([IO.Path]::IsPathRooted($env:PIANO_MACOS_BOOT_A)) { $env:PIANO_MACOS_BOOT_A } else { Join-Path $D $env:PIANO_MACOS_BOOT_A } } else { Join-Path $D "out\persistent\boot-piano-macos-persistent-v6-sealed.img" }
 $ANDROID_IMG = Join-Path $D "retained\backups\persistent-boot-20261128-092655-v3k3hmv5\boot_a.img"
 $MACOS_SHA = "df6d5a18f27054e69a394810e2b4d3452818d428cbed8795ea0b11641c5b1f30"
 $ANDROID_SHA = "7c444a2d6aa930cd79e2d48c569f6c891fbaff054c63fc85c3a57fb61c660ac2"

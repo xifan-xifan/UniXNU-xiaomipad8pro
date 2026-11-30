@@ -2501,8 +2501,24 @@ def boot_a_step(s):
     got_pair = [s.region_sha(s.nodes[key], 0, s.sizes[key] // MiB, MiB, name=f'sha-{key}') for key in ('vendor_boot_a', 'init_boot_a')]
     need_known_pair(s, got_pair[0], got_pair[1], 'boot-a (ABL pairs it with boot_a)')
     if selector and s.execute:
-        s.need(got_pair[0] == common.ANDROID_VENDOR_BOOT_SHA256,
-               'selector boot-a requires the existing Android vendor_boot_a and a known Android init_boot_a')
+        # The selector carries Android's boot image and boots it with whatever vendor_boot_a/init_boot_a ABL pairs with
+        # boot_a, so what it must not meet is a non-Android companion - and need_known_pair above already refused anything
+        # outside common.slot_a_pairs(), which lists this unit's own Android pair, read off its disk, next to the
+        # reference pairs. Demanding the reference android-set vendor_boot digest on top of that only passes on the host
+        # that captured that set: on 7ccdd855 the live vendor_boot_a is 7f766f1d..., byte-identical in the 2026-11-19
+        # A-slot capture, the 11-25 and 11-28 backups and today's verified export, and HyperOS OS3.0.309.0.WPYCNXM boots
+        # on it (sys.boot_completed=1 twice on 2026-11-30). Accept the unit's own declared Android pair, still refuse the
+        # Ubuntu-era companion and any unknown pair.
+        unit_pair = common.UNIT_SLOT_A_PAIR or {}
+        wanted = common.ANDROID_VENDOR_BOOT_SHA256
+        if unit_pair.get('vendor_boot_a_sha256') == got_pair[0]:
+            wanted = got_pair[0]
+            s.log(f'  info  live vendor_boot_a is this unit\u0027s own Android pair ({common.UNIT_PROFILE}): '
+                  f'{got_pair[0][:16]}, declared in the unit profile and exported verified with this backup set')
+        s.need(got_pair[0] == wanted,
+               'selector boot-a requires the existing Android vendor_boot_a and a known Android init_boot_a '
+               f'(live {got_pair[0][:16]}, reference {common.ANDROID_VENDOR_BOOT_SHA256[:16]}, '
+               f"unit's own {str(unit_pair.get('vendor_boot_a_sha256'))[:16]})")
         for key, digest in zip(('vendor_boot_a', 'init_boot_a'), got_pair):
             saved = s.state.get('backups', {}).get(key, {})
             s.need(saved.get('verified') is True and saved.get('sha256') == digest,

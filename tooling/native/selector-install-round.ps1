@@ -6,7 +6,8 @@
 # -> marker read back, `machdep.piano_bootflag` and the guard verdict. Nothing here presses a key on the tablet.
 param([Parameter(Mandatory=$true)][string]$BootImage,[Parameter(Mandatory=$true)][string]$BootExpect,
       [Parameter(Mandatory=$true)][string]$ESP,[Parameter(Mandatory=$true)][string]$EspExpect,
-      [string]$Tag='ul', [string]$Board='192.168.31.98', [string]$Port='COM5')
+      [string]$Tag='ul', [string]$Board='192.168.31.98', [string]$Port='COM5', [switch]$FromAbl,
+      [string]$R1Boot='', [string]$R1Esp='')
 Set-Location (Join-Path $PSScriptRoot '..\..')
 . (Join-Path $PSScriptRoot 'sha256.ps1')
 $LOG = "logs\$Tag-flash.log"
@@ -30,6 +31,10 @@ foreach ($one in @(@($BootImage, $BootExpect), @($ESP, $EspExpect))) {
 $rec = 'out\persistent\' + $ESP.Replace('.img', '.json')
 if (Test-Path $rec) { L ('daily-args: ' + ((& python tooling\k273\check-daily-args.py $rec 2>&1) | Select-Object -Last 1)) } else { L 'daily-args: no build record beside the ESP, not checked' }
 
+if ($FromAbl) {
+  L 'phase 1/2 skipped (-FromAbl): the tablet is already in ABL, so the marker already on Data is the one read back in phase 4'
+  if (-not (Fb)) { L 'FAIL-0b -FromAbl but no fastboot device on the wire'; exit 8 }
+} else {
 L 'phase 1: the board in macOS, the pre marker, the store flushed'
 if (-not (Wait-Board 300)) { L 'FAIL-1 board not reachable'; exit 1 }
 L ('pre boottime: ' + (Board 'sysctl -n kern.boottime'))
@@ -47,9 +52,10 @@ if (-not $clean) { L 'WARN: the store still reports dirty pages, the reset goes 
 L 'phase 2: into ABL over the console'
 & tooling\native\piano-console.ps1 -Port $Port -Line 'reset fastboot' -WaitSeconds 14 -OutFile "logs\$Tag-reset-console.txt" *>$null
 if (-not (InAbl 180)) { L 'FAIL-2 no fastboot after the console reset'; exit 2 }
+}
 Slots 'pre'
 
-L 'phase 3: maint-session, boot_a and ESP together'
+L 'phase 3: maint-session, boot_a and ESP together (the verified backup set of this session is reused, so a stopped round does not export 1.5 GB twice)'
 $R = (Get-Location).Path
 $env:PIANO_V110 = "$R\out\inputs\v110"
 $env:PIANO_UNIT_PROFILE = "$R\out\unit-profile\piano-7ccdd855-shim.json"
@@ -57,7 +63,12 @@ $env:PIANO_BACKUP_DIR = "$R\retained\backups"
 $env:PIANO_PERSIST_OUT = "$R\out\persistent"
 $env:PIANO_MAINT_HOST = '192.168.88.2'
 $env:PIANO_SERIAL = $ID
-& python tooling\persist\maint-session.py --new-backup maint-boot map backup boot-a esp-final check maint-exit --boot-image "out\persistent\$BootImage" --esp $ESP --esp-final $ESP *>> $LOG
+# --selector-r1 attests the write-free selector R1 pass this session saw: `fastboot boot` of the signed combined
+# image handing the boot to the UEFI payload, macOS coming up, machdep.piano_bootflag read back at 0.
+$r1 = if ($R1Boot -and $R1Esp) { @('--selector-r1', $R1Boot, $R1Esp) } else { @() }
+$steps = if ($FromAbl) { @('abl-check', 'maint-boot', 'map', 'backup', 'boot-a', 'esp-final', 'check', 'maint-exit') } else { @('maint-boot', 'map', 'backup', 'boot-a', 'esp-final', 'check', 'maint-exit') }
+& python tooling\persist\maint-session.py @steps --boot-image $BootImage --esp $ESP --esp-final $ESP @r1 2>&1 | Out-File -FilePath "logs\$Tag-maint.log" -Append -Encoding ascii
+L ('maint-session output: logs\' + $Tag + '-maint.log')
 L ('maint-session exit=' + $LASTEXITCODE)
 if ($LASTEXITCODE -ne 0) { L 'FAIL-3 the write was refused or failed; rollback is maint-session.py rollback boot-a / rollback esp-final'; exit 3 }
 if (-not (InAbl 180)) { L 'FAIL-3b not in ABL after maint-exit'; exit 7 }

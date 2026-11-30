@@ -23,7 +23,10 @@ $PT = Join-Path $D 'out\pt33\platform-tools'
 $F = Join-Path $PT 'fastboot.exe'
 $A = Join-Path $PT 'adb.exe'
 $SERIAL = '7ccdd855'
-$MAC_IMG = Join-Path $D 'out\persistent\boot-piano-macos-persistent-v6-sealed.img'
+# PIANO_MACOS_BOOT_A names the macOS-side boot image when the installed set is the combined selector one:
+# that image boots macOS by default and HyperOS on a one-shot flag, so the PC-side path keeps its meaning
+# instead of trading the selector away.
+$MAC_IMG = if ($env:PIANO_MACOS_BOOT_A) { if ([IO.Path]::IsPathRooted($env:PIANO_MACOS_BOOT_A)) { $env:PIANO_MACOS_BOOT_A } else { Join-Path $D $env:PIANO_MACOS_BOOT_A } } else { Join-Path $D 'out\persistent\boot-piano-macos-persistent-v6-sealed.img' }
 $MAC_SHA = 'df6d5a18f27054e69a394810e2b4d3452818d428cbed8795ea0b11641c5b1f30'
 $AND_MD5 = '85dbefa32d9327eed1d91e264422a19e'
 $EXPECT = @('ul39-cold1.txt=c4f90f84339660fb6733d84fc9465513', 'ul39-cold2.txt=80035ce0ffd8b1adfca7a6924872ce7f',
