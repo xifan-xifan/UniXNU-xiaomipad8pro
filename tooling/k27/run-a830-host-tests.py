@@ -242,14 +242,14 @@ def run(root, out, firmware, names, macos):
     result = subprocess.run(command + list(names), capture_output=True, text=True, env=env)
     text = result.stdout + result.stderr
     (out.parent / f'{out.name}.log').write_text(text)
-    passed = [l for l in result.stdout.splitlines() if re.match(r'^(test_\S+|kernel objects)( \([^)]*\))?: PASS', l)]
+    passed = [l for l in text.splitlines() if re.match(r'^(test_\S+|kernel objects)( \([^)]*\))?: PASS', l)]
     # The suite names a failed test after the summary as 'test_x: exit 1' and reports a missing firmware image as one
     # 'test_sha256: <path> missing' line per image, while the 'FAIL <REG>: name not in the Mesa export' lines belong to
     # test_a830regs and the suite counts them as that one test. Read those markers one entry each so the count can be
-    # checked against the summary instead of everything landing in the unclassified bucket.
-    failed = [m.group(1) for m in re.finditer(r'^(test_[a-z0-9_]+): exit [1-9]', result.stdout, re.M)]
-    failed += [f'test_sha256 ({Path(m.group(1)).name})' for m in re.finditer(r'^test_sha256: (\S+) missing$', result.stdout, re.M)]
-    summary = re.search(r'^\d+ passed, (\d+) failed, \d+ expected failures, \d+ skipped$', result.stdout, re.M)
+    # checked against the summary instead of everything landing in the unclassified bucket. Read stdout and stderr together:
+    failed = [m.group(1) for m in re.finditer(r'^(test_[a-z0-9_]+): exit [1-9]', text, re.M)]
+    failed += [f'test_sha256 ({Path(m.group(1)).name})' for m in re.finditer(r'^test_sha256: (\S+) missing$', text, re.M)]
+    summary = re.search(r'^\d+ passed, (\d+) failed, \d+ expected failures, \d+ skipped$', text, re.M)
     if not summary or int(summary[1]) != len(failed) or result.returncode != int(bool(failed)):
         failed.append(f'unclassified suite failure (see {out.name}.log)')
     return passed, failed
