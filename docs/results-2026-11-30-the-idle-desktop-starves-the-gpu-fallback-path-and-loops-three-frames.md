@@ -74,3 +74,18 @@ reserved, the scattered wired BOs and imports outside it, live BO counts and cum
 and free pages, load average and the top CPU holder. A leak reads as a slope with nothing running; a pool that never empties
 reads as in-use pinned at the ceiling while its live count falls. The probe travels base64-encoded so the remote shell never
 sees unbalanced quoting.
+
+## Follow-up on the installed boot, 11 minutes in
+
+`logs/gpu-fill-ul43fill-232101.log`, idle desktop, nothing running:
+
+    23:22:02 pool=738/1024M ... alloc pool fails=0 n=1184 backed=1184 alloc mapped fails=0 n=0 backed=0 | load 2.96
+    23:30:08 pool=686/1024M ... alloc pool fails=0 n=1205 backed=1205 alloc mapped fails=0 n=0 backed=0 | load 0.31
+
+The pool peaks at 738 MiB and then falls back to 686 instead of pinning at the ceiling, both fallback paths report
+`fails=0`, and the load average settles at 0.21-0.31 with only the probe itself in the top CPU slots. `top -l 3` puts
+WindowServer at 0.7 % against 77-106 % on ul42 with the same desktop. The desktop screenshot taken during the write round
+(`out/shot-ul43-first.png`, 3200x2136) shows the wallpaper, Dock, Finder and TextEdit windows rendering normally, so the
+write-combined VM backing is not corrupting the scanout. What remains unproven is the load case that triggered the report:
+Safari with bilibili in fullscreen, which makes sound and so belongs to the daytime window, and the owner looking at the
+panel to say whether any flicker is left.
