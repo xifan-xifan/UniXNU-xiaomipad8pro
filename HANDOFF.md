@@ -1,3 +1,16 @@
+## 2026-12-01 01:50 ul45 验收腿跑完（failures=0）＋硬复位恢复通过
+
+- `logs/ul45-rounds.log` 01:16:40-01:42:56：cold1/2/3 三腿 PASS（marker 写盘、重启、读回，boot-guard `healthy after 180 s`），
+  sw1/sw2 两轮 macOS↔HyperOS 各 PASS，`rounds done, failures=0`；HyperOS 侧 `boot_completed=1`、
+  `ro.build.version.incremental = OS3.0.309.0.WPYCNXM` 原样。结果表 `logs/ul45-acceptance.md`（22 行，只余 audio state 空）。
+- 硬复位 `logs/ul45-hard1-hard.log`：Data 卷上 2001 行写到一半时走 COM5 `reset`（不同步不卸载），
+  macOS 61 s 后回来，45 个历史 marker（ul37 起）逐个读回一致，写入器文件跨复位存活并续到 2117 行，`DONE-HARDRESET`。
+  A 槽已在上一轮 `slot-success-crc` 标成 successful，这几条腿 `slot-retry-count:a` 不再往下扣。
+- 还剩三条要机主在场且在 09:00-22:00：`daily-checks -Audio` 的连续播放与音频状态，以及触摸轴的机器测量。
+  量轴页面已放在 `file:///Users/Shared/axis.html` 并开着（大字显示 y 百分比）；LAN 上的 http 页面会被 macOS 的
+  "允许 Safari 查找本地网络中的设备" 权限页拦死（`out/ul45-axis-page.png` 为证），所以改成 file://，不碰网络权限。
+  机主要做的：先点掉那个权限弹窗（选"不允许"），再在最上边缘、最下边缘各点一下，把两次的大字读数报回来。
+
 ## 2026-12-01 01:00 ul45 装机集（触摸 Y 已回正）＋两件待办
 
 - 装机集 `out/persistent/ul45-touchflip.img` `eb5d80bb8fea291795f87c96c44112f44f2d57c6715048ecba0b2fcada433afb`
