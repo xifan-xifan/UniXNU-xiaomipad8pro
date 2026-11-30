@@ -72,4 +72,12 @@ if ($Audio) {
   }
   else { L "audio: SKIPPED outside 09:00-22:00 (hour $h), the owner's window" }
 } else { L 'audio: not asked for (-Audio)' }
+# 8. Class A (docs/policy.md 4.1): the nine labels this unit deliberately keeps off. The qualification v2 asks for is
+# Safari with passd deliberately disabled: passd must be disabled in the GUI domain, the policy that did it must be in
+# place, and none of the nine may be generating crash reports.
+L ('class A disabled: ' + ((Board "launchctl asuser 501 launchctl print-disabled gui/501 | grep -cE 'watchdogd|xprotectd|mobileactivationd|PerfPowerServices|cryptexd|passd|AppSSODaemon|fskitd|routined'") -join ' '))
+L ('class A listed: ' + ((Board "launchctl asuser 501 launchctl print-disabled gui/501 | grep -oE 'watchdogd|mobileactivationd|PerfPowerServices|cryptexd|passd|AppSSODaemon|fskitd|routined' | sort | tr '\n' ' '") -join ' '))
+L ('class A policy on disk: ' + ((Board "ls -l /usr/local/libexec/piano-passd-policy /Library/LaunchAgents/com.unixnu.piano-passd-policy.plist 2>&1 | tail -2") -join ' '))
+L ('class A crash reports: ' + ((Board "ls /Library/Logs/DiagnosticReports 2>/dev/null | grep -icE 'passd|watchdogd|xprotectd|mobileactivationd|PerfPowerServices|cryptexd|AppSSODaemon|fskitd|routined'; ls /Library/Logs/DiagnosticReports 2>/dev/null | wc -l") -join ' '))
+
 L '=== daily checks done ==='
