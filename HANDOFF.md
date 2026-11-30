@@ -1,3 +1,8 @@
+## 2026-11-30 13:25：顺手挖出一个会卡住下一次 ESP 构建的真问题并修掉（daily macOS-diag 命令行 1008 字节）
+
+- `test-data-store` 那条不是断言写错：`build-esp.py` 的 daily 集算出来的 `macos-diag` 命令行正好 **1008 字节**，而 builder 里写死 `>= 1000` 就 `SystemExit`——也就是 **HEAD 根本构建不出装机用的那套 ESP**。`docs/boot-args-length.md` 早就把 daily 布局的预算写成 1008（DarwinBoot 字段容 1023，1008+NUL 也还在各 plug-in 传给 `kern.bootargs` 的 1023 字节缓冲里），是 builder 没跟上。改成命名预算 `ARGS_BUDGET = 1008`（`d45f4c23`）；`tooling/k273/build-dual-esp.py` 自己文档写的 1000 不动。
+- 改完在 mac-lan 实测：`test-data-store`、`test-unit-profile`、`test-esp-split`、`test-k273-only` **全部 rc=0**。所以前面那份归类要更新两条：`test-data-store` 是真红已修；`test-k273-only` 只是慢（约 200 s，CI 给 1500 s），不是失败。剩下要处理的就只有 `test-esp-geometry`（缺 `esp_geometry`）、`test-root-manifest`、`test-abl-state`（依赖真机/生成件）、`test-switch-pair`/`test-window-capture`（作者机备份件）、`test-pack-selector`（要 argv）、`test-piano-policy-agent`（120 s 没跑完，待用 300 s 重测）。
+- 平板 13:1x 仍不可见（`fastboot`/`adb`/ping 全空，Windows 无 COM 口，Mac 无 USB 设备）。等待中的链：`finish-ul39`(88636，约到 21:48)、`board-pulse`(17236)、常驻采集(15548)。
 ## 2026-11-30 13:15：主机闸门第一次整套跑完（56 项），当场修掉三项，其余九项逐个归好类
 
 - 新增 `tooling/ci/host-tests.sh`（`3afddfeb`，外加两处自身修正 `f5ad7218`、`1052bd39`：原来 `( sleep; kill )` 子 shell 会把 sleep 泄漏成孤儿，而且改完之后超时根本没杀掉被测进程）。在 mac-lan:~/Codex/wt-main 跑全量：**42 passed, 12 failed, 2 skipped**。
