@@ -9,6 +9,14 @@ param([int]$WaitMinutes = 240, [int]$GiveUpMinutes = 25, [string]$Board = '192.1
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $D
+
+# One chain at a time. The re-arm watcher and a hand start can overlap, and two chains would flash boot_a twice and
+# fight over the same serial port, so a second instance leaves without touching anything.
+$script:ChainLock = New-Object System.Threading.Mutex($false, 'Local\piano-finish-ul39-chain')
+if (-not $script:ChainLock.WaitOne(0)) {
+  Write-Output 'another finish-ul39 chain holds the lock; this one exits without touching anything'
+  exit 0
+}
 $PS = 'C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe'
 $PT = Join-Path $D 'out\pt33\platform-tools'
 $F = Join-Path $PT 'fastboot.exe'

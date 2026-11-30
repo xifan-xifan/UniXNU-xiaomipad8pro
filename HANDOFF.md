@@ -1,3 +1,8 @@
+## 2026-11-30 14:5x（续）：等待链只准有一发
+
+- 实况记录：rearm 守望在 14:49:05 又拉起一发 `finish-ul39`（父进程 86632），和 14:48:30 手起的那发并存了两分钟。两发链同时跑的后果是 boot_a 被连刷两次、抢同一个串口，所以 `finish-ul39.ps1` 现在起步先抢命名互斥量 `Local\piano-finish-ul39-chain`，抢不到就打印 `another finish-ul39 chain holds the lock; this one exits without touching anything` 并以 0 退出。
+- 本机实测过：现存这一发是 pid 87828（14:54:31 起，`-WaitMinutes 600 -GiveUpMinutes 600 -Audio`，跑的是含 leg D 修正与互斥量的当前脚本），第二发前台起来后立刻按上面那句话退出，`logs/ul39-finish.log` 只有 `14:54:32 | === finish ul39 start (wait 600 min, board 192.168.31.98, hard=True, audio=True)` 一行。前面提到的 10984、87852 都已结束。
+
 ## 2026-11-30 15:0x：串口让步协议不再看调用者的当前目录
 
 - `piano-console.ps1` 和 `capture-com.ps1` 靠 `logs/usb-console/.busy` 这个标记协调：常驻采集看到标记就松开 COM 口，前台那发（`switch-round` 的 `reset fastboot`、`hard-reset-round` 的 `reset`）才挤得进去。原来两边的落点都从 `(Get-Location)` 推，只要哪一发不是从仓库根启动，标记就写到别处，常驻采集不松手，前台 `Open()` 重试 30 s 后抛错——正是无人值守最不该踩的坑。现在两边都以 `$PSScriptRoot` 反推仓库根，固定落在 `E:\project\UniXNU-xiaomipad8pro\logs\usb-console\.busy`（两枚 .ps1 过 PSParser 各 0 error）。
