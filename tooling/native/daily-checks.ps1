@@ -97,6 +97,16 @@ if ($Audio) {
 #     window on the panel for 60 s, so it runs last. The smoothness calls so far came from one-off runs; this line makes them a
 #     recorded leg, which is what the ul39-versus-ul40 decision needs.
 $probe = (Board 'ls -l /Users/Shared/piano-frametime 2>&1 | tail -1')
+if ($probe -notmatch '/Users/Shared/piano-frametime' -and (Test-Path 'out\native-tools\piano-frametime')) {
+  # A macOS probe built on the Mac runs on the unit as it stands, so a missing copy is one copy away. out/native-tools is where
+  # the Windows side keeps the staged binary (next to platform-tools, not in git); its digest is the piano-frametime row of
+  # artifacts/ARTIFACTS.md, so a staged copy that hashes to something else is caught here rather than measured with.
+  (Str (& scp -P $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes -o LogLevel=ERROR `
+        -o ConnectTimeout=15 'out\native-tools\piano-frametime' ("root@" + $Board + ":/Users/Shared/piano-frametime") 2>&1)) | Out-Null
+  L ('probe staged: ' + (Board 'chmod 755 /Users/Shared/piano-frametime; ls -l /Users/Shared/piano-frametime | tail -1; md5 -q /Users/Shared/piano-frametime'))
+  $probe = (Board 'ls -l /Users/Shared/piano-frametime 2>&1 | tail -1')
+}
+$probe = (Board 'ls -l /Users/Shared/piano-frametime 2>&1 | tail -1')
 if ($probe -match '/Users/Shared/piano-frametime') {
   $ft = Board ("launchctl asuser 501 sudo -u piano sh -c '/Users/Shared/piano-frametime --fps 120 --seconds 60 --load 16 >/tmp/ft-" + $Tag + ".json 2>/tmp/ft-" + $Tag + ".err'; grep -E '^presented' /tmp/ft-" + $Tag + ".err | tail -1")
   L ('presented cadence: ' + $ft)
