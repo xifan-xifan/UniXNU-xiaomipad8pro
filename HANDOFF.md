@@ -1,3 +1,9 @@
+## 2026-11-30 11:38：更正——sw2 不是重试预算扣光；而且那次启动主机侧一个字节都没录到
+
+- 用 `acceptance-summary.ps1 -Prefix ul39` 生成验收表时读到的原文是 `09:52:33 slot a: successful=no unbootable=no retry=6`：还剩 6 次重试、槽位也没被标 unbootable，所以上一条把 sw2 归因于"预算扣光"**是错的**，这里更正。`switch-round.ps1` 里加的补回保留，但只算防御，不是原因。
+- 镜像也不是嫌疑：切换写的安卓侧镜像是板子自己 11-28 从 3.0.309 备份下来的 `boot_a.img`（`7c444a2d…`），第一轮它确实把安卓起来了（随后槽位读到 `successful=yes`）。下一轮要用 `uptime` 复核第一轮那次"27 秒 boot_completed=1"到底是不是全新冷启。
+- 真正该补的是采集：09:52 那次快进/重启期间主机**没有任何串口采集**，而且 `Microsoft-Windows-Kernel-PnP/Configuration` 与 System 的 `Kernel-PnP` 今天整段为空，主机说不出安卓有没有枚举过。已按脚本本来的用法起常驻采集 `capture-com.ps1 -Resident`（pid 见下），日志 `logs/usb-console/resident-20261130.log`——下次强制复位和下一次切安卓，第一个字节起就被记下来。
+- 验收表现状（同一份表）：三次冷启动 PASS、重启无上游 Halt/Restart 超时 PASS、第一轮双向切换 PASS；OPEN：切 HyperOS 一行 FAIL、切 macOS 一行 missing、写盘途中硬复位是 `FAIL-0 no macOS shell before the reset`、连续屏上播放与 class A/passd 两行 missing。
 ## 2026-11-30 11:40：主机测试闸门在 mac 上全绿；顺手修掉一个让 k27 补丁序列在 Windows 上根本打不开的真缺陷
 
 - 在 Mac 上新建 `~/Codex/wt-main`（`fork/main` 的 worktree，正好是当前提交）跑自包含主机测试：`test-bootargs-adt-boundaries`、`test-policy-checks`、`test-native-image`、`test-piano-source-mirrors`、`test-warm-seed` **全部 rc=0**。同样几个在 Windows 上只在 `os.symlink`（WinError 1314，账号无建符号链接权限）上失败，没有断言失败——所以它们归 Mac 闸门，Windows 的红是环境。
