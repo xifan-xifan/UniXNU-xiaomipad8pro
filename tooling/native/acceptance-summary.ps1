@@ -74,9 +74,9 @@ $hard = GrabFiles ('logs\' + $Prefix + '*-hard.log') 'post:|restart reason:|FAIL
 if ($hard) { Add 'hard reset during a live write' 'evidence' $hard } else { Add 'hard reset during a live write' 'missing' $null }
 
 # Daily instruments, including the two legs v2 asks for separately.
-$daily = GrabFiles ('logs\' + $Prefix + '*-daily.log') 'playback:|decode:|class A|audio spk|gpu:|data:|battery:|wi-fi:'
+$daily = GrabFiles ('logs\' + $Prefix + '*-daily.log') 'playback:|decode:|class A|audio spk|gpu:|data:|battery:|wi-fi:|presented cadence:'
 if ($daily) { Add 'daily instruments' 'evidence' $daily } else { Add 'daily instruments' 'missing' $null }
-foreach ($one in @(@('single-frame hardware decode', 'decode:'), @('continuous on-screen playback', 'playback:'), @('class A / passd policy', 'class A'), @('audio state', 'audio spk|audio after loop'))) {
+foreach ($one in @(@('single-frame hardware decode', 'decode:'), @('continuous on-screen playback', 'playback:'), @('class A / passd policy', 'class A'), @('audio state', 'audio spk|audio after loop'), @('presented cadence while animating', 'presented cadence:'))) {
   $hit = GrabFiles ('logs\' + $Prefix + '*-daily.log') $one[1]
   if ($hit) { Add $one[0] 'evidence' $hit } else { Add $one[0] 'missing' $null }
 }

@@ -1,3 +1,10 @@
+## 2026-11-30 14:3x：把"顺不顺滑"变成有记录的腿（presented cadence），不再靠一次性手测
+
+- `daily-checks.ps1` 加第 10 腿：在 GUI 会话里跑 `piano-frametime --fps 120 --seconds 60 --load 16`，把探针自己那行 `presented N Hz ... missed ... p50/p95/p99/max ...` 记进 `logs/<tag>-daily.log`，JSON 落板子 `/tmp/ft-<tag>.json`。它是静音的，不受 09:00–22:00 音频窗口约束，但会在面板上压 60 s 动画，所以放在最后。板子上没有探针时这行直接说"没有"，不会把没测的事写成测过。
+- `acceptance-summary.ps1` 同步加一行要求 `presented cadence while animating`；现在重算表它诚实报 `missing`（`logs/ul39-acceptance.md`）。之前 ul39 的 112.10 Hz / p50 8.333 ms 是一次性手测出来的，`ul40-vbl0`（`native-gop-display-vbl=0`，已构建待测）该不该上，本来就该由这条腿的数字决定。
+- 探针二进制在 Mac 上现成：`~/Codex/piano-esp/out/piano-frametime/piano-frametime`（116,832 B，11-30 00:41，ul39 那轮编的）。板子上若没有，`scp` 到 `/Users/Shared/` 即可；重编要注意 Makefile 钉 `macosx27.3`，而那台 Xcode 只有 27.2 SDK，得 `make MACOS_SDK=$(xcrun --sdk macosx --show-sdk-path)`。
+- 本地闸门按 600 s 预算重跑中（`mac-lan:/tmp/ht7.log`，25 行里 24 PASS、0 FAIL/TIMEOUT）。平板仍全线静默（`host sees: fastboot [] adb [List of devices attached] serial COM5 absent (ports none) board 192.168.31.98 no ping ssh closed`），`rearm` 在等物理连接。
+
 ## 2026-11-30 14:2x：把第二轮切换失败读到底，并给失败的腿补上"主机看得见什么"
 
 - 验收表按现状重算（`logs/ul39-acceptance.md`，13:59）：三次冷启动、正常重启无 Halt/Restart、第一轮往返、Data 读回、HyperOS 身份都带原文引文在表内；仍缺第二轮往返两腿、写盘中硬复位、屏上连续播放、class A/passd 资格腿。

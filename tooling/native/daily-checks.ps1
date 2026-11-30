@@ -90,4 +90,19 @@ if ($Audio) {
   else { L "playback: SKIPPED outside 09:00-22:00 (hour $h2), the clip plays sound" }
 } else { L 'playback: not asked for (-Audio)' }
 
+# 10. The number the owner actually feels: how often a Metal scene's drawables reach the panel while it animates, with the
+#     probe's own missed-vsync and p50/p95 (tooling/native/piano-frametime, built on the Mac with
+#     `make MACOS_SDK=$(xcrun --sdk macosx --show-sdk-path)` and copied to /Users/Shared next to the other probes; its JSON goes
+#     to stdout, its one-line summary to stderr). It is silent, so the audio window does not bind it, but it holds an animating
+#     window on the panel for 60 s, so it runs last. The smoothness calls so far came from one-off runs; this line makes them a
+#     recorded leg, which is what the ul39-versus-ul40 decision needs.
+$probe = (Board 'ls -l /Users/Shared/piano-frametime 2>&1 | tail -1')
+if ($probe -match '/Users/Shared/piano-frametime') {
+  $ft = Board ("launchctl asuser 501 sudo -u piano sh -c '/Users/Shared/piano-frametime --fps 120 --seconds 60 --load 16 >/tmp/ft-" + $Tag + ".json 2>/tmp/ft-" + $Tag + ".err'; grep -E '^presented' /tmp/ft-" + $Tag + ".err | tail -1")
+  L ('presented cadence: ' + $ft)
+  L ('presented json: ' + (Board ("ls -l /tmp/ft-" + $Tag + ".json 2>&1 | tail -1")))
+} else {
+  L ('presented cadence: no probe on the unit (' + $probe + '); build tooling/native/piano-frametime on the Mac and copy it to /Users/Shared')
+}
+
 L '=== daily checks done ==='
