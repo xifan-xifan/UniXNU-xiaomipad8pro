@@ -62,6 +62,7 @@ class FakeSnapshotSession:
 def final_values(retry='6', successful='yes', unbootable='no', slot='a'):
     return {
         'is-userspace': 'no',
+        'unlocked': 'yes',
         'snapshot-update-status': 'none',
         'current-slot': slot,
         'slot-successful:a': successful,
