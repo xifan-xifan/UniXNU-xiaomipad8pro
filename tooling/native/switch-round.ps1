@@ -57,12 +57,13 @@ if ($Note) { [void]$rows.Add("`nNote: " + $Note) }
 Dump
 
 # 1. Which side is it on right now?
-$side = "none"
+$side = "none"; $macip = ""
 if ((FastList) -match $SERIAL) { $side = "fastboot" }
 elseif ((AdbList) -match $SERIAL) { $side = "android" }
 else {
   $probe = ((& D:\python3\python.exe (Join-Path $D "tooling\native\find-tablet.py") 2>$null) | Out-String).Trim()
   if ($probe) { $side = "macos at " + (($probe -split "`r?`n")[0]).Trim() }
+  if ($probe) { $macip = (($probe -split "`r?`n")[0]).Trim() }
 }
 Say ("before: tablet side = " + $side)
 
@@ -74,6 +75,24 @@ if ($side -ne "fastboot") {
     Say "ABORT: the tablet answers on adb, fastboot or the Wi-Fi SSH port; it needs a power cycle"
     exit 1
   } else {
+    # The console reset restarts without a file-system sync (docs/halt.md:112 - only `shutdown -r` over ssh syncs and unmounts),
+    # and the installed set writes the Data store through the write-back cache, so resetting straight out of macOS is a mid-write
+    # hard reset against the partition Android also mounts. Flush over ssh and wait until the cache reports clean first.
+    $SKEY = Join-Path $D "retained\backups\usb-dev-key\dev2"
+    if ($macip) {
+      Say ("flushing the Data store over ssh on " + $macip + " before the console reset")
+      $clean = $false
+      for ($i = 1; $i -le 6; $i++) {
+        $r = ((& ssh -p 2222 -i $SKEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 "root@$macip" "sync; sysctl -n machdep.piano_data_io 2>&1 | tr -s \"\n\" \" \"" 2>&1) | Out-String)
+        $d = ([regex]::Match(($r -replace "\s+", " "), "dirty=(\d+)")).Groups[1].Value
+        Say ("flush try " + $i + ": dirty=" + $(if ($d) { $d } else { "?" }))
+        if ($d -eq "0") { $clean = $true; break }
+        Start-Sleep -Seconds 8
+      }
+      if (-not $clean) { Say "WARN: the write-back cache still reports dirty pages, so this round resets mid-write" }
+    } else {
+      Say "WARN: no ssh address for the macOS side, the console reset will be unflushed"
+    }
     $console = Join-Path $dir ($name + "-console.txt")
     Say ("console reset fastboot on " + $Port + " (captured to " + (Split-Path $console -Leaf) + ")")
     & (Join-Path $D "tooling\native\piano-console.ps1") -Port $Port -Line "reset fastboot" -WaitSeconds 14 -OutFile $console *>$null
