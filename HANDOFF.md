@@ -1,3 +1,12 @@
+## 2026-11-30 14:2x：把第二轮切换失败读到底，并给失败的腿补上"主机看得见什么"
+
+- 验收表按现状重算（`logs/ul39-acceptance.md`，13:59）：三次冷启动、正常重启无 Halt/Restart、第一轮往返、Data 读回、HyperOS 身份都带原文引文在表内；仍缺第二轮往返两腿、写盘中硬复位、屏上连续播放、class A/passd 资格腿。
+- 第二轮 to-android 的失败证据重新读了一遍（`logs/switch-rounds/1130-095221-to-android-ul39-sw2-android-console.txt`、`logs/usb-console/ul39-stuck-probe.log`）：09:52:35 `fastboot reboot` 之后串口里那 24 行全是**上一轮 macOS 的缓冲**（`at-us` 只有 141–143 s，对得上 09:49 的时钟），不是新起的内核；10:01 常驻采集报 `0 port(s) open`，Windows 的 Kernel-PnP 在 09:50–10:15 没有任何 arrival/departure 记录。也就是说这段最合理的解释是**台架在这个窗口丢了数据线/串口适配器**，不能记成"Android 起不来"。
+- 因此 `switch-round.ps1` 里"retry 被 macOS 每次启动花光、ABL 就不启动"那段注释对这次不成立：09:52:33 ABL 报 `successful=no unbootable=no retry=6`，`retry -lt 3` 的刷新条件不会触发（09:47:17 还是 `successful=yes retry=6`，retry 并非单调下降）。注释按实测改写，刷新条件保留（槽位真的 unbootable 或计数花光时它仍然对）。
+- 新增 `tooling/native/host-view.ps1`（只读一行：fastboot 列表、adb 列表、串口是否还在、板子地址与 ssh 端口；platform-tools 不在 PATH 时自动退到 `out/pt33/platform-tools`）：`switch-round.ps1` 在 target check 失败时、`hard-reset-round.ps1` 在 FAIL-0 时各打一行，免得下次再分不清"设备慢"和"台架没线"。本机当前这行原文：`host sees: fastboot [] adb [List of devices attached] serial COM5 absent (ports none) board 192.168.31.98 no ping ssh closed`。
+- 切换要写的两枚镜像在本机重算过 SHA：`retained/backups/persistent-boot-20261128-092655-v3k3hmv5/boot_a.img` = `7c444a2d6aa9…`、`out/persistent/boot-piano-macos-persistent-v6-sealed.img` = `df6d5a18f270…`，都与 `switch-round.ps1` 的 pin 相等；platform-tools 在 gitignore 的 `out/` 里，清盘前要确认它还在。
+- 平板 14:2x 仍全线静默（同一行 host-view），`finish-ul39`(88636)、`board-pulse`(17236)、常驻采集(15548)、`rearm`(新) 都在等物理连接。
+
 ## 2026-11-30 15:4x：等待链改成自己续命；上游自合并点以来只有两枚 README 二维码提交
 
 - 新增 `tooling/native/rearm-finish-ul39.ps1`（已启动，pid 见 `logs/finish-ul39-rearm.log`，20 h 预算、5 min 一轮）：板子仍静默且 `finish-ul39` 已放弃时，用同一组参数把链条再拉起来，所以 21:48 到点之后随时插回数据线都还能自己跑完剩下的验收；它只做 `fastboot devices`/`adb devices`/ping/端口探测，不碰盘；里面那腿音频仍受 `daily-checks.ps1` 的 09:00-22:00 窗口约束，夜里续跑也不会出声。

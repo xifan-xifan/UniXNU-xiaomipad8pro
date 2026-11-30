@@ -108,10 +108,12 @@ if ($side -ne "fastboot") {
 
 # 3. Slot state and image identity, both recorded before the write.
 Say ("slot a: successful=" + (Getvar "slot-successful:a") + " unbootable=" + (Getvar "slot-unbootable:a") + " retry=" + (Getvar "slot-retry-count:a"))
-# ABL spends one slot-retry-count:a on every boot attempt and only an Android boot ever marks the slot successful, so every
-# macOS boot on this install costs one retry. At zero ABL marks slot A unbootable and starts no kernel at all, which is why the
-# second switch to Android on 2026-11-30 reported boot_completed empty: Android was never started. --set-active=a puts the
-# count back and clears unbootable without writing any partition, the same remedy cold-boot-round uses after a stuck round.
+# slot-retry-count:a is not monotonic on this install: 09:46:38 read retry=5 successful=no, the Android boot after it ended with
+# the slot marked successful, and 09:47:17 read retry=6 successful=yes. The second switch to Android on 2026-11-30 began at
+# retry=6 with unbootable=no and still never came up, so a spent count is not what stopped that round - the console tail and the
+# port census say the bench lost the cable. The refresh below stays for the case it does cover, because ABL starts no kernel at
+# all once slot A is unbootable or its count is spent; --set-active=a resets both without writing a partition, the same remedy
+# cold-boot-round uses after a stuck round.
 $succ = Getvar "slot-successful:a"; $unb = Getvar "slot-unbootable:a"; $retry = Getvar "slot-retry-count:a"
 if ($unb -eq "yes" -or ($retry -match "^\d+$" -and [int]$retry -lt 3)) {
   Say ("slot refresh: --set-active=a with unbootable=" + $unb + " retry=" + $retry)
@@ -151,5 +153,11 @@ if ($To -eq "android") {
 }
 $verdict = if ($rc -eq 0) { "PASS" } else { "FAIL" }
 Say ("target check exit code " + $rc + "  " + $verdict)
+if ($rc -ne 0) {
+  # Say what the host can see the moment the leg fails. The round at 09:57 on 2026-11-30 said only that boot_completed came
+  # back empty, which reads the same whether Android was slow or the bench had lost the cable, and the legs after it had to
+  # guess; this line settles it and costs one read-only pass over fastboot, adb, the serial ports and the board address.
+  Say (& (Join-Path $D "tooling\native\host-view.ps1") -Fastboot $F -Adb $A -Port $Port -Board $Board)
+}
 Say ("log -> " + $log)
 exit $rc

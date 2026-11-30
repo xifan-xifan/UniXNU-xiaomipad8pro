@@ -28,7 +28,10 @@ $SER = '7ccdd855'
 function SlotGet([string]$v) { ((((& $F -s $SER getvar $v 2>&1) | Out-String) -split "`r?`n") | Where-Object { $_ -match ':' } | Select-Object -First 1).Trim() }
 function Alive(){ if(-not (Test-NetConnection -ComputerName $Board -Port $SshPort -InformationLevel Quiet -WarningAction SilentlyContinue)){ return $false }; return ((SH 'echo PONG') -match 'PONG') }
 L ("round $Marker dirty=$Dirty board=$Board")
-if(-not (Alive)){ L 'FAIL-0 no macOS shell before the reset'; exit 1 }
+if(-not (Alive)){ L 'FAIL-0 no macOS shell before the reset'
+  # Whether the shell is away because macOS is slow or because the bench lost the cable and the serial port changes what
+  # the next leg should do, so record it instead of leaving the round at one word.
+  L (& (Join-Path $D 'tooling\native\host-view.ps1') -Fastboot $F -Port $Port -Board $Board -SshPort $SshPort); exit 1 }
 $pre = "PIANO-$Marker"
 L ('pre: ' + (SH ("printf '" + $pre + " %s\n' `$(date +%s) > /Users/piano/Desktop/" + $Marker + ".txt; sync; md5 -q /Users/piano/Desktop/" + $Marker + ".txt; sysctl -n kern.boottime")))
 if($Dirty){
