@@ -47,10 +47,11 @@ for f in $(find tooling -name 'test-*.py' -not -path '*/out/*' | sort -u); do
   log=$(mktemp)
   "$PY" "$f" >"$log" 2>&1 &
   pid=$!
-  ( sleep "$TMO"; kill -9 "$pid" 2>/dev/null ) &
-  wpid=$!
+  # bash 3.2 (the macOS default) has no wait -n: run the test and its timer as two children and kill the loser.
+  sleep "$TMO" &
+  spid=$!
   wait "$pid"; rc=$?
-  kill "$wpid" 2>/dev/null; wait "$wpid" 2>/dev/null
+  kill "$spid" 2>/dev/null; wait "$spid" 2>/dev/null
   if [ "$rc" = 0 ]; then
     verdict=PASS; pass=$((pass + 1))
   elif [ "$rc" = 137 ] || [ "$rc" = 143 ]; then
