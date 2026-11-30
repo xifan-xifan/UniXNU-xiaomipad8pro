@@ -60,7 +60,16 @@ L ('wi-fi: ' + ((Board "ifconfig en0 | grep -E 'inet |netmask'; route -n get def
 # 7. The leg that makes sound.
 if ($Audio) {
   $h = (Get-Date).Hour
-  if ($h -ge 9 -and $h -lt 22) { L ('audio: ' + (Board 'sysctl -n machdep.piano_audio_state 2>&1 | head -2')) }
+  if ($h -ge 9 -and $h -lt 22) {
+    # The loudspeaker only says speaker running while samples are actually arriving, so this leg starts a
+    # looped sample and reads the state in the middle of it. Published OIDs: spk_state (carries the reason
+    # it is down), gain, timing, ledger; there is no machdep.piano_audio_state.
+    L ('audio loop: ' + (Board 'rm -f /tmp/aleg.aiff /tmp/aleg.log; say -o /tmp/aleg.aiff audio-leg-probe 2>&1 | head -1; (for i in 1 2 3 4 5 6 7 8; do afplay -v 0.9 /tmp/aleg.aiff; done) >/tmp/aleg.log 2>&1 & echo started'))
+    L ('audio spk mid-play: ' + (Board 'sysctl -n machdep.piano_audio_spk_state machdep.piano_audio_gain 2>&1 | head -3'))
+    L ('audio ledger mid-play: ' + (Board 'sysctl -n machdep.piano_audio_ledger 2>&1 | head -2'))
+    Start-Sleep -Seconds 26
+    L ('audio after loop: ' + (Board 'sysctl -n machdep.piano_audio_spk_state 2>&1 | head -2; sysctl -n machdep.piano_audio_ledger 2>&1 | head -2; tail -2 /tmp/aleg.log 2>&1'))
+  }
   else { L "audio: SKIPPED outside 09:00-22:00 (hour $h), the owner's window" }
 } else { L 'audio: not asked for (-Audio)' }
 L '=== daily checks done ==='
