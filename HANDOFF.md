@@ -1,3 +1,9 @@
+## 2026-11-30 11:40：主机测试闸门在 mac 上全绿；顺手修掉一个让 k27 补丁序列在 Windows 上根本打不开的真缺陷
+
+- 在 Mac 上新建 `~/Codex/wt-main`（`fork/main` 的 worktree，正好是当前提交）跑自包含主机测试：`test-bootargs-adt-boundaries`、`test-policy-checks`、`test-native-image`、`test-piano-source-mirrors`、`test-warm-seed` **全部 rc=0**。同样几个在 Windows 上只在 `os.symlink`（WinError 1314，账号无建符号链接权限）上失败，没有断言失败——所以它们归 Mac 闸门，Windows 的红是环境。
+- 挖出一个真缺陷并修掉：`patches/k27/0077-...patch` 有 5 处 hunk 内的空上下文行**少了行首空格**，对象库里就是这么存的（blob `crlf=0`），`git apply` 直接报 `corrupt patch at ... 0077:21`，补丁序列在 Windows 检出上根本跑不起来。已补空格并把 `*.patch` 钉成 `eol=lf`（`b6859324`），补丁序列测试两台都绿。
+- `run-a830-host-tests.py`（Adreno830 主机测试，`xcrun clang++` + ASan/UBSan，会拉 Adreno830 pin）240 s 内没跑完且无输出，已改在 Mac 后台跑，日志 `~/Codex/wt-main/out-a830-host.log`——两次停滞最后都落在 GPU 上，这是唯一不用平板就能压 GPU 用户态的闸门。
+- 现场不变：板子电气失联，等 15-20 s 长按电源强制复位；`finish-ul39`(58532)、`board-pulse`(17236) 在监听。
 ## 2026-11-30 11:25：sw2 空手而归的原因落到 ABL 重试预算上，切换腿已补刷新
 
 - 依据：`slot-retry-count:a` 每次启动扣 1，只有安卓启动会把槽位标成 successful，所以每次 macOS 启动都白扣一次；扣到 0 ABL 就把 A 标 unbootable 并**根本不起内核**。今早 sw1 前读到 `retry=5/6`，中间又跑了三次冷启动加一次 macOS 启动，到 sw2 预算已尽——`boot_completed` 空不是安卓镜像坏了，是 ABL 没启动它。
