@@ -5,7 +5,7 @@
 # The flag itself goes through tooling/switch/bootflag.sh with PIANO_BOOTFLAG_BACKEND=sysctl, which needs the installed
 # entry to carry piano-bootflag-write=1 (the ul41/ul42 ADT tail does); the kext applies the request and reads it back.
 param([Parameter(Mandatory=$true)][ValidateSet('android','macos')][string]$Direction,
-      [string]$WriteMarker='', [string]$ReadMarker='', [string]$ExpectMd5='',
+      [string]$WriteMarker='', [string]$ReadMarker='', [string]$ExpectMd5='', [string]$AndReadMarker='', [string]$MacReadMarker='',
       [string]$Tag='dv', [string]$Board='192.168.31.98', [int]$WaitAndroid=420, [int]$WaitMacos=700, [int]$WaitGuard=300)
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $LOG = "logs\device-switch-$Tag-$Direction-$(Get-Date -Format 'HHmmss').log"
@@ -53,6 +53,7 @@ if ($Direction -eq 'android') {
     exit 3
   }
   Start-Sleep 15
+  if ($AndReadMarker) { $got = AndMd5 $AndReadMarker; L ('read back ' + $AndReadMarker + ' on HyperOS: ' + $got); if ($ExpectMd5 -and $got -notmatch [regex]::Escape($ExpectMd5)) { L 'FAIL: the HyperOS marker changed'; exit 6 } }
   L ('boot_completed=' + (Ash 'getprop sys.boot_completed'))
   L ('prop ro.build.version.incremental = ' + (Ash 'getprop ro.build.version.incremental'))
   L ('prop ro.boot.slot_suffix = ' + (Ash 'getprop ro.boot.slot_suffix'))
@@ -67,6 +68,7 @@ if ($Direction -eq 'android') {
   if (-not (MacUp $WaitMacos)) { L 'FAIL: macOS did not come back'; exit 4 }
   L ('macOS back at: ' + (Board 'sysctl -n kern.boottime'))
   L ('flag now: ' + (Board 'sysctl -n machdep.piano_bootflag 2>&1'))
+  if ($MacReadMarker) { $got = MacMd5 $MacReadMarker; L ('read back ' + $MacReadMarker + ' on macOS: ' + $got); if ($ExpectMd5 -and $got -notmatch [regex]::Escape($ExpectMd5)) { L 'FAIL: the macOS marker changed across the switch'; exit 7 } }
 }
-if ($Direction -eq 'android' -and $WriteMarker) { L ('markers on HyperOS: ' + ((Ash 'ls /data/local/tmp | grep ' + $Tag + ' | head -4') -replace '\s+',' ')) }
+if ($Direction -eq 'android' -and $WriteMarker) { L ('markers on HyperOS: ' + ((Ash ('ls /data/local/tmp | grep ' + $Tag)) -replace '\s+',' ')) }
 L 'done'
