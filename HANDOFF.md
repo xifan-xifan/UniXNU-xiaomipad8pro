@@ -1,5 +1,7 @@
 ## 2026-11-30 14:5x：验收表改成每条腿一行、只认最终判决；第二轮去 HyperOS 那腿改走切换工具
 
+- 等待链按新脚本重开：老链 88636(11:48) 与漏杀的一发 86736(10:39，`-WaitMinutes 300`) 都已结束——那两发进程内存里跑的还是改之前的 leg D，而且同时有两发链会让板子回来时被刷两次。现在只剩 pid 10984（14:48:30 起，`-WaitMinutes 600 -GiveUpMinutes 600 -Audio`）加 rearm 守望 86632；`logs/ul39-finish.log` 最后一行是 `14:48:30 | === finish ul39 start (wait 600 min, board 192.168.31.98, hard=True, audio=True)`。
+
 - `acceptance-summary.ps1` 原来把 `logs/switch-rounds/` 里每一发文件都列成一行，于是一次被丢线打断的历史尝试会和后来的成功并排站着。现在按方向＋marker 归组，只取最新那发的判决，行名带 marker，证据里写明它取代了哪几发。
 - `hard reset during a live write` 原来只要日志里有 `FAIL-` 就算 evidence；现在只认 `DONE-HARDRESET`（板子回来并且 marker 逐个读回一致才会打），停在 FAIL-n 记 FAIL。用现有 `logs/ul39-hard1-hard.log` 重算，这行如实显示 `FAIL | FAIL-0 no macOS shell before the reset`。
 - `finish-ul39.ps1` 第二轮去 HyperOS 那腿调的是 `android-boot-timeline.ps1`，而它只给已经发生的启动计时，验收表读的是 `switch-round.ps1` 的日志：这腿换成 `switch-round.ps1 -To android -WriteMarker ul39-sw2-android`，marker 名沿用，成功后会直接顶掉 09:52 那发 FAIL。两枚 .ps1 过 `PSParser` 语法检查各 0 error，表格已用真实日志重算验证过新的分组与判决。
