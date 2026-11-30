@@ -165,6 +165,7 @@ DROPPED = ('piano-reset-after', 'piano-reset-to', 'data-persist', 'droidvm-utc')
 STORE_ARGS = ('data-persist', 'data-store-replace', 'data-store-flatten')
 # k27 0063's arguments (piano-boot-guard, -exec, -ping, -cpus, -test): never on the fastboot entry.
 GUARD_PREFIX = 'piano-boot-guard'
+ARGS_BUDGET = 1008  # docs/boot-args-length.md, the layout the daily profile is written to; DarwinBoot holds 1023
 
 
 def store_args(a):
@@ -396,8 +397,11 @@ def args_of(a, profile, utc):
         'data-persist=0', 'piano-reset-after=1', 'piano-reset-to=bootloader', 'sheng-smp=1']
     lines = {'macos': ' '.join(macos), 'macos-diag': ' '.join(diag), 'fastboot': ' '.join(fastboot)}
     for name, line in lines.items():
-        if len(line) >= 1000:
-            raise SystemExit(f'{name}: kernel command line is {len(line)} bytes; DarwinBoot passes at most 1023')
+        # The 1008-byte budget of docs/boot-args-length.md, which is the layout the daily profile is written to:
+        # DarwinBoot's own field holds 1023 bytes, and 1008 plus the NUL still fits the 1023-byte buffer some plug-ins
+        # pass to the kern.bootargs sysctl. An earlier 1000 here refused the daily macos-diag line the design accepts.
+        if len(line) > ARGS_BUDGET:
+            raise SystemExit(f'{name}: kernel command line is {len(line)} bytes; the budget is {ARGS_BUDGET} and DarwinBoot passes at most 1023')
         if '"' in line or '\\' in line:
             raise SystemExit(f'{name}: a quote or backslash in the arguments')
     return lines

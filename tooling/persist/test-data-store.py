@@ -321,7 +321,7 @@ def main():
     check('-v' not in words and '-v' not in fast and '-v' in esp.args_of(ns, profile, 1)['macos'].split(),
           'daily: fast boot 1 by default (no -v); base keeps -v')
     ns.fast_boot = 0
-    check(refused(esp.args_of, ns, daily, 1) is not None, 'daily --fast-boot 0 with charging 2: refused (a line past 1000 bytes)')
+    check(refused(esp.args_of, ns, daily, 1) is not None, 'daily --fast-boot 0 with charging 2: refused (a line past the 1008-byte budget)')
     ns.charging = 1
     check('-v' in esp.args_of(ns, daily, 1)['macos'].split(), 'daily --fast-boot 0 --charging 1: -v again, the lines fit')
     ns.charging = None
