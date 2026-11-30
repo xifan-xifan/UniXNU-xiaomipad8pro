@@ -4,7 +4,7 @@
 # slot bits either way, and phases C-F run the legs that never ran: a marker census across the stall, the second full
 # HyperOS round trip carrying the earlier markers as expectations, the mid-write hard reset, and the daily instruments.
 #   tooling/native/finish-ul39.ps1 [-WaitMinutes 240] [-Board 192.168.31.98] [-SkipHard] [-Audio]
-param([int]$WaitMinutes = 240, [string]$Board = '192.168.31.98', [int]$SshPort = 2222,
+param([int]$WaitMinutes = 240, [int]$GiveUpMinutes = 25, [string]$Board = '192.168.31.98', [int]$SshPort = 2222,
       [switch]$SkipHard, [switch]$Audio)
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -32,7 +32,7 @@ $fail = 0
 L ('=== finish ul39 start (wait ' + $WaitMinutes + ' min, board ' + $Board + ', hard=' + (-not $SkipHard) + ', audio=' + [bool]$Audio + ')')
 
 # A. Wait for the tablet, logging each distinct visibility state once.
-$end = (Get-Date).AddMinutes($WaitMinutes); $seen = @{}; $where = ''
+$end = (Get-Date).AddMinutes($WaitMinutes); $seen = @{}; $where = ''; $giveup = (Get-Date).AddMinutes([Math]::Min($GiveUpMinutes, $WaitMinutes))
 while ((Get-Date) -lt $end) {
   $fb = ((Flat ((& $F devices 2>&1) | Out-String)) -match $SERIAL)
   $ab = ((Flat ((& $A devices 2>&1) | Out-String)) -match "`tdevice")
@@ -42,6 +42,7 @@ while ((Get-Date) -lt $end) {
   if ($fb) { $where = 'fastboot'; break }
   if ($ab) { $where = 'adb'; break }
   if ($sh) { $where = 'ssh'; break }
+  if (-not $where -and (Get-Date) -gt $giveup) { L ('A: nothing answered for ' + $GiveUpMinutes + ' min on fastboot, adb or ssh - the tablet is powered off and a power-key hold is the only way back'); L '=== finish ul39 ended with the tablet powered off ==='; exit 4 }
   Start-Sleep -Seconds 5
 }
 if (-not $where) { L 'A: still invisible after the wait; the tablet side needs eyes or a power-key hold'; L '=== finish ul39 ended without a tablet ==='; exit 2 }

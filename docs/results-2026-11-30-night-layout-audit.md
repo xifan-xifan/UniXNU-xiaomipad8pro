@@ -1,0 +1,41 @@
+# 2026-11-30 morning: two board losses in twelve hours, and where the build tools actually live
+
+Observation plus one tooling change. Nothing was installed on the tablet by this note.
+
+## The two losses
+
+- **23:35 on Sat 29 Nov.** The ul39 acceptance chain ran the ul39 install until ssh stopped answering at 23:33; two minutes later the console
+  carried "guard: watchdog timeout with no console output; powering off, hold the power key for ten seconds to restart". That sentence is not in
+  this repository, not in mac-lan:~/Codex/k27-tree, ~/Codex/k27work or ~/Codex/UniXNU-xiaomipad8pro, and not in this workspace, so it is printed
+  by the installed kernel and not by our scripts. It is also not what docs/boot-guard.md section 3 documents: the documented action is a PSCI
+  reset into ABL fastboot, which host tooling can drive on its own. This is the real blocker for unattended runs - a stall after the healthy
+  milestone ends the night and needs a hand. Changing it needs the silence path in the installed kernel, which is in no tree we hold.
+- **09:52 on Sun 30 Nov.** The morning suite (see the top of HANDOFF.md) passed the three cold boots and the first Android round trip, then the
+  second switch to Android never reported boot_completed and the tablet stopped enumerating. Since 09:52:26, whose last console frame was an
+  ordinary macOS temperature print, Windows fastboot, Windows adb, ping to 192.168.31.98 and the Mac's USB inventory have all been silent for
+  more than an hour. boot_a currently carries the Android boot image, so the expected recovery is a forced reset (power, or power plus
+  volume-down, held 15-20 s), after which either HyperOS answers adb or ABL answers fastboot - both are drivable from here, and switching back
+  to macOS is one switch-round call.
+
+## Where the tools live after the move to the Mac
+
+- Builds run on mac-lan:~/Codex: k27-tree (5.9 GB), k27work (5.2 GB), k27-native-obj.firstlink, the turnip trees (turnip-a830-tree,
+  turnip-native, unixnu-turnip-src, turnip-mesa-check), mesa-pinned, adrenometal-*, metal2vulkan-*, kdk, ld64, and ~/bin/ld-classic.
+- mac-lan:~/Codex/UniXNU-xiaomipad8pro sits at 2438556c (2026-11-18, the plan baseline) with 1.0 MB of out/ (native-kexts, test). Anything built
+  from that checkout is twelve days behind this branch, so kernel and kext work has to be fed from the current tree.
+- The Mac has no platform-tools: fastboot and adb are absent from PATH and absent from the searched directories. Flashing stays on Windows,
+  which uses out/pt33/platform-tools.
+- Clocks agree: Windows and the Mac both read 2026-11-30 11:06 +0800, so timestamps from the two hosts are directly comparable.
+- The audio legs in tooling/native/daily-checks.ps1 all sit inside the -Audio gate plus the 09:00-22:00 window (lines 62-75 and 87-91), which is
+  the owner's 2026-11-29 instruction; no change was needed for the night-time silence rule.
+
+## Upstream this morning
+
+- upstream/main is 5ba8df86 (2026-11-29), two README commits adding donation and follow QR codes. unixnu.lock is byte-identical to ours and this
+  branch is 2072 commits ahead, so there was nothing functional to take.
+
+## Tooling change today
+
+- tooling/native/finish-ul39.ps1 gains -GiveUpMinutes (default 25). Phase A polled for the whole -WaitMinutes (4 h by default) against a board
+  that cannot answer while powered off; it now records that the tablet is unreachable and ends with status 4, so a stalled night becomes a
+  finding instead of four silent hours.
