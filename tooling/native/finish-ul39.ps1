@@ -87,5 +87,8 @@ $argv_d = @('-Tag', 'ul39f', '-Board', $Board, '-SshPort', "$SshPort")
 if ($Audio) { $argv_d += '-Audio' }
 $rc = OneLeg (Join-Path $D 'tooling\native\daily-checks.ps1') $argv_d
 L ('F: daily checks exit=' + $rc); if ($rc) { $fail++ }
+# G. Regenerate the acceptance record from the logs so the requirement table reflects what just ran.
+$rc = OneLeg (Join-Path $D 'tooling\native\acceptance-summary.ps1') @('-Prefix', 'ul39', '-Set', 'ul39-120')
+L ('G: acceptance summary exit=' + $rc); if ($rc) { $fail++ }
 L ('=== finish ul39 done, failures=' + $fail + ' ===')
 exit $fail

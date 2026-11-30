@@ -1,0 +1,83 @@
+# Build the acceptance record for one installed set out of the logs the legs already wrote, so the requirement table is
+# produced from evidence rather than from memory. Read-only: it opens logs and writes one markdown file.
+#   tooling/native/acceptance-summary.ps1 -Prefix ul39 [-Set ul39-120] [-Out logs\ul39-acceptance.md]
+param([Parameter(Mandatory=$true)][string]$Prefix, [string]$Set = '', [string]$Out = '')
+$ErrorActionPreference = 'Continue'
+$D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+Set-Location $D
+if (-not $Set) { $Set = $Prefix }
+if (-not $Out) { $Out = 'logs\' + $Prefix + '-acceptance.md' }
+function Grab([string]$path, [string]$pattern) {
+  if (-not (Test-Path $path)) { return @() }
+  (Select-String -Path $path -Pattern $pattern | ForEach-Object { $_.Line.Trim() })
+}
+function GrabFiles([string]$filter, [string]$pattern) {
+  $files = Get-ChildItem -Path $filter -ErrorAction SilentlyContinue
+  if (-not $files) { return @() }
+  (Select-String -Path $files.FullName -Pattern $pattern | ForEach-Object { ($_.Filename + ': ' + $_.Line.Trim()) })
+}
+$row = [string[]]@()
+function Add($req, $state, $evidence) {
+  $short = if ($evidence) { ($evidence | Select-Object -First 3) -join ' ;; ' } else { '(none)' }
+  if ($short.Length -gt 300) { $short = $short.Substring(0, 300) + '...' }
+  $script:row += ('| ' + $req + ' | ' + $state + ' | ' + $short + ' |')
+}
+$L = @()
+$L += '# ' + $Prefix + ' acceptance record'
+$L += ''
+$L += 'Set **' + $Set + '**, generated ' + (Get-Date -Format 'yyyy-MM-dd HH:mm') + ' by `tooling/native/acceptance-summary.ps1` from the leg logs. PASS below means the leg itself printed its verdict line; it is quoted, not paraphrased.'
+$L += ''
+$L += '| requirement | state | quoted evidence |'
+$L += '|---|---|---|'
+
+# Installed-set identity: boot_a pin seen in the switch legs, Data store binding from the daily pass.
+$idn = GrabFiles ('logs\switch-rounds\*' + $Prefix + '*.md') 'image .+ sha256=[0-9a-f]{64}'
+$store = GrabFiles ('logs\' + $Prefix + '*-daily.log') 'lba=\d+ .*generation=\d+'
+if ($idn) { Add 'installed set identity' 'evidence' $idn } else { Add 'installed set identity' 'missing' $null }
+if ($store) { Add 'Data store binding' 'evidence' $store } else { Add 'Data store binding' 'missing' $null }
+
+# Three cold boots, each with the provenance of the healthy verdict.
+$colds = GrabFiles ('logs\*' + $Prefix + '*.log') ('### round ' + $Prefix + '-cold\d (PASS|FAIL)')
+foreach ($n in 1..3) {
+  $hit = $colds | Where-Object { $_ -match ('cold' + $n + ' ') }
+  if ($hit) { Add ('cold boot ' + $n) $(if ($hit -match 'PASS') { 'PASS' } else { 'FAIL' }) $hit }
+  else { Add ('cold boot ' + $n) 'missing' $null }
+}
+$guard = GrabFiles ('logs\*' + $Prefix + '*.log') 'machdep.piano_boot_guard|healthy after'
+if ($guard) { Add 'boot verdict provenance' 'evidence' $guard } else { Add 'boot verdict provenance' 'weak (boottime only)' $null }
+
+# Data read-back across reboots: marker read-backs and the expectation lists that were carried.
+$mk = GrabFiles ('logs\*' + $Prefix + '*.log') 'marker [0-9a-f]{16,64} read back|read back byte|census exit='
+if ($mk) { Add 'Data read-back across reboots' 'evidence' $mk } else { Add 'Data read-back across reboots' 'missing' $null }
+
+# Two round trips between macOS and HyperOS, with the slot bits recorded before the flash and HyperOS identity after.
+$sw = GrabFiles ('logs\switch-rounds\*-' + $Prefix + '-*.md') 'target check exit code'
+foreach ($f in (Get-ChildItem -Path ('logs\switch-rounds\*-' + $Prefix + '-*.md') -ErrorAction SilentlyContinue)) {
+  $verdict = (Grab $f.FullName 'target check exit code')
+  $slot = (Grab $f.FullName 'slot a: successful=')
+  $who = if ($f.Name -match 'to-android') { 'switch to HyperOS' } else { 'switch to macOS' }
+  Add $who $(if ($verdict -match 'PASS') { 'PASS' } elseif ($verdict) { 'FAIL' } else { 'missing' }) (@($verdict) + @($slot))
+}
+$and = GrabFiles ('logs\android-rounds\' + $Prefix + '*.md') 'boot_completed|OS3\.0\.309\.0\.WPYCNXM|slot_suffix'
+if ($and) { Add 'HyperOS still boots and is the same build' 'evidence' $and } else { Add 'HyperOS still boots and is the same build' 'missing' $null }
+
+# Normal reboot and the PMIC hard reset during a write.
+$hard = GrabFiles ('logs\' + $Prefix + '*-hard.log') 'post:|restart reason:|FAIL-|markers:|writer after reset'
+if ($hard) { Add 'hard reset during a live write' 'evidence' $hard } else { Add 'hard reset during a live write' 'missing' $null }
+
+# Daily instruments, including the two legs v2 asks for separately.
+$daily = GrabFiles ('logs\' + $Prefix + '*-daily.log') 'playback:|decode:|class A|audio spk|gpu:|data:|battery:|wi-fi:'
+if ($daily) { Add 'daily instruments' 'evidence' $daily } else { Add 'daily instruments' 'missing' $null }
+foreach ($one in @(@('single-frame hardware decode', 'decode:'), @('continuous on-screen playback', 'playback:'), @('class A / passd policy', 'class A'), @('audio state', 'audio spk|audio after loop'))) {
+  $hit = GrabFiles ('logs\' + $Prefix + '*-daily.log') $one[1]
+  if ($hit) { Add $one[0] 'evidence' $hit } else { Add $one[0] 'missing' $null }
+}
+
+# Legs that ended non-zero, whatever they were.
+$bad = GrabFiles ('logs\' + $Prefix + '-suite.log') 'exit=1|failures=[1-9]'
+if ($bad) { Add 'legs that ended non-zero' 'see quotes' $bad } else { Add 'legs that ended non-zero' 'none' $null }
+$L += $row
+$L += ''
+Set-Content -Path $Out -Value $L -Encoding UTF8
+Write-Output ('wrote ' + $Out + ' (' + $row.Count + ' rows)')
+$row | Where-Object { $_ -match 'missing|FAIL' } | ForEach-Object { 'OPEN: ' + $_ }
