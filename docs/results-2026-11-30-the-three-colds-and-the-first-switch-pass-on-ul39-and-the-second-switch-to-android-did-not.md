@@ -54,3 +54,11 @@ ARP 里 31 段剩下的六台机器在 2222/22/5555 上没有平板该有的组�
 先读槽位三元组，再按 pin 刷回 macOS 的 `boot_a`，然后依次跑 marker 普查（cold1–cold3 三枚必须逐字节读回）、
 带前置标记期望的第二轮双向切换、写盘中硬复位、日用仪表（含音频腿自带的 09:00-22:00 窗口与 class A/passd 资格）。
 日志 `logs/ul39-finish.log`。
+
+## 顺手关掉一条历史悬案：热轮开机串口 0 字节不是抓取坏了
+
+`capture-com.ps1` 每 40 ms 重新枚举一次 COM 口，新出现的口会被自动打开，所以抓取逻辑本身没毛病。真正的原因是
+ABL 在 fastboot 态把调试线挂成 WinUSB 的 Android Bootloader Interface（`USB\VID_18D1&PID_D00D`，给 fastboot 用），
+那一刻根本没有 COM 口可开；macOS 的控制台是另一枚 gadget（`USB\VID_1209&PID_0001\PIANODBG` 的 MI_00/MI_02/MI_04），
+只有 macOS 起来之后才存在。于是复位之后到 macOS 起来之前这一段本来就无流可抓，成功轮与失败轮的串口件都恰好停在复位瞬间。
+读这些日志要按这个事实解读：`alive: 0 port(s) open` 只说明此刻没有 macOS 控制台，不能当成设备死掉的证据。
