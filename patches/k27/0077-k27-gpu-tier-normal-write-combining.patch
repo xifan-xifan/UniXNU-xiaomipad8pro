@@ -18,12 +18,12 @@ index ad6e887..0f5e555 100644
  #include <arm/pmap/pmap_internal.h>
 +#include <arm/pmap/pmap_piano_gpu_wc.h>
  #include <arm/trap_internal.h>
-
+ 
  #include <arm64/proc_reg.h>
 @@ -2264,6 +2265,32 @@ pmap_get_arm64_prot(
  #define UNNEST_IN_PROGRESS_BIT(index) (((index) * 2) + 1)
-
-
+ 
+ 
 +/* Boot-published R1 reservations are outside XNU's managed DRAM. Keep their
 + * exception local to explicit WC mappings, with no change to DRAM ownership.
 + */
@@ -56,7 +56,7 @@ index ad6e887..0f5e555 100644
 @@ -2292,6 +2319,8 @@ pmap_bootstrap(
  {
  	vm_map_offset_t maxoffset;
-
+ 
 +	pmap_piano_gpu_wc_init();
 +
  	lck_grp_init(&pmap_lck_grp, "pmap", LCK_GRP_ATTR_NULL);
@@ -79,7 +79,7 @@ index ad6e887..0f5e555 100644
 +	if (piano_gpu_wc_armed) {
 +		printf("piano-gpu-tier-wc: Normal WC reserved runs %u\n", piano_gpu_wc_count);
 +	}
-
+ 
  #if XNU_MONITOR
  	data_pa = pmap_alloc_page_for_kern(0);
 diff --git a/osfmk/arm/pmap/pmap_piano_gpu_wc.h b/osfmk/arm/pmap/pmap_piano_gpu_wc.h
@@ -219,3 +219,4 @@ index 0000000..771ed33
 +}
 +
 +#endif
+
