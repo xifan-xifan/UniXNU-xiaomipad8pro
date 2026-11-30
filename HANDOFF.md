@@ -1,3 +1,13 @@
+## 2026-11-30 11:20：平板自 09:52 起三通道全哑，等一次强制复位；上游与 mac 构建布局已核完
+
+详见 `docs/results-2026-11-30-night-layout-audit.md`。
+
+- 现场：`fastboot`/`adb`/ping(192.168.31.98) 与 mac 侧 USB 枚举同时为空已 70+ 分钟，最后一条串口是 09:52:26 的正常温度打印（上一节）。昨晚 23:35 另有一次 `guard: watchdog timeout ... powering off`——健康位之后的静默超时直接关机，而不是 `docs/boot-guard.md` §3 写的复位进 ABL；这是无人值守的真堵点，改它要装机内核里的静默分支，本机所有树都没有那段源码。
+- 需要机主做的唯一一步：长按电源（必要时电源+音量下）15-20 s 强制复位。之后要么 HyperOS 起 adb，要么落 ABL fastboot，两者都能接着驱动；boot_a 现在是安卓 boot，回 macOS 用 `switch-round.ps1 -To macos`。
+- 已核上游：`upstream/main` = `5ba8df86`，只多两个 README 二维码提交，`unixnu.lock` 与我们逐字节相同，本分支领先 2072 个提交——今早没有可取内容。
+- 已核 mac 构建布局：`~/Codex` 下 `k27-tree` 5.9 G、`k27work` 5.2 G、turnip 三棵树、`mesa-pinned`、`adrenometal-*`、`metal2vulkan-*`、`kdk`、`ld64`、`~/bin/ld-classic`；`~/Codex/UniXNU-xiaomipad8pro` 仍停在基线 `2438556c`（out 仅 1.0 M），mac 上**没有** platform-tools，刷机继续走 Windows 的 `out/pt33/platform-tools`；两台机器时钟一致（11:06 +0800）。
+- 已改：`tooling/native/finish-ul39.ps1` 加 `-GiveUpMinutes`（默认 25），A 段不再对着失联的平板空等 4 h；解析 0 错。
+- 平板回来后立即按序：① 取昨晚 20:00-23:36 与今早 09:4x 的板上取证（`pmset -g log`、DiagnosticReports 里的 PianoA830/turnip、`machdep.piano_gpu_*`）归因两次停滞；② 跑完 `finish-ul39.ps1` C-F（标记普查、第二轮往返、写盘途中硬复位、日用仪表）；③ GPU 顺滑度量化（WindowServer 帧间隔 + `machdep.piano_gpu_busy` 与时钟），机主仍说桌面卡。
 ## 2026-11-30 上午(5)：ul39 三次冷启动 + 第一轮双向切换 PASS；第二次切安卓安卓 300 s 起不来，之后平板在主机上完全不存在
 
 套件 `overnight-suite.ps1 -Prefix ul39 -Legs all`，`logs/ul39-suite.log`，详见
