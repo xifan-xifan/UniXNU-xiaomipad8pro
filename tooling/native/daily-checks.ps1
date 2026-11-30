@@ -46,6 +46,20 @@ L 'note: read the dspp line again with Night Shift switched on in macOS before c
 # 4. Touch: frames decoded, and where the bad-frame breakdown lives (its own console line since 9caa0866).
 L ('touch frames decoded: ' + (Board 'ioreg -l -c PianoTouch | grep piano-touch-frames | head -1'))
 L 'bad-frame breakdown: the run console line "frames bad detail:" (reread N (M taken back), bad on edge/level/blind, first-diff front/middle/tail/no-whole)'
+# 4b. Which way the glass maps to the picture. The boot argument is only what the driver was told; the probe file is what a
+#     finger measured. The reversed Y survived three install sets because nothing compared the two.
+$flip = Board "ioreg -l -w 0 | grep -o 'piano-touch-flip=[0-9]*' | head -1"
+L ('touch flip configured: ' + $flip)
+$axf = Join-Path (Get-Location) 'logs\touch-axis-latest.json'
+if (Test-Path $axf) {
+  $j = $null; try { $j = Get-Content $axf -Raw | ConvertFrom-Json } catch { }
+  if ($j) {
+    $age = [int](((Get-Date) - [datetime]$j.at).TotalHours)
+    L ('touch axis measured: ' + $j.state + ' (' + $j.axis + ', ' + $j.why + ') at ' + $j.at + ', ' + $age + ' h ago')
+    if ($j.state -eq 'reversed') { L 'touch axis: FAIL - the glass and the picture disagree, and no acceptance leg counts while they do' }
+    if ($j.state -eq 'inconclusive') { L 'touch axis: inconclusive - rerun tooling/native/touch-axis-probe.ps1 -Judge with both edges tapped' }
+  } else { L ('touch axis measured: ' + $axf + ' is unreadable') }
+} else { L ('touch axis measured: never - run tooling/native/touch-axis-probe.ps1 -Judge -Board ' + $Board + ' -Tag <tag>') }
 
 # 5. The rest of the daily picture.
 L ('gpu: ' + (Board 'sysctl -n machdep.piano_gpu_state machdep.piano_gpu_busy 2>&1'))

@@ -5,14 +5,21 @@ param([Parameter(Mandatory=$true)][string]$Prefix, [string]$Set = '', [string]$O
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $D
+$Prefixes = @($Prefix -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+if (-not $Prefixes.Count) { $Prefixes = @($Prefix) }
+# The legs are named per group (ul42colds, ul42hard, ul42sw2) while one record covers a whole installed set, so a record may
+# span them: the shortest stem picks the files up and an alternation picks the verdict lines out of them.
+$Stem = ($Prefixes | Sort-Object Length | Select-Object -First 1)
+$Alt = '(?:' + (($Prefixes | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')'
+$Any = @($Prefixes | ForEach-Object { 'logs\switch-rounds\*-' + $_ + '-*.md' })
 if (-not $Set) { $Set = $Prefix }
-if (-not $Out) { $Out = 'logs\' + $Prefix + '-acceptance.md' }
+if (-not $Out) { $Out = 'logs\' + $Prefixes[0] + '-acceptance.md' }
 function Grab([string]$path, [string]$pattern) {
   if (-not (Test-Path $path)) { return @() }
   (Select-String -Path $path -Pattern $pattern | ForEach-Object { $_.Line.Trim() })
 }
-function GrabFiles([string]$filter, [string]$pattern) {
-  $files = Get-ChildItem -Path $filter -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
+function GrabFiles($filter, [string]$pattern) {
+  $files = @(Get-ChildItem -Path $filter -ErrorAction SilentlyContinue) | Sort-Object LastWriteTime -Descending
   if (-not $files) { return @() }
   (Select-String -Path $files.FullName -Pattern $pattern | ForEach-Object { ($_.Filename + ': ' + $_.Line.Trim()) })
 }
@@ -31,19 +38,19 @@ $L += '| requirement | state | quoted evidence |'
 $L += '|---|---|---|'
 
 # Installed-set identity: boot_a pin seen in the switch legs, Data store binding from the daily pass.
-$idn = GrabFiles ('logs\switch-rounds\*' + $Prefix + '*.md') 'image .+ sha256=[0-9a-f]{64}'
-$store = GrabFiles ('logs\' + $Prefix + '*-daily.log') 'lba=\d+ .*generation=\d+'
+$idn = GrabFiles ('logs\switch-rounds\*' + $Stem + '*.md') 'image .+ sha256=[0-9a-f]{64}'
+$store = GrabFiles ('logs\' + $Stem + '*-daily.log') 'lba=\d+ .*generation=\d+'
 if ($idn) { Add 'installed set identity' 'evidence' $idn } else { Add 'installed set identity' 'missing' $null }
 if ($store) { Add 'Data store binding' 'evidence' $store } else { Add 'Data store binding' 'missing' $null }
 
 # Three cold boots, each with the provenance of the healthy verdict.
-$colds = GrabFiles ('logs\*' + $Prefix + '*.log') ('### round ' + $Prefix + '-cold\d (PASS|FAIL)')
+$colds = GrabFiles ('logs\*' + $Stem + '*.log') ('### round ' + $Alt + '-cold\d (PASS|FAIL)')
 foreach ($n in 1..3) {
   $hit = $colds | Where-Object { $_ -match ('cold' + $n + ' ') }
   if ($hit) { Add ('cold boot ' + $n) $(if ($hit -match 'PASS') { 'PASS' } else { 'FAIL' }) $hit }
   else { Add ('cold boot ' + $n) 'missing' $null }
 }
-$guard = GrabFiles ('logs\*' + $Prefix + '*.log') 'machdep.piano_boot_guard|healthy after'
+$guard = GrabFiles ('logs\*' + $Stem + '*.log') 'machdep.piano_boot_guard|healthy after'
 if ($guard) { Add 'boot verdict provenance' 'evidence' $guard } else { Add 'boot verdict provenance' 'weak (boottime only)' $null }
 
 # The upstream defect that normal restarts report a Halt/Restart timeout: our own console logs are the evidence either way.
@@ -55,17 +62,17 @@ if ($halt.Count -gt 0) { Add 'restart without the upstream Halt/Restart timeout'
 else { Add 'restart without the upstream Halt/Restart timeout' 'PASS' (@('no such line in ' + $recent.Count + ' console captures from the last two days')) }
 
 # Data read-back across reboots: marker read-backs and the expectation lists that were carried.
-$mk = GrabFiles ('logs\android-rounds\*' + $Prefix + '*.md') 'intact: [0-9a-f]{32}'
-$mk += GrabFiles ('logs\*' + $Prefix + '*.log') 'marker [0-9a-f]{16,64} read back|read back byte|census exit='
+$mk = GrabFiles ('logs\android-rounds\*' + $Stem + '*.md') 'intact: [0-9a-f]{32}'
+$mk += GrabFiles ('logs\*' + $Stem + '*.log') 'marker [0-9a-f]{16,64} read back|read back byte|census exit='
 if ($mk) { Add 'Data read-back across reboots' 'evidence' $mk } else { Add 'Data read-back across reboots' 'missing' $null }
 
 # Two round trips between macOS and HyperOS, with the slot bits recorded before the flash and HyperOS identity after.
-$sw = GrabFiles ('logs\switch-rounds\*-' + $Prefix + '-*.md') 'target check exit code'
+$sw = GrabFiles $Any 'target check exit code'
 # One row per switch leg, keyed by the marker the leg carries. The newest file for that marker is the verdict: re-running a
 # leg whose attempt the bench lost (the cable loss at 09:52 on 2026-11-30) then replaces it, instead of leaving a stale FAIL
 # next to the pass, and the row says how many attempts it stands on.
 $legs = @{}
-foreach ($f in (Get-ChildItem -Path ('logs\switch-rounds\*-' + $Prefix + '-*.md') -ErrorAction SilentlyContinue | Sort-Object Name -Descending)) {
+foreach ($f in @(Get-ChildItem -Path $Any -ErrorAction SilentlyContinue | Sort-Object Name -Descending)) {
   if ($f.Name -match 'to-(android|macos)-(.+)\.md$') {
     $who = if ($Matches[1] -eq 'android') { 'switch to HyperOS' } else { 'switch to macOS' }
     $key = $Matches[2]
@@ -82,28 +89,44 @@ foreach ($key in ($legs.Keys | Sort-Object)) {
   if ($fs.Count -gt 1) { $extra = @('newest of ' + $fs.Count + ' attempts, superseded: ' + (($fs | Select-Object -Skip 1 | ForEach-Object { $_.Name }) -join ', ')) }
   Add ($legs[$key][0] + ' (' + $key + ')') $state (@($verdict) + @($slot) + $extra)
 }
-$and = GrabFiles ('logs\android-rounds\' + $Prefix + '*.md') 'boot_completed|OS3\.0\.309\.0\.WPYCNXM|slot_suffix'
+$and = GrabFiles ('logs\android-rounds\' + $Stem + '*.md') 'boot_completed|OS3\.0\.309\.0\.WPYCNXM|slot_suffix'
 if ($and) { Add 'HyperOS still boots and is the same build' 'evidence' $and } else { Add 'HyperOS still boots and is the same build' 'missing' $null }
 
 # Normal reboot and the PMIC hard reset during a write.
 # DONE-HARDRESET is printed only after the board came back and every marker read back intact, so it is the verdict; a round that
 # stopped at FAIL-n is a failed attempt and is quoted as FAIL instead of counting as evidence because the log contains a line.
-$hardDone = GrabFiles ('logs\' + $Prefix + '*-hard.log') 'DONE-HARDRESET'
-$hard = GrabFiles ('logs\' + $Prefix + '*-hard.log') 'post:|restart reason:|FAIL-|markers:|writer after reset'
+$hardDone = GrabFiles ('logs\' + $Stem + '*-hard.log') 'DONE-HARDRESET'
+$hard = GrabFiles ('logs\' + $Stem + '*-hard.log') 'post:|restart reason:|FAIL-|markers:|writer after reset'
 if ($hardDone) { Add 'hard reset during a live write' 'PASS' (@($hardDone) + @($hard | Select-Object -Last 3)) }
 elseif ($hard) { Add 'hard reset during a live write' 'FAIL' $hard }
 else { Add 'hard reset during a live write' 'missing' $null }
 
 # Daily instruments, including the two legs v2 asks for separately.
-$daily = GrabFiles ('logs\' + $Prefix + '*-daily.log') 'playback:|decode:|class A|audio spk|gpu:|data:|battery:|wi-fi:|presented cadence:'
+$daily = GrabFiles ('logs\' + $Stem + '*-daily.log') 'playback:|decode:|class A|audio spk|gpu:|data:|battery:|wi-fi:|presented cadence:'
 if ($daily) { Add 'daily instruments' 'evidence' $daily } else { Add 'daily instruments' 'missing' $null }
+
+# The touch axes. The configured flip says what the driver was told; the probe says what a finger measured on the glass.
+# Only the measurement can pass this row, because the flip read as configured on every boot that the owner saw reversed.
+$flip = GrabFiles ('logs\' + $Stem + '*-daily.log') 'touch flip configured:'
+$axis = GrabFiles ('logs\' + $Stem + '*-daily.log') 'touch axis measured:|touch axis: FAIL'
+$verdict = Grab 'logs\touch-axis-latest.json' '"state":"(normal|reversed|inconclusive)"'
+$astate = 'missing'
+if ($verdict -match '"state":"normal"') { $astate = 'PASS' }
+elseif ($verdict -match '"state":"reversed"') { $astate = 'FAIL' }
+elseif ($verdict) { $astate = 'inconclusive' }
+Add 'touch axes match the picture' $astate (@($verdict) + @($axis) + @($flip))
 foreach ($one in @(@('single-frame hardware decode', 'decode:'), @('continuous on-screen playback', 'playback:'), @('class A / passd policy', 'class A'), @('audio state', 'audio spk|audio after loop'), @('presented cadence while animating', 'presented cadence:'))) {
-  $hit = GrabFiles ('logs\' + $Prefix + '*-daily.log') $one[1]
-  if ($hit) { Add $one[0] 'evidence' $hit } else { Add $one[0] 'missing' $null }
+  $hit = GrabFiles ('logs\' + $Stem + '*-daily.log') $one[1]
+  # A line saying the leg was not asked for, or was skipped outside the audio window, proves the pass reached that point, not
+  # that the leg ran; the quiet-hours skip and the -Audio switch both leave such lines behind.
+  $ran = @($hit | Where-Object { $_ -notmatch 'not asked for|SKIPPED|no probe on the unit' })
+  if (-not $hit) { Add $one[0] 'missing' $null }
+  elseif (-not $ran) { Add $one[0] 'not run' $hit }
+  else { Add $one[0] 'evidence' $ran }
 }
 
 # Legs that ended non-zero, whatever they were.
-$bad = GrabFiles ('logs\' + $Prefix + '-suite.log') 'exit=1|failures=[1-9]'
+$bad = GrabFiles ('logs\' + $Stem + '-suite.log') 'exit=1|failures=[1-9]'
 if ($bad) { Add 'legs that ended non-zero' 'see quotes' $bad } else { Add 'legs that ended non-zero' 'none' $null }
 $L += $row
 $L += ''
