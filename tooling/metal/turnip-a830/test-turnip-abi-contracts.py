@@ -198,13 +198,20 @@ class TurnipContracts(unittest.TestCase):
         retired = {name for line in provenance.splitlines() if "is retired" in line
                    for name in re.findall(r"\b\d{4}-[\w-]+\.patch\b", line)}
         live = [name for name in names if name not in retired]
-        for series, first, last in (("mesa", 1, 15), ("frontend", 1, 11), ("plugin", 12, 12)):
+        for series, first, last in (("mesa", 1, 16), ("frontend", 1, 11), ("plugin", 12, 12)):
             patches = self.series[series]
+            retired_here = []
+            for name in sorted(retired):
+                stored = list((HERE / series).rglob(name))
+                if stored:
+                    self.assertNotIn(HERE / series, [path.parent for path in stored],
+                                         f"{series}: {name} is retired but still inside the builder glob")
+                    retired_here.append(int(name[:4]))
             with self.subTest(series=series):
                 self.assertRegex(self.builder, rf'"\$P"/{series}/\*\.patch')
                 actual = [path.name for path in patches]
                 self.assertEqual([name for name in live if name in actual], actual)
-                self.assertEqual([int(name[:4]) for name in actual], [n for n in range(first, last + 1) if not any(r.startswith(f"{n:04d}-") for r in retired)])
+                self.assertEqual([int(name[:4]) for name in actual], [n for n in range(first, last + 1) if n not in retired_here])
             for path in patches:
                 with self.subTest(patch=path.name):
                     self.assertRegex(path.name, r"^\d{4}-[a-z0-9-]+\.patch$")
