@@ -906,3 +906,15 @@ plus `k273-store-header.img` `e36018d4...` (the old `bb6dd1c3` store header, sho
 - `out/persistent/boot-a-combined-ul18-sealed.img` 100663296 B SHA-256 `624535ffcbb689403b296dffe7866f5834d41364040feb0a069bc329ae6e9cd2`（沿用 11-29 的封签候选，见上第 667 行）。
 - 回滚件：`boot_a` 的 macOS `out/persistent/boot-piano-macos-persistent-v6-sealed.img` `df6d5a18...` 与 HyperOS `retained/backups/persistent-boot-20261128-092655-v3k3hmv5/boot_a.img` `7c444a2d...`；
   ESP 回滚 `out/persistent/ul41-touch0.img` `cbd00eca...`。
+
+## 2026-11-30 23:1x ul43：把池外兜底换成 user VM（单变量）
+
+- `out/persistent/ul43-uservm.img` 1073741824 B SHA-256 `f6c69efb9db82e7064bd0465fa87953d84b53d8df6a17482549e5a57a32af400`
+  —— `build-k273-esp.py --base out/persistent/ul41-touch0.json --entry macos --root-part linux_rootfs --name ul43-uservm --switcher
+  --arg piano-gpu-user-vm=1 --expect-seed b2583ea517732505 --expect-store-part linux_data --expect-store-lba 117735999`；
+  构建机 `mac-lan:~/Codex/piano-esp`@`45ef4b3a`；`macos` 条目 700 B 逐字节不变，参数进 ADT 尾巴（817 B），
+  条目 `['macos','macos-diag','fastboot'] + switcher + actions`，默认 `macos`。boot_a 沿用 `boot-a-combined-ul18-sealed.img`（`624535ff...`）。
+- 首发证据 `logs/ul43-flash.log`、`logs/usb-console/ul43-first-com.log`：marker 跨写盘读回一致，
+  `PianoA830: gpu bo backing: user fallback=unmapped-vm; kernel objects=mapped; pool=unchanged; gpuoom-vm1`，
+  开机 2.5 分钟 `machdep.piano_gpu_paged` 四条路径 `fails=0`（对照 ul42 同期 `alloc mapped` 每秒 +490）。
+  回滚件不变：`ul42-switch.img` `d44cb9c2…`、`ul41-touch0.img` `cbd00eca…`。
