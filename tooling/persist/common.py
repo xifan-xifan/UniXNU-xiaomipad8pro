@@ -15,7 +15,11 @@ import zlib
 from pathlib import Path
 
 DEVICE = Path(__file__).resolve().parents[2]
-BACKUP = Path.home() / 'Downloads/XiaomiPad8Pro-Ubuntu/CRITICAL-BACKUP'
+# The reference unit's CRITICAL-BACKUP set (its new-primary.bin / new-backup.bin and the boot triplet) is read-only here:
+# the tests build their fake tablet from it and maint-session only compares digests against it. PIANO_CRITICAL_BACKUP
+# names a copy on another host or disk; unset keeps the path the reference machine uses.
+BACKUP = Path(os.environ.get('PIANO_CRITICAL_BACKUP') or
+              Path.home() / 'Downloads/XiaomiPad8Pro-Ubuntu/CRITICAL-BACKUP')
 
 
 def toml_loads(text):

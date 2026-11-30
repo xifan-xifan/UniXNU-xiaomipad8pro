@@ -1,3 +1,18 @@
+## 2026-11-30 15:1x：本地闸门收尾（三个红转成有据可查的 SKIP），构建机余量记一笔
+
+- `common.py` 的 `BACKUP` 现在收 `PIANO_CRITICAL_BACKUP`（不设仍是作者机那个 home 路径，行为不变），`tooling/ci/host-tests.sh` 的 `NEEDS` 改成按行读（原来 `for pair in $NEEDS` 会被命令里的空格切开，SKIP 原因只剩一个 `make`），并把 `test-persist`、`test-switch-pair`、`test-window-capture` 归为 SKIP：这三条要用**参考机**的 CRITICAL-BACKUP（`new-primary.bin`/`new-backup.bin`）搭假盘，本机与 Mac 上都没有那份参考表（上面 14:5x 已核实本机自有资产与它无关）。
+- mac-lan 实测 `host tests: 4 passed, 0 failed, 4 skipped`（`test-mic-check` 的 SKIP 现在打印完整 `make -C ...` 命令），`test-unit-profile`、`test-data-store`、`test-esp-split`、`test-abl-state` 仍 rc=0。
+- 记一笔坑：Windows 侧改文件必须按 LF 写（PowerShell `Set-Content` 与 Python 默认换行会整文件转 CRLF）。`core.autocrlf=true` 会把入库内容规范化成 LF，所以推上去的 blob 没问题，但 **scp 工作树文件到 Mac 会带上 CRLF**，`bash` 立刻在 `set -uo pipefail` 炸；今后往 Mac 传脚本走 `git bundle`/`git show` 或在 Mac 上 `tr -d "\r"`。
+
+## 2026-11-30 14:5x：把回滚要用到的资产逐个在本机哈希核过（为剩下两轮写入做准备）
+
+- 已核：`out/backup-20261125/boot_a.img` = `7c444a2d6aa9…`（切回 HyperOS 要写回的那枚），同目录 boot_b/init_boot_a/vendor_boot_a/vbmeta_a 一并哈希；本机 `out/maintenance-gpt/verified-trial-inputs/candidate/` 的 GPT 头尾 = `12710135635beee2…`/`9acf222558a6766c…`，与 `common.py` 里 `CANDIDATE_GPT_*` 逐字相等；Mac 上装机 ESP `ul39-120.img` = `d5fa97b2e277eb71…`，与 `artifacts/ARTIFACTS.md` 那行相等。
+- 第一次把原厂 HyperOS 的 GPT 头尾记进仓库：`out/rollback-3.0.309-gpt/stock-gpt-head.bin` = `9c096761ee7b9c12…`、tail = `f8b53b4538913ccf…`（之前任何文件里都没有这两个摘要）。
+- 结论一：本机不需要作者机那份 `CRITICAL-BACKUP`——那是**参考机**的 `new-primary.bin`(`90a9d3bb…`)/`gpt-head.bin`(`8c3ab20f…`)，不是这块盘的表；`test-persist`/`test-switch-pair`/`test-window-capture` 只是被 `common.py` 的死路径拖住，加 `PIANO_CRITICAL_BACKUP` 覆盖才是正解。
+- 结论二：唯一还没在本机钉住摘要的大件是 27.3 根镜像（Mac `~/Codex/upstream-tip/out/root-shim/root.img`，21,100,494,848 B；HANDOFF 里 `e682bd1f…` 是 shim SystemOS 之前那份 20,936,916,992 B，差 163,577,856 B，不是同一个文件）。已在 Mac 后台跑 `shasum`，结果落 `/tmp/root-sha.txt`，钉进 ARTIFACTS 之前不排任何重写 root 的活。
+- 顺带记下构建机余量：Mac `/System/Volumes/Data` 已用 181 GiB、剩 24 GiB，`~/Codex` 下约十五枚 1 GiB ESP 加一枚 19.6 GiB root 镜像；下一次重建 root 需要放得下第二份的空间。
+- 平板 14:5x 仍不可见（Windows 无 Qualcomm/Android、无 COM 口，Mac 零 USB 设备，`fastboot`/`adb`/ping 全空）：剩两项验收（第二轮往返、写盘中硬复位）与日用仪表全在等物理连接，`finish-ul39`(88636) 约 21:48 到点。
+
 ## 2026-11-30 14:2x：追清两个红闸门的根因——两次 adopt-upstream 合并把 main 侧实现退回上游，只留下测试
 
 - `git log --first-parent -S` 定位到：`3a753d8c`/`ad2f5702` 把 `build_esp.esp_geometry`、`common.CANDIDATE_ESP_*`、`maint.check_esp_placement`、`bound_store(fresh_ok=)`、`make-root-manifest.py --object` 全部换成上游版本，测试是上游没有的所以活下来。13:15 那条"`esp_geometry` 从来没存在过（`git log -S` 为空）"要更正：普通 `-S` 会把被合并丢弃的侧分支剪掉，实现其实出自 `2c5907e9`/`4b220360`/`42bc3902`/`ccfcf468`。

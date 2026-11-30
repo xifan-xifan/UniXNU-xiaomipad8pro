@@ -20,13 +20,20 @@ PY=${PYTHON:-python3}
 TMO=${PER_TEST_TIMEOUT:-300}
 
 # test path -> the command that runs it properly
-NEEDS='tooling/native/piano-mic-check/test-mic-check.py=make -C tooling/native/piano-mic-check SDK=macosx test'
+NEEDS='tooling/native/piano-mic-check/test-mic-check.py=make -C tooling/native/piano-mic-check SDK=macosx test
+tooling/persist/test-persist.py=PIANO_CRITICAL_BACKUP=<the reference unit CRITICAL-BACKUP set> bash tooling/ci/host-tests.sh test-persist
+tooling/persist/test-switch-pair.py=PIANO_CRITICAL_BACKUP=<the reference unit CRITICAL-BACKUP set> bash tooling/ci/host-tests.sh test-switch-pair
+tooling/persist/test-window-capture.py=PIANO_CRITICAL_BACKUP=<the reference unit CRITICAL-BACKUP set> bash tooling/ci/host-tests.sh test-window-capture'
 
 needs_for() {
   local pair
-  for pair in $NEEDS; do
+  # one entry per line: the commands hold spaces, so word splitting would cut the reason after the first word.
+  while IFS= read -r pair; do
+    [ -z "$pair" ] && continue
     [ "${pair%%=*}" = "$1" ] && { printf '%s' "${pair#*=}"; return 0; }
-  done
+  done <<EOF
+$NEEDS
+EOF
   return 1
 }
 
