@@ -4,6 +4,12 @@
 - 现成工具存在但输入不齐：`tooling/k27/build-guard-test-images.sh` 的 `ping0` 就是 `piano-boot-guard=60 piano-boot-guard-ping=0`（咬了进 ABL fastboot），可它要的 `out/k27/kc-k27-native.bin`、`out/adt/piano-k27.adt`、turnip stage 的 seed 与 trustcache 两台机器都没有（本机只有 `out/fd/piano-uefi-A-bundled.fd`），这条路等于先把 KC 重编出来。
 - 退一步走 ul38/ul39/ul40 的常规做法（在装机 ESP 上叠 arg），命令：`PIANO_UNIT_PROFILE=out/unit-profile/piano-7ccdd855-shim.json python3 tooling/k273/build-k273-esp.py --base out/persistent/ul39-120.json --entry macos --name ul41-guardbite --arg piano-boot-guard-ping=0 --expect-seed b2583ea517732505 --expect-store-lba 117735999 --expect-store-part linux_data`。`macos` 条目自己有余量（构建记录 `line_bytes 700 / tail_bytes 772 / full_bytes 1451`），但被 `macos-diag` 拒：`macos-diag: piano-usbnet-address cannot read piano-usb-net through kern.bootargs. rebuild the kernel collection with k27 0076.`（出处 `tooling/adt/boot_args.py`；diag 那条的行预算早先记的是 1008/1023）。共享 arg 集一动就要重算 split，diag 溢出，而当前 KC 没有 0076 读不了 ADT 尾巴。**结论：ul41-guardbite 没有产出**，`out/persistent` 下没有 `ul41-guardbite.*`，构建在任何写盘前就停了。
 - 两条真能解的路，都不轻，留给板子回来前的空档：(1) 按 k27 0076 重编 KC（`tooling/k273/prepare-k27-tree.sh` 起）；(2) 在这一发测试集里同时 `--drop-arg` 腾出 27 字节以上——那会让测试集与装机集多两处差异，动之前要先把差异写死在记录里。验收要求的硬复位腿本身不受影响：`hard-reset-round.ps1 -Dirty` 现在就能跑，只是它证明的是"无 sync 复位"。
+### 15:4x 补充：那枚 watchdog 镜像的拒发生在哪一行，别再走同一条路
+
+- 拒的是 `tooling/k273/build-k273-esp.py:400` 调的 `boot_args.check_userland(...)`：它对每个条目逐条核"读者能不能读到它要的键"，`tooling/adt/boot_args.py:363-382` 里若读者在 `MERGED_READERS` 而 KC 没有 0076（`has_full` 假），就 `raise SystemExit(f'{detail}. rebuild the kernel collection with k27 0076.')`。`macos` 条目自己过（它的 700 B 加载行 + 772 B ADT 尾巴是构建时验过的成套切法），`macos-diag` 因为多带 `piano-reset-after=240 piano-reset-to=bootloader sheng-smp=1`（再加我这 27 B）重新算 `fit` 之后，`piano-usb-net` 落进读者够不到的位置，于是按 `not has_full` 那条拒掉。
+- 数出来的事实：diag 行 772 B，`boot_args.line_max` 给 1008，`MERGED_MAX` 4095——**不是字节预算不够**，是"这个键读者读不到"。所以 `--drop-arg` 腾字节未必能解，得让 `piano-usb-net` 留在读者窗口里，而那要动 `fit` 的尾部键选择或按 0076 重编 KC。
+- 结论：`check_userland` 是护着"参数写进去但守护进程读不到"这类哑故障的载重闸门，别为了让一发可选的 watchdog 测试集过关去松它；要解就从"按 k27 0076 重编 KC"走。硬复位那条验收腿本身照旧可跑（`hard-reset-round.ps1 -Dirty`，无 sync 的 PSCI 复位），别把它记成没做。
+
 - 构建机复原核过：`mac-lan:~/Codex/piano-esp` 的 `tooling/` 回到它自己的 `45ef4b3a`（tracked 改动 0，注入的 463 个未跟踪文件已删，`git status --porcelain tooling` 为空），`out/persistent/ul39-120.img` SHA `d5fa97b2e277eb71bab4…` 与 Windows 侧一致，没被写过。教训记一条：ESP 构建只在 `piano-esp` 那棵树上跑，别把主线 `tooling/` 整棵盖过去（本次先 `git checkout -- tooling` 再构建也不行，因为拒的是它自己的代码，不是版本差异）。
 
 ## 2026-11-30 15:1x：平板确认是物理缺席；夜里回来的板子不再把发声两条腿记成 SKIPPED
