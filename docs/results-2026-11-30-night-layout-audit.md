@@ -39,3 +39,16 @@ Observation plus one tooling change. Nothing was installed on the tablet by this
 - tooling/native/finish-ul39.ps1 gains -GiveUpMinutes (default 25). Phase A polled for the whole -WaitMinutes (4 h by default) against a board
   that cannot answer while powered off; it now records that the tablet is unreachable and ends with status 4, so a stalled night becomes a
   finding instead of four silent hours.
+## Addendum, same morning: the mac-side tree holds nothing we are missing
+
+- `mac-lan:~/Codex/upstream-tip` is a second checkout with 2221 commits over its (stale) `origin/main` and two subjects that our pushed
+  `main` does not carry by hash: `input: say what a bad touch frame is made of and offer one more read` and
+  `input: print the bad-frame breakdown on its own console line`. Both are the same work we already have under our own hashes, and the file
+  is byte-identical after line-ending normalisation (`package/PianoTouch/PianoTouch.cpp` hashes `8e63334c…` on both hosts). That checkout is
+  166 commits *behind* our pushed `main`, so it is a build helper, not a source of work to recover.
+- The guard policy header we do hold (`tooling/k27/piano-guard/piano_guard_policy.h`) matches the copy inside the Mac's build tree
+  (`~/Codex/k27-tree/out/k27/xnu/osfmk/arm64/`, both `157b2deb…`), and it contains no power-off wording - confirming the
+  "powering off, hold the power key" line comes from the k27 patch series rather than from the guard policy we carry.
+- New: `tooling/native/board-pulse.ps1` samples the published `machdep.piano_*` OIDs, `kern.boottime` and `pmset -g batt` over ssh every 45 s
+  and keeps the line on the host, with LOST/BACK and boot-counter transitions logged. This is what makes the next stall attributable, which
+  is what both losses this week failed to do.
