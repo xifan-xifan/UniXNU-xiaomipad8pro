@@ -9,6 +9,7 @@
 - 现在等一次人眼读屏 + 必要时的强制电源复位；`tooling/native/presence-watch.ps1 -Minutes 40` 在盯 `logs/ul39-presence.log`，一露头就 `--set-active=a` 并把 macOS 的 `boot_a`（`df6d5a18…`）刷回去。恢复后先补 sw2/sw3 与硬复位腿，再跑 `daily-checks -Tag ul39 -Audio`（含新加的 class A/passd 资格腿，`21c9f404`）和 `touch-axis-probe.ps1`。
 - 热轮开机串口 0 字节结案：ABL 在 fastboot 态把调试线挂成 WinUSB（18D1:D00D），那段时间没有 COM 口可开；macOS 控制台是另一枚 gadget（VID_1209 PIANODBG）。抓取每 40 ms 重枚举口，逻辑没错，所以 alive: 0 port(s) 不等于设备死了。见当日结果文档最后一节。
 - 恢复与收尾已挂在后台：finish-ul39.ps1 -WaitMinutes 240 -Audio（10:11 起，日志 logs/ul39-finish.log），平板一出现就走槽位读回、刷回 macOS boot_a、marker 普查、第二轮双向切换、写盘中硬复位、日用仪表。平板现在需要机主看一眼屏幕，黑屏无反应就长按电源 15-20 秒。
+- 恢复资产离线复核通过：`retained/backups/persistent-boot-20261128-092655-v3k3hmv5/SHA256SUMS` 11 条全部对上（`boot_a.img` = `7c444a2d…` 与切换腿的 pin 一致，另外 `boot_b`、`init_boot_a`、`vendor_boot_a`、`linux_rootfs-tail-esp`、LUN0/LUN4 两份 GPT 全在内），安卓侧的恢复件是齐的且没坏。
 - 已推：`a8dc417f`（daily-checks 音频腿改读真实 OID）、`21c9f404`（class A 资格腿）。上游 `lenzhang/...` 只多两枚 README 二维码提交，不合并。
 
 ## 2026-11-30 早(4)：夜览 + 120 Hz 结案（要改驱动）；ul37 早上那组 118.78 Hz 复现不出来了
