@@ -95,3 +95,4 @@ macOS 启动前后各读一次就能定。
 
 真正剩下的分歧只在"安卓在内核/ramdisk 早期卡住"和"设备被带进需要长按电源的电源态"之间，
 这两条都要人眼或时间轴证据；第二轮切换现在带 `android-boot-timeline.ps1`，会把它记下来。
+（更正上面那句"没有证据能区分"）11-29 那天其实已经把这条测清楚了：把 GPT 属性位 54（`slot-success-crc`，先备份、两份 GPT 一致才落笔，备份在 `retained\backups\persistent-boot-20261129-*`）写进去之后，`tooling/native/slot-hold-check.ps1` 连测三次 macOS 启动都是 `slot-successful:a=yes` 且 `retry` 不再往下掉（`docs/results-2026-11-29-the-slot-stays-successful-across-a-native-macos-boot.md`）。今天却是 09:47:17 读到 `yes`、经过一次 macOS 启动到 09:52:33 变成 `no`，所以待定的是"这一次谁把 successful 清了"：候选一是 HyperOS 的 bootcontrol HAL 在关机前清的，候选二是 bit 54 的状态后来被动过。判定办法现成：平板回来后在 macOS 启动前后各读一次三条 getvar，必要时再跑一轮 `slot-hold-check.ps1 -Rounds 2`。
