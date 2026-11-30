@@ -71,7 +71,7 @@ $rc = OneLeg (Join-Path $D 'tooling\native\wifi-verify.ps1') @('-Marker', 'ul39-
 L ('C: census exit=' + $rc); if ($rc) { $fail++ }
 
 # D. The second full round trip, carrying the earlier markers on both sides.
-$rc = OneLeg (Join-Path $D 'tooling\native\switch-round.ps1') @('-To', 'android', '-WriteMarker', 'ul39-sw2-android', '-ReadMarker', 'ul39-sw1-android', '-ExpectMd5', $AND_MD5, '-Note', 'ul39 second trip to android')
+$rc = OneLeg (Join-Path $D 'tooling\native\android-boot-timeline.ps1') @('-WriteMarker', 'ul39-sw2-android', '-ReadMarker', 'ul39-sw1-android', '-ExpectMd5', $AND_MD5, '-Note', 'ul39 second trip to android', '-Log', 'logs\ul39-sw2-timeline.log')
 L ('D: sw2 android exit=' + $rc); if ($rc) { $fail++ }
 $rc = OneLeg (Join-Path $D 'tooling\native\switch-round.ps1') @('-To', 'macos', '-WriteMarker', 'ul39-sw2-macos', '-ExpectMd5List', $EXPECT, '-Note', 'ul39 second trip back to macos')
 L ('D: sw2 macos exit=' + $rc); if ($rc) { $fail++ }
