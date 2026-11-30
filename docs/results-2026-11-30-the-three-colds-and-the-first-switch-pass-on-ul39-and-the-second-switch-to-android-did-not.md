@@ -80,3 +80,18 @@ class A 的实机资格腿要等平板，但它的前提是策略脚本本身没
 所以之前只有作者环境的结果，现在本机也有一份。`tooling/switch/test-switch-safety.py` 在本机 Windows 直接 `OK`。
 `tooling/persist/test-switch-pair.py` 这一轮跑到第六分钟还没结束（它拿文件背书的假平板跑整套传输与参考夹具），我先停掉了，
 不算通过也不算失败，下一轮单独给它时间。
+
+## 关于"第二次切安卓为什么起不来"，先排掉两个说法
+
+一是**安卓三件套不配套**。本机 `boot_a` 换的是 `7c444a2d…`（`retained/backups/persistent-boot-20261128-092655-v3k3hmv5/boot_a.img`），
+而机上的 `init_boot_a` 是 `bbebc3d1`、`vendor_boot_a` 是 `50f70e36`（`docs/persistent-boot.md:973` 的 NAS 备份读回记录），
+同一枚 `7c444a2d` 在 09:47 那轮 24 秒就进了安卓并读回属性，同一套三件不可能几分钟内就不配套。
+
+二是**槽位重试预算耗尽**。sw1 写盘前 `successful=no retry=5`，安卓起来以后 09:47 读到 `successful=yes`，sw2 写盘前是 `successful=no retry=6`；
+`retry` 离 0 还远，而且脚本一旦发现设备停在 ABL 就执行 `--set-active=a` 把预算复位到 7（cold2 就是这么捞回来的），
+所以这不是把 A 槽判死。`successful` 在 macOS 启动后会被清掉（macOS 不会去设 A/B 成功位），这一点是有意的，
+但它到底是谁清的（ABL 还是我们刷进去的这枚 `boot_a`）现在还没有证据能区分，等平板回来用 `fastboot getvar` 在
+macOS 启动前后各读一次就能定。
+
+真正剩下的分歧只在"安卓在内核/ramdisk 早期卡住"和"设备被带进需要长按电源的电源态"之间，
+这两条都要人眼或时间轴证据；第二轮切换现在带 `android-boot-timeline.ps1`，会把它记下来。
