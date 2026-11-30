@@ -1,3 +1,18 @@
+## 2026-11-30 19:0x：装机集换成 ul41-touch0（`piano-touch-flip=0`），看板子的链条先修了一处真 bug
+
+细节 `docs/results-2026-11-30-the-install-set-had-brought-the-touch-y-flip-back-and-the-board-watcher-could-not-see-adb.md`。
+
+- 链条那处：`finish-ul39.ps1` / `android-boot-timeline.ps1` 在 `Flat()` 之后匹配 adb 行里的制表符，永远不成立，`Test-Connection` 又返回空串，
+  所以 15:08→18:26 平板明明在 HyperOS，phase A 看不见它。改成折叠形式上匹配 `7ccdd855 device` + 有上限的 TCP 探测 + phase A 每 5 分钟复述状态，
+  commit `23d02d32` 已推 main；当场 B 腿 18:46:33 `exit=0`。
+- 集子：`ul39-120` 带着 `piano-touch-flip=2`（串口 18:45 那发 `orientation: flip X 0, Y 1`），这是机主"上下反、左右对"的来源；
+  本机应取 `flip=0`（11-30 那份日常集记录第三节已定）。`ul41-touch0.img` SHA `cbd00eca3819682ad69966c40ce548d490165ee625d80496d91339ae5d665d60`，
+  只改这一处，`native-gop-display-120=1` 保留，`ul40-vbl0`（`vbl=0`，未测）不掺。种子 `b2583ea517732505`、store `linux_data` LBA 117735999 不变。
+- 触摸校验比不再欠：这一发 `reads 454 checksum ok 454, bad 0`（门限 99 %）。
+- 装机在跑：`logs/ul41-flash.log`，写前备份集 `persistent-boot-20261130-185532-leluctsl`（GPT 主头 / `boot_a` / `linux_rootfs` 尾段）。
+  装完按 `daily-checks -Tag ul41a -Audio`（22:00 前）→ `overnight-suite -Prefix ul41` → `acceptance-summary -Prefix ul41 -Set ul41-touch0`；ul39 上 09:2x 那批 leg 因换集作废。
+- 顺序上把"设备内菜单"留作下一轮：这套集没有 `switcher`，`timeout 3` 直接进 `macos`，要验菜单得单独加 `--switcher` 再开一轮。
+
 ## 2026-11-30 15:2x：硅级 watchdog 那一发开工了但被 boot-arg 预算挡住；建到一半的构建树已原样复原
 
 - 为什么想要它：验收里的"硬复位"现在只做无 sync 的 PSCI 复位，`hard-reset-round.ps1` 头顶原话是 `Until that image exists the round proves recovery from an unsynced reset, and nothing more`；硅级那一发要有 args 写着 `piano-boot-guard-ping=0`（`docs/boot-guard.md:102` 与 G1 行 `:168`），而 `machdep.piano_boot_guard`、`machdep.piano_bootflag` 都是只读，没有运行时开关可拉（同一头顶注释 `:5-9`）。

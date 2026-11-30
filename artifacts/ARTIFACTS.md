@@ -886,3 +886,12 @@ plus `k273-store-header.img` `e36018d4...` (the old `bb6dd1c3` store header, sho
 | 文件 | 字节 | SHA-256 | 说明 |
 | --- | --- | --- | --- |
 | `out/native-tools/piano-frametime`（Windows）、mac-lan `~/Codex/piano-esp/out/piano-frametime/piano-frametime` | 116,832 | `0d190b39fea6910d63dc394583cce194d4da46b019c4a9eae952fd2aa6d88890` | `tooling/native/piano-frametime` 在 Mac 上按 ul39 那轮编的产物（2026-11-30 00:41），macOS/arm64，平板直接跑。`tooling/native/daily-checks.ps1` 第 10 腿在板子上没有它时把这份 `scp` 到 `/Users/Shared/piano-frametime` 并 `chmod 755`，量完把 `presented N Hz … p50/p95/p99/max` 记进 `logs/<tag>-daily.log`。重编注意 Makefile 钉 `macosx27.3`，只有 27.2 SDK 的机器要 `make MACOS_SDK=$(xcrun --sdk macosx --show-sdk-path)`。 |
+
+## 2026-11-30 晚：装机集 ul41-touch0（唯一改动 `piano-touch-flip=0`）
+
+| 集 | SHA-256 | 相对 ul39-120 的参数 | 状态 |
+| --- | --- | --- | --- |
+| **ul41-touch0** | `cbd00eca3819682ad69966c40ce548d490165ee625d80496d91339ae5d665d60` | `piano-touch-flip` 2 → 0（长度不变，头段仍 700 B） | 19:0x 写盘，构建机 `mac-lan:~/Codex/piano-esp` @`45ef4b3a`，`--base ul39-120 --entry macos --root-part linux_rootfs --arg piano-touch-flip=0` + 三条 `--expect-*` |
+
+`out/persistent/ul41-touch0.json` 里确认 `piano-touch-flip=0` 且 `native-gop-display-120=1` 还在；`check-daily-args.py` PASS。
+写盘与首发的证据在 `logs/ul41-flash.log`，写前的分区备份在 NAS 集 `persistent-boot-20261130-185532-leluctsl`。
