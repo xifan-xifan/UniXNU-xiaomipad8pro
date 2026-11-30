@@ -1,3 +1,22 @@
+## 2026-11-30 23:5x：卡顿和三帧循环钉在池外那条路上；ul43 换 user-vm 兜底，实测全路径 fails=0
+
+细节 `docs/results-2026-11-30-the-idle-desktop-starves-the-gpu-fallback-path-and-loops-three-frames.md`。
+
+- 退出 Safari 桌面照旧闪：`display-watch` 120.0 Hz、`failed=0`、交换面 4/5/6 轮转；`sample 160` 297/301 在合成路径，叶子落在
+  `SDFElementGroupNode::retain_surface` 每帧建纹理 → `tu_AllocateMemory`，15 个样本卡在 BoAlloc ioctl、9 个卡在 `capacity_retry` 的 usleep，
+  空桌面 WindowServer 77~106% 单核、load 1.7。
+- 池里从来不失败（`alloc pool fails=0`），失败全在池外的 `mapped-descriptor-create`：`alloc mapped n=381 backed=381` 冻住、
+  `fails` 每秒 +490、`fail-kib` 累计 19.4 TB，同期 `vm_stat` 还有 2.0 GiB 空闲页——不是缺内存，是池外那条路自己死了。
+- 机制 `NativeAdrenoUserClient.cpp:450-480`：除渲染服务器外每个连接都得给池留 `keep_pool_`，池 1022/1024 时 `poolFreeBytes()` 永远不满足，
+  于是所有人都被推到池外，`NativeAdrenoMemory.cpp:786` 永久回 NoMemory。
+- 22:53 正常重启复现：登录 1 分钟 pool=850/1024，5 分钟 1010/1024 且 fails=22146；`killall Safari` 之后池仍钉 1022/1024、直接 BO 钉 381、
+  每秒还是 +490，不重启不会自愈。`machdep.piano_gpu_pool_bypass=1` 实测无效（已改回 0）：它只绕开池，没开 `piano-gpu-user-vm` 还是落回同一条死路。
+- 单变量试验 `out/persistent/ul43-uservm.img`（`f6c69efb…`，在 `mac-lan:~/Codex/piano-esp`@`45ef4b3a` 从 ul41-touch0 + `--switcher` 现打，
+  只在 ADT 尾巴加 `piano-gpu-user-vm=1`，尾巴 817 B，条目逐字节不变）23:19 首发过：串口 `user fallback=unmapped-vm`，
+  `alloc mapped n=0 fails=0`、`alloc user n=224 fails=0`、`owned-unmapped=127M`，开机 2.5 分钟全路径零失败。
+  回滚 `ul42-switch.img`（`d44cb9c2…`）或 `ul41-touch0.img`（`cbd00eca…`）。桌面是否还闪、WindowServer 是否降下来、B 站全屏，白天验收。
+- 采集件 `tooling/native/gpu-fill-watch.ps1` + `gpu-fill-probe.sh`：每行给池占用/池大小、池外散落 BO、两条路径各自的存活数与累计失败、
+  XNU wired/free 页、load 与 CPU 头两名。漏就是一条斜线，池不退货就是钉在天花板而 backed 在掉。
 ## 2026-11-30 22:4x：全屏视频"闪几个画面"当场定性——面板无辜，GPU 内存池满到每秒重试 450 次
 
 细节 `docs/results-2026-11-30-fullscreen-video-loops-three-frames-because-the-gpu-pool-is-full.md`。
@@ -3400,3 +3419,4 @@ tooling\native\switch-round.ps1 -To macos -WriteMarker <新标记> -ExpectMd5Lis
 - 还欠：夜览（快照 `dspp0/1 pcc en 00000000`，要看 `piano-dpu-night-shift-matrix-calls`）、触摸 `checksum ok` 69~76 %（门限 99 %，重编 kext 要 macosx27.3 SDK）、
   22:28:42 那次无因重启未归因、`zero_presented` 全帧属 `m120d` HOLD、机主白天四项（`touch-axis-probe` / 连续播放与单帧硬解 / 音量听感 / `abl-menu-probe`，09:00-22:00 才出声）。
 - 上游：`upstream/main` 最新 `5ba8df86`，与我们合并基线 `751a0a12` 相比只有两个 README 二维码提交；PR #3/#4/#5 是 actions 版本升级，PR #2 的技术内容（`piano-wifi-sheng` 绑定位、NativeGopDisplay 并行行拷贝、开机升温热回退、首包电量保护）全在我们树里，其唯一独有提交新增的 `scripts/fetch-pins.py` 树里也有。**没有需要合的上游内容。**
+
