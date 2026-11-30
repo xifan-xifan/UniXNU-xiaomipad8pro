@@ -84,9 +84,13 @@ if ($side -ne "fastboot") {
       $clean = $false
       for ($i = 1; $i -le 6; $i++) {
         $r = ((& ssh -p 2222 -i $SKEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 "root@$macip" "sync; sysctl -n machdep.piano_data_io 2>&1 | tr -s \"\n\" \" \"" 2>&1) | Out-String)
-        $d = ([regex]::Match(($r -replace "\s+", " "), "dirty=(\d+)")).Groups[1].Value
-        Say ("flush try " + $i + ": dirty=" + $(if ($d) { $d } else { "?" }))
-        if ($d -eq "0") { $clean = $true; break }
+        # PowerShell names are case-insensitive: this variable was $d, which overwrote $D (the repository root) and turned
+        # the next Join-Path into "0\tooling\native\piano-console.ps1". With the write-back cache off the flush always reads
+        # dirty=0, so every switch away from macOS lost its console reset and the round died waiting for ABL
+        # (ul39-sw1-android 09:57 and ul41-sw1-android 19:30 on 2026-11-30).
+        $dirtyNow = ([regex]::Match(($r -replace "\s+", " "), "dirty=(\d+)")).Groups[1].Value
+        Say ("flush try " + $i + ": dirty=" + $(if ($dirtyNow) { $dirtyNow } else { "?" }))
+        if ($dirtyNow -eq "0") { $clean = $true; break }
         Start-Sleep -Seconds 8
       }
       if (-not $clean) { Say "WARN: the write-back cache still reports dirty pages, so this round resets mid-write" }
