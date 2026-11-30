@@ -1,3 +1,9 @@
+## 2026-11-30 15:4x：等待链改成自己续命；上游自合并点以来只有两枚 README 二维码提交
+
+- 新增 `tooling/native/rearm-finish-ul39.ps1`（已启动，pid 见 `logs/finish-ul39-rearm.log`，20 h 预算、5 min 一轮）：板子仍静默且 `finish-ul39` 已放弃时，用同一组参数把链条再拉起来，所以 21:48 到点之后随时插回数据线都还能自己跑完剩下的验收；它只做 `fastboot devices`/`adb devices`/ping/端口探测，不碰盘；里面那腿音频仍受 `daily-checks.ps1` 的 09:00-22:00 窗口约束，夜里续跑也不会出声。
+- 上游核对：`git fetch upstream` 后 `751a0a12..upstream/main` 只有两枚提交（`4d9673cb`、`5ba8df86`），改的是 README 的赞赏/关注二维码和 `docs/media/*`，**没有任何功能改动**，不需要往主线合。
+- 最后一个红闸门在测真实耗时：`test-piano-policy-agent` 在 Mac 后台单跑并把 `rc`/`seconds` 写进 `/tmp/pa.log`（CI 预算 1500 s，本地 `host-tests.sh` 默认 300 s），跑完再决定是提预算还是查它卡住。
+
 ## 2026-11-30 15:1x：本地闸门收尾（三个红转成有据可查的 SKIP），构建机余量记一笔
 
 - `common.py` 的 `BACKUP` 现在收 `PIANO_CRITICAL_BACKUP`（不设仍是作者机那个 home 路径，行为不变），`tooling/ci/host-tests.sh` 的 `NEEDS` 改成按行读（原来 `for pair in $NEEDS` 会被命令里的空格切开，SKIP 原因只剩一个 `make`），并把 `test-persist`、`test-switch-pair`、`test-window-capture` 归为 SKIP：这三条要用**参考机**的 CRITICAL-BACKUP（`new-primary.bin`/`new-backup.bin`）搭假盘，本机与 Mac 上都没有那份参考表（上面 14:5x 已核实本机自有资产与它无关）。
