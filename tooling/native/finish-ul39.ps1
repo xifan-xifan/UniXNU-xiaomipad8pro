@@ -36,17 +36,28 @@ function OneLeg([string]$file, [string[]]$argv_) {
   return $LASTEXITCODE
 }
 function Getvar([string]$v) { return (Flat ((& $F -s $SERIAL getvar $v 2>&1) | Out-String)) }
+function Probe-Board([string]$ip, [int]$port) {
+  # A 3.5 h stall in phase A (2026-11-30, pid 86936: no child process, every thread waiting, board visible on adb but
+  # never logged) points at Test-Connection sitting inside a CIM job that never returns. A bounded TCP connect answers
+  # the same question and cannot outlive its timeout.
+  $c = New-Object Net.Sockets.TcpClient
+  try { $r = $c.BeginConnect($ip, $port, $null, $null)
+        if ($r.AsyncWaitHandle.WaitOne(1500)) { try { $c.EndConnect($r) } catch {} ; $c.Close(); return $true }
+        try { $c.Close() } catch {} ; return $false } catch { return $false }
+}
 $fail = 0
 L ('=== finish ul39 start (wait ' + $WaitMinutes + ' min, board ' + $Board + ', hard=' + (-not $SkipHard) + ', audio=' + [bool]$Audio + ')')
 
 # A. Wait for the tablet, logging each distinct visibility state once.
-$end = (Get-Date).AddMinutes($WaitMinutes); $seen = @{}; $where = ''; $giveup = (Get-Date).AddMinutes([Math]::Min($GiveUpMinutes, $WaitMinutes))
+$end = (Get-Date).AddMinutes($WaitMinutes); $seen = @{}; $where = ''; $giveup = (Get-Date).AddMinutes([Math]::Min($GiveUpMinutes, $WaitMinutes)); $aBeat = (Get-Date).AddMinutes(5)
 while ((Get-Date) -lt $end) {
   $fb = ((Flat ((& $F devices 2>&1) | Out-String)) -match $SERIAL)
-  $ab = ((Flat ((& $A devices 2>&1) | Out-String)) -match "`tdevice")
-  $sh = (Test-Connection $Board -Count 1 -Quiet -TimeoutSeconds 2)
+# Flat() collapses every run of whitespace to one space, so the tab in `7ccdd855\tdevice` is gone before the match: this pattern never fired and phase A sat blind while the tablet was on adb (2026-11-30). Match the flattened form instead.
+  $ab = ((Flat ((& $A devices 2>&1) | Out-String)) -match "$SERIAL device")
+  $sh = Probe-Board $Board $SshPort
   $key = 'visible: fastboot=' + $fb + ' adb=' + $ab + ' ssh=' + $sh
   if (-not $seen.ContainsKey($key)) { L $key; $seen[$key] = 1 }
+  if ((Get-Date) -gt $aBeat) { L ('A: still waiting, ' + $key); $aBeat = (Get-Date).AddMinutes(5) }
   if ($fb) { $where = 'fastboot'; break }
   if ($ab) { $where = 'adb'; break }
   if ($sh) { $where = 'ssh'; break }
@@ -110,7 +121,7 @@ if ($defer.Count -gt 0) {
   $beat = 0
   while ((Get-Date) -lt $next -and (Get-Date) -lt $until) {
     Start-Sleep -Seconds 60; $beat++
-    if (($beat % 30) -eq 0) { L ('F2: still waiting, ' + [int]($next - (Get-Date)).TotalMinutes + ' min to the window, ssh=' + (Test-Connection $Board -Count 1 -Quiet -TimeoutSeconds 2)) }
+    if (($beat % 30) -eq 0) { L ('F2: still waiting, ' + [int]($next - (Get-Date)).TotalMinutes + ' min to the window, ssh=' + (Probe-Board $Board $SshPort)) }
   }
   if ((Get-Date) -ge $next) {
     $rc = OneLeg (Join-Path $D 'tooling\native\daily-checks.ps1') @('-Tag', 'ul39g', '-Board', $Board, '-SshPort', "$SshPort", '-Audio')

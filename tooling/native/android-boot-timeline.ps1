@@ -29,7 +29,8 @@ $seen = @{}; $rc = $null; $stopLate = $null
 $hardEnd = (Get-Date).AddMinutes(24 + $ExtraMinutes)
 while ((Get-Date) -lt $hardEnd) {
   $fb = ((Flat ((& $F devices 2>&1) | Out-String)) -match $SERIAL)
-  $ab = ((Flat ((& $A devices 2>&1) | Out-String)) -match "`tdevice")
+# Flat() collapses every run of whitespace to one space, so the tab in `7ccdd855\tdevice` is gone before the match: this pattern never fired and phase A sat blind while the tablet was on adb (2026-11-30). Match the flattened form instead.
+  $ab = ((Flat ((& $A devices 2>&1) | Out-String)) -match "$SERIAL device")
   $com = ([System.IO.Ports.SerialPort]::GetPortNames() | Measure-Object).Count
   $running = if ($leg.HasExited) { 'done' } else { 'running' }
   $key = 'fastboot=' + $fb + ' adb=' + $ab + ' comports=' + $com + ' leg=' + $running
