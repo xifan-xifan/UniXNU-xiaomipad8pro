@@ -1,3 +1,19 @@
+## 2026-11-30 22:4x：全屏视频"闪几个画面"当场定性——面板无辜，GPU 内存池满到每秒重试 450 次
+
+细节 `docs/results-2026-11-30-fullscreen-video-loops-three-frames-because-the-gpu-pool-is-full.md`。
+
+- 8 张连拍只有 3 张不同且回头轮转；同期 INTF `hz=119.9~120.2`、`failed=0`、交换面 4/5/6 正常轮转——故障在内容侧不在面板。
+- `machdep.piano_gpu_paged`：`alloc mapped ... n=502 fails=506471`，10 s 内 fails +4,481（约 450 次/秒），
+  `fail-kib` 10 s 涨 ~70 GB、开机 26 分钟累计 8.3 TB；`pool=1022/1024M` 实质满。`0xe00002bd`=NoMemory，
+  `docs/drivers/gpu-userspace.md:786`、`docs/drivers/gpu.md:110` 是同一条已知失败路径。
+- WindowServer 空载 `top` 89.7%，`sample` 116/116 全在主线程合成路径，其中 9 个样本在 NativeAdrenoMetal 每帧新建纹理
+  →turnip `tu_AllocateMemory` 进内核 ioctl。`residency` 里 WindowServer 单侧 `resident=1.4 GiB`、`mapped=1.6 GiB`、
+  `window-bytes=3.5 GiB`、`largest-vm-hole=1.6 GiB`。Siri AI 129,023 次拒绝，`killall` 掉风暴照旧，不是主犯。
+- 止血方向（下一条工程活）：`mapped-descriptor-create` 失败要退避而不是每秒重试；把 BO 池(1 GiB) 与 WindowServer mapped
+  账本对上。今晚先别动镜像。
+- 桌面被我们自己的验收标记堆到 33 个图标层，这是白送的常态开销：已原样移去 `~/Movies/piano-markers` 又原样移回（md5 逐个核对），
+  改工具路径这件事单独做。
+- 采集件：`tooling/native/display-watch.ps1` + `display-watch-probe.sh`（`de27a954`），日志 `logs/display-watch-bili2-*.log`。
 ## 2026-11-30 22:2x：ul42 上设备内切换两轮全过；触摸方向改成"量手指"，等机主点两下
 
 细节 `docs/results-2026-11-30-the-tablet-decides-its-own-os-and-the-touch-axes-became-a-measured-leg.md`；验收表 `logs/ul42-acceptance.md`（22 行，OPEN 两行）。
