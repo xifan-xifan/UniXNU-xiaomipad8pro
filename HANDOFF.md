@@ -1,3 +1,8 @@
+## 2026-11-30 12:35：A830 主机闸门绿了；板子那边是台架断电断线，不是软件卡住
+
+- 撇号没转义的 `tooling/k27/run-a830-host-tests.py:47` 修好并推（`3d7113fb`），闸门在 mac-lan:~/Codex/wt-main 重跑：**`host tests (upstream): 1 passed, 4 known, 0 failed`** 和 **`(ADRENO830_MACOS): 1 passed, 4 known, 0 failed`**，四条 known 就是 `test_a830regs` 加三枚 13T pin 表差异（四枚固件与 `package/PianoA830/board/piano-gpu-firmware.json` 的 pin 已逐一对过）。
+- 12:14 到 12:22 复测：Windows 没有任何 COM 口（常驻采集每分钟写 `0 port(s) open`）、没有 Qualcomm/Android 设备；mac-lan 一个 USB 设备都没有，`/dev/cu.*` 只剩内置三口；把 ARP 里 8 台主机的 2222/5555/5037 全扫一遍，没有一个 OPEN。串口适配器不在任何一台主机上，平板也不在网里，所以 09:52 之后这段是**物理断连**，`finish-ul39` 和 `board-pulse` 再等下去也不会有结果。
+- 顺手把上午那份 layout-audit 里两条站不住的说法核实并更正，含"23:35 串口说 guard 静默关机"那句其实任何日志里都没有，细节见 `docs/results-2026-11-30-bench-state-and-claims.md`。
 ## 2026-11-30 11:49：无人值守链换成带音频的窗口版；GPU 主机闸门带固件重跑中
 
 - 把 `finish-ul39` 监听链换成 `-Audio` 版：旧链 pid 58532 停在 A 段轮询（没碰过设备），新链 **pid 88636**，`-WaitMinutes 600 -GiveUpMinutes 600 -Audio`。理由是板子如果在机主的 09:00-22:00 窗口内回来，连续屏上播放与 class A/passd 两行才能补齐；音频腿自己按窗口判断，夜里不会出声。代价说清楚：如果回来得晚，链跑到 F 段时已出窗口，那一行会 SKIPPED，需要事后单独补一次 `daily-checks.ps1 -Audio`。

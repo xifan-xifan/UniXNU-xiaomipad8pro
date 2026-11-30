@@ -1,5 +1,7 @@
 # 2026-11-30 morning: two board losses in twelve hours, and where the build tools actually live
 
+> 更正（同日 12:35）：本文把一句任何日志里都不存在的"guard ... powering off"当成了串口证据，并且说 guard 那段源码本机没有——mac-lan:~/Codex/k27-tree/out/k27/xnu 就是打过补丁的 k27 树。详见 results-2026-11-30-bench-state-and-claims.md。
+
 Observation plus one tooling change. Nothing was installed on the tablet by this note.
 
 ## The two losses
