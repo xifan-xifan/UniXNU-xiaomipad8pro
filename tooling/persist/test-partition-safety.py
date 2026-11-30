@@ -294,8 +294,10 @@ class SelectorWriteSafety(unittest.TestCase):
         self.s.gpt = {'esp_guid': 'fixture'}
         self.s.serial = 'fixture'
         self.s.wait = Mock(return_value=True)
-        values = dict(maint.ABL_EXPECT)
-        self.s.fastboot = Mock(side_effect=lambda cmd, *args, **kwargs: f'{args[0]}: {values.get(args[0])}'
+        # A real ABL answers the informational getvars too, and says nothing about a variable it does not know: answer both,
+        # and let an unmodelled variable come back empty rather than as the word None.
+        values = dict(maint.ABL_EXPECT, **{'slot-retry-count:a': '6', 'battery-voltage': '4.1V'})
+        self.s.fastboot = Mock(side_effect=lambda cmd, *args, **kwargs: (f'{args[0]}: {values[args[0]]}' if args[0] in values else '')
                                if cmd == 'getvar' else None)
         maint.ram_boot_a(self.s)
         self.assertEqual(self.s.fastboot.call_args.args, ('boot', str(self.root / self.s.a.boot_image)))

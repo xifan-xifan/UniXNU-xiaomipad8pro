@@ -141,9 +141,8 @@ RETRY_MAX = 7  # ABL's retry field is 3 bits, and every boot attempt at ABL spen
 
 ABL_EXPECT = {'product': 'piano', 'is-userspace': 'no', 'unlocked': 'yes', 'current-slot': 'a',
               'slot-successful:a': 'yes', 'slot-unbootable:a': 'no',
-              'battery-soc-ok': 'yes', 'partition-size:boot_a': '0x6000000',
-              'snapshot-update-status': SNAPSHOT_IDLE}
-ABL_SHOW = ('slot-retry-count:a', 'battery-voltage')
+              'battery-soc-ok': 'yes', 'partition-size:boot_a': '0x6000000'}
+ABL_SHOW = ('slot-retry-count:a', 'battery-voltage', 'snapshot-update-status')
 SELECTOR_TAG = b'PIANO-SW-SEL-V1\0'
 SMALL = 128 * MiB            # backups up to this size are also kept in out/persistent/session/
 # A slow USB link (the big regions: rootfs-backup, rootfs-clear and its rollback): the slowest rate the time limits allow for, and how
@@ -1588,14 +1587,21 @@ def abl_check(s):
             s.need(values[var] == ABL_EXPECT[var] if s.execute else None, f'{var} = {ABL_EXPECT[var]} (got {values[var]})')
         else:
             s.log(f'  info  {var}: {values[var]}')
+    # Two answers are checked when ABL gives them: the retry count, because ABL spends one per boot attempt and a value
+    # outside the 3-bit field is a broken answer rather than a slot to trust, and HyperOS's merge state, because anything but
+    # idle means the blocks boot_a and the data store sit on are busy. An ABL that answers neither is not refused here: the
+    # retry count then simply stays unseen, and the merge state is asked where it is answered, in userspace (snapshot-check).
     retry = values.get('slot-retry-count:a')
-    # ABL spends one retry per boot attempt, so a count outside the field, or text that is not a number, is a broken answer
-    # and not a slot to trust. Keep the number: later steps compare counts, not strings.
     left = int(retry, 10) if (retry or '').isdigit() else None
-    s.need((left is not None and left <= RETRY_MAX) if s.execute else None,
-           f'slot-retry-count:a is a plain 0-{RETRY_MAX} (got {retry})')
-    if left is not None:
-        values['slot-retry-count:a'] = left
+    if retry is not None:
+        s.need((left is not None and left <= RETRY_MAX) if s.execute else None,
+               f'slot-retry-count:a is a plain 0-{RETRY_MAX} (got {retry})')
+        if left is not None:
+            values['slot-retry-count:a'] = left
+    snapshot = values.get('snapshot-update-status')
+    if snapshot is not None:
+        s.need(snapshot == SNAPSHOT_IDLE if s.execute else None,
+               f'snapshot-update-status = {SNAPSHOT_IDLE} (got {snapshot})')
     if s.execute:
         s.save(abl=values)
         if values.get('slot-successful:a') != 'yes':
@@ -2805,20 +2811,26 @@ def abl_final(s):
     still what abl-check saw. A count that moved on its own means ABL already tried and failed with what we wrote, and a merge
     that is not idle means the blocks are busy under us."""
     for var, want in (('is-userspace', 'no'), ('unlocked', 'yes'), ('current-slot', 'a'),
-                      ('slot-successful:a', 'yes'), ('slot-unbootable:a', 'no'),
-                      ('snapshot-update-status', SNAPSHOT_IDLE)):
+                      ('slot-successful:a', 'yes'), ('slot-unbootable:a', 'no')):
         out = s.fastboot('getvar', var, check=False)
         m = re.search(rf'{re.escape(var)}:\s*(\S+)', out or '')
         s.need((m and m.group(1)) == want if s.execute else None, f'{var} = {want}')
-    out = s.fastboot('getvar', 'slot-retry-count:a', check=False)
-    m = re.search(r'slot-retry-count:a:\s*(\S+)', out or '')
-    text = m.group(1) if m else None
-    left = int(text, 10) if (text or '').isdigit() else None
-    s.need((left is not None and left <= RETRY_MAX) if s.execute else None,
-           f'slot-retry-count:a is a plain 0-{RETRY_MAX} (got {text})')
-    seen = (s.state.get('abl') or {}).get('slot-retry-count:a')
-    s.need((left == seen) if (s.execute and seen is not None) else None,
-           f'slot-retry-count:a still the {seen} abl-check recorded (got {text})')
+    for var, want in (('snapshot-update-status', SNAPSHOT_IDLE), ('slot-retry-count:a', None)):
+        out = s.fastboot('getvar', var, check=False)
+        m = re.search(rf'{re.escape(var)}:\s*(\S+)', out or '')
+        got = m.group(1) if m else None
+        if var == 'slot-retry-count:a':
+            # A count that moved on its own since abl-check means ABL already tried and failed with what we just wrote.
+            left = int(got, 10) if (got or '').isdigit() else None
+            if got is not None:
+                s.need((left is not None and left <= RETRY_MAX) if s.execute else None,
+                       f'{var} is a plain 0-{RETRY_MAX} (got {got})')
+            seen = (s.state.get('abl') or {}).get('slot-retry-count:a')
+            if seen is not None and left is not None:
+                s.need(left == seen if s.execute else None,
+                       f'{var} still the {seen} abl-check recorded (got {got})')
+        elif got is not None:
+            s.need(got == want if s.execute else None, f'{var} = {want} (got {got})')
 
 
 @step('reboot', 'ABL fastboot -> slot A (macOS)')
