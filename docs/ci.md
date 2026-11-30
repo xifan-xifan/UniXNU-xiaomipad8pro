@@ -177,7 +177,7 @@ placement rules it checked are covered by the [unit profile test](../tooling/per
 [the root manifest test](../tooling/native/test-root-manifest.py) now drives the tools the repository ships. The shipping root
 image is the version 1 manifest; the version 2 builder belongs to the VerifiedRoot line.
 [What the merges dropped](results-2026-11-30-adopted-upstream-dropped-two-side-branches.md)
-Three of the skipped lines are `test-persist`, `test-switch-pair` and `test-window-capture`: they build their fake tablet from the
+Five lines are skipped, each with the command that covers it. Three are `test-persist`, `test-switch-pair` and `test-window-capture`: they build their fake tablet from the
 reference unit's CRITICAL-BACKUP set, which lives on the reference machine. `common.py` now takes that directory from
 `PIANO_CRITICAL_BACKUP` instead of only the hardcoded home path, so a host that holds a copy can run them; the gate prints
-the command rather than counting them as failures. `NEEDS` is read line by line, because its commands contain spaces.
+the command rather than counting them as failures. `NEEDS` is read line by line, because its commands contain spaces. `test-mic-check` needs `make -C tooling/native/piano-mic-check SDK=macosx test`. `test-pack-selector` needs the selector binary that `firmware/selector` builds, so the gate names `bash tooling/switch/run-tests.sh`, which builds it and runs that test; called bare, the test now prints that usage instead of failing on the missing argument.

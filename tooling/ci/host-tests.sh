@@ -25,7 +25,8 @@ TMO=${PER_TEST_TIMEOUT:-600}
 NEEDS='tooling/native/piano-mic-check/test-mic-check.py=make -C tooling/native/piano-mic-check SDK=macosx test
 tooling/persist/test-persist.py=PIANO_CRITICAL_BACKUP=<the reference unit CRITICAL-BACKUP set> bash tooling/ci/host-tests.sh test-persist
 tooling/persist/test-switch-pair.py=PIANO_CRITICAL_BACKUP=<the reference unit CRITICAL-BACKUP set> bash tooling/ci/host-tests.sh test-switch-pair
-tooling/persist/test-window-capture.py=PIANO_CRITICAL_BACKUP=<the reference unit CRITICAL-BACKUP set> bash tooling/ci/host-tests.sh test-window-capture'
+tooling/persist/test-window-capture.py=PIANO_CRITICAL_BACKUP=<the reference unit CRITICAL-BACKUP set> bash tooling/ci/host-tests.sh test-window-capture
+tooling/switch/test-pack-selector.py=bash tooling/switch/run-tests.sh builds firmware/selector and passes its selector.bin'
 
 needs_for() {
   local pair

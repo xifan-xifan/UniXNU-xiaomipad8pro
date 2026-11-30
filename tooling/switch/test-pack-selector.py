@@ -89,6 +89,11 @@ def run(*args):
 
 
 def main(t):
+    if len(sys.argv) < 2:
+        # The gate runs every tooling test with no arguments; this one needs the selector binary that
+        # firmware/selector builds, so a bare call cannot test anything. Say which command does.
+        sys.exit('usage: test-pack-selector.py SELECTOR_BIN [--real ANDROID_BOOT UEFI_BOOT]; '
+                 'tooling/switch/run-tests.sh builds the selector and runs this test')
     sel = sys.argv[1]
     p = lambda n: os.path.join(t, n)
     kern = kernel()

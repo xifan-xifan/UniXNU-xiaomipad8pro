@@ -1,3 +1,11 @@
+## 2026-11-30 14:4x：Mac 闸门全绿（50 passed / 0 failed / 5 skipped），pack-selector 那发红的根因是闸门不给参数
+
+- 重跑结果 `host tests: 50 passed, 0 failed, 5 skipped`（`mac-lan:/tmp/ht8.log`）。剩的那枚红和代码无关：`host-tests.sh` 以 `python3 <test>` 无参数的方式跑每一发测试，而 `tooling/switch/test-pack-selector.py:92` 第一行就要 `sys.argv[1]`——也就是 `firmware/selector` 编出来的 `selector.bin`，于是 `IndexError: list index out of range`。现在缺参数时它打印用法并点名覆盖它的命令，闸门侧把它挂进 `NEEDS`，指向 `bash tooling/switch/run-tests.sh`。
+- 那条命令不是空头支票，本轮在 Mac 上实跑过：`ALL SWITCH HOST TESTS PASS`（`mac-lan:/tmp/switch1.log`），含 selector 二进制检查与打包器每一发拒绝。只有 `--real` 那一腿跳过：Mac 上只有原厂 `~/Codex/piano-esp/out-android-boot_a.img`（`7c444a2d6aa930cd…`，与切换要写回的那枚 `boot_a` 备份同号），没有 macos-set 的 v4 包装镜像。
+- 记下这台编译机的两条事实，省得下次再猜：真正在跑的树是 `mac-lan:~/Codex/wt-main`（git HEAD 停在 `6f04aabb`，文件内容是同步过去的；`~/Codex/UniXNU-xiaomipad8pro` 是基线克隆，不是闸门树）；这台 Mac 拉不动 GitHub（`git fetch` 报 `Operation too slow. Less than 1000 bytes/sec transferred the last 60 seconds`），所以同步方向只能是 Windows→Mac：本轮把 `6f04aabb..HEAD` 的 17 个文件加这两处改动打成 `out/sync.tar` 送过去，逐个 SHA 核过。
+- `docs/ci.md` 的 SKIP 段按五发实际输出更正（多了 `test-mic-check` 与 `test-pack-selector`），并写清 `test-pack-selector` 缺参数时的行为。
+- 平板 14:4x 仍全线静默（`host sees: fastboot [] adb [List of devices attached] serial COM5 absent (ports none) board 192.168.31.98 no ping ssh closed`），Mac 侧 USB 也是空的（`ioreg -p IOUSB` 无设备），等待链 finish(88636)/board-pulse(17236)/采集(15548)/rearm 都在等物理连接。顺手杀掉 Mac 上一发跑了 2 h 无产出的 `test-mic-check` 残留进程（pid 82737）。
+
 ## 2026-11-30 14:3x：把"顺不顺滑"变成有记录的腿（presented cadence），不再靠一次性手测
 
 - `daily-checks.ps1` 加第 10 腿：在 GUI 会话里跑 `piano-frametime --fps 120 --seconds 60 --load 16`，把探针自己那行 `presented N Hz ... missed ... p50/p95/p99/max ...` 记进 `logs/<tag>-daily.log`，JSON 落板子 `/tmp/ft-<tag>.json`。它是静音的，不受 09:00–22:00 音频窗口约束，但会在面板上压 60 s 动画，所以放在最后。板子上没有探针时这行直接说"没有"，不会把没测的事写成测过。
