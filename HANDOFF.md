@@ -1,3 +1,17 @@
+## 2026-11-30 13:15：主机闸门第一次整套跑完（56 项），当场修掉三项，其余九项逐个归好类
+
+- 新增 `tooling/ci/host-tests.sh`（`3afddfeb`，外加两处自身修正 `f5ad7218`、`1052bd39`：原来 `( sleep; kill )` 子 shell 会把 sleep 泄漏成孤儿，而且改完之后超时根本没杀掉被测进程）。在 mac-lan:~/Codex/wt-main 跑全量：**42 passed, 12 failed, 2 skipped**。
+- 已修（`3388223f`）：manifest 里 0755 上板的 13 个脚本在仓库里是 100644，主机测试直接 exec 就地执行就 EACCES——`test-powerlog-policy`、`test-watchdog-policy` 就死在这；同一提交让 `/usr/local/share/piano/policy/` 下的标签清单按数据算（和 wallpaper、bootargs helper 同一条规则），`test-release-contracts` 从 FAIL 变 OK。这四条（含没动的 passd）现在都 rc=0。
+- A830 GPU 契约 `test-turnip-abi-contracts` 8/8 OK（`c71634ff`、`be82314c`）：mesa 0016 已上盘但测试还写死 1-15；frontend 0002 退役后编号有洞，洞现在由 UPSTREAM 里"is retired"那行加磁盘上 `frontend/not-on-this-frontend/` 的存在性一起推出（退役件被删、或还留在 builder glob 里，都会 FAIL）；0016 的四行 `diff --git` 删掉以匹配系列其余写法，builder 用 `patch -s -p1`，两种写法都吃得下。
+- 剩下九项的归类，都不需要平板，但都需要仓库之外的东西：
+  - `test-switch-pair`、`test-window-capture`：读死路径 `/Users/zhangqi/Downloads/XiaomiPad8Pro-Ubuntu/CRITICAL-BACKUP/new-primary.bin`（作者那台机的备份），本机没有。
+  - `test-pack-selector`：要 `sys.argv[1]`（选包名），无参直接 IndexError。
+  - `test-k273-only`、`test-piano-policy-agent`：120 s 没跑完（CI 给 1500 s），不是断言失败；`test-k273-only` 会起 fake-shell 和 fake-http 会话，慢是设计如此。
+  - `test-root-manifest:73`：读到的 layout 没有 `entries` 键——它要的是生成出来的 root manifest，不是仓库里那份。
+  - `test-abl-state:96`：`initial.state['abl']['slot-retry-count:a'] == 6` 不过，它依赖真机的槽位状态。
+  - `test-data-store`：几十条 ok 之后停在 `macos-diag: kernel command line is 1008 bytes; DarwinBoot passes at most 1023`。装机 args 离 DarwinBoot 的 1023 上限只剩 15 字节，这条必须分清是断言写错还是真快撞顶——它直接决定下一次能不能再加 boot 参数。
+  - `test-esp-geometry`：调 `build_esp.esp_geometry(parser, first_lba)`，而 `build-esp.py` 里这个函数从来没存在过（`git log -S esp_geometry` 为空），也就是 `4b220360 place the candidate ESP at its live partition geometry` 要的"按实机分区几何放 ESP"没落地。装机 ESP 仍用 `common.ESP_FIRST` 历史值且板子能起，所以不是今天的装机问题，但它是下一次写 ESP 前该有的 1 MiB 对齐与 linux_data 重叠防线。
+- 现场不变：12:14 到 13:15 平板 `fastboot`/`adb`/ping 全空，Windows 无 COM 口，Mac 无 USB 设备。常驻采集重挂在 pid 15548（`logs/usb-console/resident/com-1130-1241.log`），`finish-ul39`(88636) 等到约 21:48，`board-pulse`(17236) 仍在采样。
 ## 2026-11-30 12:35：A830 主机闸门绿了；板子那边是台架断电断线，不是软件卡住
 
 - 撇号没转义的 `tooling/k27/run-a830-host-tests.py:47` 修好并推（`3d7113fb`），闸门在 mac-lan:~/Codex/wt-main 重跑：**`host tests (upstream): 1 passed, 4 known, 0 failed`** 和 **`(ADRENO830_MACOS): 1 passed, 4 known, 0 failed`**，四条 known 就是 `test_a830regs` 加三枚 13T pin 表差异（四枚固件与 `package/PianoA830/board/piano-gpu-firmware.json` 的 pin 已逐一对过）。
