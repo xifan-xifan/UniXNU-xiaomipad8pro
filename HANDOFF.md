@@ -1,3 +1,19 @@
+## 2026-11-30 20:1x：ul41-touch0 的验收腿全部落地，下一轮是设备侧切换（材料已齐）
+
+细节 `docs/results-2026-11-30-ul41-touch0-passed-its-acceptance-legs-and-four-tool-bugs-hid-behind-them.md`；验收表 `logs/ul41-acceptance.md`（23 行）。
+
+- 判决：三次冷启动 PASS、sw1/sw2 四条切换腿 PASS、途中带写入硬复位 `DONE-HARDRESET`、sw3 两侧 marker 跨重启读回 PASS
+  （HyperOS 侧 `intact: d008ec3a...`，macOS 侧 `markers-checked=1 mismatches=0`）、HyperOS 仍是 `OS3.0.309.0.WPYCNXM`、日常腿无 FAIL。
+  触摸串口 `orientation: flip X 0, Y 0`（`logs/usb-console/ul41-cold1-com.log:5421`），触摸比 `454/454`。
+- 四处工具问题修完（前两条已推）：`switch-round.ps1` 的 `$d` 冲掉仓库根 `$D`；`daily-checks.ps1` 的 class A 域、`test -x` 探针存在性、
+  `presented cadence` 那腿的 cwd；`acceptance-summary.ps1` 证据改成按时间倒序，并把 HyperOS 侧 `intact:` 读回并进 Data read-back 行。
+- 两条如实缺口：`presented cadence unavailable` 仍是 `docs/drivers/presented-time.md` 的 HOLD；`20:0x` 那一发 `machdep.piano_audio_spk_state/_gain/_ledger`
+  全报 unknown oid（19:0x 那一发还在），原因未定，下一发 macOS 起来先复看。常驻串口采集 19:01 让位后没回来，已重开（`com-1130-2009.log`）。
+- 下一轮：设备侧切换。`boot_a` 合图 `out/persistent/boot-a-combined-ul18-sealed.img`（`624535ff...`）+ 本轮从 `ul41-touch0` 现打的
+  `out/persistent/ul42-switch.img`（`d44cb9c217819e756b34ec1c1ce737bdd88bb917e879fa5ebadfee4bff99c248`，只加三个菜单动作，`macos` 条目 700 B 逐字节不变，
+  `piano-bootflag-write=1` 原本就在 ADT 尾巴）。顺序按 `docs/write-plan-2026-11-29-selector-boot-a-and-switcher-esp.md`，
+  第一步是 `tooling/switch/run-selector-boot.ps1 -Image ... -Expect uefi` 的 `fastboot boot`（不写盘）看落点。
+
 ## 2026-11-30 19:0x：装机集换成 ul41-touch0（`piano-touch-flip=0`），看板子的链条先修了一处真 bug
 
 细节 `docs/results-2026-11-30-the-install-set-had-brought-the-touch-y-flip-back-and-the-board-watcher-could-not-see-adb.md`。

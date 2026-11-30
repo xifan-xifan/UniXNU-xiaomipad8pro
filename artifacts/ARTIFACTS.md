@@ -895,3 +895,14 @@ plus `k273-store-header.img` `e36018d4...` (the old `bb6dd1c3` store header, sho
 
 `out/persistent/ul41-touch0.json` 里确认 `piano-touch-flip=0` 且 `native-gop-display-120=1` 还在；`check-daily-args.py` PASS。
 写盘与首发的证据在 `logs/ul41-flash.log`，写前的分区备份在 NAS 集 `persistent-boot-20261130-185532-leluctsl`。
+
+## 2026-11-30 20:1x 的设备侧切换材料（ESP 现打，合图沿用 11-29 的封签产物）
+
+- `out/persistent/ul42-switch.img` 1073741824 B SHA-256 `d44cb9c217819e756b34ec1c1ce737bdd88bb917e879fa5ebadfee4bff99c248`
+  —— `build-k273-esp.py --base out/persistent/ul41-touch0.json --entry macos --root-part linux_rootfs --name ul42-switch --switcher`
+  + 三条 `--expect-*`（种子 `b2583ea517732505`、store `linux_data` LBA 117735999）；构建机 `mac-lan:~/Codex/piano-esp` @`45ef4b3a`；
+  `macos` 条目 700 B 逐字节不变，条目 `['macos','macos-diag','fastboot'] + switcher + actions`，`piano-bootflag-write=1` 已在 ADT 尾巴（未新增参数）。
+  为什么不用 `esp-7ccdd855-k273-ul19.img`：那是 `ul20-flip` 之前的基线，缺 `native-gop-display-120=1` 与 `piano-touch-flip=0`，装它会作废 ul41 的全部验收腿。
+- `out/persistent/boot-a-combined-ul18-sealed.img` 100663296 B SHA-256 `624535ffcbb689403b296dffe7866f5834d41364040feb0a069bc329ae6e9cd2`（沿用 11-29 的封签候选，见上第 667 行）。
+- 回滚件：`boot_a` 的 macOS `out/persistent/boot-piano-macos-persistent-v6-sealed.img` `df6d5a18...` 与 HyperOS `retained/backups/persistent-boot-20261128-092655-v3k3hmv5/boot_a.img` `7c444a2d...`；
+  ESP 回滚 `out/persistent/ul41-touch0.img` `cbd00eca...`。
