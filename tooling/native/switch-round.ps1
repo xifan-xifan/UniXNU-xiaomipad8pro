@@ -23,7 +23,9 @@ $SERIAL = if ($env:PIANO_SERIAL) { $env:PIANO_SERIAL } else { "7ccdd855" }
 # instead of trading the selector away.
 $MACOS_IMG = if ($env:PIANO_MACOS_BOOT_A) { if ([IO.Path]::IsPathRooted($env:PIANO_MACOS_BOOT_A)) { $env:PIANO_MACOS_BOOT_A } else { Join-Path $D $env:PIANO_MACOS_BOOT_A } } else { Join-Path $D "out\persistent\boot-piano-macos-persistent-v6-sealed.img" }
 $ANDROID_IMG = Join-Path $D "retained\backups\persistent-boot-20261128-092655-v3k3hmv5\boot_a.img"
-$MACOS_SHA = "df6d5a18f27054e69a394810e2b4d3452818d428cbed8795ea0b11641c5b1f30"
+# The pin belongs to the image, not to the direction. An install set whose boot_a is the combined selector image needs its
+# own, so PIANO_MACOS_BOOT_A_SHA256 travels with PIANO_MACOS_BOOT_A.
+$MACOS_SHA = if ($env:PIANO_MACOS_BOOT_A_SHA256) { $env:PIANO_MACOS_BOOT_A_SHA256.Trim().ToLower() } else { "df6d5a18f27054e69a394810e2b4d3452818d428cbed8795ea0b11641c5b1f30" }
 $ANDROID_SHA = "7c444a2d6aa930cd79e2d48c569f6c891fbaff054c63fc85c3a57fb61c660ac2"
 $dir = Join-Path $D "logs\switch-rounds"
 if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
@@ -38,6 +40,7 @@ function Say([string]$s) {
   Dump
 }
 function Dump { [IO.File]::WriteAllLines($log, $rows, (New-Object Text.UTF8Encoding($false))) }
+if ($To -eq "macos" -and $env:PIANO_MACOS_BOOT_A -and -not $env:PIANO_MACOS_BOOT_A_SHA256) { Say "ABORT: PIANO_MACOS_BOOT_A replaces the macOS-side boot image, so the built-in pin cannot describe it; set PIANO_MACOS_BOOT_A_SHA256 to that image sha256"; exit 1 }
 function FastList { ((& $F devices 2>&1) | Out-String) }
 function AdbList { ((& $A devices 2>&1) | Out-String) }
 function Sha256File([string]$p) {
