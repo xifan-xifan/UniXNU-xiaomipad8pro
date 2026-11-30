@@ -38,3 +38,19 @@ ARP 里 31 段剩下的六台机器在 2222/22/5555 上没有平板该有的组�
 差别只在 macOS 那一次会话里多写了 `ul39-sw1-macos.txt` 标记和一轮仪表读数。现在还没有证据能区分三种解释：
 安卓在内核/ramdisk 早期卡住（主机看不见任何接口符合这个）、设备掉进需要长按电源的电源态、以及 PC 的 USB 口在几十次重枚举后不再给设备枚举。
 解除条件是拿到一次人眼读屏或一次强制电源复位之后的主机可见性，因此这一轮不算失败终局，先记状态。
+
+## 补一条比例：这条切换链今天成功过三次，失败一次
+
+同一天更早的 ul37 切换轮也是同一条链，两轮的安卓侧都记到了 `boot_completed=1` 和 `OS3.0.309.0.WPYCNXM`
+（`logs/android-rounds/ul37sw-sw1-android.md`、`logs/android-rounds/ul37sw-sw2-android.md`，07:06 与 07:12），
+加上 ul39 的 09:47 那次，今天是第四次尝试才失败。所以这不能记成 ul39 的确定性回归，只能记成一次需要复现的偶发失手。
+两次成功轮的串口件同样在复位瞬间截断（`logs/switch-rounds/1130-071201-to-android-ul37sw-sw2-android-console.txt`
+最后一行是 `PianoPower: buck-safety: seq=74 valid=0x1f cp=0x2 lpd=0 dtp`），也就是说成功和失败在复位前的串口上看不出差别，
+把差异归到 120 Hz 契约之前需要新的证据。
+
+## 设备一回来就自动接管的脚本
+
+`tooling/native/finish-ul39.ps1`（`a4ac5865`，已在 10:11 以后台方式等待 240 分钟）：在 fastboot / adb / ssh 任一路出现后，
+先读槽位三元组，再按 pin 刷回 macOS 的 `boot_a`，然后依次跑 marker 普查（cold1–cold3 三枚必须逐字节读回）、
+带前置标记期望的第二轮双向切换、写盘中硬复位、日用仪表（含音频腿自带的 09:00-22:00 窗口与 class A/passd 资格）。
+日志 `logs/ul39-finish.log`。
