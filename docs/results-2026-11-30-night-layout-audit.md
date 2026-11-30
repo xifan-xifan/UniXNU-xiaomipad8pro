@@ -109,3 +109,17 @@ Observation plus one tooling change. Nothing was installed on the tablet by this
 - `switch-round.ps1` now syncs over ssh before the console reset and waits for `machdep.piano_data_io` to read `dirty=0` (up to six tries,
   eight seconds apart), logging each reading and warning in the log when it could not get clean or had no address. Built and
   syntax-checked; to be run on the tablet, where the first thing it should show is the dirty count going to zero.
+## What the hard-reset leg actually tests, and what it does not
+
+- The acceptance row reads "hard reset during a live write", and the leg triggers the reset with the console line `reset`, which is
+  `PEHaltRestart` then PSCI `SYSTEM_RESET` with no sync and no unmount (`docs/halt.md:112`). For file-system integrity that behaves like a
+  power loss, which is the point of the `-Dirty` writer, but it is still a reset the dying CPU asked for. The script header used to call it
+  "PMIC-level"; that wording is corrected in the same commit as this note.
+- The silicon-level case, where no code runs at all, is the Gunyah watchdog bite. It is armed by the boot arg
+  `piano-boot-guard-ping=0` (`docs/boot-guard.md:102`, expected behaviour in the G1 row at :168: back in ABL fastboot 32-40 s after XNU
+  starts, on its own), and there is no runtime switch for it - the published watchdog sysctls are the read-only
+  `machdep.piano_boot_guard` and `machdep.piano_bootflag`. So a bite round needs one boot with different boot args, and the round
+  machinery on this side is already ready for its outcome (the slot refresh after landing in ABL is what `hard-reset-round.ps1` does when
+  macOS does not come back).
+- Consequence for the acceptance record: the hard-reset requirement is covered against an unsynced reset, and the bite variant stays an
+  open item with a named route (one boot-arg image, then the same leg), not something to be claimed from the current leg.

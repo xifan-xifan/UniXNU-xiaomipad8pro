@@ -1,5 +1,12 @@
-# One unattended hard-reset round on the installed set: marker, optional mid-write, PMIC-level reset over the
-# console, wait for the same macOS to come back, read every marker written so far. No key presses, no questions.
+# One unattended hard-reset round on the installed set: marker, optional mid-write, a reset that syncs nothing, wait
+# for the same macOS to come back, read every marker written so far. No key presses, no questions.
+# What "hard" means here, stated plainly: the console `reset` runs PEHaltRestart then PSCI SYSTEM_RESET with no sync and
+# no unmount (docs/halt.md:112), so the file systems come down mid-write exactly as on a power loss - but the CPU that dies
+# is the one that asked for it. The silicon-level case, where nothing runs, is the watchdog bite, and that is armed by the
+# boot arg piano-boot-guard-ping=0 (docs/boot-guard.md:102, the G1 row at :168): the published watchdog sysctls are the
+# read-only machdep.piano_boot_guard and machdep.piano_bootflag, so there is no runtime switch to pull. A bite lands in ABL
+# fastboot about 32 s after XNU starts, which this round already handles; what is missing is one boot whose args ask for it.
+# Until that image exists the round proves recovery from an unsynced reset, and nothing more.
 #   tooling/native/hard-reset-round.ps1 -Marker ul29-hard1 -Board 192.168.31.98
 #   ... -Dirty keeps a writer on the Data volume busy across the reset, which is the case that loses data if
 #       the store is not resumable, so the round also compares the writer's line count against what survived.
