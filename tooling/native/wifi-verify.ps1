@@ -64,7 +64,7 @@ if (-not $ip) { Say ("FAIL: no root shell inside " + $WaitMinutes + " minutes");
 Set-Content -LiteralPath $ipfile -Value $ip -NoNewline
 Say ("root shell up at " + $ip)
 
-$st = SshRemote $ip "date +%s_%F_%T; sysctl -n kern.boottime vm.loadavg; sw_vers -productVersion; df -h /System/Volumes/Data | tail -1" 3 15
+$st = SshRemote $ip "date +%s_%F_%T; sysctl -n kern.boottime vm.loadavg machdep.piano_boot_guard; sw_vers -productVersion; df -h /System/Volumes/Data | tail -1" 3 15
 Say ("state: " + (Flat $st.text))
 Dump
 $boot = ""

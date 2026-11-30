@@ -48,7 +48,7 @@ if(-not $back){
   }
 }
 if(-not $back){ L 'FAIL-3 no macOS after the reset'; exit 3 }
-L ('post: ' + (SH 'sysctl -n kern.boottime; uptime'))
+L ('post: ' + (SH 'sysctl -n kern.boottime machdep.piano_boot_guard; uptime'))
 L ('restart reason: ' + (SH 'sysctl -n machdep.piano_bootflag 2>/dev/null | head -1'))
 $check = "cd /Users/piano/Desktop; for f in *.txt; do printf '%s %s\n' `$f `$(md5 -q `$f); done"
 L ('markers: ' + ((SH $check) -replace "`r?`n",'; '))

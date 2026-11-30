@@ -109,10 +109,10 @@ while((Get-Date) -lt $deadline){
   $age = 999.0
   if(Test-Path $log){ $age = ((Get-Date) - (Get-Item $log).LastWriteTime).TotalSeconds }
   if($age -gt 120){
-    $p = SshRemote "sysctl -n kern.boottime; date +%s" 1 8
+    $p = SshRemote "sysctl -n kern.boottime; sysctl -n machdep.piano_boot_guard; date +%s" 1 8
     if($p.ok){
       $bs = [regex]::Match($p.text,'sec = (\d+)').Groups[1].Value
-      if($bs -and [int64]$bs -gt $preEpoch){ $inferred = "console silent $([int]$age)s, kern.boottime $bs is after the trigger $preEpoch and ssh answers"; break }
+      if($bs -and [int64]$bs -gt $preEpoch){ $gline=[regex]::Match($p.text,'(?m)^.*healthy after.*$').Value; $inferred = if($gline){ "console silent $([int]$age)s, machdep.piano_boot_guard read over ssh says: $gline" } else { "console silent $([int]$age)s, kern.boottime $bs is after the trigger $preEpoch and ssh answers" }; break }
     }
   }
   Start-Sleep -Seconds 10
@@ -127,10 +127,10 @@ if (-not $healthy) {
     # A boot that needed the guard's reset into ABL and this rescue still has to be judged: the capture window is over, so the
     # evidence here is the board itself. Say which path it took instead of calling it a missing healthy line.
     if (-not $inferred) {
-      $p2 = SshRemote "sysctl -n kern.boottime" 3 10
+      $p2 = SshRemote "sysctl -n machdep.piano_boot_guard; sysctl -n kern.boottime" 3 10
       if ($p2.ok) {
         $bs2 = [regex]::Match($p2.text,'sec = (\d+)').Groups[1].Value
-        if ($bs2 -and [int64]$bs2 -gt $preEpoch) { $inferred = "the boot needed the guard reset and the ABL rescue; kern.boottime $bs2 is after the trigger $preEpoch and ssh answers" }
+        if ($bs2 -and [int64]$bs2 -gt $preEpoch) { $g2=[regex]::Match($p2.text,'(?m)^.*healthy after.*$').Value; $inferred = if($g2){ "the boot needed the guard reset and the ABL rescue; machdep.piano_boot_guard over ssh says: $g2" } else { "the boot needed the guard reset and the ABL rescue; kern.boottime $bs2 is after the trigger $preEpoch and ssh answers" } }
       }
     }
   }
@@ -139,7 +139,7 @@ if (-not $healthy) {
 "store:   $(if($store){ ($store -replace '^.*Data store state','Data store state').Substring(0,[Math]::Min(150,$store.Length)) }else{'MISSING'})"
 "launchd: $launchd"
 "healthy: $(if($healthy){$healthy}else{'MISSING'})"
-$r = SshRemote "date '+%F %T'; sysctl kern.boottime; uptime; cd /Users/piano/Desktop; md5 $Marker.txt; ls | wc -l" 12
+$r = SshRemote "date '+%F %T'; sysctl kern.boottime; sysctl -n machdep.piano_boot_guard; uptime; cd /Users/piano/Desktop; md5 $Marker.txt; ls | wc -l" 12
 if(-not $r.ok){ "READBACK FAILED after retries: $($r.text.Trim())"; "### round $Name FAIL no ssh read-back $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"; exit 1 }
 "READBACK at $(Get-Date -Format HH:mm:ss)`n$($r.text)"
 $rbBoot = [regex]::Match($r.text,'sec = (\d+)').Groups[1].Value

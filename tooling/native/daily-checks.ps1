@@ -52,6 +52,7 @@ L ('gpu: ' + (Board 'sysctl -n machdep.piano_gpu_state machdep.piano_gpu_busy 2>
 L ('data: ' + (Board 'sysctl -n machdep.piano_data_io 2>&1 | head -2'))
 L ('display path flags: ' + (Board 'sysctl -n machdep.piano_dpu_clean_threads machdep.native_gop_flip_lossless 2>&1'))
 L ('battery: ' + (Board 'pmset -g batt | head -2'))
+L ('boot guard: ' + ((Board 'sysctl -n machdep.piano_boot_guard machdep.piano_bootflag') -join ' '))
 
 # 6. The single frame the video toolchain has to produce on demand: decoded to BGRA in an IOSurface, identified by its content hash.
 L ('decode: ' + ((Board "/Users/Shared/piano-play-probe -A -f /Users/Shared/piano-1080p30.mp4 2>&1 | grep -E 'track |frame0 pts'") -join ' '))
