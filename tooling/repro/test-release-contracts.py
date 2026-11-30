@@ -26,6 +26,8 @@ BOOTARGS_HEADER = 'package/include/PianoBootArgs.h'
 LIBEXEC = '/usr/local/libexec/'
 USB_READER = LIBEXEC + 'piano-usbnet-address'
 USB_HELPER = LIBEXEC + 'piano-bootargs.sh'
+# label lists and similar read-only inputs for the policy scripts; executables belong in libexec
+POLICY_DATA = '/usr/local/share/piano/policy/'
 
 sys.dont_write_bytecode = True
 
@@ -143,7 +145,7 @@ class ManifestContracts(unittest.TestCase):
                     self.assertNotIn(dest.casefold(), destinations)
                     destinations.add(dest.casefold())
                     self.assertEqual(entry['owner'], 'root:wheel')
-                    data_file = dest == USB_HELPER or dest.startswith('/usr/local/share/piano/wallpaper/')
+                    data_file = dest == USB_HELPER or dest.startswith(('/usr/local/share/piano/wallpaper/', POLICY_DATA))
                     job = entry['kind'] in ('agent', 'daemon')
                     self.assertEqual(entry['mode'], '0644' if job or data_file else '0755')
                     if job and not unit['planned']:
