@@ -1,3 +1,9 @@
+## 2026-11-30 11:25：sw2 空手而归的原因落到 ABL 重试预算上，切换腿已补刷新
+
+- 依据：`slot-retry-count:a` 每次启动扣 1，只有安卓启动会把槽位标成 successful，所以每次 macOS 启动都白扣一次；扣到 0 ABL 就把 A 标 unbootable 并**根本不起内核**。今早 sw1 前读到 `retry=5/6`，中间又跑了三次冷启动加一次 macOS 启动，到 sw2 预算已尽——`boot_completed` 空不是安卓镜像坏了，是 ABL 没启动它。
+- 已改 `tooling/native/switch-round.ps1`：写盘前若 `unbootable=yes` 或 `retry<3` 先 `--set-active=a` 补回（不写任何分区），安卓等待超时且平板回到 ABL 时再补一次并重新等一轮。语法解析 0 错，**built, to be run**（要平板）。
+- 另起主机侧体检：`tooling/k27` 下 24 个 `check-*/test-*/run-*` Python 主机测试正在跑（`logs/host-checks.log`，跳过 `test-fetch-k27-tree.py`，它要拉 5.9 G 树不该在主机随机跑）。
+- 现场不变：板子仍电气失联，`fastboot`/`adb`/ping 全空，等一次 15-20 s 长按电源强制复位；`finish-ul39`(58532) 与 `board-pulse`(17236) 两条链在监听。
 ## 2026-11-30 11:20：平板自 09:52 起三通道全哑，等一次强制复位；上游与 mac 构建布局已核完
 
 详见 `docs/results-2026-11-30-night-layout-audit.md`。
