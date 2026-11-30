@@ -1,3 +1,9 @@
+## 2026-11-30 11:45：第一轮往返是硬证据；切换缺的那次 sync 已补上（sw2 的头号嫌疑）
+
+- 上一轮我担心的"27 秒起安卓太快"被腿自己的记录否掉了：`logs/android-rounds/ul39-sw1-android.md` 里有 `09:47:05 uptime: 09:47:06 up 0 min, load average: 4.67, 1.04, 0.34`，外加 `boot_completed=1`、`OS3.0.309.0.WPYCNXM`、槽位 `_a`、标记写读一致——**第一轮是真起来过**，不是残留会话。
+- sw2 的头号嫌疑换成"没 sync 就复位"：切安卓是从 macOS 走串口 `reset fastboot`，而 `docs/halt.md:112` 写明这条路径**不做文件系统 sync**（只有 ssh 的 `shutdown -r` 会 sync 并卸载）。装机集写 Data 走写回缓存（01:55 记录 `write_back=1 dirty=1 cached=13734`），于是 macOS→安卓就是一次对安卓 `/data` 的"写盘途中硬复位"。这类脏缓存正好能让下一个系统挂不上 /data、永远报不出 `boot_completed`，跟 sw2 的表现对得上。
+- 已补：`switch-round.ps1` 在碰串口之前先 ssh `sync`，并等 `machdep.piano_data_io` 读到 `dirty=0`（最多 6 次、每次隔 8 秒），读数逐条写日志；拿不到干净值或拿不到地址时显式 WARN。**built, to be run**。
+- 板子仍失联；`finish-ul39`(58532)、`board-pulse`(17236)、常驻采集(86116) 三条链都在等那一次长按电源。
 ## 2026-11-30 11:38：更正——sw2 不是重试预算扣光；而且那次启动主机侧一个字节都没录到
 
 - 用 `acceptance-summary.ps1 -Prefix ul39` 生成验收表时读到的原文是 `09:52:33 slot a: successful=no unbootable=no retry=6`：还剩 6 次重试、槽位也没被标 unbootable，所以上一条把 sw2 归因于"预算扣光"**是错的**，这里更正。`switch-round.ps1` 里加的补回保留，但只算防御，不是原因。
