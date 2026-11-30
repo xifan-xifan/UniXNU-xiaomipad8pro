@@ -76,8 +76,13 @@ if ($Audio) {
 # 8. Class A (docs/policy.md 4.1): the nine labels this unit deliberately keeps off. The qualification v2 asks for is
 # Safari with passd deliberately disabled: passd must be disabled in the GUI domain, the policy that did it must be in
 # place, and none of the nine may be generating crash reports.
-L ('class A disabled: ' + ((Board "launchctl asuser 501 launchctl print-disabled gui/501 | grep -cE 'watchdogd|xprotectd|mobileactivationd|PerfPowerServices|cryptexd|passd|AppSSODaemon|fskitd|routined'") -join ' '))
-L ('class A listed: ' + ((Board "launchctl asuser 501 launchctl print-disabled gui/501 | grep -oE 'watchdogd|mobileactivationd|PerfPowerServices|cryptexd|passd|AppSSODaemon|fskitd|routined' | sort | tr '\n' ' '") -join ' '))
+# The eight daemons live in the system domain (tooling/userland/piano-classa-policy.sh: DOMAIN=system) and only passd is a
+# GUI-domain job (tooling/userland/piano-passd-policy.sh: DOMAIN=gui/501), so reading gui/501 for all nine printed 0 while the
+# units themselves said PASS. Read each label where its unit puts it, and let the two units grade themselves.
+L ('class A disabled (system): ' + ((Board "launchctl print-disabled system | grep -cE 'watchdogd|xprotectd|mobileactivation|PerfPowerServices|cryptexd|passd|AppSSODaemon|fskitd|routined'") -join ' '))
+L ('class A listed (system): ' + ((Board "launchctl print-disabled system | grep -oE 'watchdogd|mobileactivationd|PerfPowerServices|cryptexd|passd|AppSSODaemon|fskitd|routined' | sort | tr '\n' ' '") -join ' '))
+L ('class A passd (gui/501): ' + ((Board "launchctl asuser 501 launchctl print-disabled gui/501 | grep -E 'com[.]apple[.]passd'") -join ' '))
+L ('class A verdict: ' + ((Board "cd /; /usr/local/libexec/piano-classa-policy --check 2>&1 | tail -1; cd /Users/Shared; sudo -u piano /usr/local/libexec/piano-passd-policy --check 2>&1 | tail -1") -join ' '))
 L ('class A policy on disk: ' + ((Board "ls -l /usr/local/libexec/piano-passd-policy /Library/LaunchAgents/com.unixnu.piano-passd-policy.plist 2>&1 | tail -2") -join ' '))
 L ('class A crash reports: ' + ((Board "ls /Library/Logs/DiagnosticReports 2>/dev/null | grep -icE 'passd|watchdogd|xprotectd|mobileactivationd|PerfPowerServices|cryptexd|AppSSODaemon|fskitd|routined'; ls /Library/Logs/DiagnosticReports 2>/dev/null | wc -l") -join ' '))
 
@@ -96,19 +101,19 @@ if ($Audio) {
 #     to stdout, its one-line summary to stderr). It is silent, so the audio window does not bind it, but it holds an animating
 #     window on the panel for 60 s, so it runs last. The smoothness calls so far came from one-off runs; this line makes them a
 #     recorded leg, which is what the ul39-versus-ul40 decision needs.
-$probe = (Board 'ls -l /Users/Shared/piano-frametime 2>&1 | tail -1')
-if ($probe -notmatch '/Users/Shared/piano-frametime' -and (Test-Path 'out\native-tools\piano-frametime')) {
+$probe = (Board 'test -x /Users/Shared/piano-frametime && echo PROBE_PRESENT || echo PROBE_ABSENT')
+if ($probe -notmatch 'PROBE_PRESENT' -and (Test-Path 'out\native-tools\piano-frametime')) {
   # A macOS probe built on the Mac runs on the unit as it stands, so a missing copy is one copy away. out/native-tools is where
   # the Windows side keeps the staged binary (next to platform-tools, not in git); its digest is the piano-frametime row of
   # artifacts/ARTIFACTS.md, so a staged copy that hashes to something else is caught here rather than measured with.
   (Str (& scp -P $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes -o LogLevel=ERROR `
         -o ConnectTimeout=15 'out\native-tools\piano-frametime' ("root@" + $Board + ":/Users/Shared/piano-frametime") 2>&1)) | Out-Null
-  L ('probe staged: ' + (Board 'chmod 755 /Users/Shared/piano-frametime; ls -l /Users/Shared/piano-frametime | tail -1; md5 -q /Users/Shared/piano-frametime'))
-  $probe = (Board 'ls -l /Users/Shared/piano-frametime 2>&1 | tail -1')
+  L ('probe staged: ' + (Board 'chmod 755 /Users/Shared/piano-frametime; md5 -q /Users/Shared/piano-frametime; test -x /Users/Shared/piano-frametime && echo PROBE_PRESENT || echo PROBE_ABSENT'))
+  $probe = (Board 'test -x /Users/Shared/piano-frametime && echo PROBE_PRESENT || echo PROBE_ABSENT')
 }
-$probe = (Board 'ls -l /Users/Shared/piano-frametime 2>&1 | tail -1')
-if ($probe -match '/Users/Shared/piano-frametime') {
-  $ft = Board ("launchctl asuser 501 sudo -u piano sh -c '/Users/Shared/piano-frametime --fps 120 --seconds 60 --load 16 >/tmp/ft-" + $Tag + ".json 2>/tmp/ft-" + $Tag + ".err'; grep -E '^presented' /tmp/ft-" + $Tag + ".err | tail -1")
+$probe = (Board 'test -x /Users/Shared/piano-frametime && echo PROBE_PRESENT || echo PROBE_ABSENT')
+if ($probe -match 'PROBE_PRESENT') {
+  $ft = Board ("launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared; /Users/Shared/piano-frametime --fps 120 --seconds 60 --load 16 >/tmp/ft-" + $Tag + ".json 2>/tmp/ft-" + $Tag + ".err'; grep -E '^presented' /tmp/ft-" + $Tag + ".err | tail -1")
   L ('presented cadence: ' + $ft)
   L ('presented json: ' + (Board ("ls -l /tmp/ft-" + $Tag + ".json 2>&1 | tail -1")))
 } else {
