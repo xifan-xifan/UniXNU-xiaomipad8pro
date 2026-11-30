@@ -2,7 +2,9 @@
 # docs/results-2026-11-29-the-battery-appears-and-the-daily-instruments-run.md). Read-only except one screenshot in /Users/Shared.
 # Audio is the one leg that makes noise: it runs only with -Audio, and only between 09:00 and 22:00, the window the owner asked for.
 #   tooling/native/daily-checks.ps1 -Tag ul36 [-Audio] [-Board 192.168.31.98]
-param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'daily', [switch]$Audio)
+# -Audio picks the two legs that make sound; the owner's quiet hours still hold them. -NowAudio is the owner saying out loud
+# that sound is fine right now, and it is the only way to run them outside 09:00-22:00.
+param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'daily', [switch]$Audio, [switch]$NowAudio)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
@@ -75,7 +77,8 @@ L ('wi-fi: ' + ((Board "ifconfig en0 | grep -E 'inet |netmask'; route -n get def
 # 7. The leg that makes sound.
 if ($Audio) {
   $h = (Get-Date).Hour
-  if ($h -ge 9 -and $h -lt 22) {
+  if ($NowAudio -or ($h -ge 9 -and $h -lt 22)) {
+    if ($NowAudio -and -not ($h -ge 9 -and $h -lt 22)) { L ('audio: the owner asked for sound at hour ' + $h + ' (-NowAudio), quiet hours waived') }
     # The loudspeaker only says speaker running while samples are actually arriving, so this leg starts a
     # looped sample and reads the state in the middle of it. Published OIDs: spk_state (carries the reason
     # it is down), gain, timing, ledger; there is no machdep.piano_audio_state.
@@ -85,7 +88,7 @@ if ($Audio) {
     Start-Sleep -Seconds 26
     L ('audio after loop: ' + (Board 'sysctl -n machdep.piano_audio_spk_state 2>&1 | head -2; sysctl -n machdep.piano_audio_ledger 2>&1 | head -2; tail -2 /tmp/aleg.log 2>&1'))
   }
-  else { L "audio: SKIPPED outside 09:00-22:00 (hour $h), the owner's window" }
+  else { L "audio: SKIPPED outside 09:00-22:00 (hour $h); -NowAudio is the owner's override" }
 } else { L 'audio: not asked for (-Audio)' }
 # 8. Class A (docs/policy.md 4.1): the nine labels this unit deliberately keeps off. The qualification v2 asks for is
 # Safari with passd deliberately disabled: passd must be disabled in the GUI domain, the policy that did it must be in
@@ -105,8 +108,8 @@ L ('class A crash reports: ' + ((Board "ls /Library/Logs/DiagnosticReports 2>/de
 # the clip's audio, so it shares the -Audio gate and the owner's 09:00-22:00 window.
 if ($Audio) {
   $h2 = (Get-Date).Hour
-  if ($h2 -ge 9 -and $h2 -lt 22) { L ('playback: ' + ((Board "launchctl asuser 501 sudo -u piano /Users/Shared/piano-play-probe -f /Users/Shared/piano-1080p30.mp4 -t 30 2>&1 | grep -E 'end played|stalled|error' | tail -3") -join ' ')) }
-  else { L "playback: SKIPPED outside 09:00-22:00 (hour $h2), the clip plays sound" }
+  if ($NowAudio -or ($h2 -ge 9 -and $h2 -lt 22)) { L ('playback: ' + ((Board "launchctl asuser 501 sudo -u piano /Users/Shared/piano-play-probe -f /Users/Shared/piano-1080p30.mp4 -t 30 2>&1 | grep -E 'end played|stalled|error' | tail -3") -join ' ')) }
+  else { L "playback: SKIPPED outside 09:00-22:00 (hour $h2), the clip plays sound; -NowAudio is the owner's override" }
 } else { L 'playback: not asked for (-Audio)' }
 
 # 10. The number the owner actually feels: how often a Metal scene's drawables reach the panel while it animates, with the

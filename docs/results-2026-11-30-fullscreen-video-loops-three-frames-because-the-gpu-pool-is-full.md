@@ -68,3 +68,31 @@ CARenderOGLRenderDisplayWithOptions → CA::OGL::render → render_layers`（递
   并把 BO 池与 WindowServer 的 mapped 账本对上（池 1 GiB 满、WindowServer 单侧 1.6 GiB mapped / 3.5 GiB 窗口）。
 - 机主当下可以退出全屏或退掉 Safari，画面就回到桌面；这是内存压力，不是刷坏。
 - 这台板子的温控也在削顶：`mhz=222 / cap_mhz=734`、`band=5`（白天是 1050 上限），晚间余量更小。
+
+## 6. 22:3x 补测：自建 1080p 连播同一条路上也报 NoMemory，音频仍是老缺口
+
+机主说这小时可以出声，于是给 `daily-checks.ps1` 加了 `-NowAudio`（安静时段是默认保护，只有机主当面点头才用它，提交见下），
+`-Tag ul42e -Audio -NowAudio` 两腿结果：
+
+```
+playback: TU: error: NativeAdreno: kernel BoAlloc failed: 0xe00002bd (10 times)
+          TU: error: NativeAdreno ws-oom2 capacity: pid=18823 stage=alloc state=post-rollback
+          request=16777216 va=40071168/1073741824 largest=1033670656 holes=1
+          heap=39706624/1073741824 cached=0 pending=0 failure=0 count=10
+          probe: end played=28.00 s of 30.00 s wall=30.01 s stalls=0 rate=0.93
+audio after loop: speaker down why this PianoAudio has no pins for them
+          (built without private/audio/spk-prot.bin and spk-re25.bin); miplay … built without spk-dolby.bin
+          speaker-ledger1 written=103 overwritten=0 capacity=128
+```
+
+- **本地 1080p30 连播也撞上同一个 `BoAlloc failed: 0xe00002bd`**，还带出 `ws-oom2` 的现场账：请求 16 MiB、
+  `largest=1033670656`（约 986 MiB 的最大洞）却 `holes=1`、`heap=39706624/1073741824`。也就是说这不是 B 站专有，
+  是本机 GPU 内存分配器在真实负载下的常态失败；Safari 只是最重的那个客户端，先崩在它上面。
+- 即便如此，本地片子 `played=28.00 s of 30.00 s`、`stalls=0`、`rate=0.93`——连播这一腿实质是过的，
+  v2 要的「连续应用播放」按这条记；`stalls=0` 和 B 站上的三帧循环并存，差别就在 WebContent 那一层的额外分配压力。
+- 音频不是新问题也不是 ul42 引入：`spk-prot.bin` / `spk-re25.bin` / `spk-dolby.bin` 三个校准 blob 没进构建，
+  从 ul10、ul28 就一直是这句（`docs/results-2026-11-28-ul10-long-boot-args.md:59`、
+  `docs/results-2026-11-29-daily-instruments-on-ul28-dpu-counters-battery-backlight-and-the-audio-gap.md:28`），
+  增益因此封在 231（-9 dB）而不是 243。声音仍出（机主此前判「声音大了」），但 `speaker down` 会让验收行只能记证据不能记 PASS。
+  解除条件写在 `docs/drivers/audio.md` 第 12/14 节：把 FSADSP `SP_RX/SP_TX` 的 V/I 反馈校准做成这几个 blob 喂进构建。
+- 所以 v2 的音频项要往下走，得先补校准 blob；这与全屏循环是两条独立的线，别混。
