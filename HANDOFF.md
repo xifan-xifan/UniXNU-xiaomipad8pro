@@ -1,3 +1,10 @@
+## 2026-11-30 14:5x（续2）：rearm 守望改成问锁，不再靠进程名扫描
+
+- 现场证据：`logs/finish-ul39-rearm.log` 在 14:49:05 与 14:54:43 各报一次 `chain is not running`，而那两分钟链其实都活着（14:49 是 10984，14:54 是 87828）。守望自己的命令行里也含 `finish-ul39.ps1` 这个串（脚本名就是 `rearm-finish-ul39.ps1`），所以进程名扫描这条路本身不可信。现在 `Chain-Running` 直接去开链启动时拿的那把命名互斥量 `Local\piano-finish-ul39-chain`：开得到就算在跑，只有 `WaitHandleCannotBeOpenedException` 判定为没有，其余异常一律按在跑处理——宁可不重开也不并发两发。
+- 互斥量在现场已经起效：14:54:43 被拉起的那发立刻打印 `another finish-ul39 chain holds the lock; this one exits without touching anything` 退出，`logs/ul39-finish.log` 至今只有 `14:54:32 | === finish ul39 start` 一行。跨进程可读性单独验过：另起一个 powershell 跑 `Mutex::OpenExisting` 返回 `mutex: held`。
+- 守望按新脚本重开：pid 57952（14:58:20，`-MaxHours 20 -PollMinutes 5`），首轮 poll 没有再误报；链仍是唯一一发 87828。
+- 清盘之后第一次把剩余腿要用的资产逐个核过：`out/persistent/boot-piano-macos-persistent-v6-sealed.img` = `df6d5a18…`（链的 leg B 自己会再验一次）、`retained/backups/persistent-boot-20261128-092655-v3k3hmv5/boot_a.img` = `7c444a2d6aa930cd…`、`out/native-tools/piano-frametime` = `0d190b39fea6910d…`（与 `artifacts/ARTIFACTS.md` 的 pin 一致，板上缺探针时 `daily-checks.ps1` 会自己 scp）、platform-tools 在 `out/pt33`，ESP 回滚链 `ul37-no-ns.img`/`ul39-120.img` 与候选 `ul40-vbl0.img` 都在（各 1 GiB）。
+
 ## 2026-11-30 14:5x（续）：等待链只准有一发
 
 - 实况记录：rearm 守望在 14:49:05 又拉起一发 `finish-ul39`（父进程 86632），和 14:48:30 手起的那发并存了两分钟。两发链同时跑的后果是 boot_a 被连刷两次、抢同一个串口，所以 `finish-ul39.ps1` 现在起步先抢命名互斥量 `Local\piano-finish-ul39-chain`，抢不到就打印 `another finish-ul39 chain holds the lock; this one exits without touching anything` 并以 0 退出。

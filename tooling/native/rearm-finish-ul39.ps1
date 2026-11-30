@@ -13,8 +13,12 @@ $D = Split-Path -Parent $D
 $Log = Join-Path $D 'logs\finish-ul39-rearm.log'
 function L($m) { $line = ((Get-Date).ToString('HH:mm:ss')) + ' ' + $m; Add-Content -Path $Log -Value $line; Write-Output $line }
 function Chain-Running {
-  (Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -match 'finish-ul39\.ps1' -and $_.ProcessId -ne $PID }).Count -gt 0
+  # Ask the lock the chain takes at startup instead of scanning process names: this watcher's own command line contains the
+  # chain script's name, and the scan twice reported a chain that was alive as gone (14:49:05 and 14:54:43 on 2026-11-30).
+  # A lock that cannot be inspected counts as held, so the watcher never starts a second chain.
+  try { $m = [System.Threading.Mutex]::OpenExisting('Local\piano-finish-ul39-chain'); $m.Dispose(); return $true }
+  catch [System.Threading.WaitHandleCannotBeOpenedException] { return $false }
+  catch { return $true }
 }
 function Board-Visible {
   if ((fastboot devices 2>$null | Where-Object { $_ -match '\S' })) { return 'fastboot' }
