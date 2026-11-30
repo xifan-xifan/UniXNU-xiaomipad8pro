@@ -1,3 +1,10 @@
+## 2026-11-30 14:5x：验收表改成每条腿一行、只认最终判决；第二轮去 HyperOS 那腿改走切换工具
+
+- `acceptance-summary.ps1` 原来把 `logs/switch-rounds/` 里每一发文件都列成一行，于是一次被丢线打断的历史尝试会和后来的成功并排站着。现在按方向＋marker 归组，只取最新那发的判决，行名带 marker，证据里写明它取代了哪几发。
+- `hard reset during a live write` 原来只要日志里有 `FAIL-` 就算 evidence；现在只认 `DONE-HARDRESET`（板子回来并且 marker 逐个读回一致才会打），停在 FAIL-n 记 FAIL。用现有 `logs/ul39-hard1-hard.log` 重算，这行如实显示 `FAIL | FAIL-0 no macOS shell before the reset`。
+- `finish-ul39.ps1` 第二轮去 HyperOS 那腿调的是 `android-boot-timeline.ps1`，而它只给已经发生的启动计时，验收表读的是 `switch-round.ps1` 的日志：这腿换成 `switch-round.ps1 -To android -WriteMarker ul39-sw2-android`，marker 名沿用，成功后会直接顶掉 09:52 那发 FAIL。两枚 .ps1 过 `PSParser` 语法检查各 0 error，表格已用真实日志重算验证过新的分组与判决。
+- 表里仍缺的腿没变：第二轮往返两腿、写盘中硬复位、屏上连续播放、class A/passd、presented cadence，全部要板子；`logs/ul39-acceptance.md` 每跑完一轮会自动重算。
+
 ## 2026-11-30 14:4x：Mac 闸门全绿（50 passed / 0 failed / 5 skipped），pack-selector 那发红的根因是闸门不给参数
 
 - 重跑结果 `host tests: 50 passed, 0 failed, 5 skipped`（`mac-lan:/tmp/ht8.log`）。剩的那枚红和代码无关：`host-tests.sh` 以 `python3 <test>` 无参数的方式跑每一发测试，而 `tooling/switch/test-pack-selector.py:92` 第一行就要 `sys.argv[1]`——也就是 `firmware/selector` 编出来的 `selector.bin`，于是 `IndexError: list index out of range`。现在缺参数时它打印用法并点名覆盖它的命令，闸门侧把它挂进 `NEEDS`，指向 `bash tooling/switch/run-tests.sh`。

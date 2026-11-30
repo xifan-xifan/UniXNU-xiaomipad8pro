@@ -60,18 +60,38 @@ if ($mk) { Add 'Data read-back across reboots' 'evidence' $mk } else { Add 'Data
 
 # Two round trips between macOS and HyperOS, with the slot bits recorded before the flash and HyperOS identity after.
 $sw = GrabFiles ('logs\switch-rounds\*-' + $Prefix + '-*.md') 'target check exit code'
-foreach ($f in (Get-ChildItem -Path ('logs\switch-rounds\*-' + $Prefix + '-*.md') -ErrorAction SilentlyContinue)) {
-  $verdict = (Grab $f.FullName 'target check exit code')
-  $slot = (Grab $f.FullName 'slot a: successful=')
-  $who = if ($f.Name -match 'to-android') { 'switch to HyperOS' } else { 'switch to macOS' }
-  Add $who $(if ($verdict -match 'PASS') { 'PASS' } elseif ($verdict) { 'FAIL' } else { 'missing' }) (@($verdict) + @($slot))
+# One row per switch leg, keyed by the marker the leg carries. The newest file for that marker is the verdict: re-running a
+# leg whose attempt the bench lost (the cable loss at 09:52 on 2026-11-30) then replaces it, instead of leaving a stale FAIL
+# next to the pass, and the row says how many attempts it stands on.
+$legs = @{}
+foreach ($f in (Get-ChildItem -Path ('logs\switch-rounds\*-' + $Prefix + '-*.md') -ErrorAction SilentlyContinue | Sort-Object Name -Descending)) {
+  if ($f.Name -match 'to-(android|macos)-(.+)\.md$') {
+    $who = if ($Matches[1] -eq 'android') { 'switch to HyperOS' } else { 'switch to macOS' }
+    $key = $Matches[2]
+  } else { $who = 'switch'; $key = $f.Name }
+  if (-not $legs.ContainsKey($key)) { $legs[$key] = @(($who), (New-Object Collections.ArrayList)) }
+  [void]$legs[$key][1].Add($f)
+}
+foreach ($key in ($legs.Keys | Sort-Object)) {
+  $fs = $legs[$key][1]
+  $verdict = (Grab $fs[0].FullName 'target check exit code')
+  $slot = (Grab $fs[0].FullName 'slot a: successful=')
+  $state = if ($verdict -match 'PASS') { 'PASS' } elseif ($verdict) { 'FAIL' } else { 'missing' }
+  $extra = @()
+  if ($fs.Count -gt 1) { $extra = @('newest of ' + $fs.Count + ' attempts, superseded: ' + (($fs | Select-Object -Skip 1 | ForEach-Object { $_.Name }) -join ', ')) }
+  Add ($legs[$key][0] + ' (' + $key + ')') $state (@($verdict) + @($slot) + $extra)
 }
 $and = GrabFiles ('logs\android-rounds\' + $Prefix + '*.md') 'boot_completed|OS3\.0\.309\.0\.WPYCNXM|slot_suffix'
 if ($and) { Add 'HyperOS still boots and is the same build' 'evidence' $and } else { Add 'HyperOS still boots and is the same build' 'missing' $null }
 
 # Normal reboot and the PMIC hard reset during a write.
+# DONE-HARDRESET is printed only after the board came back and every marker read back intact, so it is the verdict; a round that
+# stopped at FAIL-n is a failed attempt and is quoted as FAIL instead of counting as evidence because the log contains a line.
+$hardDone = GrabFiles ('logs\' + $Prefix + '*-hard.log') 'DONE-HARDRESET'
 $hard = GrabFiles ('logs\' + $Prefix + '*-hard.log') 'post:|restart reason:|FAIL-|markers:|writer after reset'
-if ($hard) { Add 'hard reset during a live write' 'evidence' $hard } else { Add 'hard reset during a live write' 'missing' $null }
+if ($hardDone) { Add 'hard reset during a live write' 'PASS' (@($hardDone) + @($hard | Select-Object -Last 3)) }
+elseif ($hard) { Add 'hard reset during a live write' 'FAIL' $hard }
+else { Add 'hard reset during a live write' 'missing' $null }
 
 # Daily instruments, including the two legs v2 asks for separately.
 $daily = GrabFiles ('logs\' + $Prefix + '*-daily.log') 'playback:|decode:|class A|audio spk|gpu:|data:|battery:|wi-fi:|presented cadence:'
