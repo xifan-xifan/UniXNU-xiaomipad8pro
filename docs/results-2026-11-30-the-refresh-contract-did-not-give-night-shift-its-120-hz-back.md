@@ -81,3 +81,18 @@ NativeGopDisplay: refresh contract: 120 Hz: timing element 120<<16, IOMFBDisplay
 
 顺带证了工具那一步：`native-gop-display-120=1` 放在 ADT 尾串里，驱动的 `PE_parse_boot_argn` 读得到——
 夜览参数一直在尾串里改变驱动行为，本来就是同一件事的证据。
+
+## 2026-11-30 10:20 补：夜览那条链上又排除掉一个解释
+
+趁平板不可见的时间读了一遍代码，想给"夜览一开就 59.9 Hz"找一个新的怀疑点：`NativeGopDisplay.cpp:953`
+写的是 `fColorLog = (colorLog == 1 && !fExternal) || fDpuNightShift`，也就是开夜览会连带把颜色观察器打开。
+第一反应是"观察器每帧取样把 120 Hz 拖死"，但读完 `set_matrix`（`:3481-3513`）和 `setBrightnessCorrection`
+（`:3514-3525`）可以排除：两个都是事件驱动，窗口服务器改颜色矩阵时才进来，进来后只在哈希变化时打印，而且
+`gopcolor::logged(changes)` 还做了限流，扫描线程上没有每帧开销。所以"观察器拖慢"不成立。
+
+真正与夜览绑定的行为差异是另一件事：`set_matrix` 在 `!fColorLog` 时直接回 `kIOReturnUnsupported`（等于把颜色矩阵
+请求原样交回图形家族），开了夜览才会走到 `nightShiftCall("PianoDpuNightShiftMatrix")`，由我们应答。也就是说
+"夜览开"同时改变了谁在应答家族的彩色请求。下一支要验的是这个应答路径与 `IOMFBDisplayRefresh` 发布之间的相互作用，
+不是观察器的开销；先跑 `package/NativeGopDisplay/tests/gop_vbl_nightshift_stress_host.cpp`（2026-11-30 10:20 在 mac 上
+用 ASan+UBSan 跑通，输出 `VBL cadence: 512 relative and 2048 absolute ticks, 2475 skipped slots, 32 long-stall restarts`，
+全绿），它没复现 60 Hz，所以怀疑点在家族应答语义而不是驱动内部的工作循环争用。
