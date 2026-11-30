@@ -1,3 +1,21 @@
+## 2026-11-30 22:2x：ul42 上设备内切换两轮全过；触摸方向改成"量手指"，等机主点两下
+
+细节 `docs/results-2026-11-30-the-tablet-decides-its-own-os-and-the-touch-axes-became-a-measured-leg.md`；验收表 `logs/ul42-acceptance.md`（22 行，OPEN 两行）。
+
+- 装机集：boot_a selector 合图 `624535ff…`、ESP `ul42-switch` `d44cb9c2…`、HyperOS `OS3.0.309.0.WPYCNXM` 槽 `_a`。
+- 设备内切换（不碰电脑不按键）21:13–21:24 两轮五腿全过，两侧 marker 跨系统读回逐字节一致；ul42 三次冷启动、
+  写盘中途 PMIC 硬复位、电脑侧切换四腿（`ul42sw2`）也全过。
+- 之前那条"flag 没到 selector"是三个 bug 叠的：boot guard 180 s 内把复位原因钉在 bootloader（`shutdown -r` 直接落 ABL
+  fastboot，selector 压根没跑）、`AdbText` 用 `Str` 抹掉了行首、`switch-round` 的镜像 pin 硬编码。提交 `e0d89626` `4220f6ea`
+  `f2709c67`；`d1837221` 把触摸方向改成量出来的腿。
+- **等机主一件事（唯一需要人手的）**：平板在 macOS、屏幕亮着时跑
+  `pwsh tooling/native/touch-axis-probe.ps1 -Judge -Board 192.168.31.98 -Tag ul42`，
+  然后先用一根手指点靠**上**边、再点靠**下**边（90 s 内）。它会写 `logs/touch-axis-latest.json` 并直接判
+  `normal` / `reversed`；`daily-checks` 和验收表会跟着变。现在参数侧每次开机都是 `flip X 0, Y 0`，
+  分不清是触摸映射反还是画面反，所以先量、不擅自改 `piano-touch-flip`。
+- 音频相关一律等白天 09:00–22:00；连续播放那一行已经从 `evidence` 改判成 `not run`。
+- 恢复件没动：`boot-piano-macos-persistent-v6-sealed.img` `df6d5a18…`、HyperOS `boot_a.img` `7c444a2d…`、
+  ESP `ul41-touch0.img` `cbd00eca…`、验证备份 `retained/backups/persistent-boot-20261130-202457-s5mcv8v0`。
 ## 2026-11-30 20:1x：ul41-touch0 的验收腿全部落地，下一轮是设备侧切换（材料已齐）
 
 细节 `docs/results-2026-11-30-ul41-touch0-passed-its-acceptance-legs-and-four-tool-bugs-hid-behind-them.md`；验收表 `logs/ul41-acceptance.md`（23 行）。
