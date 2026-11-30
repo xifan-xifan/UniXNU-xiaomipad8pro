@@ -1,3 +1,10 @@
+## 2026-11-30 15:1x：平板确认是物理缺席；夜里回来的板子不再把发声两条腿记成 SKIPPED
+
+- 台架侧查到底：平板自己那组 CDC-ACM 在 Windows 里是 `USB\VID_1209&PID_0001\PIANOXNU1` 加 MI_00/02/04（COM3~COM7），`Get-PnpDevice` 全部 `Status=Unknown`、`ConfigManagerErrorCode=CM_PROB_PHANTOM`（只在记忆里存在）；`-PresentOnly` 里没有任何 `USB\VID_1209*`；Mac 侧 `system_profiler SPUSBDataType` 为空、`ioreg` 的 IOUSBHostDevice 计数 1（只剩控制器）。这台 Windows 自 11-28 21:16 没重启过，`pnputil /scan-devices` 非管理员被拒（Access is denied）。结论：没有任何软件手段能让它回来，缺的是那根线或那块电。
+- 电源侧确认：AC 待机 `0x00000000`（从不睡）、DC `0x000000b4`（180 s）。台架一直插电跑通宵（11-28 起没断），所以不动系统电源设置。
+- `finish-ul39.ps1` 加 F2：`daily-checks` 的 audio 与 playback 两条腿守 09:00–22:00，历史上真踩过（`logs/ul37a-daily.log:18`：`audio: SKIPPED outside 09:00-22:00 (hour 7)`）。现在本轮日志里出现这句，链会算出下一个 09:00，每分钟醒一次、每 30 min 记一行、最多等 14 h，到点用 `-Tag ul39g -Audio` 在窗口内再跑一遍；验收行读 `logs/ul39*-daily.log`，新 tag 一样进表。板子半夜回来也不会把"屏上连续播放/音频"记成缺测。匹配串按真实历史日志验过，脚本过 PSParser 0 error。
+- 记下一条不能糊的缺口：切换打包套件的 `--real` 那一腿在两台机器上都跑不了——Windows 与 Mac 都只有成品 `boot-piano-macos-persistent-v6-sealed.img`（`df6d5a18…`）和原厂 `boot_a`（`7c444a2d…`），没有 packer 需要的 macos-set 载荷镜像，所以它继续诚实报 `INFO real images absent: skipped`，不用别的镜像冒充。合成那批（真实 selector）已全绿。
+
 ## 2026-11-30 14:5x（续2）：rearm 守望改成问锁，不再靠进程名扫描
 
 - 现场证据：`logs/finish-ul39-rearm.log` 在 14:49:05 与 14:54:43 各报一次 `chain is not running`，而那两分钟链其实都活着（14:49 是 10984，14:54 是 87828）。守望自己的命令行里也含 `finish-ul39.ps1` 这个串（脚本名就是 `rearm-finish-ul39.ps1`），所以进程名扫描这条路本身不可信。现在 `Chain-Running` 直接去开链启动时拿的那把命名互斥量 `Local\piano-finish-ul39-chain`：开得到就算在跑，只有 `WaitHandleCannotBeOpenedException` 判定为没有，其余异常一律按在跑处理——宁可不重开也不并发两发。

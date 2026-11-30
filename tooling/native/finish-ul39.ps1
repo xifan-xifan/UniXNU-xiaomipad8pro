@@ -98,6 +98,26 @@ $argv_d = @('-Tag', 'ul39f', '-Board', $Board, '-SshPort', "$SshPort")
 if ($Audio) { $argv_d += '-Audio' }
 $rc = OneLeg (Join-Path $D 'tooling\native\daily-checks.ps1') $argv_d
 L ('F: daily checks exit=' + $rc); if ($rc) { $fail++ }
+# F2. The two legs that make sound are held to 09:00-22:00 by daily-checks.ps1. A tablet that answers at 23:00 must not end the
+# acceptance with those legs recorded as skipped, so when this run hit the guard, wait for the window to open and run them once
+# more under a fresh tag; the acceptance row reads whichever ul39 daily log holds the line.
+$defer = @(Select-String -Path (Join-Path $D 'logs\ul39f-daily.log') -Pattern 'SKIPPED outside 09:00-22:00' -ErrorAction SilentlyContinue)
+if ($defer.Count -gt 0) {
+  $next = (Get-Date).Date.AddHours(9)
+  if ((Get-Date) -ge $next) { $next = $next.AddDays(1) }
+  $until = (Get-Date).AddHours(14)
+  L ('F2: ' + $defer.Count + ' leg(s) hit the sound window guard; next opening ' + $next.ToString('MM-dd HH:mm'))
+  $beat = 0
+  while ((Get-Date) -lt $next -and (Get-Date) -lt $until) {
+    Start-Sleep -Seconds 60; $beat++
+    if (($beat % 30) -eq 0) { L ('F2: still waiting, ' + [int]($next - (Get-Date)).TotalMinutes + ' min to the window, ssh=' + (Test-Connection $Board -Count 1 -Quiet -TimeoutSeconds 2)) }
+  }
+  if ((Get-Date) -ge $next) {
+    $rc = OneLeg (Join-Path $D 'tooling\native\daily-checks.ps1') @('-Tag', 'ul39g', '-Board', $Board, '-SshPort', "$SshPort", '-Audio')
+    L ('F2: daily checks inside the window exit=' + $rc); if ($rc) { $fail++ }
+  } else { L 'F2: the window did not open inside the 14 h budget; the two sound legs stay as first logged' }
+}
+
 # G. Regenerate the acceptance record from the logs so the requirement table reflects what just ran.
 $rc = OneLeg (Join-Path $D 'tooling\native\acceptance-summary.ps1') @('-Prefix', 'ul39', '-Set', 'ul39-120')
 L ('G: acceptance summary exit=' + $rc); if ($rc) { $fail++ }
