@@ -6,20 +6,28 @@
 # entry to carry piano-bootflag-write=1 (the ul41/ul42 ADT tail does); the kext applies the request and reads it back.
 param([Parameter(Mandatory=$true)][ValidateSet('android','macos')][string]$Direction,
       [string]$WriteMarker='', [string]$ReadMarker='', [string]$ExpectMd5='',
-      [string]$Tag='dv', [string]$Board='192.168.31.98', [int]$WaitAndroid=420, [int]$WaitMacos=700)
+      [string]$Tag='dv', [string]$Board='192.168.31.98', [int]$WaitAndroid=420, [int]$WaitMacos=700, [int]$WaitGuard=300)
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $LOG = "logs\device-switch-$Tag-$Direction-$(Get-Date -Format 'HHmmss').log"
 function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $LOG -Value $line; $line }
 $ID = '7ccdd855'; $KEY = 'retained\backups\usb-dev-key\dev2'
-$A = "out\pt33\platform-tools\adb.exe"
+$A = "out\pt33\platform-tools\adb.exe"; $F = "out\pt33\platform-tools\fastboot.exe"
 function Str($b) { ($b | ForEach-Object { "$_" }) -join ' ' }
 function Board($c) { Str (& ssh -p 2222 -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=12 root@$Board $c 2>&1) }
 function MacUp([int]$lim) { $e = (Get-Date).AddSeconds($lim); while ((Get-Date) -lt $e) { if ((Board 'echo up') -match 'up') { return $true }; Start-Sleep 5 } ; return $false }
-function AdbText { (Str (& $A devices 2>&1)) }
+# Out-String, not Str: Str joins the lines with spaces, which erases the line starts that the (?m)^ anchor below needs,
+# and the wait then never notices HyperOS coming up. Every other round in this tree pipes the listing through Out-String.
+function AdbText { ((& $A devices 2>&1) | Out-String) }
 function AdbUp([int]$lim) { $e = (Get-Date).AddSeconds($lim); while ((Get-Date) -lt $e) { if ((AdbText) -match "(?m)^$ID\s+device") { return $true }; Start-Sleep 4 } ; return $false }
 function Ash($c) { Str (& $A -s $ID shell $c 2>&1) }
 function MacMd5([string]$name) { Board ("md5 -q /Users/piano/Desktop/" + $name + ".txt 2>&1") }
 function AndMd5([string]$name) { (Ash ("md5sum /data/local/tmp/" + $name + ".txt")) -replace ' .*','' }
+# The boot guard holds the PMIC restart reason at bootloader from early boot until its health decision at 180 s, and ABL
+# boots the installed OS after a reset only when that reason says nothing else: a restart that begins inside the window parks
+# the tablet in ABL fastboot and the selector never runs, so a pending one-shot flag is never consumed. Ask the guard first.
+function GuardState { Board 'sysctl -n machdep.piano_boot_guard 2>&1 | tr -s "\n" " "' }
+function GuardClear([int]$lim) { $e = (Get-Date).AddSeconds($lim); while ($true) { $g = GuardState; if ($g -match 'restart reason normal') { return $g }; if ((Get-Date) -ge $e) { return '' }; Start-Sleep 5 } }
+function InAbl { (((& $F devices 2>&1) | Out-String) -match $ID) }
 
 if ($Direction -eq 'android') {
   if (-not (MacUp 240)) { L 'FAIL: no macOS shell to ask'; exit 1 }
@@ -32,9 +40,18 @@ if ($Direction -eq 'android') {
   L ('request once-android: ' + (Board 'PIANO_BOOTFLAG_BACKEND=sysctl sh /Users/Shared/bootflag.sh once-android 2>&1'))
   L ('flag after: ' + (Board 'PIANO_BOOTFLAG_BACKEND=sysctl sh /Users/Shared/bootflag.sh show 2>&1'))
   L ('flush: ' + (Board 'sync; sysctl -n machdep.piano_data_io 2>&1 | tr -s "\n" " "'))
+  L 'waiting for the boot guard to hand back the restart reason before restarting'
+  $g = GuardClear $WaitGuard
+  if (-not $g) { L ('FAIL: the restart reason is still the guard hold after ' + $WaitGuard + ' s: ' + (GuardState)); exit 5 }
+  L ('guard: ' + $g)
+  L ('flag still: ' + (Board 'PIANO_BOOTFLAG_BACKEND=sysctl sh /Users/Shared/bootflag.sh show 2>&1'))
   L 'rebooting macOS; the selector on the tablet decides'
   & ssh -p 2222 -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=12 root@$Board 'shutdown -r now' 2>&1 | Out-Null
-  if (-not (AdbUp $WaitAndroid)) { L 'FAIL: HyperOS did not come up, the flag did not reach the selector'; exit 3 }
+  if (-not (AdbUp $WaitAndroid)) {
+    if (InAbl) { L 'FAIL: the tablet sits in ABL fastboot, so the restart reason still said bootloader when the restart began'; & $F reboot 2>&1 | Out-Null; L 'self-heal: issued fastboot reboot so the tablet is not left stranded' }
+    else { L 'FAIL: HyperOS did not come up, the flag did not reach the selector' }
+    exit 3
+  }
   Start-Sleep 15
   L ('boot_completed=' + (Ash 'getprop sys.boot_completed'))
   L ('prop ro.build.version.incremental = ' + (Ash 'getprop ro.build.version.incremental'))

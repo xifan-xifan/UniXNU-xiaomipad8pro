@@ -83,5 +83,9 @@ L ('post boottime: ' + (Board 'sysctl -n kern.boottime'))
 L ('pre marker read back: ' + (Board ('md5 -q /Users/piano/Desktop/' + $Tag + '-pre.txt')))
 L ('bootflag: ' + (Board 'sysctl -n machdep.piano_bootflag 2>&1'))
 L ('guard: ' + (Board 'sysctl -n machdep.piano_boot_guard 2>&1'))
-L ('bootargs has piano-touch-flip: ' + (Board "ioreg -l -w 0 -p DeviceTree | grep -c 'piano-touch-flip=0'"))
+# The flip the driver actually applied is on the console (PianoTouch: ... orientation: flip X n, Y n); the boot-arg tail is not
+# visible at the DeviceTree layer, so a count over ioreg there answered 0 for a correctly configured unit.
+$_fl = Get-ChildItem "logs\*-com.log" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$_fp = if ($_fl) { (Select-String -Path $_fl.FullName -Pattern 'orientation: flip X' | Select-Object -Last 1).Line } else { $null }
+L ('touch flip: ' + $(if ($_fp) { $_fp.Trim() } elseif ($_fl) { 'no orientation line in ' + $_fl.Name } else { 'no console capture to read it from' }))
 L 'done'
