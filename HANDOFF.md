@@ -1,3 +1,13 @@
+## 2026-11-30 14:2x：追清两个红闸门的根因——两次 adopt-upstream 合并把 main 侧实现退回上游，只留下测试
+
+- `git log --first-parent -S` 定位到：`3a753d8c`/`ad2f5702` 把 `build_esp.esp_geometry`、`common.CANDIDATE_ESP_*`、`maint.check_esp_placement`、`bound_store(fresh_ok=)`、`make-root-manifest.py --object` 全部换成上游版本，测试是上游没有的所以活下来。13:15 那条"`esp_geometry` 从来没存在过（`git log -S` 为空）"要更正：普通 `-S` 会把被合并丢弃的侧分支剪掉，实现其实出自 `2c5907e9`/`4b220360`/`42bc3902`/`ccfcf468`。
+- 两条都不重做，上游已有替代：ESP 几何走 `PIANO_UNIT_PROFILE`（本机件 `out/unit-profile/piano-7ccdd855-shim.json`），1 MiB 对齐、ESP 尺寸/条目号、ESP 与 linux_data 双向重叠、root 触到 Data 保留区这些拒绝都在 `tooling/persist/test-unit-profile.py:89-94` 且 rc=0。于是删 `tooling/persist/test-esp-geometry.py`，`WRITE-PLAN.md` 那段 `--esp-first-lba` 同步改成 unit profile 并留更正。
+- `tooling/native/root-manifest-v2.py`（verified-root 那条线用的 v2 根 manifest 加 v1 兼容回滚件）一直没进 git 而且从没跑通过：`main(sys.argv[1:])` 之后仍从 `argv[1]`/`argv[2]` 取值、选项循环从 `argv[3]` 起，所以文档写的 `--table` 一用就 `unknown argument`；窗口名校验还排在 sort key 之后，表名写错时先炸 `list.index`。两处都改，文件连测试一起入库。
+- `test-root-manifest.py` 重写成只驱动仓库里真有的三件（`make-root-manifest.py`、`make-vroot-tables.py`、`root-manifest-v2.py`）：v1 布局与头哈希、每 4096 字节块 32 字节的表、v2 窗口在前对象在后且 1 MiB 对齐、v1 兼容回滚件、五条拒绝。mac-lan 实测 `root manifest: all checks passed`，rc=0。装机根镜像仍走 v1（`tooling/k273/make-root-image.sh` 只调 v1 生成器）。
+- 根因、证据表和归类见 `docs/results-2026-11-30-adopted-upstream-dropped-two-side-branches.md`；`docs/ci.md` 末尾加了"本地闸门现状"一节。
+- 主机侧还剩两件与此无关：`test-piano-policy-agent` 在 `host-tests.sh` 里跑过 300 s 被杀（CI 预算 1,500 s，要先分清是慢还是真挂住）；`test-persist`/`test-switch-pair`/`test-window-capture` 仍读死作者机 `~/Downloads/XiaomiPad8Pro-Ubuntu/CRITICAL-BACKUP`，下一步加 `PIANO_CRITICAL_BACKUP` 覆盖并核对本机那份 GPT 备份的 SHA 是否等于 `common.py:36`。
+- 平板 14:2x 仍不可见：Windows 只有摄像头、罗技接收器、WD 移动盘和两口 USB 集线器（无 Qualcomm/Android、无 COM 口），Mac `system_profiler` 零 USB 设备，`fastboot`/`adb`/ping 全空。等待链不动：`finish-ul39`(88636，约到 21:48)、`board-pulse`(17236)、常驻采集(15548)。
+
 ## 2026-11-30 13:25：顺手挖出一个会卡住下一次 ESP 构建的真问题并修掉（daily macOS-diag 命令行 1008 字节）
 
 - `test-data-store` 那条不是断言写错：`build-esp.py` 的 daily 集算出来的 `macos-diag` 命令行正好 **1008 字节**，而 builder 里写死 `>= 1000` 就 `SystemExit`——也就是 **HEAD 根本构建不出装机用的那套 ESP**。`docs/boot-args-length.md` 早就把 daily 布局的预算写成 1008（DarwinBoot 字段容 1023，1008+NUL 也还在各 plug-in 传给 `kern.bootargs` 的 1023 字节缓冲里），是 builder 没跟上。改成命名预算 `ARGS_BUDGET = 1008`（`d45f4c23`）；`tooling/k273/build-dual-esp.py` 自己文档写的 1000 不动。

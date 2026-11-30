@@ -167,3 +167,13 @@ skill from the user's own IPSW.
 6. **Adreno830 local checks.** The local wrapper uses the pinned AdrenoFirmware vote reference and stays on the skip list as
    `SUITE` because CI runs the shared suite. The local wrapper also runs the macOS build mode, board checks, timing tests and
    optional stock firmware checks. [Local wrapper](../tooling/k27/run-a830-host-tests.py) · [Skip list](../scripts/ci/self-tests.skip)
+
+### Local gate status (2026-11-30)
+
+`bash tooling/ci/host-tests.sh` runs every tracked Python host test on one POSIX host and prints one verdict line each. As of
+this date each line passes, is skipped because it needs a built tool or the author machine's backup set, or has been retired:
+`tooling/persist/test-esp-geometry.py` is removed (its API came from a side branch the adopt-upstream merges dropped, and the
+placement rules it checked are covered by the [unit profile test](../tooling/persist/test-unit-profile.py)), and
+[the root manifest test](../tooling/native/test-root-manifest.py) now drives the tools the repository ships. The shipping root
+image is the version 1 manifest; the version 2 builder belongs to the VerifiedRoot line.
+[What the merges dropped](results-2026-11-30-adopted-upstream-dropped-two-side-branches.md)

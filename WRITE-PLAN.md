@@ -140,7 +140,9 @@ Still missing before the first device write, and therefore the current gate:
 
 ### ESP build record (2026-11-24, offline)
 
-`tooling/persist/build-esp.py` now takes `--esp-first-lba`, `--rootfs-last` and `--data-extent FIRST LAST`. The extent derives the store binding instead of the historical `linux_rootfs` window: the macos entries get `native-ufs-root-part=linux_rootfs data-store-part=linux_data data-store-lba=117735999`, and an overlap between the ESP and the extent, or a store that does not fit with its 1 GiB reserve, is refused. `tooling/persist/test-esp-geometry.py` covers the device LBA, the `dd seek=485507`, both overlap directions and the binding arithmetic.
+`tooling/persist/build-esp.py` places the ESP through `PIANO_UNIT_PROFILE` (`tooling/persist/unit_profile.py`): a per-unit JSON made from that unit's own GPT heads rebinds the ESP's first LBA and the root and Data window ends, so the store binding derives from the unit's own `DATA_LAST` rather than the reference unit's historical `linux_rootfs` window - on this unit the macos entries get `native-ufs-root-part=linux_rootfs data-store-part=linux_data data-store-lba=117735999`. A profile whose ESP has another size or entry index, overlaps `linux_data`, or whose root image reaches the Data reserve, is refused; `tooling/persist/test-unit-profile.py:89-94` covers those refusals.
+
+(Corrected 2026-11-30: this paragraph described `--esp-first-lba`, `--rootfs-last` and `--data-extent` and `test-esp-geometry.py`. The adopt-upstream merges `3a753d8c` and `ad2f5702` dropped that side branch, and the unit profile is what ships - see [what the merges dropped](docs/results-2026-11-30-adopted-upstream-dropped-two-side-branches.md).)
 
 Built on the Mac with GNU mtools 4.0.50 and Python 3.9:
 
