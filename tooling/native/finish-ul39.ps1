@@ -6,6 +6,7 @@
 #   tooling/native/finish-ul39.ps1 [-WaitMinutes 240] [-Board 192.168.31.98] [-SkipHard] [-Audio]
 param([int]$WaitMinutes = 240, [int]$GiveUpMinutes = 25, [string]$Board = '192.168.31.98', [int]$SshPort = 2222,
       [switch]$SkipHard, [switch]$Audio)
+. (Join-Path $PSScriptRoot 'sha256.ps1')
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $D
@@ -71,7 +72,7 @@ L ('A: tablet answers on ' + $where)
 if ($where -eq 'fastboot') {
   L ('B: slot before: ' + (Getvar 'slot-successful:a') + ' :: ' + (Getvar 'slot-unbootable:a') + ' :: ' + (Getvar 'slot-retry-count:a'))
   L ('B: slot refreshed: ' + (Flat ((& $F -s $SERIAL --set-active=a 2>&1) | Out-String)))
-  $got = (Get-FileHash -Algorithm SHA256 $MAC_IMG).Hash.ToLower()
+  $got = (Get-Sha256Lower -Path $MAC_IMG)
   if ($got -ne $MAC_SHA) { L ('B: ABORT image sha ' + $got + ' is not the pinned ' + $MAC_SHA); exit 3 }
   L ('B: flash boot_a macos: ' + (Flat ((& $F -s $SERIAL flash boot_a $MAC_IMG 2>&1) | Out-String)))
   L ('B: reboot: ' + (Flat ((& $F -s $SERIAL reboot 2>&1) | Out-String)))

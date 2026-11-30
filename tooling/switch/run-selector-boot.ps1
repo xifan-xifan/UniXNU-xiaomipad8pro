@@ -46,7 +46,8 @@ function Getvar([string]$key){
 }
 
 Line "=== selector run: expect=$Expect image=$Image ==="
-$sha=(Get-FileHash -Algorithm SHA256 -LiteralPath $Image).Hash.ToLower()
+. (Join-Path $PSScriptRoot '..\native\sha256.ps1')
+$sha=(Get-Sha256Lower -Path $Image)
 Line "image sha256=$sha"
 if($ExpectSha256 -ne '' -and $sha -ne $ExpectSha256.ToLower()){ Line 'ABORT: image identity'; exit 1 }
 
