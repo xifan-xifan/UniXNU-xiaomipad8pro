@@ -113,7 +113,7 @@ if ($probe -notmatch 'PROBE_PRESENT' -and (Test-Path 'out\native-tools\piano-fra
 }
 $probe = (Board 'test -x /Users/Shared/piano-frametime && echo PROBE_PRESENT || echo PROBE_ABSENT')
 if ($probe -match 'PROBE_PRESENT') {
-  $ft = Board ("launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared; /Users/Shared/piano-frametime --fps 120 --seconds 60 --load 16 >/tmp/ft-" + $Tag + ".json 2>/tmp/ft-" + $Tag + ".err'; grep -E '^presented' /tmp/ft-" + $Tag + ".err | tail -1")
+  $ft = Board ("cd /Users/Shared; launchctl asuser 501 sudo -u piano /Users/Shared/piano-frametime --fps 120 --seconds 60 --load 16 >/tmp/ft-" + $Tag + ".json 2>/tmp/ft-" + $Tag + ".err; grep -E '^presented' /tmp/ft-" + $Tag + ".err | tail -1")
   L ('presented cadence: ' + $ft)
   L ('presented json: ' + (Board ("ls -l /tmp/ft-" + $Tag + ".json 2>&1 | tail -1")))
 } else {
