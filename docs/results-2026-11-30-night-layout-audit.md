@@ -77,3 +77,20 @@ Observation plus one tooling change. Nothing was installed on the tablet by this
   inside 240 s and had produced no output at the timeout, so it now runs in the background on the Mac with the log at
   `~/Codex/wt-main/out-a830-host.log`. That gate matters because the two unexplained stalls both end at the GPU, and it is the only place the
   GPU userspace gets exercised without the tablet.
+## Correction, an hour later: the slot budget did not stop the second switch, and the host has no capture of that boot
+
+- The generated record (`tooling/native/acceptance-summary.ps1 -Prefix ul39`, 20 rows) quotes the slot bits at the failing leg:
+  `09:52:33 slot a: successful=no unbootable=no retry=6`. Six retries were still in the bank and the slot was not marked unbootable, so the
+  "spent retry budget" reading in the section above is **wrong** and is recorded here as wrong. The refresh that went into
+  `switch-round.ps1` stays, but as defence, not as the cause.
+- The image is not the suspect either: the Android side of a round writes `retained/backups/persistent-boot-20261128-092655-v3k3hmv5/boot_a.img`
+  (`7c444a2d…`), the tablet's own boot_a backed up from 3.0.309 on 2026-11-28, and it did bring Android up once (the slot read
+  `successful=yes` right after the first round's Android boot).
+- So the second switch wedged the tablet with a known-good image, a healthy slot, and nothing recorded afterwards: the host's
+  `Microsoft-Windows-Kernel-PnP/Configuration` and System `Kernel-PnP` channels hold **no events at all for today**, so the host cannot say
+  whether Android ever enumerated. The first switch's Android boot was also only 27 s after the reboot, which is thin for a cold Android boot and
+  is worth re-checking with `uptime` on the next round rather than trusting the `boot_completed=1` line alone.
+- The gap that actually matters is now closed: nothing was capturing the serial ports across the 09:52 reboot, and `capture-com.ps1 -Resident`
+  exists precisely for a spontaneous reboot (it follows ports as the gadget appears and disappears, logs open/close inline, rotates, and yields
+  to a foreground capture within a second). It is running since 11:36 against `logs/usb-console/resident-20261130.log`, so the next forced reset
+  and the next switch to Android are recorded from the first byte, whichever side the tablet enumerates on.
