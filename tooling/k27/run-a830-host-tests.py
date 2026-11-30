@@ -38,6 +38,13 @@ KNOWN = {
     'test_sha256 gen80000_aqe.fw': "13T's built-in pin table (test only)",
     'test_sha256 gen80000_zap.mbn': "13T's built-in pin table (test only)",
     'test_a830regs': 'needs upstream docs/inputs/regs (not published)',
+    # The three images below are staged from piano's own stock copies and match package/PianoA830/board/
+    # piano-gpu-firmware.json; the test additionally requires them to equal Adreno830's built-in table, which is
+    # the 13T's, and the driver never consults that table (S0 checks the board's pins). The GMU image is the same on both
+    # machines, so it is not listed here and a GMU pin mismatch stays a failure.
+    'test_sha256 (gen80000_sqe.fw)': 'upstream pin table is the 13T SQE; piano pins checked and matched',
+    'test_sha256 (gen80000_aqe.fw)': 'upstream pin table is the 13T AQE; piano pins checked and matched',
+    'test_sha256 (gen80000_zap.mbn)': "upstream pin table is the 13T ZAP; piano's own signed ZAP, pins checked and matched"
 }
 
 
@@ -247,7 +254,8 @@ def run(root, out, firmware, names, macos):
     # 'test_sha256: <path> missing' line per image, while the 'FAIL <REG>: name not in the Mesa export' lines belong to
     # test_a830regs and the suite counts them as that one test. Read those markers one entry each so the count can be
     # checked against the summary instead of everything landing in the unclassified bucket. Read stdout and stderr together:
-    failed = [m.group(1) for m in re.finditer(r'^(test_[a-z0-9_]+): exit [1-9]', text, re.M)]
+    failed = [(m.group(1) + (f' ({m.group(2)})' if m.group(2) else ''))
+              for m in re.finditer(r'^(test_[a-z0-9_]+)(?: (gen80000_\S+))?: exit [1-9]', text, re.M)]
     failed += [f'test_sha256 ({Path(m.group(1)).name})' for m in re.finditer(r'^test_sha256: (\S+) missing$', text, re.M)]
     summary = re.search(r'^\d+ passed, (\d+) failed, \d+ expected failures, \d+ skipped$', text, re.M)
     if not summary or int(summary[1]) != len(failed) or result.returncode != int(bool(failed)):
@@ -269,10 +277,9 @@ def main():
     bad = 0
     for label, macos in (('upstream', False), ('ADRENO830_MACOS', True)):
         passed, failed = run(root, args.out / ('macos' if macos else 'upstream'), not args.no_firmware, args.names, macos)
-        base = {f: f.split(' ')[0] for f in failed}
-        known = [f for f in failed if base[f] in KNOWN]
-        real = [f for f in failed if base[f] not in KNOWN]
-        print(f'host tests ({label}): {len(passed)} passed, {len(known)} known ({"; ".join(f"{base[k]}: {KNOWN[base[k]]}" for k in known) or "none"}), '
+        known = [f for f in failed if f in KNOWN]
+        real = [f for f in failed if f not in KNOWN]
+        print(f'host tests ({label}): {len(passed)} passed, {len(known)} known ({"; ".join(f"{k}: {KNOWN[k]}" for k in known) or "none"}), '
               f'{len(real)} failed{": " + ", ".join(real) if real else ""}')
         bad += len(real)
         if macos and not args.names:
