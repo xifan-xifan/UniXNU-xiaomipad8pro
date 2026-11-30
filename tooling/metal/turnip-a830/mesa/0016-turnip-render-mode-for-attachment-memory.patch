@@ -1,4 +1,3 @@
-diff --git a/src/freedreno/fdl/fd6_layout.c b/src/freedreno/fdl/fd6_layout.c
 --- a/src/freedreno/fdl/fd6_layout.c
 +++ b/src/freedreno/fdl/fd6_layout.c
 @@ -193,7 +193,11 @@
@@ -14,7 +13,6 @@ diff --git a/src/freedreno/fdl/fd6_layout.c b/src/freedreno/fdl/fd6_layout.c
              layout->pitchalign = fdl_cpp_shift(layout) - 2;
  
           /* when possible, use a bit more alignment than necessary
-diff --git a/src/freedreno/vulkan/tu_clear_blit.cc b/src/freedreno/vulkan/tu_clear_blit.cc
 --- a/src/freedreno/vulkan/tu_clear_blit.cc
 +++ b/src/freedreno/vulkan/tu_clear_blit.cc
 @@ -5604,6 +5604,24 @@
@@ -60,7 +58,6 @@ diff --git a/src/freedreno/vulkan/tu_clear_blit.cc b/src/freedreno/vulkan/tu_cle
        return true;
  
     unsigned render_area_count =
-diff --git a/src/freedreno/vulkan/tu_clear_blit.h b/src/freedreno/vulkan/tu_clear_blit.h
 --- a/src/freedreno/vulkan/tu_clear_blit.h
 +++ b/src/freedreno/vulkan/tu_clear_blit.h
 @@ -100,6 +100,9 @@
@@ -73,7 +70,6 @@ diff --git a/src/freedreno/vulkan/tu_clear_blit.h b/src/freedreno/vulkan/tu_clea
  void
  tu_cmd_fill_buffer_addr(VkCommandBuffer commandBuffer,
                          VkDeviceAddress dstAddr,
-diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
 --- a/src/freedreno/vulkan/tu_cmd_buffer.cc
 +++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
 @@ -1450,6 +1450,17 @@

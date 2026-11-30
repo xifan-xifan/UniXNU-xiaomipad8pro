@@ -193,18 +193,23 @@ class TurnipContracts(unittest.TestCase):
     def test_patch_series(self):
         provenance = read(HERE.parent / "UPSTREAM")
         names = re.findall(r"\b\d{4}-[\w-]+\.patch\b", provenance)
+        # A retired patch stays in UPSTREAM with its reason on a line that says "is retired", and its number is
+        # left out of the series: frontend/0002 sits in frontend/not-on-this-frontend/, which the builder glob skips.
+        retired = {name for line in provenance.splitlines() if "is retired" in line
+                   for name in re.findall(r"\b\d{4}-[\w-]+\.patch\b", line)}
+        live = [name for name in names if name not in retired]
         for series, first, last in (("mesa", 1, 15), ("frontend", 1, 11), ("plugin", 12, 12)):
             patches = self.series[series]
             with self.subTest(series=series):
                 self.assertRegex(self.builder, rf'"\$P"/{series}/\*\.patch')
                 actual = [path.name for path in patches]
-                self.assertEqual([name for name in names if name in actual], actual)
-                self.assertEqual([int(name[:4]) for name in actual], list(range(first, last + 1)))
+                self.assertEqual([name for name in live if name in actual], actual)
+                self.assertEqual([int(name[:4]) for name in actual], [n for n in range(first, last + 1) if not any(r.startswith(f"{n:04d}-") for r in retired)])
             for path in patches:
                 with self.subTest(patch=path.name):
                     self.assertRegex(path.name, r"^\d{4}-[a-z0-9-]+\.patch$")
                     self.assertTrue(parse_patch(path))
-        self.assertCountEqual(names, [path.name for patches in self.series.values() for path in patches])
+        self.assertCountEqual(live, [path.name for patches in self.series.values() for path in patches])
 
     def test_wire_abi(self):
         header = "package/PianoA830/adreno830/NativeAdrenoABI.h"

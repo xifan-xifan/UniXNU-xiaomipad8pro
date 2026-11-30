@@ -42,7 +42,9 @@ The workflow uses GitHub-hosted runners with read-only contents permission and c
   `package/`, `tooling/`, `firmware/` and `scripts/`. It gives each command up to 1,500 seconds, an empty `HOME`, and an
   environment filtered of `PIANO_*`, `TURNIP_*`, `K27_*` and `K273_*` variables. The log ends with up to ten slowest commands,
   including compilation time. The `self-tests-report` JUnit upload runs with `if: always()` and 14-day retention.
-  [Self-test runner](../scripts/ci/self-tests.py)
+  [Self-test runner](../scripts/ci/self-tests.py).
+  Locally the same Python set is one command: `bash tooling/ci/host-tests.sh`, which prints one verdict line per test (docs/ci.md keeps the list of what needs a built tool).
+  [Local runner](../tooling/ci/host-tests.sh)
 - **Real APFS pool capture.** The same macOS job separately runs `bash tooling/pool/test-pool-capture-check.sh --real-apfs`
   after the host suite. It creates and attaches fresh APFS disk images using `hdiutil` and `diskutil`. Test discovery also
   runs the script in its default mode with simulated disk commands and fixture headers. [Pool capture test](../tooling/pool/test-pool-capture-check.sh)
@@ -51,7 +53,9 @@ The workflow uses GitHub-hosted runners with read-only contents permission and c
 
 `python3 scripts/ci/self-tests.py --list` reports **162 runnable entries** (68 Python, 34 shell, 60 C/C++), **49 explicit
 skips**, and **97 C/C++ files without a standalone build line** (`none`). The count is of runner entries. Suites can run
-multiple tests, and the real APFS step is outside this count. [Self-test runner](../scripts/ci/self-tests.py)
+multiple tests, and the real APFS step is outside this count. [Self-test runner](../scripts/ci/self-tests.py).
+  Locally the same Python set is one command: `bash tooling/ci/host-tests.sh`, which prints one verdict line per test (docs/ci.md keeps the list of what needs a built tool).
+  [Local runner](../tooling/ci/host-tests.sh)
 
 The skip list contains **39 `SUITE`** entries run by another test, **6 `ARGS`** entries that need arguments from a caller, and
 **4 `INPUT`** entries that need local inputs. `KNOWN-FAIL`, `HEADER` and `TOOL` each have **0** entries.
