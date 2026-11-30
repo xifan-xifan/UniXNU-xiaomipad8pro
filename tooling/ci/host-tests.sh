@@ -47,14 +47,20 @@ for f in $(find tooling -name 'test-*.py' -not -path '*/out/*' | sort -u); do
   log=$(mktemp)
   "$PY" "$f" >"$log" 2>&1 &
   pid=$!
-  # bash 3.2 (the macOS default) has no wait -n: run the test and its timer as two children and kill the loser.
-  sleep "$TMO" &
-  spid=$!
+  # bash 3.2 (the macOS default) has no wait -n, so the deadline is polled: a ( sleep; kill ) subshell leaks its sleep when
+  # the subshell is killed, and a timer that only kills the timer lets a test that never answer hang the whole set.
+  start=$(date +%s); timed_out=0
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ $(( $(date +%s) - start )) -ge "$TMO" ]; then
+      kill -9 "$pid" 2>/dev/null; timed_out=1; break
+    fi
+    sleep 2
+  done
   wait "$pid"; rc=$?
-  kill "$spid" 2>/dev/null; wait "$spid" 2>/dev/null
+  [ "$timed_out" = 1 ] && rc=124
   if [ "$rc" = 0 ]; then
     verdict=PASS; pass=$((pass + 1))
-  elif [ "$rc" = 137 ] || [ "$rc" = 143 ]; then
+  elif [ "$rc" = 124 ] || [ "$rc" = 137 ] || [ "$rc" = 143 ]; then
     verdict="TIMEOUT ${TMO}s"; fail=$((fail + 1)); failed="$failed $name"
   elif grep -qiE 'SKIP|not available on this host' "$log"; then
     verdict=SKIP; skipped=$((skipped + 1))
