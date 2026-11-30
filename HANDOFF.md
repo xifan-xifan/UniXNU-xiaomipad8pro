@@ -1,3 +1,8 @@
+## 2026-11-30 11:49：无人值守链换成带音频的窗口版；GPU 主机闸门带固件重跑中
+
+- 把 `finish-ul39` 监听链换成 `-Audio` 版：旧链 pid 58532 停在 A 段轮询（没碰过设备），新链 **pid 88636**，`-WaitMinutes 600 -GiveUpMinutes 600 -Audio`。理由是板子如果在机主的 09:00-22:00 窗口内回来，连续屏上播放与 class A/passd 两行才能补齐；音频腿自己按窗口判断，夜里不会出声。代价说清楚：如果回来得晚，链跑到 F 段时已出窗口，那一行会 SKIPPED，需要事后单独补一次 `daily-checks.ps1 -Audio`。
+- GPU 主机闸门（Adreno830，ASan/UBSan）已带 staged 固件重跑：四枚 gen80000 图 11:47 过 pin 校验落到 `out/native-kexts/PianoA830/firmware`；包装脚本按套件真实标记分类的修正已推（`679850d7`、复现步骤 `e5ee1144`）。判据出来再记一行，已知差异只剩 `test_a830regs`（上游没发布 Mesa 寄存器导出）。
+- 三条链现状：`finish-ul39` 88636（等板）、`board-pulse` 17236、常驻串口采集 86116。板子 11:48 复测仍 `fastboot`/`adb`/ping 全空，等的还是那一次 **长按电源 15-20 秒**。
 ## 2026-11-30 11:45：第一轮往返是硬证据；切换缺的那次 sync 已补上（sw2 的头号嫌疑）
 
 - 上一轮我担心的"27 秒起安卓太快"被腿自己的记录否掉了：`logs/android-rounds/ul39-sw1-android.md` 里有 `09:47:05 uptime: 09:47:06 up 0 min, load average: 4.67, 1.04, 0.34`，外加 `boot_completed=1`、`OS3.0.309.0.WPYCNXM`、槽位 `_a`、标记写读一致——**第一轮是真起来过**，不是残留会话。
