@@ -94,3 +94,18 @@ Observation plus one tooling change. Nothing was installed on the tablet by this
   exists precisely for a spontaneous reboot (it follows ports as the gadget appears and disappears, logs open/close inline, rotates, and yields
   to a foreground capture within a second). It is running since 11:36 against `logs/usb-console/resident-20261130.log`, so the next forced reset
   and the next switch to Android are recorded from the first byte, whichever side the tablet enumerates on.
+## What the first round really proved, and the flush that a switch out of macOS was missing
+
+- The worry raised above about the first Android boot being too fast is answered by the leg's own record, which I had not read closely:
+  `logs/android-rounds/ul39-sw1-android.md` carries `09:47:05 uptime: 09:47:06 up 0 min, 0 users, load average: 4.67, 1.04, 0.34`
+  twenty-four seconds after `fastboot reboot`, on top of `boot_completed=1`, the `OS3.0.309.0.WPYCNXM` identity, slot `_a`, and the
+  marker written and read back. The first round trip is proven, not assumed.
+- That leaves the second round's sequence, and it has a documented weak point: the switch into Android leaves macOS through the console
+  `reset fastboot`, and `docs/halt.md:112` states that path restarts **without a file-system sync** (only `shutdown -r` over ssh syncs and
+  unmounts). The installed set writes the shared Data store through the write-back cache - `write_back=1 dirty=1 cached=13734` was recorded
+  on the tablet at 01:55 - so a macOS-to-Android switch is a mid-write hard reset against the very partition Android mounts as `/data`.
+  A `dirty=1` cache at the moment of reset is the kind of thing that leaves the next OS unable to finish mounting and therefore never
+  reporting `boot_completed`, which is what the second round did.
+- `switch-round.ps1` now syncs over ssh before the console reset and waits for `machdep.piano_data_io` to read `dirty=0` (up to six tries,
+  eight seconds apart), logging each reading and warning in the log when it could not get clean or had no address. Built and
+  syntax-checked; to be run on the tablet, where the first thing it should show is the dirty count going to zero.
