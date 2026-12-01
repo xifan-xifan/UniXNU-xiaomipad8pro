@@ -9,6 +9,8 @@ param([Parameter(Mandatory=$true)][string]$Marker,
       [int]$Port = 2222,
       [int]$WaitMinutes = 25,
       [int]$GraceSeconds = 240,
+      [int]$SerialFixAfterMinutes = 6,
+      [switch]$NoSerial,
       [string[]]$ExpectMd5 = @())
 $ErrorActionPreference = "Continue"
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -50,6 +52,21 @@ Start-Sleep -Seconds $GraceSeconds
 Dump
 $deadline = (Get-Date).AddMinutes($WaitMinutes)
 $ip = ""
+# The USB serial root shell (the user pipe, tooling/native/piano-shell.ps1) answers even when Wi-Fi has gone quiet, so a
+# leg that cannot find an address is not blind: it reads what the board thinks its address is, and after SerialFixAfterMinutes
+# it is allowed one interface bounce and one normal reboot, both of which write nothing to disk. The board is left alone
+# after that, which is what the unattended rule asks for.
+$SHELL = Join-Path $D "tooling\native\piano-shell.ps1"
+$PS = "powershell.exe"
+function Serial([string]$cmd, [int]$wait = 14) {
+  if ($NoSerial) { return "" }
+  $o = (& $PS -NoProfile -ExecutionPolicy Bypass -File $SHELL -Command $cmd -WaitSeconds $wait 2>&1 | Out-String)
+  return (Flat $o)
+}
+$start = Get-Date
+$ip = ""
+$round = 0
+$fixed = 0
 while ((Get-Date) -lt $deadline) {
   $cand = Find-Tablet $prior
   if ($cand) {
@@ -57,10 +74,18 @@ while ((Get-Date) -lt $deadline) {
     if ($t.ok) { $ip = $cand; break }
     Say ("port " + $Port + " answered on " + $cand + " but the shell is not ready")
   }
+  $round++
+  $mins = [math]::Round(((Get-Date) - $start).TotalMinutes, 1)
+  if ($round % 4 -eq 0) { $q = 'ifconfig en0 | grep "inet " | head -2; uptime'; Say ("serial: " + (Serial $q)) }
+  if ($mins -ge $SerialFixAfterMinutes -and $fixed -lt 2) {
+    $fixed++
+    if ($fixed -eq 1) { Say "recovery 1/2: bounce en0 through the serial shell (no disk writes)"; Say ("serial: " + (Serial "ifconfig en0 down; sleep 3; ifconfig en0 up; echo BOUNCED" 20)) }
+    else { Say "recovery 2/2: normal reboot through the serial shell (no disk writes)"; Say ("serial: " + (Serial "shutdown -r now" 20)); Start-Sleep -Seconds 180; $GraceSeconds = 0 }
+  }
   Start-Sleep -Seconds 30
   Dump
 }
-if (-not $ip) { Say ("FAIL: no root shell inside " + $WaitMinutes + " minutes"); Dump; exit 1 }
+if (-not $ip) { Say ("FAIL: no root shell inside " + $WaitMinutes + " minutes" + $(if ($fixed) { "; recovery attempted " + $fixed + " time(s)" } else { "; serial silent, nobody could reach the board" })); Dump; exit 1 }
 Set-Content -LiteralPath $ipfile -Value $ip -NoNewline
 Say ("root shell up at " + $ip)
 
