@@ -2502,3 +2502,16 @@ and an array of structures with no headers of their own is tag `0x13`.
 | 609 | a management frame | `0x07001` (event) | `0x02c` + `0x11` | 17 words: the channel (0, a channel number), **the signal-to-noise ratio (1)** — the strength a list shows is it plus the noise floor of -95 dBm, as this firmware's own host works it out — the rate (2), the radio mode (3), **the frame's length (4)**, **the status (5)**: a frame with the check, decryption or key bits set (`0x01`, `0x08`, `0x20`) is thrown away whole, four per-chain strengths (6-9), the flags (10), a strength word of its own (11, signed, logged but not used), a timestamp delta and two timestamp words (12-14), the radio (15) and **the frequency (16)**. Then the frame itself as bytes: a beacon (subtype `0x80`) or a probe answer (`0x50`), whose third address is the network's and whose body is a timestamp, a beacon interval, a capability word and then the elements |
 | 610 | stop the scan | `0x03002` (command) | `0x04e` | 5 words: the requestor (0), the scan identifier, the kind (0 = this scan only), the virtual device (0) and the radio — the firmware matches the scan by its identifier and the kind, and zero is what its own host sends in the other two |
 | 610 | delete the device | `0x05002` (command) | `0x057` | one word: the identifier |
+
+## 2026-12-02 - the association survives, the answer to an ARP request does not
+
+A boot that had been idle for about ten minutes still had `en0` associated with its lease (192.168.31.98), `sshd` listening on
+`*.2222`, and a two-for-two ping to the router, while the PC that boots it could not resolve it for ten minutes. `tcpdump` run
+on the board during that window captured the PC's ARP broadcasts (`Request who-has 192.168.31.98 tell 192.168.31.57`, 40 of
+them) and not a single reply, so the frames get in and nothing answers. What has already been ruled out on the running board:
+the lease, `sshd`, sleep (`pmset` read `sleep 0` / `displaysleep 0` under `caffeinate`), the access point's acknowledgement of
+our sends (2876 of 2904), and an interface that has ARP turned off (`flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST>`).
+The separating measurement, not yet taken: clear the ARP cache on the board, let the PC keep asking, and watch whether the PC's
+entry comes back on the board by itself - if it does, `arp_input` saw the request and chose not to reply, and if it does not,
+the frame is only reaching the capture tap. Full evidence in
+[the round note](../results-2026-12-02-the-board-went-one-directional-on-the-lan-while-the-serial-shell-stayed-alive.md).

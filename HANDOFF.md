@@ -1,3 +1,11 @@
+## 2026-12-02 03:05 ul47i 跑完：三次冷启动全过，第二轮 macOS 腿死在网络上，平板现在需要按一下电源键
+
+- 结果表见 `docs/results-2026-12-02-ul47i-three-cold-boots-and-a-switch-round-that-died-where-the-network-died.md`：cold1/2/3 全 PASS（marker 跨重启读回 + `piano-boot-guard: healthy after 180 s, restart reason normal`），sw1 两条腿 PASS，sw2-android PASS（24 s 到 `boot_completed=1`），sw2-macos FAIL，hard reset `FAIL-0 no macOS shell before the write`（等于没测，不是写坏了）。daily/节拍/单帧硬解/连续播放/音频/class A 一行没采到，因为它们全走 root shell。
+- 网络这条不是没地址也不是 sshd 没起：板上 `ifconfig en0` 就是 192.168.31.98，`netstat` 里 `*.2222 LISTEN`，板 ping 路由 2/2；电脑这边 ARP 十分钟 `Incomplete`。板上 tcpdump 抓到电脑发的 40 条 `who-has 192.168.31.98 tell 192.168.31.57`，一条 Reply 都没有 —— 帧到了 en0，没人回答。下一条判据：`arp -d -a` 之后只看电脑的条目会不会自己回来，会就是栈收到了但不回，不会就是帧只到抓包那一层。
+- 串口 root shell（COM6，`tooling/native/piano-shell.ps1 -Port COM6`）全程活着，是这轮唯一能查板子的路；`arp -A` 在这个 macOS 里没有，`ifconfig -alias` 重加地址也救不回来。`wifi-verify.ps1` 到 65df4c7f 已经有"轮询时读串口 + 一次 bounce en0 + 一次正常重启"，还没被真实腿用过。
+- 02:53 硬复位腿做完 PMIC 复位后平板从 USB 总线消失（fastboot/ADB/CDC-ACM 全无，`capture-com` 一个口都打不开），02:36 还是 94% 在充 —— 黑着不是没电，需要按一下电源键；`slot-rearm.ps1` 当时还在等那个不会来的串口。
+- 触摸门两发 `-Judge`（ud、lr）仍欠着，校验表那两行就是 missing；装机集没换之前别动 `piano-touch-flip`，换了会被 `esp-write-round` 的 FAIL-0c 拦下。
+
 ## 2026-12-02 02:15 触摸门的两个洞，外加节拍行的 CPU 一直是空读
 
 - 补洞 1：`piano-touch-inject=1` 是驱动里 TEST-ONLY 的脚本帧注入（root 写 `machdep.piano_touch_inject`，帧线程按真手指同一条 HID 投递路径放帧）。探针现在把 `inject` 一起记进判据，`daily-checks` 对"这台开着注入"和"判据是开着注入时量的"都判 FAIL，校验表那行同样 FAIL。装机集没开注入（板子上没有 `piano_touch` 这个 sysctl），这条是给后面诊断集准备的。

@@ -13,8 +13,8 @@ piano（SM8750，序列 7ccdd855）原生 macOS 27.3（26C5035r）装到日用�
 - cold1 的 `shutdown_stall` 已归因（上报器自己在跑，`akd` 没按时退出，无忙等）；“flip 模式停表导致 60 Hz”这条假设已用 ul37/ul39 同样带 `piano-dpu-flip=4` 排除。
 - 上游 `git fetch` 后只多两个 README 提交，无可摘技术内容。
 
-## 下一步（按顺序，2026-12-02 02:10 更新）
-0. 验收链 `overnight-suite.ps1 -Prefix ul47i` 在跑（02:03 起；cold1 `shutdown -r` 已 PASS，marker `16b69e44…` 跨重启读回）：cold2 console、cold3 走 ABL、两轮 macOS↔HyperOS 往返、写盘中硬复位。跑完出 `acceptance-summary.ps1 -Prefix ul47i -Set ul47-backlight`，表落进新的 `docs/results-2026-12-02-*.md`，别只写在 HANDOFF 里。
+## 下一步（按顺序，2026-12-02 03:05 更新）
+0. `overnight-suite.ps1 -Prefix ul47i` 已结束（02:03-02:54，结果表 `docs/results-2026-12-02-ul47i-three-cold-boots-and-a-switch-round-that-died-where-the-network-died.md`）：cold1/2/3 PASS、sw1 两条 PASS、sw2-android PASS、sw2-macos FAIL、hard `FAIL-0`。平板 02:53 硬复位后从 USB 消失，需要按一下电源键才能继续；重跑前先做 ARP 判据（板上 `arp -d -a`，电脑持续 ping，看板上 `arp -a` 里 192.168.31.57 会不会自己回来），再跑 `tooling/native/overnight-suite.ps1 -Prefix ul48i -Legs switches` 和 `-Legs hard`，这一轮起 `wifi-verify` 会自己读串口、bounce 一次 en0、再正常重启一次（65df4c7f，没实测过）。
 1. 触摸门已绑 boot args（`58e32928`、`145d504d`）：判据记着量它时的 `piano-touch-flip`/`piano-dpu-flip`/stage/inject，ud、lr 各一份 live 判据；`esp-write-round` 在镜像挪 knob 而最近 measured-good 判据不支持时直接 FAIL-0c 拒绝写盘（`-AllowTouchFlip` 才放行）。**要手指**：`touch-axis-probe.ps1 -Judge -Axis ud`、`-Axis lr` 各一发，没这两发校验表轴向行就是 `missing`。
 2. 节拍行的 WindowServer CPU 一直是空读（PowerShell 双引号把 awk 的 `$1` 吞了），已修；修完重测两组：停掉 Safari/WebKit 的静置基线，和连续全屏内容下的一次采样。这两组差值就是待办里"每帧 swap 代价"，先测清再谈改驱动。
 3. 闪烁/循环的新线索：装机集串口里 `PianoVideoVT V5a: invalidate ... surfaces-released 1` 在持续刷（自动登录恢复的 B 站标签页反复重建解码面）。用 `display-watch.ps1` 在杀 Safari 前后各采一段，把"合成端停更"和"面板还在扫旧 surface"分开；`piano-frametime` 的 `display_link_target` 已经能给 120/58 的分界。
