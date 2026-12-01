@@ -17,7 +17,7 @@ $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $LOG = Join-Path $D ("logs\" + $Marker + "-hard.log")
 function L([string]$m){ Add-Content -Path $LOG -Encoding ascii -Value ((Get-Date -Format 'HH:mm:ss') + ' | ' + $m) }
 $K = Join-Path $D 'retained\backups\usb-dev-key\dev2'
-$KH = Join-Path $D '.tmp-known-hosts'
+$KH = Join-Path $env:TEMP 'piano-known-hosts'   # every other round uses this file; the repo-root one carried an old host key, so ssh refused the board from inside this leg only (ul48i-hard1: 03:15:52 WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED)
 $SSH = @('-i',$K,'-p',"$SshPort",'-o','StrictHostKeyChecking=no',"-o","UserKnownHostsFile=$KH",'-o','BatchMode=yes','-o','ConnectTimeout=8',"root@$Board")
 function SH([string]$c){ return ((& ssh @SSH $c 2>&1 | Out-String).Trim()) }
 # The A/B trap: ABL spends one slot-retry-count:a per boot attempt and nothing on the macOS side ever marks the slot
