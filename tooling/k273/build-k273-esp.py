@@ -125,7 +125,7 @@ def split_line(line, *, force=False):
     # tail reaches them too. Keep the y12q USB helpers' words inside the legacy clip.
     kept, tail = boot_args.fit(words, 'macos', force=force or not long_layout,
                                extra_tail_keys=('native-gop-display-night-shift', 'data-store-write-back',
-                               'native-gop-display-120'))
+                               'native-gop-display-120', 'data-store-replace', 'data-store-flatten'))
     return ' '.join(kept), tail or None
 
 
