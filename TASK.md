@@ -13,7 +13,8 @@ piano（SM8750，序列 7ccdd855）原生 macOS 27.3（26C5035r）装到日用�
 - cold1 的 `shutdown_stall` 已归因（上报器自己在跑，`akd` 没按时退出，无忙等）；“flip 模式停表导致 60 Hz”这条假设已用 ul37/ul39 同样带 `piano-dpu-flip=4` 排除。
 - 上游 `git fetch` 后只多两个 README 提交，无可摘技术内容。
 
-## 下一步（按顺序，2026-12-02 03:05 更新）
+## 下一步（按顺序，2026-12-02 04:30 更新）
+0. 上面第 2 条已量完并判决：合成节奏 57.5-58.4 Hz 与 GPU 负载/时钟无关，clean check 79-81 us/帧，defer 13.6-15.4 ms → H3（flip 完成时机），见 `docs/results-2026-12-02-the-desktop-is-pinned-to-58-hz-by-the-swap-completion-not-the-gpu.md`。诊断轮 `piano-dpu-cadence=5` 的 ESP 已建好（`ul48-cadence.img` `dee315c9…`），写盘后跑 `piano-frametime` + 串口抓 `cadence N:` 行，`latch p50/p95` 与 vsync 中断计数就是改 `waitLatch` 的依据。
 0. 装机集没动（ul47-backlight `42f09c84…` + `boot_a df6d5a18…`，store seed `b2583ea5` gen6）。ul47i 已拿到 cold1/2/3 PASS + 第一轮往返；ul48i 正在补第二轮：03:18:46 起写盘中硬复位真的在跑（`pre: fd4b7a57…`、1940 行写入中复位），跑完接着 `tooling/native/overnight-suite.ps1 -Prefix ul48i -Legs switches` 补 sw2-macos 与第二轮往返，表再 `acceptance-summary.ps1 -Prefix ul48i`（cold 那三行仍引 ul47i）。平板不用人碰：02:53 复位后 03:04 自己回来了。
 1. 网络那条腿的元凶已排掉一半：`hard-reset-round.ps1` 用错 known-hosts 已修（`1de43038`）；剩下的用 `tooling/native/lan-inbound-probe.ps1` 判，四种结果已命名，活着时量到 `answered`。下一次板子安静到 ping 不通时立刻跑一发，重点看 config 里 `netstat -rn -f inet` 有没有 en0 的 192.168.31 on-link 路由行 —— 没有就是 xnu 拒绝回 ARP 的原因（对端 ARP 请求 tcpdump 抓得到、但一条 Reply 都没有），修法落在装机脚本怎么配这个地址上，不是换 AP。
 1. 触摸门已绑 boot args（`58e32928`、`145d504d`）：判据记着量它时的 `piano-touch-flip`/`piano-dpu-flip`/stage/inject，ud、lr 各一份 live 判据；`esp-write-round` 在镜像挪 knob 而最近 measured-good 判据不支持时直接 FAIL-0c 拒绝写盘（`-AllowTouchFlip` 才放行）。**要手指**：`touch-axis-probe.ps1 -Judge -Axis ud`、`-Axis lr` 各一发，没这两发校验表轴向行就是 `missing`。

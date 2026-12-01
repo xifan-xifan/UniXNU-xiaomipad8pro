@@ -1,3 +1,11 @@
+## 2026-12-02 04:25 合成节奏被 swap 完成路径钉在 ~58 Hz，不是 GPU：四发 frametime（含 load=1）全在 57.5-58.4 Hz
+
+- 数字、表和判据在 `docs/results-2026-12-02-the-desktop-is-pinned-to-58-hz-by-the-swap-completion-not-the-gpu.md`：p50 19.07 ms；GPU 222 MHz 与 900 MHz 得到同一个节奏；DPU clean check 只有 79-81 us/帧；NativeGopDisplay 报每发 swap 都 defer，mean 13.6-15.4 ms、max 18.9 ms，而 submit→programmed 只 0.5-1.3 ms、VBL tick 一条不迟到。8.333 + 15.4 = 19.1 ms 正好是 p50 → H3（flip 完成时机），H1/H2 出局。面板在扫 120 Hz，合成端从来要不到 58 帧以上，这就是机主说的“太卡”。
+- 工具修好并 push：`265d5789`（直方图改用探针自己的桶，`intervals` 是计数不是数组；`Field` 认 `pixel-us 9442` 这种空格分隔，于是才有 check-us/帧）；`1700eb99`（`slot-rearm` 在 A/B 读空时拒绝写 GPT，改为回 macOS 并 exit 3，`-Force` 才覆盖）。顺带确认 03:56 那次是真的 `slot-successful:a=no`+`retry=6`，需要重新武装，不是读空乱写。
+- ul48i 套件 04:05:08 收尾 `suite done, failures=0`（cold1/2/3 引 ul47i，sw1/sw2 四条腿全 `exit=0`，slot re-arm `exit=0`，04:05 macOS 回来了）；`acceptance-summary -Prefix ul48i` 还没落表。
+- 下一发是纯诊断轮 `piano-dpu-cadence=5`：Mac `~/Codex/upstream-tip` 已建好 `ul48-cadence.img` `dee315c993a5757fe8d2c0d83c3b208d55bf526f0f920553fa7147c51659c98e`（base=ul47-backlight，entry `macos` 逐字节，`check-daily-args.py` PASS，store 仍绑 `linux_data` LBA 117735999-124027647、seed `b2583ea5`）。**坑（别再踩）**：不带 `PIANO_UNIT_PROFILE=$PWD/out/unit-profile/piano-7ccdd855-shim.json` 跑 build-k273-esp.py，它会按参考机器的 DATA_LAST 算出 `data-store-lba=117998394` 并拒绝构建 —— 那是 store 保护在起作用，正确做法是补环境变量（照 `tooling/k273/recipes/esp-k273.sh`），不是绕过检查。
+- 轴向 ud/lr 仍 `missing`（要手指，机主白天不在平板跟前），音频仍没跑（安静时段）。刷盘门在没有 measured-good 判据时记录“没有可比对”并放行，今晚这一轮就是走这条路，装机集 `piano-touch-flip=2` 不变。
+
 ## 2026-12-02 03:46 写盘中硬复位第一次真跑完：数据没丢，但板子停在 ABL fastboot 23 分钟，是自己醒不过来的
 
 - 时间线：03:19:07 写入中途复位（`writer lines before reset: 1940`）→ 03:19:36 掉线 → **一直待在 ABL fastboot**，`fastboot devices` 有 `7ccdd855`，而 `slot-successful:a=yes`、`slot-unbootable:a=no`、`slot-retry-count:a=6` 全都好看；03:42:11 从电脑 `--set-active=a` + `reboot`，67 s 后 macOS 回来并能 ssh。
