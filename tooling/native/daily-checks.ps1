@@ -18,13 +18,13 @@ function Board([string]$c) {
 L "=== daily checks on $Board ==="
 
 # 1. The panel awake and the bytes the DPU is scanning: a shot of a dark panel is the same ~90 kB black boot frame every time,
-# and gop-shot refuses a frame while the scanout is still changing, so it gets several tries.
-L ('shot: ' + (Board 'cd /Users/Shared && rm -f q.png && caffeinate -u -t 25 >/dev/null 2>&1; for i in 1 2 3 4 5 6; do /usr/local/bin/gop-shot /Users/Shared/q.png >/tmp/shot.log 2>&1 && break; sleep 2; done; tail -1 /tmp/shot.log; ls -l /Users/Shared/q.png 2>&1'))
+# and gop-shot refuses a frame while the scanout is still changing, so it gets several tries; a refused attempt leaves its own
+# output behind, so every try clears it first (logs/ul47rb-daily.log: "cannot write output: File exists")
 # The stay-lit verdict: loginwindow's lock window asks for display sleep thirty seconds after a wake on its own, so this shot
 # deliberately waits past that and takes no caffeinate. source=boot with a ~90 kB file is the dark panel, not a frame. What keeps
 # the panel lit is the session's PreventUserIdleDisplaySleep assertion (unit piano-display-hold), so its holder is named here too.
 L ('display hold held by: ' + (Board 'pmset -g assertions | grep -A1 PreventUserIdleDisplaySleep | head -3'))
-$idle = Board 'cd /Users/Shared && rm -f idle.png && sleep 45; for i in 1 2 3 4 5 6; do /usr/local/bin/gop-shot /Users/Shared/idle.png >/tmp/idle.log 2>&1 && break; sleep 2; done; tail -1 /tmp/idle.log; ls -l /Users/Shared/idle.png 2>&1'
+$idle = Board 'cd /Users/Shared && sleep 45; for i in 1 2 3 4 5 6; do rm -f idle.png; /usr/local/bin/gop-shot /Users/Shared/idle.png >/tmp/idle.log 2>&1 && break; sleep 2; done; tail -1 /tmp/idle.log; ls -l /Users/Shared/idle.png 2>&1'
 L ('shot after 45 s idle: ' + $idle)
 if ($idle -match 'source=boot') { L 'panel lit after idle: FAIL - loginwindow slept the panel again: the Aqua session hold (com.unixnu.piano-display-hold) is missing, not loaded in gui/501, or did not survive this boot (docs/results-2026-12-01-the-lock-window-slept-the-panel-thirty-seconds-after-every-wake.md)' }
 
