@@ -171,7 +171,28 @@ if ($probe -notmatch 'PROBE_PRESENT' -and (Test-Path 'out\native-tools\piano-fra
 $probe = (Board 'test -x /Users/Shared/piano-frametime && echo PROBE_PRESENT || echo PROBE_ABSENT')
 if ($probe -match 'PROBE_PRESENT') {
   $ft = Board ("cd /Users/Shared; launchctl asuser 501 sudo -u piano /Users/Shared/piano-frametime --fps 120 --seconds 60 --load 16 >/tmp/ft-" + $Tag + ".json 2>/tmp/ft-" + $Tag + ".err; grep -E '^presented' /tmp/ft-" + $Tag + ".err | tail -1")
-  L ('presented cadence: ' + $ft)
+  L ('presented cadence: ' + $(if ($ft.Trim()) { $ft } else { 'none reported by the probe' }))
+  # Every frame arrives with presentedTime == 0 until the driver sets it (HOLD in docs/drivers/presented-time.md), so the probe's
+  # own line cannot be counted on. Its JSON carries the display-link target timestamps for the same window and the same submitted
+  # drawables, so the leg pulls the file and counts those: one number that moves when the panel stops keeping up.
+  $ftj = Join-Path (Get-Location) ('logs\ft-' + $Tag + '.json')
+  (Str (& scp -P $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR `
+        -o ConnectTimeout=15 ("root@" + $Board + ":/tmp/ft-" + $Tag + ".json") $ftj 2>&1)) | Out-Null
+  $oj = $null; if (Test-Path $ftj) { try { $oj = Get-Content $ftj -Raw | ConvertFrom-Json } catch { } }
+  if ($oj) {
+    if ($oj.presented -and $oj.presented.intervals) {
+      L ('drawable presentedTime cadence: ' + [math]::Round([double] $oj.presented.cadence_hz, 2) + ' Hz, ' + $oj.presented.unique + ' distinct intervals')
+    } else {
+      L ('drawable presentedTime cadence: not reported - zero on ' + $oj.counts.zero_presented_time + ' of ' + $oj.counts.submitted + ' frames, the documented HOLD, not a regression')
+    }
+    if ($oj.display_link_target) {
+      $tc = [math]::Round([double] $oj.display_link_target.cadence_hz, 2)
+      $dlt = $oj.display_link_target
+      $cad = 'display-link target cadence: {0} Hz over {1} intervals, p50/p99 {2}/{3} ms, {4} off the vsync grid, {5} missed vsyncs, {6} duplicates' -f $tc, $dlt.intervals, [math]::Round([double] $dlt.p50_ms, 2), [math]::Round([double] $dlt.p99_ms, 2), $dlt.off_grid_intervals, $dlt.missed_vsync, $dlt.duplicates
+      L $cad
+      if ($tc -lt 55) { L 'cadence: FAIL - below the 55 Hz floor; the desktop baseline in docs/results-2026-11-30-the-panel-scans-120-hz-while-the-desktop-presents-at-60.md is 59.5 Hz' }
+    } else { L 'display-link target cadence: absent from the json' }
+  } else { L ('display-link target cadence: ' + $ftj + ' could not be pulled from the unit') }
   L ('presented json: ' + (Board ("ls -l /tmp/ft-" + $Tag + ".json 2>&1 | tail -1")))
 } else {
   L ('presented cadence: no probe on the unit (' + $probe + '); build tooling/native/piano-frametime on the Mac and copy it to /Users/Shared')
