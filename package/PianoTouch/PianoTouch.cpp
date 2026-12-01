@@ -2259,6 +2259,24 @@ void PianoTouch::frame(uint32_t readUs)
   gestures(now);
 }
 
+// The gesture state machine in its own word, for the console. The frozen pointer the owner reports is one of these words plus
+// a button held with nothing on the glass, and the word is what separates that from a driver that stopped reading frames.
+static const char *gestureModeWord(GestureMode m)
+{
+  switch (m) {
+    case GestureMode::idle: return "idle";
+    case GestureMode::one: return "one";
+    case GestureMode::drag: return "drag";
+    case GestureMode::held: return "held";
+    case GestureMode::two: return "two";
+    case GestureMode::scroll: return "scroll";
+    case GestureMode::pinch: return "pinch";
+    case GestureMode::inert: return "inert";
+    case GestureMode::plain: return "plain";
+  }
+  return "unknown";
+}
+
 void PianoTouch::stats(uint64_t now)
 {
   const uint64_t span = now - fLastStatsMs ? now - fLastStatsMs : 1;
@@ -2267,12 +2285,20 @@ void PianoTouch::stats(uint64_t now)
   types[0] = 0;
   for (unsigned k = 0; k < 8 && fTypeCount[k]; ++k) append(types, sizeof types, used, "%s%u:%u", used ? " " : "", fTypes[k], fTypeCount[k]);
   note("frames at %llu s: %llu reads/s, %llu edges/s; edges %u, reads %u (data %u: checksum ok %u, bad %u, inconsistent %u; handshake %u, "
-       "watchdog %u), read errors %u, counter gaps %u; types {%s}; read %llu us avg, %u max; matrix %s, decoded %u, peak %d; contacts %u",
+       "watchdog %u), read errors %u, counter gaps %u; types {%s}; read %llu us avg, %u max",
        (unsigned long long)((now - fStartMs) / 1000), (unsigned long long)(fReadsSinceStats * 1000ull / span),
        (unsigned long long)(fEdgesSinceStats * 1000ull / span), fEdges, fReads, fData, fGood, fBad, fInconsistent, fHand, fWdt,
-       fReadErrors, fGaps, types, (unsigned long long)(fReads ? fReadUsSum / fReads : 0), fReadUsMax,
-       fMatrix->haveReference ? "referenced" : fMatrix->refType >= 0 ? "learning the reference" : "learning the type", fMatrix->frames,
-       fMatrix->maxDelta, fTracker.downs);
+       fReadErrors, fGaps, types, (unsigned long long)(fReads ? fReadUsSum / fReads : 0), fReadUsMax);
+  // The matrix tail and the live state ride on their own line for the same reason the bad-frame breakdown does: note() caps a line
+  // at 400 characters, so matrix/decoded/peak/contacts sat past the cap and never reached the port. mode, buttons and the last
+  // reported position are the frozen pointer read directly: mode drag or held with buttons 1 and nothing on the glass is macOS
+  // mid-drag for a finger that never lifted (docs/results-2026-12-01-the-display-off-mute-put-the-pointer-in-a-drag-that-never-ended.md),
+  // while mode idle with contacts above zero is a contact the tracker is holding on to by itself.
+  note("frames live: matrix %s, decoded %u, peak %d; contacts %u, in use %u, active %u; mode %s buttons %u at %d,%d%s%s",
+       fMatrix->haveReference ? "referenced" : fMatrix->refType >= 0 ? "learning the reference" : "learning the type",
+       fMatrix->frames, fMatrix->maxDelta, fTracker.downs, trackerLive(fTracker), trackerActive(fTracker, true),
+       gestureModeWord(fGesture.mode), fGesture.buttons, fGesture.px, fGesture.py, fGesture.pending ? ", pending" : "",
+       fGesture.lifting ? ", lifting" : "");
   // The bad-frame breakdown rides on its own line: note() caps a line at 400 characters, so appended here it sat past the cap and
   // never reached the console, which is why a run reported the bad count without ever saying what the bad frames were made of.
   note("frames bad detail: reread %u (%u taken back), bad on edge/level/blind %u/%u/%u, first-diff front/middle/tail/no-whole "
