@@ -10,7 +10,13 @@ $ErrorActionPreference='Continue'
 # resident capture watches even when a round is started from somewhere else.
 $pause = Join-Path (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'logs\usb-console') '.busy'
 function Pause-Wanted {
+  # The marker's first field is the foreground capture's PID: a round that a guard or a killed shell left behind is not a round,
+  # and waiting out the ten minutes for its marker silenced the resident capture through a whole boot (2026-12-01 09:54-10:31).
   if (-not (Test-Path $pause)) { return $false }
+  $fields = (Get-Content $pause -TotalCount 1 -ErrorAction SilentlyContinue) -split ' '
+  if ($fields.Count -gt 0 -and $fields[0] -match '^[0-9]+$') {
+    if (-not (Get-Process -Id ([int]$fields[0]) -ErrorAction SilentlyContinue)) { return $false }
+  }
   return ((Get-Date) - (Get-Item $pause).LastWriteTime).TotalMinutes -lt 10      # an older marker is a crashed capture, not a round
 }
 function Segment([string]$path, [int]$secs) {
@@ -26,6 +32,12 @@ function Segment([string]$path, [int]$secs) {
     if ($stand) {
       foreach ($p in @($ports.Values)) { try { $p.Close() } catch {} }
       if ($ports.Count -gt 0 -or -not $yielded) { Log 'yielding the ports to a foreground capture'; $yielded = $true }
+      if (((Get-Date) - $lastBeat).TotalSeconds -ge $HeartbeatSeconds) {
+        $age = 0.0
+        if (Test-Path $pause) { $age = [math]::Round(((Get-Date) - (Get-Item $pause).LastWriteTime).TotalSeconds, 1) }
+        Log ('standing down: the marker is ' + $age + ' s old, no port opened')
+        $lastBeat = Get-Date
+      }
       $ports.Clear(); Start-Sleep -Milliseconds 500; $deadline = (Get-Date).AddSeconds($secs); continue
     }
     $yielded = $false
