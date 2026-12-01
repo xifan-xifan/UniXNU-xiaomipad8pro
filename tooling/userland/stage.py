@@ -1333,7 +1333,8 @@ def deterministic_tar(tree, prefix):
 APPLY = '''#!/bin/sh
 # piano-userland apply-update.sh (written by tooling/userland/stage.py --live; docs/userland.md section 7): on the tablet, as root,
 # with userland-update.tar next to it. Checks the archive, swaps it in as {staging} (the one before stays as .prev)
-# and runs its install.sh --live detached, so a restart of the shell it came through does not stop it.
+# and runs its install.sh --live detached, so a restart of the shell it came through does not stop it. A console that
+# nohup cannot detach from (pianousb-shell) is noticed after 2 s, and the install runs in the foreground instead.
 #   sh apply-update.sh [ARCHIVE]        then: cat /private/var/db/piano-userland/live.log
 set -eu
 A=${{1:-$(dirname "$0")/userland-update.tar}}
@@ -1347,8 +1348,17 @@ rm -rf "$S.prev"
 [ ! -d "$S" ] || mv "$S" "$S.prev"
 mv "$S.new" "$S"
 mkdir -p /private/var/db/piano-userland
-nohup sh {staging}/install.sh --live > /private/var/db/piano-userland/live.log 2>&1 < /dev/null &
-echo "apply-update.sh: {staging} replaced; install.sh --live runs (pid $!): /private/var/db/piano-userland/live.log"
+L=/private/var/db/piano-userland/live.log
+nohup sh {staging}/install.sh --live > "$L" 2>&1 < /dev/null &
+P=$!
+sleep 2
+if kill -0 "$P" 2>/dev/null; then
+  echo "apply-update.sh: {staging} replaced; install.sh --live runs (pid $P): $L"
+else
+  echo "apply-update.sh: nohup could not detach from this console, so install.sh --live runs in the foreground"
+  sh {staging}/install.sh --live >> "$L" 2>&1 < /dev/null
+  echo "apply-update.sh: install.sh --live finished in the foreground"
+fi
 '''
 
 

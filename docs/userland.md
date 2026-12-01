@@ -361,7 +361,11 @@ line with the installed seed.
 1. checks the archive's sha256 (written into the script);
 2. unpacks it to `/private/var/piano/userland.new` and verifies `SHA256SUMS`;
 3. keeps the current directory as `userland.prev` and moves the new one into place;
-4. runs `install.sh --live` under `nohup`, detached, with its log in `/private/var/db/piano-userland/live.log`.
+4. runs `install.sh --live` under `nohup`, detached, with its log in `/private/var/db/piano-userland/live.log`. Where the
+   console cannot be detached from - `pianousb-shell` answers `nohup: can't detach from console: No such process` - the script
+   sees after 2 s that the job is gone and runs the install in the foreground, so a layer update that arrives over the user
+   pipe completes instead of stopping at that line
+   ([2026-12-01](results-2026-12-01-the-replaced-store-resumed-with-its-marker-and-the-layer-came-back-by-hand.md)).
 
 ### 7.3 Transports
 
