@@ -1,3 +1,23 @@
+## 2026-12-01 15:05 幽灵熄屏根因＝loginwindow 的锁屏窗口；用户态已修；ul47h 套件在跑
+
+- **根因**：`loginwindow` 的 `LWScreenLock` user-activity 信号量一失效就自己调 `SleepDisplay`，固定在唤醒后 30 s；
+  powerd 只是事后被告知（`Received WindowServer call back { State = 0 }`）。所以 `pmset` 治不了：AC
+  `Display Sleep Timer` 设成 10 并读回确认，面板照样 30 s 熄；screensaver `idleTime` 在全局/用户/ByHost 三个域都是 0。
+  `log show --info --last` 在这台原生 27.3 上能用（`--start/--end` 才返回空），这是之前查不动的原因。
+- **修法**：新增用户态单元 `piano-display-hold`（每 Aqua 会话一个 `/usr/bin/caffeinate -d`，`LimitLoadToSessionType Aqua`、
+  `RunAtLoad`、`KeepAlive`）。提交 `83d02f8c` 已推 `origin/main`，`tooling/userland/test-stage.py` 主机测 PASS（37 单元、七个 agent）。
+- **A/B 实机**：无断言 14:42:37 唤醒 → 14:43:07 `Display is turned off` + 串口 `powerstate 0`；有断言（`gui/501` bootstrap）
+  14:46:56 唤醒 → 静置 4 min 32 s 无任何用户输入，无 off、串口无 `powerstate 0`、`gop-shot` = `source=flip` 9,234,646 B。
+- **板子上现在是手装的**：`/Library/LaunchAgents/com.unixnu.piano-display-hold.plist` + `launchctl bootstrap gui/501`，
+  它在 Data 上、重启后仍会被 launchd 加载；**装机集要在下一轮由 `stage.py` 正式带上**（stage 改动会换 seed/trust cache，单独一轮）。
+- `daily-checks.ps1 -Tag ul47r` 全绿，且"静止 45 s 必须 `source=flip`"闸门第一次 PASS（`logs/ul47r-daily.log`：
+  14:56:06 `source=flip ... 9,239,857 B`）。只有 touch axis 仍 inconclusive（要手指，机主不在）。
+- **15:00 起 `overnight-suite.ps1 -Prefix ul47h` 在跑**（3 冷启动 shutdown/console/ABL + 2×2 双向切换带 marker + 写盘中硬复位 + slot re-arm），
+  日志 `logs/ul47h-suite.log`；cold1 已写 `ul47h-cold1` marker（md5 6c4b82f9）。无人值守，不需要机主按键。
+- 旧结论更正与遗留见 `docs/results-2026-12-01-the-lock-window-slept-the-panel-thirty-seconds-after-every-wake.md`：
+  11-29 记的"caffeinate 拦不住"当时成立（那会儿走的是 screensaver 默认 idle），`idleTime=0` 之后剩下的是 `LWScreenLock`，它听断言；
+  `a859b086` 的 GOP hold 不是日用答案（ul48 因不给 power change 完成通知而开不了机），是否回退另议；
+  `routined` 每 10 s 换 pid 向 loginwindow 发 `SACShieldWindowShowing`，未查；10:02-10:28 整机失联仍未归因。
 ## 2026-12-01 13:40 ul47 ?hold???hold ?? GOP ??ul48 ????
 
 - ul47-backlight?`42f09c84?`??????ESP 266 ???????? success=yes/retry=5 ???Data marker ??????? md5
