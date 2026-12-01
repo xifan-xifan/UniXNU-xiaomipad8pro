@@ -68,7 +68,22 @@ L 'night shift: a non-zero pair above means the slice is in the install set; the
 L ('dspp in the snapshot: ' + (([regex]::Matches($s2, 'dspp[01][^\n]*') | ForEach-Object { $_.Value }) -join ' // '))
 L 'note: read the dspp line again with Night Shift switched on in macOS before calling the colour path dead'
 
-# 4. Touch: frames decoded, and where the bad-frame breakdown lives (its own console line since 9caa0866).
+# 4. Touch: whether the driver is alive at all, then frames decoded and where the bad-frame breakdown lives (its own console
+#    line since 9caa0866). piano-touch-stage is published only after step 7 (PianoTouch::serve, package/PianoTouch/PianoTouch.cpp),
+#    so a driver that stopped earlier - a collection linked without the pinned panel images stops at step 5 - published nothing and
+#    every line below this one stayed quiet. The stage is a gate now, not a note.
+$tp = Board 'ioreg -l -w 0 -c PianoTouch'
+$stg = [regex]::Match($tp, 'piano-touch-stage\" = (\d+)')
+$frm = [regex]::Match($tp, 'piano-touch-frames\" = (\d+)')
+if ($tp -notmatch 'IOClass\" = \"PianoTouch\"') { L 'touch: FAIL - no PianoTouch service in the IORegistry: the kext is out of the collection, piano-touch is off the boot line, or its nub never matched' }
+elseif (-not $stg.Success) { L 'touch: FAIL - PianoTouch is in the IORegistry but published no piano-touch-stage, so it stopped before step 7 (frames) and the glass is dead: the run console line FAILED at step N names the step, and N=5 means this collection carries no panel firmware (tooling/k27/build-native-piano-touch.sh refuses that build now)' }
+else {
+  $svn = [long]$stg.Groups[1].Value
+  if ($svn -gt 2147483647) { $svn -= 4294967296 }   # published as uint64_t(uint32_t(...)): a stopped step reads back as its 32-bit two's complement
+  L ('touch stage: ' + $svn + ' (7 = frames; negative = stopped at step ' + (-$svn) + '; 1 survey, 2 smmu, 3 bus, 4 identify, 5 firmware, 6 start, 7 frames)')
+  if ($svn -lt 7) { L ('touch: FAIL - the driver stopped at stage ' + $svn + ' instead of 7, so no finger is read' ) }
+  elseif (-not $frm.Success) { L 'touch: FAIL - stage 7 but no piano-touch-frames property: the frame thread never published' }
+}
 L ('touch frames decoded: ' + (Board 'ioreg -l -c PianoTouch | grep piano-touch-frames | head -1'))
 L 'bad-frame breakdown: the run console line "frames bad detail:" (reread N (M taken back), bad on edge/level/blind, first-diff front/middle/tail/no-whole)'
 # 4b. Which way the glass maps to the picture. The boot argument is only what the driver was told; the probe file is what a
@@ -82,9 +97,9 @@ if (Test-Path $axf) {
     $age = [int](((Get-Date) - [datetime]$j.at).TotalHours)
     L ('touch axis measured: ' + $j.state + ' (' + $j.axis + ', ' + $j.why + ') at ' + $j.at + ', ' + $age + ' h ago')
     if ($j.state -eq 'reversed') { L 'touch axis: FAIL - the glass and the picture disagree, and no acceptance leg counts while they do' }
-    if ($j.state -eq 'inconclusive') { L 'touch axis: inconclusive - rerun tooling/native/touch-axis-probe.ps1 -Judge with both edges tapped' }
-  } else { L ('touch axis measured: ' + $axf + ' is unreadable') }
-} else { L ('touch axis measured: never - run tooling/native/touch-axis-probe.ps1 -Judge -Board ' + $Board + ' -Tag <tag>') }
+    if ($j.state -ne 'normal') { L ('touch axis: FAIL - ' + $j.state + ' (' + $j.why + '): the glass and the picture must agree, and an unmeasured axis is not a pass. tooling/native/touch-axis-probe.ps1 -Judge taps both edges') }
+  } else { L ('touch axis: FAIL - ' + $axf + ' is unreadable, so nothing measured the glass') }
+} else { L ('touch axis: FAIL - never measured on this machine; run tooling/native/touch-axis-probe.ps1 -Judge -Board ' + $Board + ' -Tag <tag> with both edges tapped') }
 
 # 5. The rest of the daily picture.
 L ('gpu: ' + (Board 'sysctl -n machdep.piano_gpu_state machdep.piano_gpu_busy 2>&1'))

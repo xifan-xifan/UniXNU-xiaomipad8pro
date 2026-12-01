@@ -22,7 +22,9 @@
 # prints which one is used; absent or invalid: the linear map. Neither the file, its path nor its hash is in any committed file.
 # The images (the stock OS3.0.303.0 odm_a files, pinned below as xiaomipad-8pro-mainline firmware/piano-input.json pins them) are
 # Novatek's/Xiaomi's and never committed: they are copied into the ignored out/native-kexts/PianoTouch/firmware and .incbin'd from
-# there. A missing one is left out (with a warning); one that is not the pinned file stops the build.
+# there. A missing one stops the build, as does one that is not the pinned file: an install set whose collection carries
+# no image for the panel it meets leaves the touch screen dead at step 5, and the daily checks could not see it. Say it on
+# purpose with PIANO_TOUCH_NO_FIRMWARE=1 (a host-side test build, never an image).
 set -euo pipefail
 D=$(cd "$(dirname "$0")/../.." && pwd)
 . "$D/tooling/k27/k27-tree.sh"; K=$PIANO_K27_TREE
@@ -46,7 +48,7 @@ for PANEL in boe:b7999389d49decb14019e24ce68c6fbb0a388e26391b9b0ab913e285c5e44c6
     printf '%s\n' "__asm__(\".section __DATA,__const\\n.p2align 3\\n.globl _piano_touch_firmware_$NAME\\n_piano_touch_firmware_$NAME:\\n.incbin \\\"$DST\\\"\\n.p2align 3\\n.globl _piano_touch_firmware_${NAME}_size\\n_piano_touch_firmware_${NAME}_size:\\n.quad $BYTES\\n\");" \
       "const char piano_touch_firmware_${NAME}_sha[] = \"$SHA\";" >> "$GEN.tmp"
   else
-    [ "${PIANO_TOUCH_NO_FIRMWARE:-0}" = 1 ] || echo "Warning: no $SRC: PianoTouch built without the $NAME image (step 5 stops on that panel)" >&2
+    [ "${PIANO_TOUCH_NO_FIRMWARE:-0}" = 1 ] || { echo "Error: no $SRC: PianoTouch would carry no $NAME image and the touch screen stops at step 5 on that panel (lcd-id gpio100 picks the panel). Put the pinned image in $PIANO_TOUCH_FW_DIR, or say it on purpose with PIANO_TOUCH_NO_FIRMWARE=1." >&2; exit 1; }
     rm -f "$DST"
     printf '%s\n' "__asm__(\".section __DATA,__const\\n.p2align 3\\n.globl _piano_touch_firmware_$NAME\\n_piano_touch_firmware_$NAME:\\n.quad 0\\n.globl _piano_touch_firmware_${NAME}_size\\n_piano_touch_firmware_${NAME}_size:\\n.quad 0\\n\");" \
       "const char piano_touch_firmware_${NAME}_sha[] = \"none\";" >> "$GEN.tmp"

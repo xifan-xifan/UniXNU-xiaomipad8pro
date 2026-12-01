@@ -115,6 +115,16 @@ if ($verdict -match '"state":"normal"') { $astate = 'PASS' }
 elseif ($verdict -match '"state":"reversed"') { $astate = 'FAIL' }
 elseif ($verdict) { $astate = 'inconclusive' }
 Add 'touch axes match the picture' $astate (@($verdict) + @($axis) + @($flip))
+# Whether the driver got to the glass at all. The stage line is the machine-readable half of the touch row: a collection linked
+# without the pinned panel images stops the driver at step 5, and the axis row above stayed 'missing' instead of saying so.
+$tlive = GrabFiles ('logs\' + $Stem + '*-daily.log') 'touch stage:|touch: FAIL|touch frames decoded:'
+$tstate = 'missing'
+if ($tlive -match 'touch: FAIL') { $tstate = 'FAIL' }
+elseif ($tlive -match 'touch stage: (-?\d+)') {
+  $tstage = [int]$Matches[1]
+  if ($tstage -ge 7) { $tstate = 'PASS' } else { $tstate = 'FAIL' }
+}
+Add 'touch driver reaches the glass (stage 7)' $tstate @($tlive)
 foreach ($one in @(@('single-frame hardware decode', 'decode:'), @('continuous on-screen playback', 'playback:'), @('class A / passd policy', 'class A'), @('audio state', 'audio spk|audio after loop'), @('presented cadence while animating', 'presented cadence:'))) {
   $hit = GrabFiles ('logs\' + $Stem + '*-daily.log') $one[1]
   # A line saying the leg was not asked for, or was skipped outside the audio window, proves the pass reached that point, not
