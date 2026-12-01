@@ -1,3 +1,25 @@
+## 2026-12-01 09:55 ul46 装机集（触摸不再跟屏幕静音）＋台架掉线
+
+- 病根写进 `docs/results-2026-12-01-the-display-off-mute-put-the-pointer-in-a-drag-that-never-ended.md`：
+  WindowServer 自己有个 30 秒息屏定时器（`displaysleep 0`、系统级 screensaver `idleTime=0`、`caffeinate -di` 压住断言都拦不住，
+  实测 09:38:26 亮→09:38:57 灭），屏一灭 PianoTouch 按 `piano-display-power` 把触摸整条静音
+  （串口 `display off: touch muted`，读帧 120/s→8-11/s，机主按屏时一条 `gestures at` 都没有）；
+  灭屏前没送出的按下把 macOS 钉在拖拽态：`piano-pointer` 读到 `buttons left=1`、指针在 x 1166..1167、y 1003..1029 之间抖，
+  12 s 60 次采样次次 left=1；`piano-pointer release` 投 button-up 无效（内核还在按下），一次息屏/唤醒走 `restart()` 才清掉。
+- 装机集 ul46：`out/persistent/ul46-touchwake.img` 1073741824 B SHA-256 `9f91aa55a94d12d947e952d45328488293519c975926debe9dcca5ddefce1b62`，
+  只比 ul45 多一个 `--arg piano-touch-display=0`；构建要带 `PIANO_UNIT_PROFILE=/Users/zhangqi/Codex/piano-unit/piano-7ccdd855-shim.json`。
+  `esp-write-round.ps1 -Tag ul46`（`logs/ul46-flash.log`）：266 extent 读回逐段一致、备份集与 boot_a/init_boot_a/boot_b 逐张不变、
+  Data marker 读回、首发 `pool=793/1280M`、store `state 2 … 117735999 (seed b2583ea5 matches)`。
+- **ul45 那套验收腿在 ul46 上要重跑**（三次冷启动、两轮双向切换、Data 读回、正常重启、写盘中硬复位、日用仪表）；
+  `piano-touch-display=0` 是否真能让手指点亮屏幕也还没验，装完最后一次 `fastboot reboot` 后台子就从台架消失了
+  （`fastboot devices` 空、COM5/6/7 掉、192.168.31.98 自 09:44:35 `pulse LOST` 起不通）。常驻采集 96248、board-pulse 17236 还开着。
+- A 槽位标志回退：ul46 这轮 `slot-successful:a = no`、`slot-retry-count:a = 5`（上一轮写到 yes、retry 4）。
+  `slot-success-crc` 的写位没保住，验收腿开始前得先看它会不会继续往下扣。
+- 新工具（已 push `21b35e96`）：`tooling/native/piano-pointer.c`（once/watch/windows/release，Mac 上编好拷过去）、
+  `drag-burst.sh`（连拍＋tar 回收，`desktop-stall-snapshot.ps1` 那次拉回空包时改用它）、`input-state-probe.sh`、
+  `touch-monitor.ps1`（指针连续 15 s 不动就把串口里最新的 reads 行抄进日志）。
+  `piano-pointer windows` 以 root over ssh 跑不通（`CGWindowListCopyWindowInfo failed`），只有 once/watch 可用。
+
 ## 2026-12-01 01:50 ul45 验收腿跑完（failures=0）＋硬复位恢复通过
 
 - `logs/ul45-rounds.log` 01:16:40-01:42:56：cold1/2/3 三腿 PASS（marker 写盘、重启、读回，boot-guard `healthy after 180 s`），

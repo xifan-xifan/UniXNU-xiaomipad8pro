@@ -929,3 +929,17 @@ plus `k273-store-header.img` `e36018d4...` (the old `bb6dd1c3` store header, sho
   `mac-lan:~/Codex/piano-esp`@`45ef4b3a`，boot_a 沿用 `boot-a-combined-ul18-sealed.img`（`624535ff...`）。
   首发 `logs/ul45-flash.log`、`logs/usb-console/ul45-first-com.log`：`flip X 0, Y 1`，`pool=839/1280M` 空载，
   ESP 写盘读回 `eb5d80bb...`，boot_a/init_boot_a/boot_b 逐张不变。
+
+
+## ul46 (2026-12-01 morning)
+
+- `out/persistent/ul46-touchwake.img` 1073741824 B SHA-256 `9f91aa55a94d12d947e952d45328488293519c975926debe9dcca5ddefce1b62`
+  —— `build-k273-esp.py --base out/persistent/ul45-touchflip.json --entry macos --root-part linux_rootfs --name ul46-touchwake
+  --switcher --arg piano-touch-display=0 --expect-seed b2583ea517732505 --expect-store-part linux_data --expect-store-lba 117735999`，
+  构建机 `mac-lan:~/Codex/piano-esp`@`45ef4b3a`，并且带 `PIANO_UNIT_PROFILE=/Users/zhangqi/Codex/piano-unit/piano-7ccdd855-shim.json`
+  （不带它按参考机算出 `data-store-lba=117998394` 直接拒）。boot_a 沿用 `boot-a-combined-ul18-sealed.img`（`624535ff...`）。
+  `esp-write-round.ps1 -Tag ul46` 只写 ESP：266 段逐段读回一致，ESP 备份集与 `boot_a`/`init_boot_a`/`boot_b` 逐张不变，
+  Data marker 写前读后对得上（`logs/ul46-flash.log` 的 phase 1/4/7）。
+  首发的串口抓取这次没留下东西：`logs/usb-console/ul46-first-com.log` 是 0 字节，`flip X 0, Y 1`、`pool=793/1280M`
+  那几行只存在于轮次当时的输出里，不能当证据，所以首次开机只按 marker 读回记账，内核行由下一轮重抓。改这一位的理由见
+  `docs/results-2026-12-01-the-display-off-mute-put-the-pointer-in-a-drag-that-never-ended.md`。
