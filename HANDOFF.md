@@ -1,3 +1,11 @@
+## 2026-12-01 21:40 第一次真的去睡：park 过了，freeze 没集齐 ack（0xfe）；诊断集已写回装机集
+
+- **S1 跑起来了但没过**：诊断集 `ul59-sleep.img` `e0c159d5…`（只在 ul47 的 ADT 尾加 piano-sleep=1 state=0 test=180 count=3 max=30，KC/ADT/信任缓存/种子/LBA 全同），21:15 与 21:32 两次开机都是 `piano-sleep: suspend 1 aborted: CPUs 0xfe did not stop taking interrupts within 100 ms`，`woke after` 0 次、`suspends 1 (aborted 1)`、无重启、Data 完好。机制读法与复现 `docs/results-2026-12-01-the-first-real-suspend-attempt-aborts-at-the-freeze-handshake.md`。
+- **三条附带**：`pmset sleepnow` 根本不进内核（`pmset -g log` 无条目，而 `PreventSystemSleep 0`）；abort 后 Wi-Fi 不回来、`com.unixnu.piano-wifi-join` kickstart 也没用，只有重启恢复；abort 后同一开机里 test caller 不再请求下一次（`suspends` 停在 1）。
+- **通道**：COM6 `piano-shell.ps1` 与 COM5 `reset` 第一次真正救场（网络全丢时唯一能用的两条）；`capture-com.ps1` 要带 `-ExcludePorts COM6,COM7` 才不抢 shell 的端口。
+- **现场**：`ul47-backlight.img` `42f09c84…` 正在写回（`logs/ul59back-flash.log`），NAS 备份集 `persistent-boot-20261201-214026-ypz39kiz`；`boot_a` `df6d5a18…` 全程未动。v2 §12 的“睡眠”仍是未测，只是失败点定了。
+- **下一步**：先拿 per-CPU 的 freeze 证据 —— `piano_park_windows`/`piano_park_swallowed` 现在没导出，考虑随下一发 KC 带一个只读 sysctl（同一份 kernel 源，不引入新版本）；顺带把 abort 后 radio 不 restart 这条记给 `docs/drivers/wifi-toggle-rejoin.md`。
+
 ## 2026-12-01 20:45 v2 §12 日用验收表逐条对账完成；另起 capture 抢端口让一轮冷启动空转，判据已修
 
 - **逐条打分落文档**：`docs/results-2026-12-01-the-daily-acceptance-table-scored-item-by-item-against-machine-evidence.md`。机器能测的这轮全测了：启动/重启（今天第 4、5 次冷启动 `ul58-cold1`/`ul58-cold2` 都读回 marker、`kern.boottime` 变新、console 里 guard healthy 与 store `state 2`）、网络（DHCP 43200 s 租约、DNS、`apple.com` 200/254 KB/0.65 s、连打五次 0.12-0.73 s、从 Mac `:8000` 持续拉 64 MB 用 30.11 s = 2,228,840 B/s）、Safari 冷启动（pid 3700、WebContent 144 MB、WebKit.GPU 681 MB）、存储读数（Data 余 22 Gi，`store errors=0`）。剩下两类：要手指/耳朵的四项（无机主窗口）、睡眠与外设（得先设计成失败也能自己回来的跑法）。
