@@ -187,6 +187,7 @@ struct Config {
   uint32_t bootPercent = 45;   // piano-backlight-level: a found level above this share of the range is lowered to it; 0: as found
   bool bootForce = false;      // piano-backlight-level given explicitly: set even when the found level is lower
   bool lidWatch = false;       // piano-backlight-lid=1: the cover's hall sensor closed -> backlight off
+  bool stayLit = false;        // piano-backlight-stay-lit=1: WindowServer's off with the system awake keeps the panel lit
   bool readFlags = false;      // piano-backlight-flags=1: the survey reads FLAG (0x0f), which clears its latched faults
   bool autoAllowed = false;    // piano-backlight-auto=1: ambient targets taken (automatic brightness)
   bool android = false;        // use the bounded SDR range if both ICs support the reference mapping
@@ -271,6 +272,7 @@ class Controller {
          exponential_ ? "exponential" : "linear", steps_.count(), steps_.at(0), steps_.at(steps_.count() - 1), cfg_.floor,
          cfg_.lidWatch ? "closed -> off (piano-backlight-lid=1)" : "not acted on");
     controlled_ = control_ = true;
+    if (cfg_.stayLit) note("stay-lit: WindowServer's off with the system awake will not darken the panel (piano-backlight-stay-lit=1)");
     apply();
     return true;
   }
@@ -288,8 +290,16 @@ class Controller {
     rawApi_ = api;
     if (!on && !armed_) return;
     if (on) armed_ = true;
-    displayOn_ = on;
-    if (!on) ambient_.invalidate();
+    // piano-backlight-stay-lit=1: this unit answers an idle-blank request no displaysleep or screensaver domain stops (a 30 s
+    // WindowServer off with the system awake that no assertion, wake path or HID activity turns back on). While the system is
+    // awake that request keeps the panel lit; system sleep still darkens through sleep(), and the lid still decides.
+    const bool held = cfg_.stayLit && !on && system != 0;
+    if (held != stayLitHeld_)
+      note(held ? "display off ignored (piano-backlight-stay-lit=1): lit while the system is awake"
+                : "stay-lit released: the panel follows the display again");
+    stayLitHeld_ = held;
+    displayOn_ = on || held;
+    if (!on && !held) ambient_.invalidate();
     apply();
   }
   // A system sleep (docs/power.md 4; setPowerState off / on): asleep -> BL_EN cleared on both ICs whatever the display says (the
@@ -763,6 +773,7 @@ class Controller {
   bool rawSeen_ = false, rawOn_ = false;
   uint32_t rawSystem_ = 0, rawApi_ = 0;
   int lid_ = -1;
+  bool stayLitHeld_ = false;
   uint16_t code_ = 0, ceiling_ = kFullScale, matchedCode_ = kFullScale + 1;
   uint32_t errors_ = 0, failedAttempts_ = 0, writes_ = 0;
   bool pwmFull_ = false, pwmQualified_ = true, pwmWakePending_ = false;

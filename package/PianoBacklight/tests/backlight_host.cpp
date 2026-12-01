@@ -400,6 +400,50 @@ static void testDisplayAndSteps()
   CHECK(q.lines.size() - lines <= 24);
 }
 
+// piano-backlight-stay-lit=1: this unit's idle blank (WindowServer's off with the system still awake, a request no pmset,
+// screensaver domain, assertion or wake path turns back on) must not darken the panel; system sleep and the lid still do.
+static void testStayLit()
+{
+  Model m;
+  m.setFound(0, 812, true);
+  m.setFound(1, 812, true);
+  Controller c(m);
+  Config cfg = config();
+  cfg.stayLit = true;
+  c.configure(cfg);
+  c.survey();
+  CHECK(c.start() && m.logged("stay-lit: WindowServer's off with the system awake will not darken the panel"));
+  c.display(true, 1, 1);
+  CHECK(m.lit(0) && m.lit(1));
+  const size_t before = m.trace.size();
+  c.display(false, 1, 0);   // the phantom: WindowServer off, the system awake: nothing is written, the panel stays lit
+  CHECK(m.trace.size() == before && m.lit(0) && m.lit(1) && m.logged("display off ignored (piano-backlight-stay-lit=1)"));
+  c.display(false, 0, 0);   // the display's word with the system off too: handed back, dark
+  CHECK(!m.lit(0) && !m.lit(1) && m.logged("stay-lit released: the panel follows the display again"));
+  c.display(true, 1, 1);
+  CHECK(m.lit(0) && m.lit(1));
+  // A system sleep darkens with stay-lit on, and a wake restores it.
+  c.sleep(true);
+  CHECK(!m.lit(0) && !m.lit(1));
+  c.sleep(false);
+  CHECK(m.lit(0) && m.lit(1));
+  // The lid keeps its vote.
+  Config withLid = cfg;
+  withLid.lidWatch = true;
+  Model l;
+  l.setFound(0, 812, true);
+  l.setFound(1, 812, true);
+  Controller cl(l);
+  cl.configure(withLid);
+  cl.survey();
+  CHECK(cl.start());
+  cl.display(true, 1, 1);
+  cl.lid(0);
+  CHECK(!l.lit(0) && !l.lit(1));
+  cl.lid(1);
+  CHECK(l.lit(0) && l.lit(1));
+}
+
 static void testLid()
 {
   // Not watched: nothing written on a closed lid.
@@ -1401,6 +1445,7 @@ int main()
   testSurvey();
   testBootLevel();
   testDisplayAndSteps();
+  testStayLit();
   testLid();
   testSleep();
   testFailures();
