@@ -91,8 +91,25 @@ L ('display path flags: ' + (Board 'sysctl -n machdep.piano_dpu_clean_threads ma
 L ('battery: ' + (Board 'pmset -g batt | head -2'))
 L ('boot guard: ' + ((Board 'sysctl -n machdep.piano_boot_guard machdep.piano_bootflag') -join ' '))
 
+# 5b. The two playback legs read one clip through one probe, and both files live on Data: a store that was started over has
+# neither, and the leg printed an empty line instead of saying so (logs/ul54-daily.log 18:34:58: "decode:" with nothing after it).
+# out/native-tools is where the Windows side keeps them; their digests are the 2026-12-01 row of artifacts/ARTIFACTS.md.
+$vid = Board 'test -x /Users/Shared/piano-play-probe && test -f /Users/Shared/piano-1080p30.mp4 && echo VIDEO_PRESENT || echo VIDEO_ABSENT'
+if ($vid -notmatch 'VIDEO_PRESENT') {
+  foreach ($f in 'piano-play-probe', 'piano-1080p30.mp4') {
+    if (-not (Test-Path ('out\native-tools\' + $f))) { L ('playback inputs: out\native-tools\' + $f + ' is not on this host (build it on the Mac: tooling/native/piano-play-probe.m, tooling/native/piano-play-check/piano-make-clip.m)') }
+    else {
+      (Str (& scp -P $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=15 ('out\native-tools\' + $f) ("root@" + $Board + ":/Users/Shared/" + $f) 2>&1)) | Out-Null
+    }
+  }
+  $vid = Board 'chmod 755 /Users/Shared/piano-play-probe 2>/dev/null; md5 -q /Users/Shared/piano-play-probe /Users/Shared/piano-1080p30.mp4 2>&1; test -x /Users/Shared/piano-play-probe && test -f /Users/Shared/piano-1080p30.mp4 && echo VIDEO_PRESENT || echo VIDEO_ABSENT'
+  L ('playback inputs staged: ' + (($vid -split "`r?`n" | Where-Object { $_ -ne '' }) -join ' / '))
+}
+
 # 6. The single frame the video toolchain has to produce on demand: decoded to BGRA in an IOSurface, identified by its content hash.
-L ('decode: ' + ((Board "/Users/Shared/piano-play-probe -A -f /Users/Shared/piano-1080p30.mp4 2>&1 | grep -E 'track |frame0 pts'") -join ' '))
+$decode = Board "/Users/Shared/piano-play-probe -A -f /Users/Shared/piano-1080p30.mp4 2>&1 | grep -E 'track |frame0 pts'"
+L ('decode: ' + ($decode -join ' '))
+if (-not ($decode -join ' ').Trim()) { L 'decode: nothing from the probe - the two inputs above are what it reads, and a probe that is there but refused says so on the line above' }
 L ('wi-fi: ' + ((Board "ifconfig en0 | grep -E 'inet |netmask'; route -n get default 2>&1 | grep -E 'gateway|interface'") -join ' '))
 
 # 7. The leg that makes sound.

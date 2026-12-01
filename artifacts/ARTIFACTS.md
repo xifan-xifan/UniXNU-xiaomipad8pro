@@ -971,3 +971,17 @@ ul50 与 ul47 逐字节比对：boot args 全集一致（各自 entry 行 + 自�
 因此改形的 `unixnu.toml` 不同。`git diff --stat 2b2f6753..39edb0c4 -- package/` 只有 `package/PianoBacklight`，而它只改灯控的
 `displayOn_`。过程与判断写在
 `docs/results-2026-12-01-the-kernel-rebuilt-at-the-tip-reset-itself-fifty-seconds-in.md`。
+
+## 2026-12-01 - the playback inputs, rebuilt after the Data store was started over
+
+- `piano-play-probe` (from `tooling/native/piano-play-probe.m`) 57,120 bytes
+  `5a5ed689e4cd796101ee80af4f1b5dbbd02858ba7706d15e683df077d8206c58` - rebuilt on `mac-lan` the way the 2026-11-28 row records it
+  (`xcrun clang -arch arm64 -mmacosx-version-min=14.0 -fobjc-arc`, AppKit/AVFoundation/CoreMedia/CoreVideo/IOSurface, ad hoc
+  `codesign -s -`). Same size as that artifact, different bytes: the store restart took the staged copy with the rest of Data, and
+  the 11-28 binary is not reproducible on the SDK this Mac has now. Host copy `out/native-tools/piano-play-probe` (not in git);
+  `daily-checks.ps1` copies it to `/Users/Shared` when the board has neither input, and the board-side digest is recorded with the
+  leg that first runs it.
+- `piano-1080p30.mp4` 1,019,562 bytes `5b590221924780946b18b142d6b1a79a5f1b4f41cb6611913bbc4ac808d3b24b` - made by
+  `piano-make-clip piano-1080p30.mp4 1920 1080 30 30` (`tooling/native/piano-play-check/piano-make-clip.m`, 900 frames of avc1
+  1920x1080 at 30 fps). The 2026-11-28 clip was the same size with different bytes, so the leg now grades what the probe reports
+  rather than the clip's digest.
