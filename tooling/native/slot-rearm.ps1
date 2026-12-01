@@ -58,6 +58,15 @@ if (-not (Wait-Abl)) { Log 'FAIL: no fastboot device after the console reset'; e
 Log 'ABL A/B:'
 $pre = Get-Slot
 $needs = ($pre['slot-successful:a'] -ne 'yes') -or ($pre['slot-retry-count:a'] -match '^[0-3]$')
+# An unreadable flag is not a reason to write the GPT. The same read comes back empty after a flaky USB reset, and the write
+# below edits both GPT copies, so an unreadable state reboots back to macOS and leaves the call to a person; -Force overrides.
+if ((-not $Force) -and (@($pre.Values) -contains 'unreadable')) {
+  Log 'FAIL: the A/B flags did not read cleanly; refusing to write the GPT on an unreadable state'
+  Str (& $Fastboot -s $Id reboot 2>&1) | Out-Null
+  $up = Wait-Board $BootSeconds
+  if (-not $up) { Log 'FAIL: the board did not come back to macOS'; exit 1 }
+  Log ("macOS again: " + $up + "; re-arm needs a person"); exit 3
+}
 if ($CheckOnly) {
   Log ('check-only: ' + $(if ($needs) { 'the bit does need re-arming' } else { 'the flags are fine' }) + '; rebooting back to macOS')
   Str (& $Fastboot -s $Id reboot 2>&1) | Out-Null
