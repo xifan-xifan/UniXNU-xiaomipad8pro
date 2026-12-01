@@ -793,3 +793,13 @@ digitizer's positions itself (a tap at panel (400, 1800) under 90 degrees landed
 native positions now default to the panel's axes (`piano-touch-native-axes=0`: the rotated desktop's). What AppKit makes of touches in a
 view without its own touch handling, by design: a pan is a left-mouse drag (scrolling comes from NSScrollView's touch scrolling), a
 two-finger single tap is nothing (a two-finger double tap is smart magnify; the secondary click is the long press).
+
+### 19. Which way a tap lands is now graded, not assumed (2026-12-02)
+
+`piano-touch-flip` (0..3, bit 0 X, bit 1 Y, anything else auto) decides where a tap lands, and on this unit it has been
+moved four times across the install sets while the owner kept reporting a reversed Y. The knob is now gated on both sides:
+the axis probe records the flip and `piano-dpu-flip` it measured under plus the stage the driver reached, one live verdict
+file per axis, `daily-checks` fails any axis whose verdict was not taken under this boot's knobs, the acceptance record
+needs both axes, and `esp-write-round` refuses an image that moves `piano-touch-flip` away from the newest measured-good
+verdict unless `-AllowTouchFlip` says the move is the point. [Why the gate is shaped like
+this](../results-2026-12-02-the-touch-axis-became-a-gate-on-both-sides-of-the-flash.md).

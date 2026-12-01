@@ -4,7 +4,7 @@
 # -> console-captured first boot -> marker read back -> the diagnostics the caller asked for. -Board is the Wi-Fi address,
 # because after `fastboot reboot` the link-local 169.254.80.2 stops answering for minutes (logs/../../docs/results-2026-11-29-the-install-set-is-ul25-quiet-*.md).
 param([Parameter(Mandatory=$true)][string]$ESP,[Parameter(Mandatory=$true)][string]$Expect,[string]$Tag='ul',
-      [string]$Board='192.168.31.98',[string[]]$Diag=@('dpu-snapshot','shot'),[switch]$FromAbl)
+      [string]$Board='192.168.31.98',[string[]]$Diag=@('dpu-snapshot','shot'),[switch]$FromAbl,[switch]$AllowTouchFlip)
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $LOG = "logs\$Tag-flash.log"
 function L([string]$m) { Add-Content -Path $LOG -Value ((Get-Date -Format 'HH:mm:ss') + ' | ' + $m) }
@@ -31,6 +31,27 @@ if (Test-Path $rec) {
   $d = (& python tooling\k273\check-daily-args.py $rec 2>&1)
   L ('daily-args: ' + (($d | Select-Object -Last 1)))
 } else { L 'daily-args: no build record beside the image, not checked' }
+# The touch axis is the leg only a finger can grade, so it is the leg that ships wrong in silence: piano-touch-flip moved
+# four times and the reversed Y went back onto the board each time, because nothing compared the new image with the last
+# verdict a finger actually gave. Refuse the write when this image moves piano-touch-flip away from the newest measured-good
+# record; -AllowTouchFlip is the owner asking for exactly that move.
+if (-not $AllowTouchFlip) {
+  $good = @()
+  foreach ($c in @(Get-ChildItem -Path 'logs' -Filter 'touch-axis-*.json' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)) {
+    $t = (Get-Content $c.FullName -Raw)
+    if ($t -match '"state":"normal"' -and $t -match '"flip":"([0-9a-z]+)"') { $good += [pscustomobject]@{ flip = $Matches[1]; file = $c.Name } }
+  }
+  if ($good.Count) {
+    $espFlip = ''
+    if (Test-Path $rec) { $rt = Get-Content $rec -Raw; if ($rt -match 'piano-touch-flip=([0-9a-z]+)') { $espFlip = $Matches[1] } }
+    if (-not $espFlip) { $espFlip = 'absent' }
+    if ($espFlip -ne $good[0].flip) {
+      L ('touch-flip: FAIL-0c ' + $ESP + ' runs piano-touch-flip=' + $espFlip + ' but the newest measured-good axis verdict (' + $good[0].file + ') was taken under ' + $good[0].flip + '. The reversed Y has been flashed this way four times: re-measure the axis on the new set, or pass -AllowTouchFlip when moving the knob is the point of the round.')
+      exit 9
+    }
+    L ('touch-flip: ' + $espFlip + ' as measured good in ' + $good[0].file)
+  } else { L 'touch-flip: no measured-good axis verdict on this machine, so nothing to compare this image against' }
+} else { L 'touch-flip: -AllowTouchFlip given, the configured value is not being compared' }
 if ($FromAbl) {
   if (-not (Fb)) { L 'FAIL-0b -FromAbl but no fastboot device on the wire'; exit 8 }
   L 'phase 1/2 skipped (-FromAbl): already in ABL, so the markers already on Data are the ones read back in phase 4'

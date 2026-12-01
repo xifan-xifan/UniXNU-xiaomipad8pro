@@ -1,3 +1,12 @@
+## 2026-12-02 02:10 触摸进校验清单：刷之前和刷之后各一道门，轴向判据绑在当时的 boot args 上
+
+- 反复出现的不是驱动坏，是 `piano-touch-flip` 在装机集之间被手改（ul31 0 -> ul35 2 -> ul41 0 -> ul45 2），而校验表里的轴向那一行读的是"最近一次探针"的单个文件：左右能顶替上下，旧配置下量的 normal 能一直绿到新配置。现在判据绑死了：探针把量的时候板子上的 `piano-touch-flip`/`piano-dpu-flip`/`piano-touch-stage` 一起记进记录，`logs\touch-axis-ud-live.json` 与 `-lr-live.json` 各管一条轴。
+- `daily-checks` 4c 逐轴判：没量过 = FAIL 并给出该跑的命令和该点的两条边；量过但不是这台机子写的（没有 flip 字段）= FAIL；量时的 flip 与本启动不同 = FAIL 并写出两个值。`acceptance-summary` 那行改成两条轴都要过，且必须与装机集配置的 flip 一致。
+- 顺手修了 `touch driver reaches the glass` 的假 FAIL：它的 `touch: FAIL` 分支把轴向那两行的 FAIL 也吃了，所以 stage 7、`piano-touch-frames=9306` 的 ul64d 被记成"驱动没到玻璃"。现在只认驱动自己的四条 FAIL 文案，同一份日志重跑给 PASS。
+- **刷之前的门**：`esp-write-round` 从镜像的构建记录里读 `piano-touch-flip`，与 `logs\touch-axis-*.json` 里最近的 measured-good 判据不一致就 `FAIL-0c`/exit 9 拒绝写盘；`-AllowTouchFlip` 是给"这轮就是来挪这个旋钮"用的。刻意不把 `piano-touch-flip` 写进 `configs/daily-boot-args.json`：那值是这块屏和本机校准的属性，不是批过的常量，钉进去等于把当时恰好装上的那个值当真理。
+- 主机侧已验：无判据/一条轴配置不符/旧记录没有 flip/两条轴都符/刷盘门放行与拒绝，五种情形都对；`acceptance-summary -Prefix ul64` 重跑正常，`ul64d` 的 stage 行由 FAIL 变 PASS。细节 `docs/results-2026-12-02-the-touch-axis-became-a-gate-on-both-sides-of-the-flash.md`。
+- **待实机**：装机集上要各跑一发 `touch-axis-probe -Judge -Axis ud` 和 `-Axis lr`（只有这个要手指），之后 `daily-checks` 才可能有两条 PASS；在那之前校验表的轴向行是 `missing`，刷盘门也没有可比对的判据。机主报的"触摸开始管用、后来完全不动"是另一件事（stage 7、帧计数在涨），下次那台开机时用 `ioreg` 两次相减看 `piano-touch-frames` 是否还在走。
+
 ## 2026-12-02 00:20 合成端基线其实是 120 Hz，不是 59.5 Hz；验收表的"60/120 缺口"重定性为满负荷 swap 的每帧代价
 
 - 三发同参数实测（`piano-frametime --fps 120 --seconds 60 --load 16`，读 `display_link_target`）：恢复的 B 站标签页在放 = **57.63 Hz**（p50 16.679 ms、missed 3729、WindowServer 99.9 %）；杀掉 Safari/WebKit 静置 20 s = **119.42 Hz**（p50=p99=8.333 ms、off-grid 34/7164）；Safari 放回去跑整套 `daily-checks -Tag ul64cad` = **120.00 Hz**（7198 间隔、0 off-grid、0 missed）。

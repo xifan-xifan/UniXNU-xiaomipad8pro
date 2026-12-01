@@ -108,21 +108,38 @@ if ($daily) { Add 'daily instruments' 'evidence' $daily } else { Add 'daily inst
 # The touch axes. The configured flip says what the driver was told; the probe says what a finger measured on the glass.
 # Only the measurement can pass this row, because the flip read as configured on every boot that the owner saw reversed.
 $flip = GrabFiles ('logs\' + $Stem + '*-daily.log') 'touch flip configured:'
-$axis = GrabFiles ('logs\' + $Stem + '*-daily.log') 'touch axis measured:|touch axis: FAIL'
-$verdict = Grab 'logs\touch-axis-latest.json' '"state":"(normal|reversed|inconclusive)"'
-$astate = 'missing'
-if ($verdict -match '"state":"normal"') { $astate = 'PASS' }
-elseif ($verdict -match '"state":"reversed"') { $astate = 'FAIL' }
-elseif ($verdict) { $astate = 'inconclusive' }
-Add 'touch axes match the picture' $astate (@($verdict) + @($axis) + @($flip))
+$cfgline = [string](@($flip | Select-Object -Last 1))
+$liveFlip = [regex]::Match($cfgline, 'piano-touch-flip=([0-9a-z]+)').Groups[1].Value
+$axis = GrabFiles ('logs\' + $Stem + '*-daily.log') 'touch axis (ud|lr) measured:|touch axis (ud|lr): (FAIL|PASS)'
+$astate = 'missing'; $av = @()
+foreach ($ax in 'ud', 'lr') {
+  $raw = Grab ('logs\touch-axis-' + $ax + '-live.json') '"state":"(normal|reversed|inconclusive)"'
+  $txt = ''
+  if (Test-Path ('logs\touch-axis-' + $ax + '-live.json')) { $txt = (Get-Content ('logs\touch-axis-' + $ax + '-live.json') -Raw) }
+  $mflip = if ($txt -match '"flip":"([0-9a-z]+)"') { $Matches[1] } else { '' }
+  $one = $ax + ' ' + [regex]::Match(($raw -join ' '), '"state":"(\w+)"').Groups[1].Value + ' at ' + [regex]::Match($txt, '"at":"([^"]+)"').Groups[1].Value + ' flip=' + $(if ($mflip) { $mflip } else { 'unrecorded' })
+  if (-not $raw) { $av += ($one + ' -> never measured'); $astate = 'missing'; continue }
+  if ($raw -match '"state":"reversed"') { $av += ($one + ' -> reversed'); $astate = 'FAIL'; continue }
+  if ($raw -notmatch '"state":"normal"') { if ($astate -ne 'FAIL') { $astate = 'inconclusive' }; $av += ($one + ' -> inconclusive'); continue }
+  if (-not $mflip) { $astate = 'FAIL'; $av += ($one + ' -> no recorded configuration'); continue }
+  if ($liveFlip -and $mflip -ne $liveFlip) { $astate = 'FAIL'; $av += ($one + ' -> measured under ' + $mflip + ', this set runs ' + $liveFlip); continue }
+  $av += ($one + ' -> measured good under ' + $mflip + ' as configured')
+  if ($astate -in @('missing', 'PASS')) { $astate = 'PASS' }
+}
+Add 'touch axes match the picture (ud and lr, on the configured flip)' $astate (@($av) + @($axis) + @($cfgline))
 # Whether the driver got to the glass at all. The stage line is the machine-readable half of the touch row: a collection linked
 # without the pinned panel images stops the driver at step 5, and the axis row above stayed 'missing' instead of saying so.
-$tlive = GrabFiles ('logs\' + $Stem + '*-daily.log') 'touch stage:|touch: FAIL|touch frames decoded:'
+# Only the driver legs count here. The axis rows print their own touch: FAIL lines, and a left/right measurement
+# missing used to drag this row down with it, which read as if the kext had never reached the glass.
+$tlive = GrabFiles ('logs\' + $Stem + '*-daily.log') 'touch stage:|touch frames decoded:|touch: FAIL - (no PianoTouch|PianoTouch is|the driver stopped|stage 7 but)'
 $tstate = 'missing'
-if ($tlive -match 'touch: FAIL') { $tstate = 'FAIL' }
-elseif ($tlive -match 'touch stage: (-?\d+)') {
-  $tstage = [int]$Matches[1]
-  if ($tstage -ge 7) { $tstate = 'PASS' } else { $tstate = 'FAIL' }
+$tstage = [regex]::Match(($tlive -join ' '), 'touch stage: (-?\d+)')
+$tbad = [regex]::Match(($tlive -join ' '), 'touch: FAIL - (no PianoTouch|PianoTouch is|the driver stopped|stage 7 but)')
+if ($tbad.Success) { $tstate = 'FAIL' }
+elseif ($tstage.Success) {
+  $tstagev = [long]$tstage.Groups[1].Value
+  if ($tstagev -gt 2147483647) { $tstagev -= 4294967296 }
+  if ($tstagev -ge 7) { $tstate = 'PASS' } else { $tstate = 'FAIL' }
 }
 Add 'touch driver reaches the glass (stage 7)' $tstate @($tlive)
 foreach ($one in @(@('single-frame hardware decode', 'decode:'), @('continuous on-screen playback', 'playback:'), @('class A / passd policy', 'class A'), @('audio state', 'audio spk|audio after loop'), @('presented cadence while animating', 'presented cadence:'))) {

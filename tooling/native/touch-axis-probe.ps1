@@ -56,16 +56,30 @@ if ($Judge) {
     $state = if ($up) { 'normal' } else { 'reversed' }
     $why = ('the ' + $first + ' tap reported ' + $peaks[0] + '% and the ' + $second + ' tap reported ' + $peaks[-1] + '% of the window along ' + $key)
   }
+  # A verdict is worth only what the configuration it was measured under is worth. piano-touch-flip has moved
+  # 0 -> 2 -> 0 -> 2 across the install sets, and a normal verdict taken under one value kept satisfying the row under the
+  # next, so the record now carries the two knobs that decide where a tap lands plus the stage the driver reached. That is
+  # what tells apart the finger going the wrong way from the glass never being read, and both readers below refuse a
+  # verdict whose configuration is not the one the board is running now.
+  $cfg = Board "ioreg -l -w 0 | grep -o -e 'piano-touch-flip=[0-9a-z]*' -e 'piano-dpu-flip=[0-9]*'"
+  $flp = if ($cfg -match 'piano-touch-flip=([0-9a-z]+)') { $Matches[1] } else { 'absent' }
+  $dpi = if ($cfg -match 'piano-dpu-flip=([0-9]+)') { $Matches[1] } else { 'absent' }
+  $tst = [regex]::Match((Board 'ioreg -l -w 0 -c PianoTouch'), 'piano-touch-stage" = (\d+)')
+  $stage = $(if ($tst.Success) { [long]$tst.Groups[1].Value } else { -1 })
   $rec = [ordered]@{ tag = $Tag; axis = $Axis; at = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'); board = $Board;
                      state = $state; why = $why; taps = $peaks; gestures = $gestures.Count;
+                     flip = $flp; dpu_flip = $dpi; stage = $stage;
                      samples = @($samples | ForEach-Object { $_.x.ToString() + ',' + $_.y }) }
   $json = $rec | ConvertTo-Json -Compress
   $dir = Join-Path (Get-Location) 'logs'
   if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
   [IO.File]::WriteAllText((Join-Path $dir ('touch-axis-' + $Tag + '.json')), $json)
   [IO.File]::WriteAllText((Join-Path $dir 'touch-axis-latest.json'), $json)
+  # One live file per axis: the last probe I ran is not a verdict for the other axis, and the checklist used to be
+  # satisfied by whichever direction happened to be probed last (docs/drivers/touch.md, the reversed-Y round).
+  [IO.File]::WriteAllText((Join-Path $dir ('touch-axis-' + $Axis + '-live.json')), $json)
   Write-Output ('gestures: ' + $gestures.Count + ' ' + ($peaks -join '/'))
-  Write-Output ('touch axis ' + $Axis + ': ' + $state.ToUpper() + ' - ' + $why)
+  Write-Output ('touch axis ' + $Axis + ': ' + $state.ToUpper() + ' - ' + $why + ' [' + $flp + ' ' + $dpi + ' stage ' + $stage + ']')
   exit $(if ($state -eq 'normal') { 0 } elseif ($state -eq 'reversed') { 1 } else { 2 })
 }
 

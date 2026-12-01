@@ -88,18 +88,32 @@ L ('touch frames decoded: ' + (Board 'ioreg -l -c PianoTouch | grep piano-touch-
 L 'bad-frame breakdown: the run console line "frames bad detail:" (reread N (M taken back), bad on edge/level/blind, first-diff front/middle/tail/no-whole)'
 # 4b. Which way the glass maps to the picture. The boot argument is only what the driver was told; the probe file is what a
 #     finger measured. The reversed Y survived three install sets because nothing compared the two.
-$flip = Board "ioreg -l -w 0 | grep -o 'piano-touch-flip=[0-9]*' | head -1"
-L ('touch flip configured: ' + $flip)
-$axf = Join-Path (Get-Location) 'logs\touch-axis-latest.json'
-if (Test-Path $axf) {
+$flip = Board "ioreg -l -w 0 | grep -o -e 'piano-touch-flip=[0-9a-z]*' -e 'piano-dpu-flip=[0-9]*'"
+L ('touch flip configured: ' + ($flip -replace '[ ]+', ' '))
+# 4c. Each axis graded on its own, against the knobs this boot actually runs. The row used to read one file written by
+#     whichever probe ran last, so a left/right pass could cover a reversed up/down, and a verdict taken before the
+#     axis knob moved kept passing a boot that had moved it. Both axes need their own measurement, taken under this
+#     boot's piano-touch-flip and piano-dpu-flip; an unmeasured or mismatched axis is a FAIL, not a note.
+$liveFlip = if ($flip -match 'piano-touch-flip=([0-9a-z]+)') { $Matches[1] } else { 'absent' }
+$liveDpi = if ($flip -match 'piano-dpu-flip=([0-9]+)') { $Matches[1] } else { 'absent' }
+foreach ($ax in 'ud', 'lr') {
+  $edge = if ($ax -eq 'ud') { 'top edge first, then the bottom edge' } else { 'left edge first, then the right edge' }
+  $again = 'tooling/native/touch-axis-probe.ps1 -Judge -Axis ' + $ax + ' -Tag ' + $Tag + ' with ' + $edge
+  $axf = Join-Path (Get-Location) ('logs\touch-axis-' + $ax + '-live.json')
+  if (-not (Test-Path $axf)) { L ('touch axis ' + $ax + ': FAIL - never measured on this machine; run ' + $again) ; continue }
   $j = $null; try { $j = Get-Content $axf -Raw | ConvertFrom-Json } catch { }
-  if ($j) {
-    $age = [int](((Get-Date) - [datetime]$j.at).TotalHours)
-    L ('touch axis measured: ' + $j.state + ' (' + $j.axis + ', ' + $j.why + ') at ' + $j.at + ', ' + $age + ' h ago')
-    if ($j.state -eq 'reversed') { L 'touch axis: FAIL - the glass and the picture disagree, and no acceptance leg counts while they do' }
-    if ($j.state -ne 'normal') { L ('touch axis: FAIL - ' + $j.state + ' (' + $j.why + '): the glass and the picture must agree, and an unmeasured axis is not a pass. tooling/native/touch-axis-probe.ps1 -Judge taps both edges') }
-  } else { L ('touch axis: FAIL - ' + $axf + ' is unreadable, so nothing measured the glass') }
-} else { L ('touch axis: FAIL - never measured on this machine; run tooling/native/touch-axis-probe.ps1 -Judge -Board ' + $Board + ' -Tag <tag> with both edges tapped') }
+  if (-not $j) { L ('touch axis ' + $ax + ': FAIL - ' + $axf + ' is unreadable, so nothing measured the glass'); continue }
+  $age = [int](((Get-Date) - [datetime]$j.at).TotalHours)
+  $mflip = $(if ($j.flip) { [string]$j.flip } else { 'unrecorded' })
+  $mdpi = $(if ($j.dpu_flip) { [string]$j.dpu_flip } else { 'unrecorded' })
+  L ('touch axis ' + $ax + ' measured: ' + $j.state + ' (' + $j.why + ') at ' + $j.at + ', ' + $age + ' h ago, tag ' + $j.tag + ', under flip ' + $mflip + ' dpu ' + $mdpi + ', stage ' + $j.stage)
+  if ($j.state -eq 'reversed') { L ('touch axis ' + $ax + ': FAIL - the glass and the picture disagree, and no acceptance leg counts while they do') }
+  elseif ($j.state -ne 'normal') { L ('touch axis ' + $ax + ': FAIL - ' + $j.state + ' (' + $j.why + '): an unmeasured axis is not a pass; run ' + $again) }
+  elseif ($mflip -eq 'unrecorded') { L ('touch axis ' + $ax + ': FAIL - measured before the probe saved the boot arguments it was taken under, so it says nothing about a boot that can move the knob; run ' + $again) }
+  elseif ($mflip -ne $liveFlip) { L ('touch axis ' + $ax + ': FAIL - measured under piano-touch-flip=' + $mflip + ' while this boot runs ' + $liveFlip + ', so the finger never saw this configuration; run ' + $again) }
+  elseif ($mdpi -ne 'unrecorded' -and $mdpi -ne $liveDpi) { L ('touch axis ' + $ax + ': FAIL - measured under piano-dpu-flip=' + $mdpi + ' while this boot runs ' + $liveDpi + '; run ' + $again) }
+  else { L ('touch axis ' + $ax + ': PASS - taps ' + ($j.taps -join '/') + ' under ' + $mflip + ' ' + $mdpi + ', the same knobs this boot runs, ' + $age + ' h ago') }
+}
 
 # 5. The rest of the daily picture.
 L ('gpu: ' + (Board 'sysctl -n machdep.piano_gpu_state machdep.piano_gpu_busy 2>&1'))
