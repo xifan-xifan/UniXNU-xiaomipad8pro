@@ -660,3 +660,13 @@ source = "tooling/native/piano-boot-probe/com.unixnu.piano-boot-probe.plist"
 build = "copy"
 dest = "/Library/LaunchDaemons/com.unixnu.piano-boot-probe.plist"
 mode = "0644"
+[[unit]]
+name = "piano-display-hold"
+about = "one caffeinate -d per Aqua session, so the panel stays lit while the session is idle: loginwindow's lock window sleeps the display thirty seconds after every wake once its user-activity semaphore goes inactive, and neither pmset's Display Sleep Timer nor any screensaver idleTime governs that request (loginwindow: SleepDisplay after -[LWScreenLock userActivityChanged:] going inactive; AC Display Sleep Timer 10 and idleTime 0 in both domains did not stop it, while a held PreventUserIdleDisplaySleep assertion did) (2026-12-01)"
+default_on = true
+
+[[unit.file]]
+source = "tooling/userland/com.unixnu.piano-display-hold.plist"
+build = "copy"
+dest = "/Library/LaunchAgents/com.unixnu.piano-display-hold.plist"
+mode = "0644"

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- UniXNU-piano: keep the panel lit while the session is idle (unit piano-display-hold, docs/drivers/backlight.md section 5).
+     loginwindow's lock window puts the display to sleep thirty seconds after every wake once its user-activity semaphore goes
+     inactive (loginwindow: "SleepDisplay | enter" right after "-[LWScreenLock userActivityChanged:] going inactive", seen again
+     2026-12-01), and no pmset timer or screensaver idleTime governs that request: AC Power showed Display Sleep Timer 10 and the
+     system-wide screensaver idleTime 0 while the panel still slept at 30 s. A held PreventUserIdleDisplaySleep assertion does stop
+     it (pid 3582 held it 3 min 19 s over an idle window and the panel stayed lit; it slept 24 s after the assertion timed out).
+     Held per GUI session (Aqua), so it stops with the session and never applies at the login window or in a SSH-only session.
+     Install as /Library/LaunchAgents/com.unixnu.piano-display-hold.plist (root:wheel 644): configs/userland.toml, docs/userland.md. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.unixnu.piano-display-hold</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/bin/caffeinate</string>
+		<string>-d</string>
+	</array>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+</dict>
+</plist>

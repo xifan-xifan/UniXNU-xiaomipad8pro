@@ -1228,6 +1228,7 @@ def live_tests(tmp):
                 f'gui/{rig.uid}/com.unixnu.piano-rotated', f'gui/{rig.uid}/com.unixnu.piano-login-front',
                 f'gui/{rig.uid}/com.unixnu.piano-passd-policy', f'gui/{rig.uid}/com.unixnu.piano-slim-session',
                 f'gui/{rig.uid}/com.unixnu.piano-camera-default', f'gui/{rig.uid}/com.unixnu.piano-coreimage-restore',
+                f'gui/{rig.uid}/com.unixnu.piano-display-hold',
                 'system/com.unixnu.piano-brightness-sync', 'system/com.unixnu.piano-charge-config', 'system/com.unixnu.piano-keyboard-type',
                 'system/com.unixnu.piano-lw-quiet', 'system/com.unixnu.piano-wifi-controls',
                 'system/com.unixnu.piano-login-idle', 'system/com.unixnu.piano-spotlight-quiet',
@@ -1237,7 +1238,7 @@ def live_tests(tmp):
               rig.root('/usr/local/bin/piano-ir').is_file() and
               rig.root('/usr/local/share/piano/wallpaper/still.png').read_bytes()[:8] == b'\x89PNG\r\n\x1a\n',
               f'the real staging installed on a scratch root ({sorted(rig.loaded() ^ want) or "as wanted"}): twenty-one daemons (the '
-              'airportd-kick of 88f4171e counted) and the six agents loaded (the slim session poster counted; the retired coreimage-compat off), piano-torch and piano-ir in /usr/local/bin, '
+              'airportd-kick of 88f4171e counted) and the seven agents loaded (the slim session poster and the display hold counted; the retired coreimage-compat off), piano-torch and piano-ir in /usr/local/bin, '
               'the still picture in /usr/local/share/piano/wallpaper')
         code, out = rig.run('--check')
         check(code == 0, 'and --check passes on it')

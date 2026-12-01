@@ -61,7 +61,7 @@ The manifest also defines these units. It records each destination, owner, mode 
 | --- | --- |
 | Core Image | `piano-coreimage-compat` off. `piano-coreimage-restore` on to remove the retired legacy policy at Aqua login. |
 | Camera | `piano-camera-default` on to choose the front camera while preserving an existing choice. `piano-camera-runtime` is an installed CDHash-check command. `piano-camera-grab` is staged by default and its boot job requires the camera and capture boot arguments. |
-| Session | `piano-login-front` and `piano-slim-session` on. `piano-login-readiness` is the installed secure-field readiness helper. |
+| Session | `piano-login-front`, `piano-slim-session` and `piano-display-hold` (the panel held lit through an idle session) on. `piano-login-readiness` is the installed secure-field readiness helper. |
 | Wi-Fi | `piano-wifi-controls`, `piano-wifi-supplicant`, `piano-wifi-join` and `piano-airportd-kick` on. |
 | Charging | `piano-charge-config` is an installed admin command for the saved charging thresholds and buck mode. |
 
@@ -494,6 +494,7 @@ installed at each boot of the image and gone afterwards.
 | U8 | `sh /private/var/piano/userland/install.sh --live`; `... --check; echo $?`; `cd /private/var/piano/userland && shasum -a 256 -c -s SHA256SUMS; echo $?` | `--live done: ok (changed:)`; `--check` status 0; SHA256SUMS 0 | a difference: the line names the file |
 | U9 | `launchctl disable system/com.unixnu.piano-policy-agent; launchctl bootout system/com.unixnu.piano-policy-agent; sh .../install.sh --live`, then `launchctl enable ...` and `install.sh --live` again | `turned off by the owner (launchctl disable): left off`, then `loaded in system` | — |
 | U10 | (before the pmset defaults go to the daily profile) `pmset displaysleepnow`; 5 s; `python3 tooling/native/piano-input.py key shift` from the Mac | the panel goes dark and comes back with the login window or the desktop | it stays dark: keep the unit off for the daily profile (`stage.py --off piano-pmset-defaults`) and file it against NativeGopDisplay (`drivers/backlight.md` §5) |
+| U11 | on an idle panel: `pmset -g assertions`, then leave the machine alone for five minutes and take `gop-shot` | `PreventUserIdleDisplaySleep` held by the session's `caffeinate`, no `Display is turned off` in `pmset -g log` after the last wake, and the shot `source=flip` | the panel dark again: loginwindow's `SleepDisplay` got past the hold, so check the job is in `gui/501` (`launchctl print gui/501/com.unixnu.piano-display-hold`) and read `drivers/backlight.md` for the request itself |
 
 Image L: the same build with `piano-usb-net=1` added to `PIANO_EXTRA_ARGS`, once U passed and the NCM link of
 `usb-device-debug.md` §14.5 is up (Internet Sharing, or self-assigned addresses).

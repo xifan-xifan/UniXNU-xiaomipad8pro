@@ -10,6 +10,12 @@
   PianoBacklight. The system brightness control path was verified on v13.1i. A hands-on Control Center slider drag and
   a check across a real change in ambient light remain pending.
   [Native swap-brightness source](../../package/NativeGopDisplay/NativeGopDisplay.cpp) · [Support status](../STATUS.md)
+- **The panel no longer sleeps itself.** What looked like a spontaneous display off was loginwindow's lock window: its `LWScreenLock` user-activity semaphore goes
+inactive and it calls `SleepDisplay` thirty seconds after a wake, which no `pmset` timer and no screensaver `idleTime` governs but a held
+`PreventUserIdleDisplaySleep` assertion does. The userland unit `piano-display-hold` keeps that assertion for the length of the Aqua
+session, and the idle `gop-shot` gate in `tooling/native/daily-checks.ps1` passes on that install for the first time (2026-12-01).
+`piano-backlight-stay-lit=1` is not the answer and stays inert on this path: it keeps the lamp lit over a panel whose scanout is already
+down. [Lock-window results](../results-2026-12-01-the-lock-window-slept-the-panel-thirty-seconds-after-every-wake.md)
 
 ## Historical bring-up notes
 
