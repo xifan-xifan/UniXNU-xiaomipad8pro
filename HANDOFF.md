@@ -1,3 +1,35 @@
+## 2026-12-01 19:20 ul54h 全绿：验收链在修好的 store 上过完；日用仪表也回来了
+
+- **套件 18:42:04→19:17:05 `suite done, failures=0`**：cold1 `shutdown -r +1`（正常重启这条）18:46:55 自己回 macOS 并读回 marker `b2c24135…`；cold2（console `reset`）marker `6c42d0eb…`、cold3（经 ABL）marker `38b6552f…` 都读回；sw1/sw2 两轮 macOS↔HyperOS 全绿，Android 侧每次都是 `ro.build.version.incremental = OS3.0.309.0.WPYCNXM`；写盘中 PMIC 硬复位 19:08:25 绿（`DONE-HARDRESET`）；slot re-arm 重写 `boot_a` bit 54 与 CRC，19:17:05 回到 macOS。逐条证据 `docs/results-2026-12-01-the-acceptance-chain-passed-on-the-fixed-store-and-the-daily-instruments-came-back.md`。
+- **“`shutdown -r` 落 ABL”结案**：装机路径没问题，是 A/B 记账——每次 macOS 启动烧掉一个 `slot-retry-count:a`，归零后 ABL 把槽标 unbootable 停 in fastboot（`docs/persistent-boot.md` §7，这轮 re-arm 又得重写 bit 54 就是同一件事）；boot-guard 事后一直是 `healthy; restart reason normal`。
+- **daily `-Tag ul55 -Audio`（在 09:00-22:00 窗口内）**：静止帧这条腿第一次给“两帧同字节 6,915,395 B”（锁屏改掉之后才可能）；`119.92 Hz`；单帧硬解出图 `BGRA bytes=8294400 sha256=afc32c16…`；连续播放 `end played=28.00 s of 30.00 s wall=30.12 s stalls=0 rate=0.93`（同一行有 `NativeAdreno: BO clear early (under the retire lock)`）；喇叭 ledger `written=69`；Class A 两单位 PASS；store `state=2 generation=6`、boot guard healthy、Wi-Fi en0、电池 93 % 充电中。
+- **仍欠三条**：`presented cadence unavailable`（`piano-frametime` 说 `capture invalid, 60.000 s, preferred 120 fps, CoreGraphics 120.000 Hz (matches)`，JSON 519,884 B 在板上 `/tmp/ft-ul55.json`，读了它才谈流畅度）；Class A 那两条 `AppSSODaemon` 崩溃是 02:12/02:17，早于用户态重装（约 02:20），之后七次启动没有新的；cold1 关机留下 `shutdown_stall_2026-12-01-024321_Xiaomi-Pad-8-Pro.shutdownStall` 1,599,069 B（`spindump -i` 能解）。
+- **板上现状**：装机集 `ul47-backlight.img` `42f09c84…` + `boot_a` `df6d5a18…`（re-arm 只动 GPT 属性位与其 CRC），store seed `b2583ea5` generation 6，HyperOS `OS3.0.309.0.WPYCNXM` 原样，桌面已解锁、自动登录不再带锁。
+- **机主四项继续挂**：触摸上下/左右手感、连续播放听感、喇叭音量、ABL 菜单里选条目。
+
+## 2026-12-01 18:55 开机自带锁屏：这轮真正卡住东西的是它，不是显示链路
+
+- 现象是仪表说的：`daily-checks -Tag ul54` 除画面一腿全绿，而那条腿报 `gop-shot: scanout kept changing`。先看进程，
+  `VTDecoderXPCService` 192 %、`launchctl procinfo` 说责任进程是 `WallpaperAerialsExtension`；再让 gop-shot 出一帧，
+  141,528 B 的画面就是登录窗（时钟、piano、Enter Password）。锁屏在软件解码它的 aerial 壁纸，吃掉约两个核，桌面进不去。
+- 根因在偏好里：新 store 带回来的是 `autoLoginUser => piano` **且** `autoLoginUserScreenLocked => true`，所以自动登录是“带着锁”进来的；
+  `who` 看得到 console 归 piano，但没有解锁的 Aqua 会话，`piano-display-hold` 在空转，`/Users/Shared` 的播放输入也没了（`decode:` 空行的原因）。
+- 改法（全在 ssh 上，机主的密码没人替他在屏幕上打）：`autoLoginUserScreenLocked=false`、`askForPassword 0`（`idleTime` 本来就是 0）、
+  `pmset -c displaysleep 0`/`-b displaysleep 10`，再 `pkill -x loginwindow` 让自动登录自己重进一次；读回 `false`/`0`/`displaysleep 0`，
+  `who` 是 `piano console Dec 1 02:40`，下一发 gop-shot 6,905,432 B 的正经桌面（看图确认过：菜单栏、Finder、Dock、静态 DefaultDesktop.heic）。
+  `WallpaperAerialsExtension`/`VTDecoderXPCService` 还在但 0.0 %，说明那两核是锁屏的。
+- 这三条都在 Data 上，属于 store：以后凡是 `data-store-*` 把 store 重抹，就得连它们一起补（和用户态套装一样）。
+  `daily-checks` 现在会把这三条和 Finder 是否在跑、静止帧字节数一起打出来（`docs/results-2026-12-01-the-boot-came-back-locked-and-the-lock-screen-decoded-its-wallpaper.md`，`d594a12e`）。
+
+## 2026-12-01 18:35 store 修好了，装机集回到 ul47；ul54h 验收链待发
+
+- **store 修复成立**：一次性开关 `data-store-replace=0x56780d39`（`ul53-storefix.img` `fdbcef11…`）把 store 重建成 seed `b2583ea5` / generation 6，之后每次启动都是 `NativeRamBlock: Data store state 2 (resumed)`，写盘计数在涨（一次启动 `store_wr=56400/7387364us`，`errors=0`）。上一轮写的 `/Users/piano/Desktop/ul53-store1.txt`（md5 `4886d2667b82969d9e45734982fcbfaa`）跨重启读回一致；18:28 换回装机集后同一 marker（`ul54-pre` md5 `2ab9d248…`）再次读回，`state=2 generation=6` 不变。细节 `docs/results-2026-12-01-the-replaced-store-resumed-with-its-marker-and-the-layer-came-back-by-hand.md`（`ce3c9b19`）。
+- **代价与修复**：store 重抹等于用户态全没，启动后只剩 boot 种子那 14 个 LaunchDaemons，`piano-sshd` 不在、`/var/root/.ssh/authorized_keys` 没了，2222 自然没人听。恢复：Mac 上 `python3 -m http.server 8000 --bind 192.168.31.183` 发上一轮那份 `out/userland/live-ul47h/userland-update.tar`（993,280 B，`c0797fa2…`），平板经 COM6 用户管道 `curl` 拉下来，`sh apply-update.sh` 换目录后它的最后一步 `nohup` 在 `pianousb-shell` 下报 `can't detach from console` 直接没跑 install；改跑前台 `sh /private/var/piano/userland/install.sh --live` 后 23 个 LaunchDaemons、25 个 libexec 全回来，`com.unixnu.piano-sshd: loaded in system`，再把 authorized_keys 放回去 `kickstart` 就恢复 2222（host key 因为是新 store 重生成，清一次 known_hosts）。
+- **这条已经修进仓库**：`tooling/userland/stage.py` 的 `apply-update.sh` 现在 nohup 起不来就转前台，`tooling/userland/test-stage.py` 加断言，Mac 主机测 `PASS: 0 failure(s)`；`1e7f1875` 已推。
+- **板上现在是装机集**：`ul47-backlight.img` `42f09c84…`（`esp-write-round -Tag ul54`：daily-args PASS、18:27:34 写完、18:28:48 起来并读回 marker、`mode: live 120 Hz`、`clean skip 33 failed 0`；`logs/ul54-flash.log`）。一次性开关随装机集一起撤掉了。
+- **18:32 起 `daily-checks -Tag ul54` 在跑**（`logs/ul54-daily.log`）。接着跑 `overnight-suite.ps1 -Prefix ul54h`：三冷启动（cold1 就是 `shutdown -r +1` 正常重启这条）、两轮双向切换、写盘中硬复位、slot re-arm。
+- **`shutdown -r` 落 ABL 那件事有了新解释**：不是 boot-guard 判死。boot-guard 的里程碑是 `launchd` 的 exec（k27 0063，`docs/boot-guard.md` 行 14），180 s 内一定满足；真正的坑是 A/B 记账——每次 macOS 启动烧掉一个 `slot-retry-count:a`，归零 ABL 就把槽标 unbootable 停在 fastboot（`cold-boot-round.ps1` 行 28-32 已写明，套件里的 slot re-arm 就是补这个）。ul53 那晚连开好几发，正好撞上。
+- **还欠**：机主不在场，触摸上下、连续播放/单帧硬解、音量听感、ABL 菜单四项继续挂；`apply-update.sh` 的 nohup 坑已修但那份装机 bundle 还是旧脚本，下次 stage 才带上；更正一条：日用 entry 里 `piano-usb-shell=1`、`piano-usb-net=1`、`piano-usb-hid=1` 都在（18:38 从板上 `kern.bootargs` 读回，`ioreg` 里 Piano USB Keyboard/Pointer 也在），所以丢 Wi-Fi 不至于丢板子；那天真正丢的是没有解锁的 Aqua 会话，见下面 18:55 锁屏那条与 `docs/results-2026-12-01-the-boot-came-back-locked-and-the-lock-screen-decoded-its-wallpaper.md`。
 ## 2026-12-01 17:05 RAM 诊断定了位，也把 Wi-Fi 弄没了；板子现在能开机但连不上网
 
 - **tip 编的 kernel 死在 USB console 起来之前**：`fastboot boot` 那份 RAM 镜像（`79f9315e…`）从 16:41:20 起 240 s 采集窗内

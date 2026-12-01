@@ -33,7 +33,9 @@ if ($idle -match 'source=boot') { L 'panel lit after idle: FAIL - loginwindow sl
 # same way, and it burns two cores decoding the lock screen's aerial wallpaper (VTDecoderXPCService responsible to
 # WallpaperAerialsExtension), so the size of the idle frame is what tells the states apart: the locked clock shot 141,528 B where
 # the desktop shot 6,905,432 B (docs/results-2026-12-01-the-boot-came-back-locked-and-the-lock-screen-decoded-its-wallpaper.md).
-$session = Board 'plutil -p /Library/Preferences/com.apple.loginwindow.plist 2>/dev/null | grep -iE "autoLoginUser|askForPassword"; pmset -g custom | grep -m2 displaysleep; pgrep -x Finder | head -1'
+# The alternation is two -e arguments, not "a|b": PowerShell strips the double quotes on its way to ssh.exe and the remote
+# shell then runs askForPassword as a command (logs/ul55-daily.log 19:18:52: "sh: askForPassword: command not found").
+$session = Board 'plutil -p /Library/Preferences/com.apple.loginwindow.plist 2>/dev/null | grep -i -e autoLoginUser -e askForPassword; pmset -g custom | grep -m2 displaysleep; pgrep -x Finder | head -1'
 L ('session: ' + (($session -split "`r?`n" | Where-Object { $_ -ne '' }) -join ' / '))
 if ($session -match 'autoLoginUserScreenLocked.*=>.*true') { L 'session: FAIL - auto-login comes back locked: the boot has no unlocked Aqua session (defaults write /Library/Preferences/com.apple.loginwindow autoLoginUserScreenLocked -bool false, then restart loginwindow)' }
 if ($idle -match 'SIZE=([0-9]+)') {
