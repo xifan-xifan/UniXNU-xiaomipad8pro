@@ -1,9 +1,23 @@
+## 2026-12-02 03:46 写盘中硬复位第一次真跑完：数据没丢，但板子停在 ABL fastboot 23 分钟，是自己醒不过来的
+
+- 时间线：03:19:07 写入中途复位（`writer lines before reset: 1940`）→ 03:19:36 掉线 → **一直待在 ABL fastboot**，`fastboot devices` 有 `7ccdd855`，而 `slot-successful:a=yes`、`slot-unbootable:a=no`、`slot-retry-count:a=6` 全都好看；03:42:11 从电脑 `--set-active=a` + `reboot`，67 s 后 macOS 回来并能 ssh。
+- 数据侧是干净的：三枚 cold marker md5 逐字节一致，脏写文件回读 2057 行（复位前 1940），store 没重播、没换 seed。所以这条验收只能这么写：**写盘中硬复位后数据完好，但无人值守恢复不成立** —— 腿里那句 `macOS back 1416 s after the reset` 是电脑把它踹醒的，放着不管它会无限期停在 fastboot。细节、和 ul50 那条旧记录的共同点、以及下一步查 ABL boot-reason / boot-once 选择，都写在 `docs/results-2026-12-02-a-mid-write-hard-reset-parked-in-abl-fastboot-and-only-the-pc-woke-it.md`。
+- 顺带一条对排期有用：从 fastboot `reboot` 回到可用 root shell 只要 ~70 s，冷启动走 wi-Fi 要 5-6 min —— 腿的等待预算可以按这个分两种。
+- 现在 `overnight-suite.ps1 -Prefix ul48i -Legs switches` 在跑（03:44:50 起，两轮往返四条腿），跑完 `acceptance-summary.ps1 -Prefix ul48i` 再落表。
+
+## 2026-12-02 03:20 更正上面一条：平板自己回来了；写盘中硬复位这一条现在才真正在跑
+
+- 03:04 平板自己重启回 macOS（`up 2 mins` + root shell 通），所以 02:53 那次 PMIC 复位不是回不来，`slot-rearm` 白等；已把上一条里"需要按一下电源键"改成正经结论。
+- 写盘中硬复位一直做不成，真正的原因在 `hard-reset-round.ps1:20`：只有它把 `UserKnownHostsFile` 指到仓库根的 `.tmp-known-hosts`，那文件里是旧 host key，于是只有这条腿 ssh 被拒（`REMOTE HOST IDENTIFICATION HAS CHANGED`），别的腿用 `$env:TEMP\piano-known-hosts` 一直好使。已改成同一个文件（`1de43038`）；03:18:46 重跑，`pre: fd4b7a57...` 读到 marker、写线程起来、`writer lines before reset: 1940`、03:19:07 在写入中途复位 —— 这一次才是真测。
+- 新仪器 `tooling/native/lan-inbound-probe.ps1`：网络死的时候用串口 root shell 把四种可能分开命名（`request-never-arrives` / `tap-only` / `in-stack-no-reply` / `answered`），第一发 03:14 在活着的时候量到 `answered`（14/15 ping 回，`logs\lan-inbound-ul48e.json`）；已经把 `netstat -rn -f inet | grep <对端网段>` 加进去，因为 `head -6` 正好把 en0 的 on-link 路由行切掉了 —— 那条路由在不在，就是 xnu 肯不肯回 ARP 的分界。
+- `daily-checks -Tag ul48d`（03:08-03:10，装机集没动）：class A `PASS disabled=on still-loaded=0 labels=9`；节拍 `FAIL - 57.61 Hz with WindowServer at 43.7 % CPU`，也就是自动登录恢复的 B 站标签页还在自己动，静置基线还得把 Safari 停掉再量；音频按静音时段没跑。
+
 ## 2026-12-02 03:05 ul47i 跑完：三次冷启动全过，第二轮 macOS 腿死在网络上，平板现在需要按一下电源键
 
 - 结果表见 `docs/results-2026-12-02-ul47i-three-cold-boots-and-a-switch-round-that-died-where-the-network-died.md`：cold1/2/3 全 PASS（marker 跨重启读回 + `piano-boot-guard: healthy after 180 s, restart reason normal`），sw1 两条腿 PASS，sw2-android PASS（24 s 到 `boot_completed=1`），sw2-macos FAIL，hard reset `FAIL-0 no macOS shell before the write`（等于没测，不是写坏了）。daily/节拍/单帧硬解/连续播放/音频/class A 一行没采到，因为它们全走 root shell。
 - 网络这条不是没地址也不是 sshd 没起：板上 `ifconfig en0` 就是 192.168.31.98，`netstat` 里 `*.2222 LISTEN`，板 ping 路由 2/2；电脑这边 ARP 十分钟 `Incomplete`。板上 tcpdump 抓到电脑发的 40 条 `who-has 192.168.31.98 tell 192.168.31.57`，一条 Reply 都没有 —— 帧到了 en0，没人回答。下一条判据：`arp -d -a` 之后只看电脑的条目会不会自己回来，会就是栈收到了但不回，不会就是帧只到抓包那一层。
 - 串口 root shell（COM6，`tooling/native/piano-shell.ps1 -Port COM6`）全程活着，是这轮唯一能查板子的路；`arp -A` 在这个 macOS 里没有，`ifconfig -alias` 重加地址也救不回来。`wifi-verify.ps1` 到 65df4c7f 已经有"轮询时读串口 + 一次 bounce en0 + 一次正常重启"，还没被真实腿用过。
-- 02:53 硬复位腿做完 PMIC 复位后平板从 USB 总线消失（fastboot/ADB/CDC-ACM 全无，`capture-com` 一个口都打不开），02:36 还是 94% 在充 —— 黑着不是没电，需要按一下电源键；`slot-rearm.ps1` 当时还在等那个不会来的串口。
+- 02:53 硬复位腿做完 PMIC 复位后平板从 USB 总线消失（fastboot/ADB/CDC-ACM 全无，`capture-com` 一个口都打不开），**03:04 自己回来了**：`uptime` 显示 up 2 mins、root shell 通、`kern.boottime` 对得上 —— 不用按电源键，那一晚的黑暗是复位后的正常静默期，不是回不来。`slot-rearm.ps1` 当时还在等串口，纯属白等。
 - 触摸门两发 `-Judge`（ud、lr）仍欠着，校验表那两行就是 missing；装机集没换之前别动 `piano-touch-flip`，换了会被 `esp-write-round` 的 FAIL-0c 拦下。
 
 ## 2026-12-02 02:15 触摸门的两个洞，外加节拍行的 CPU 一直是空读
