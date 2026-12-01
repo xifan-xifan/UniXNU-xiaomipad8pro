@@ -56,3 +56,26 @@ PC floods ARP at it, separate them; neither was available at 02:40.
 `uptime` through [piano-shell.ps1](../tooling/native/piano-shell.ps1), then allows exactly one interface bounce and one normal
 reboot before it gives up, and says in the leg log which of those it tried. The user pipe is the reason this was diagnosable
 at all at 02:40 with nobody in front of the tablet: it answers `root@Xiaomi-Pad-8-Pro` on COM6 while the network is dead.
+
+## 02:52 - the frames do arrive
+
+`tcpdump -en -i en0 -c 40 arp or icmp` on the board, started from the serial shell while the PC pinged 25 times:
+
+    10:52:28.624944 02:50:49:41:4e:01 > 88:f4:da:5f:67:98, ethertype IPv4 (0x0800), length 98:
+        192.168.31.98 > 192.168.31.57: ICMP echo request, id 59167, seq 0, length 64
+    10:52:30.002754 88:f4:da:5f:67:98 > ff:ff:ff:ff:ff:ff, ethertype ARP (0x0806), length 42:
+        Request who-has 192.168.31.98 tell 192.168.31.57, length 28
+
+40 of the 45 lines mention the PC's MAC, and the PC's ARP broadcasts are among them. The capture filter saw the requests, the
+PC never got an answer (`arp -a` stayed `Incomplete`), and no `Reply 192.168.31.98 is at 02:50:49:41:4e:01` line appeared at
+all, so the frame reaches the interface and nothing answers it. That moves the question off the access point and onto why the
+ARP request is not answered: either the delivery stops at the capture tap and never reaches the protocol stack, or it reaches
+the stack and `arp_input` decides not to reply. The two are separated by clearing the ARP cache (`arp -d -a`), leaving the PC
+to keep asking, and looking for `192.168.31.57` to reappear on the board on its own: an entry that comes back without the
+board having asked anything means the stack saw the request, and then the reply is the broken half.
+
+`arp -A` (the announcement that would have refreshed the PC's cache the way the boot job does at boot) does not exist in this
+macOS build - it prints the `usage: arp [-n] [-i interface] hostname` line - and `ifconfig en0 -alias` followed by re-adding
+the same address did not bring the PC's path back either. At 02:53 the round's hard-reset leg took over, and from 02:54 the
+tablet is gone from the USB bus as well: no fastboot, no ADB, no CDC-ACM, and the round's slot re-arm is waiting on a console
+that is not answering.
