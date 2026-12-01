@@ -20,7 +20,7 @@ while ((Get-Date) -lt $end) {
   $lan = ((& ping -n 1 -w 800 $Board 2>&1) | Out-String) -match 'TTL='
   $up = ''
   if ($lan -and $lan -ne $lanWas) {
-    $r = ((& ssh -p $SshPort -i $Key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes `
+    $r = ((& ssh -n -p $SshPort -i $Key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes `
           -o LogLevel=ERROR -o ConnectTimeout=6 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 "root@$Board" 'echo up; uptime' 2>&1) | Out-String)
     if ($r -match 'up') { $up = 'ssh: ' + (($r -replace '\s+', ' ').Trim()) } else { $up = 'ssh refused: ' + (($r -replace '\s+', ' ').Substring(0, [Math]::Min(120, $r.Length))).Trim() }
     $lanWas = $lan

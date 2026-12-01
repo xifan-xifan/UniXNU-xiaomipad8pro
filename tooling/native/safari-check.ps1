@@ -6,7 +6,7 @@ param([string]$Key = 'retained\backups\usb-dev-key\dev2', [string]$Board = '169.
 $ErrorActionPreference = 'Continue'
 Set-Location $PSScriptRoot\..\..
 function Str($b) { ($b | ForEach-Object { "$_" }) -join ' ' }
-function Board($c) { Str (& ssh -p 2222 -i $Key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "root@$Board" $c 2>&1) }
+function Board($c) { Str (& ssh -n -p 2222 -i $Key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "root@$Board" $c 2>&1) }
 $se = '''with timeout of 8 seconds'' -e ''tell application "System Events" to get name of window 1 of process "Safari"'' -e ''end timeout'''
 Write-Output ('open: ' + (Board "launchctl asuser 501 open '$Url'"))
 Start-Sleep -Seconds $WaitSeconds

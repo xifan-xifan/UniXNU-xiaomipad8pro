@@ -13,7 +13,7 @@ function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add
 $ID = '7ccdd855'; $KEY = 'retained\backups\usb-dev-key\dev2'
 $A = "out\pt33\platform-tools\adb.exe"; $F = "out\pt33\platform-tools\fastboot.exe"
 function Str($b) { ($b | ForEach-Object { "$_" }) -join ' ' }
-function Board($c) { Str (& ssh -p 2222 -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=12 root@$Board $c 2>&1) }
+function Board($c) { Str (& ssh -n -p 2222 -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=12 root@$Board $c 2>&1) }
 function MacUp([int]$lim) { $e = (Get-Date).AddSeconds($lim); while ((Get-Date) -lt $e) { if ((Board 'echo up') -match 'up') { return $true }; Start-Sleep 5 } ; return $false }
 # Out-String, not Str: Str joins the lines with spaces, which erases the line starts that the (?m)^ anchor below needs,
 # and the wait then never notices HyperOS coming up. Every other round in this tree pipes the listing through Out-String.
@@ -46,7 +46,7 @@ if ($Direction -eq 'android') {
   L ('guard: ' + $g)
   L ('flag still: ' + (Board 'PIANO_BOOTFLAG_BACKEND=sysctl sh /Users/Shared/bootflag.sh show 2>&1'))
   L 'rebooting macOS; the selector on the tablet decides'
-  & ssh -p 2222 -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=12 root@$Board 'shutdown -r now' 2>&1 | Out-Null
+  & ssh -n -p 2222 -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=12 root@$Board 'shutdown -r now' 2>&1 | Out-Null
   if (-not (AdbUp $WaitAndroid)) {
     if (InAbl) { L 'FAIL: the tablet sits in ABL fastboot, so the restart reason still said bootloader when the restart began'; & $F reboot 2>&1 | Out-Null; L 'self-heal: issued fastboot reboot so the tablet is not left stranded' }
     else { L 'FAIL: HyperOS did not come up, the flag did not reach the selector' }

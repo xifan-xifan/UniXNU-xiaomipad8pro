@@ -89,7 +89,7 @@ if ($side -ne "fastboot") {
       Say ("flushing the Data store over ssh on " + $macip + " before the console reset")
       $clean = $false
       for ($i = 1; $i -le 6; $i++) {
-        $r = ((& ssh -p 2222 -i $SKEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 "root@$macip" "sync; sysctl -n machdep.piano_data_io 2>&1 | tr -s \"\n\" \" \"" 2>&1) | Out-String)
+        $r = ((& ssh -n -p 2222 -i $SKEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 "root@$macip" "sync; sysctl -n machdep.piano_data_io 2>&1 | tr -s \"\n\" \" \"" 2>&1) | Out-String)
         # PowerShell names are case-insensitive: this variable was $d, which overwrote $D (the repository root) and turned
         # the next Join-Path into "0\tooling\native\piano-console.ps1". With the write-back cache off the flush always reads
         # dirty=0, so every switch away from macOS lost its console reset and the round died waiting for ABL

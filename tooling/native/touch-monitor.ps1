@@ -29,7 +29,7 @@ $KH = 'logs\usb-console\.known-hosts'
 if (-not (Test-Path (Split-Path -Parent $KH))) { New-Item -ItemType Directory -Path (Split-Path -Parent $KH) | Out-Null }
 if (-not (Test-Path $KH)) { New-Item -ItemType File -Path $KH | Out-Null }
 function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $Out -Value $line; $line }
-function Board([string]$c) { ((& ssh -p $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$KH -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "root@$Board" $c 2>&1) -join ' ') }
+function Board([string]$c) { ((& ssh -n -p $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$KH -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "root@$Board" $c 2>&1) -join ' ') }
 function Newest([string]$pattern) {
   if (-not $Serial -or -not (Test-Path $Serial)) { return 'no serial log given' }
   $m = Get-Content $Serial -Tail 400 -ErrorAction SilentlyContinue | Select-String -Pattern $pattern | Select-Object -Last 1

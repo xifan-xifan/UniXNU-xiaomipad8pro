@@ -10,7 +10,7 @@ $stamp = Get-Date -Format "MMdd-HHmmss"
 $out = Join-Path $D "logs\stall\$Tag-$stamp"
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 function SshRemote([string]$cmd) {
-    (& ssh -p $SshPort -i $key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=20 "root@$Board" $cmd 2>&1) -join " "
+    (& ssh -n -p $SshPort -i $key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=20 "root@$Board" $cmd 2>&1) -join " "
 }
 $probe = (Get-Content (Join-Path $PSScriptRoot "stall-snapshot-probe.sh") -Raw).Replace([char]13, [char]10)
 $tmp = Join-Path $env:TEMP "stall-probe.sh"
