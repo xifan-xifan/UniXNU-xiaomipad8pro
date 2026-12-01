@@ -24,6 +24,8 @@
 // Boot arguments (default: inert, the service does not even probe):
 //   piano-backlight=1           the survey (pins, both ICs read back, the found brightness); writes nothing
 //   piano-backlight=2           control (and NativeGopDisplay calls out its display power: it reads this argument too)
+//   piano-backlight=3           control, and WindowServer's display off with the system awake leaves the panel lit: what
+//                               piano-backlight-stay-lit=1 does, spelled in the level because this unit's argument line is full
 //   piano-backlight-level=P     boot brightness, P % of the 11-bit range, set whatever was found (default at level 2: 45, applied
 //                               only when the boot stages left more; 0: leave as found)
 //   piano-backlight-min=CODE    the floor of steps and levels (default 128 of 2047; 32..1024); off is BL_EN, never code 0
@@ -117,7 +119,10 @@ void readArgs()
   gArgs.halfUs = clampArg(bootArg("piano-backlight-halfbit", 5), 2, 50);
   gArgs.swap = bootArg("piano-backlight-swap", 0);
   gArgs.autoAllowed = bootArg("piano-backlight-auto", 0) == 1;
-  gArgs.stayLit = bootArg("piano-backlight-stay-lit", 0);
+  // The named argument, or level 3: this unit's argument line has no room left for another word (28 bytes more moved
+  // piano-usb-net past k27 0066's 1023-byte clip on the macos-diag entry, and build-k273-esp.py refused the set with
+  // "rebuild the kernel collection with k27 0076"), and "3" costs the same byte as "2".
+  gArgs.stayLit = bootArg("piano-backlight-stay-lit", 0) != 0 || gArgs.level == 3;
   gArgs.native = gArgs.level >= 2 && gArgs.keys == 0 && bootArg("piano-backlight-native", 0) == 1;
   gArgs.android = gArgs.native && bootArg("piano-backlight-android", 0) == 1;
 }
@@ -442,7 +447,7 @@ bool PianoBacklight::start(IOService *provider)
 {
   if (!IOService::start(provider)) return false;
   note("start: piano-backlight=%u (%s); boot level %u %%%s, floor %u, lid %u, keys %u, flags %u, half-bit %u us, swap %u%s",
-       gArgs.level, gArgs.level >= 2 ? "control" : "read-only survey", gArgs.percent,
+       gArgs.level, gArgs.level == 3 ? "control, display off held lit" : (gArgs.level >= 2 ? "control" : "read-only survey"), gArgs.percent,
        gArgs.percentGiven ? " (given: set whatever was found)" : " (default: only lowers a higher found level)", gArgs.floor, gArgs.lid,
        gArgs.keys, gArgs.flags, gArgs.halfUs, gArgs.swap,
        gArgs.autoAllowed ? "; automatic brightness allowed (piano-backlight-auto=1: PianoBacklightAmbient, PianoSensors' "

@@ -154,12 +154,12 @@ Steps: linear mapping: full scale divided by 2^(k/3) (three steps per doubling, 
 
 | Argument | Default | Meaning |
 |---|---|---|
-| `piano-backlight` | 0 | 1: survey (pins, both ICs read, the found level), writes nothing; 2: control (NativeGopDisplay calls out too) |
+| `piano-backlight` | 0 | 1: survey (pins, both ICs read, the found level), writes nothing; 2: control (NativeGopDisplay calls out too); 3: control with display-off held lit, the same as `piano-backlight-stay-lit=1` (this unit's argument line has no room for another word, so the level carries it) |
 | `piano-backlight-level=P` | 45 at level 2 | boot brightness, P % of the 11-bit range: given, it is set whatever was found; by default a found level above 45 % is lowered and a lower one kept; 0: as found |
 | `piano-backlight-min=CODE` | 128 | floor of every step and level while lit (32..1024); dark is BL_EN, never code 0 |
 | `piano-backlight-lid=1` | 0 | cover closed (PianoKeyboard's hall, `piano-keyboard>=1`) → backlight off; open → on (if the display is on). Until the hall polarity is verified (`keyboard.md` §10.3) |
 | `piano-backlight-keys=1` | 0 | read by the producers: brightness usages and Right Ctrl + 1/2 step the backlight |
-| `piano-backlight-stay-lit=1` | 0 | WindowServer's display-off alone leaves the panel lit while the system power state is not 0: a display-off nobody asked for (the shield window, a routed `displaysleepnow`) keeps a live desktop instead of a black one. System sleep (state 0), a lid close and an explicit dark still write dark (§5) |
+| `piano-backlight-stay-lit=1` | 0 | WindowServer's display-off alone leaves the panel lit while the system power state is not 0: a display-off nobody asked for (the shield window, a routed `displaysleepnow`) keeps a live desktop instead of a black one. System sleep (state 0), a lid close and an explicit dark still write dark (§5). `piano-backlight=3` is the same thing spelled in the level |
 | `piano-backlight-flags=1` | 0 | the survey reads FLAG (0x0f; clears its latched faults) |
 | `piano-backlight-halfbit=US` | 5 | I2C half-bit time (~100 kHz; 2..50) |
 | `piano-backlight-auto=1` | 0 | automatic brightness (§5): ambient targets taken (`PianoBacklightAmbient`, PianoSensors' `piano-sensors-light-target`), the keys shift the curve |
