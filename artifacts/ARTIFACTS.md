@@ -943,3 +943,17 @@ plus `k273-store-header.img` `e36018d4...` (the old `bb6dd1c3` store header, sho
   首发的串口抓取这次没留下东西：`logs/usb-console/ul46-first-com.log` 是 0 字节，`flip X 0, Y 1`、`pool=793/1280M`
   那几行只存在于轮次当时的输出里，不能当证据，所以首次开机只按 marker 读回记账，内核行由下一轮重抓。改这一位的理由见
   `docs/results-2026-12-01-the-display-off-mute-put-the-pointer-in-a-drag-that-never-ended.md`。
+
+## ul47 (2026-12-01 midday)
+
+- `out/persistent/ul47-backlight.img` 1073741824 B SHA-256 `42f09c8423620107656b9d96f9c75fd2659a1568e0ce1f4dac8666d8703464d3`
+  ?? `build-k273-esp.py --base out/persistent/ul46-touchwake.json --entry macos --root-part linux_rootfs --name ul47-backlight
+  --kc out/k27/kc-ul47-backlight.bin --expect-seed b2583ea517732505 --expect-store-lba 117735999 --expect-store-part linux_data`
+  ???????? `out/persistent/ul47-backlight.json`?`macos`/`macos-diag`/`fastboot` ?? entry?store ? LBA 117735999-124027647?
+  seed `b2583ea517732505`?`EFI/UniXNU/Payloads/kernel.macho` = `5edaaa9f05fb93ba84e15c913e494bd05b2a60ab520fd724febc543f916f7edf`??
+  ??? `mac-lan:~/Codex/upstream-tip`@`2b2f6753` ????? PianoBacklight ??????????? CR ?? sha256
+  ?`eae34050?`/`1ef30031?`/`3683ca0b?`?????? `b3816e82`+`791ee943` ??????????????????????
+  `esp-write-round.ps1 -Tag ul47` ?? ESP?`logs/ul47-flash.log`??266 ??????`boot_a`/`init_boot_a`/`boot_b` ?????
+  marker `77895d33442ffec92dcf82cfc7d228a5` ????????? success=yes/retry=5 ???????
+  ?????????? hold?????????? NativeGopDisplay ?????????????
+  `docs/results-2026-12-01-the-backlight-hold-left-a-lit-lamp-over-a-dark-panel.md`?
