@@ -519,6 +519,8 @@ private:
     bool fPowerPublished, fPowerPublishedOn;   // what "piano-display-power" was last messaged as
     gopcompose::PanelPower fPanelPower;        // under fCopyLock
     uint32_t fPanelSystem, fPanelAPI;          // under fCopyLock: raw states for the backlight
+    bool fStayLit;                     // piano-backlight=3: WindowServer's off with the system awake keeps the panel lit
+    bool fStayLitHeld_;                // the hold as last printed, so it is logged when it changes
     bool fPanelWantsTouch, fPanelNeedsWake, fPanelBacklightOnly;
     IOService *fPanelTouch;                   // the copy thread's reference for the active touch hold
     // The VBL tick while the display is off (2026-11-12, docs/power.md "Idle wakeups by driver"): it stops once nothing is queued,
@@ -943,6 +945,10 @@ bool NativeGopDisplay::start(IOService *provider)
     unsigned backlight = 0;
     PE_parse_boot_argn("piano-backlight", &backlight, sizeof(backlight));
     fBacklightCallout = backlight >= 2 && !fExternal;
+    fStayLit = backlight >= 3 && !fExternal;
+    fStayLitHeld_ = false;
+    if (fStayLit)
+        GOPLOG("stay-lit: WindowServer's display off with the system awake will not take the panel down (piano-backlight=3)\n");
     if (!fExternal)
         PE_parse_boot_argn("piano-dpu-pcc", &fDpuPcc, sizeof(fDpuPcc));
     unsigned colorLog = 0;
@@ -1588,6 +1594,18 @@ IOReturn NativeGopDisplay::swap_submit(IOMFBSwapRec *rec, IOUserClient *client, 
 IOReturn NativeGopDisplay::do_power_state_change_gated()
 {
     bool on = at<uint32_t>(this, kSystemPowerState) && at<uint32_t>(this, kAPIPowerState);
+    // piano-backlight=3: the phantom off is refused here, where one decision drives the panel power, the copy worker, the VBL tick
+    // and what WindowServer is told. The raw states are left as the family set them, so PianoBacklight still sees both of them.
+    const bool held = gopcompose::stayLitHeld(fStayLit, at<uint32_t>(this, kSystemPowerState) != 0,
+                                              at<uint32_t>(this, kAPIPowerState) != 0);
+    if (held != fStayLitHeld_) {
+        fStayLitHeld_ = held;
+        GOPLOG("display off %s (piano-backlight=3): %s\n", held ? "held lit" : "released",
+               held ? "the panel keeps scanning out while the system is awake"
+                    : "the panel follows WindowServer and the system again");
+    }
+    if (held)
+        on = true;
     if (fDpuPanel) {
         if (!on) {
             publishDisplayPower(false);
