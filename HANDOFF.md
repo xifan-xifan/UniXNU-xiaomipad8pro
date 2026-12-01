@@ -1,3 +1,11 @@
+## 2026-12-02 00:20 口令换回机主要求的短值；重启后自动登录仍进桌面，OD 顺带把 SRP 算对了
+
+- 板上 `piano` 的口令现在就是机主报的那个短值（值在 `private/piano-account-password.txt`，不入库），旧种子口令已被拒。
+- 走 11-29 那条老路：写 OD 影子 + 同步 `/etc/kcpassword`。`sysadminctl -resetPasswordFor` 和 `dscl . -passwd` 今天又各试一次，前者只打 `SystemConfiguration commitChanges failed`、影子逐字节没动，后者 `-14483`；细节和用法坑在 `docs/results-2026-12-01-the-autologin-password-fed-od-the-plaintext-and-srp-healed-itself.md`。
+- 实机：`dscl . -authonly` 新值过、旧值拒（写后和 07:47:20 PST 重启后各一次）；重启后 `who` 有 `piano console`、Finder 在、SecurityAgent 不在。
+- 新事实：OD 重启后自己补回 `SRP-RFC5054-4096-SHA512-PBKDF2`，verifier/salt/迭代全新（`6a00764b…`/`fa62f95f…`/53475），只能来自自动登录喂进来的明文——以后改口令不用手工造 verifier。
+- `login.keychain-db` 被 securityagent 重建（120,864→44,056，旧口令两边都对不上），没弹解锁框；联网不靠钥匙串（en0 报成 Ethernet、SSID 不在任何钥匙串、重启后照拿 192.168.31.98），只当观察点。
+- 板上仍是 `ul47-backlight.img`（`42f09c84…`）+ `boot_a` `df6d5a18…`，HyperOS `OS3.0.309.0.WPYCNXM` 未动。仍挂着：重编 kernel collection 起不来、睡眠 freeze 缺 7 个 secondary ack、daily entry 缺 `piano-usb-shell=1`、abort 后网络不 restart。
 ## 2026-12-01 21:40 第一次真的去睡：park 过了，freeze 没集齐 ack（0xfe）；诊断集已写回装机集
 
 - **S1 跑起来了但没过**：诊断集 `ul59-sleep.img` `e0c159d5…`（只在 ul47 的 ADT 尾加 piano-sleep=1 state=0 test=180 count=3 max=30，KC/ADT/信任缓存/种子/LBA 全同），21:15 与 21:32 两次开机都是 `piano-sleep: suspend 1 aborted: CPUs 0xfe did not stop taking interrupts within 100 ms`，`woke after` 0 次、`suspends 1 (aborted 1)`、无重启、Data 完好。机制读法与复现 `docs/results-2026-12-01-the-first-real-suspend-attempt-aborts-at-the-freeze-handshake.md`。
