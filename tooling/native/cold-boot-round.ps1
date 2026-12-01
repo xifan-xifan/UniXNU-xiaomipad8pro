@@ -93,7 +93,7 @@ if($Mode -eq 'abl'){
   & $fastboot -s $Serial reboot 2>&1 | Out-String | ForEach-Object { "fastboot reboot: $($_.Trim())" }
 }
 if($Mode -eq 'shutdown'){ Start-Sleep -Seconds 70 }
-$healthy=''; $store=''; $launchd=''; $armed=''; $inferred=''
+$healthy=''; $store=''; $launchd=''; $armed=''; $inferred=''; $clSeen = 0; $clAt = $null
 $deadline=(Get-Date).AddSeconds($HealthySeconds)
 while((Get-Date) -lt $deadline){
   if(Test-Path $log){
@@ -106,8 +106,15 @@ while((Get-Date) -lt $deadline){
   # The gadget's CDC-ACM function re-enumerates mid-boot, and a capture that loses the handle mid-reset then never sees the
   # healthy line even though the boot completed (ul34x-cold2). Two minutes without a byte says "console lost", and the board
   # itself answers over ssh: a kern.boottime after the trigger is a boot that got somewhere.
-  $age = 999.0
-  if(Test-Path $log){ $age = ((Get-Date) - (Get-Item $log).LastWriteTime).TotalSeconds }
+  # Age the console, not the file. capture-com writes its own beat every ~20 s ("### alive: N port(s) open, 0 byte(s) since the
+  # last beat", "### open failed COM5 : ..."), so the file's mtime reads "console alive" even when the gadget is gone or another
+  # process holds the ports: ul58-cold1 at 20:12 had a second capture sitting on COM5, this round's capture never opened a port,
+  # and the round ran the whole HealthySeconds without once reaching the ssh inference described above. Console lines carry no
+  # timestamps, so age the console by the console lines it wrote.
+  $cl = 0
+  if(Test-Path $log){ $cl = @((Get-Content $log -Tail 400 -ErrorAction SilentlyContinue) | Where-Object { $_ -notmatch '^### ' }).Count }
+  if($cl -gt $clSeen){ $clSeen = $cl; $clAt = Get-Date }
+  $age = if($clAt){ [math]::Round(((Get-Date) - $clAt).TotalSeconds, 1) } else { 999.0 }
   if($age -gt 120){
     $p = SshRemote "sysctl -n kern.boottime; sysctl -n machdep.piano_boot_guard; date +%s" 1 8
     if($p.ok){

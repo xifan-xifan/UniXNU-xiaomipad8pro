@@ -1,3 +1,9 @@
+## 2026-12-01 20:45 v2 §12 日用验收表逐条对账完成；另起 capture 抢端口让一轮冷启动空转，判据已修
+
+- **逐条打分落文档**：`docs/results-2026-12-01-the-daily-acceptance-table-scored-item-by-item-against-machine-evidence.md`。机器能测的这轮全测了：启动/重启（今天第 4、5 次冷启动 `ul58-cold1`/`ul58-cold2` 都读回 marker、`kern.boottime` 变新、console 里 guard healthy 与 store `state 2`）、网络（DHCP 43200 s 租约、DNS、`apple.com` 200/254 KB/0.65 s、连打五次 0.12-0.73 s、从 Mac `:8000` 持续拉 64 MB 用 30.11 s = 2,228,840 B/s）、Safari 冷启动（pid 3700、WebContent 144 MB、WebKit.GPU 681 MB）、存储读数（Data 余 22 Gi，`store errors=0`）。剩下两类：要手指/耳朵的四项（无机主窗口）、睡眠与外设（得先设计成失败也能自己回来的跑法）。
+- **60 Hz 又排掉两条猜测**：20:13 那发干净冷启动、开机后零干预，目标节拍仍 59.43 Hz、3,528/3,565 离网格（`logs/ul58-daily.log` 20:22:46）——不是开机后被动过；连同前一篇用 `ul37`/`ul39` 同样带 `piano-dpu-flip=4` 排掉的停表假设，剩下的下一步是先定实验设计再动驱动（`presentedTime` 仍是 HOLD）。
+- **`shutdown` 每次都留 stall，两份同构**：02:43 与 04:12:35 两份解码都是 `Duration 1.00 s`、CPU 0.684/0.650 s、同一批进程，`akd` 全程没跑 —— 与上游“正常重启仍报告 Halt/Restart Timed Out”是同一件事；重启本身成功。
+- **工具修复**：`tooling/native/cold-boot-round.ps1` 的“控制台失联”判据原来看日志 mtime，而 `capture-com` 每 ~20 s 自己写一行 `### alive ... 0 byte(s)` 心跳，mtime 永远新 ⇒ 失联分支永远不会触发。改成数真正的控制台行数（非 `### ` 行）来算 age。起因是我另起一个 capture 抢住 COM5，`ul58-cold1` 那轮空转到超时，而板子 20:13:05 就回来了 —— marker `cf25494d…`、guard healthy、store 我手工核过都通过，所以那轮实质是 PASS，只是脚本没说出来。
 ## 2026-12-01 20:12 连续播放的 `rate=0.93` 结清：是 30 s 预算的假象，实测实时；tick 假设排除
 
 - **`-t 30` 配 30.00 s 片子必然报 `played=28.00 … rate=0.93`**：探针的 `highest` 只取 2 s 媒体时间观察器的最后一个值，下一次观察要到墙钟 ~30.05 s，预算先到（`piano-play-probe.m` 95-115 行）。同一开机 `-t 40`：`played=30.00 of 30.00 wall=30.27 stalls=0 rate=0.99`，daily `-Audio -Tag ul57b` 20:07:04 同一行、整轮 `FAIL -` 0 条。播放腿现在留预算余量并断言 stalls/rate；连续硬解+音频在这台机器上是实时的（慢 0.8 %），以前那几条 `rate=0.93` 不是掉速。细节 `docs/results-2026-12-01-the-30-second-budget-made-real-time-playback-read-as-7-slow-and-the-vbl-tick-turns-out-to-follow-the-client.md`。
