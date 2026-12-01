@@ -25,9 +25,22 @@ L ('shot: ' + (Board 'cd /Users/Shared && caffeinate -u -t 25 >/dev/null 2>&1; f
 # deliberately waits past that and takes no caffeinate. source=boot with a ~90 kB file is the dark panel, not a frame. What keeps
 # the panel lit is the session's PreventUserIdleDisplaySleep assertion (unit piano-display-hold), so its holder is named here too.
 L ('display hold held by: ' + (Board 'pmset -g assertions | grep -A1 PreventUserIdleDisplaySleep | head -3'))
-$idle = Board 'cd /Users/Shared && sleep 45; for i in 1 2 3 4 5 6; do rm -f idle.png; /usr/local/bin/gop-shot /Users/Shared/idle.png >/tmp/idle.log 2>&1 && break; sleep 2; done; tail -1 /tmp/idle.log; ls -l /Users/Shared/idle.png 2>&1'
+$idle = Board 'cd /Users/Shared && sleep 45; for i in 1 2 3 4 5 6; do rm -f idle.png; /usr/local/bin/gop-shot /Users/Shared/idle.png >/tmp/idle.log 2>&1 && break; sleep 2; done; tail -1 /tmp/idle.log; ls -l /Users/Shared/idle.png 2>&1; echo SIZE=$(stat -f%z /Users/Shared/idle.png 2>/dev/null || echo 0)'
 L ('shot after 45 s idle: ' + $idle)
 if ($idle -match 'source=boot') { L 'panel lit after idle: FAIL - loginwindow slept the panel again: the Aqua session hold (com.unixnu.piano-display-hold) is missing, not loaded in gui/501, or did not survive this boot (docs/results-2026-12-01-the-lock-window-slept-the-panel-thirty-seconds-after-every-wake.md)' }
+
+# 1b. Whether there is a session behind that panel. A locked screen presents the same lit 120 Hz scanout and refuses gop-shot the
+# same way, and it burns two cores decoding the lock screen's aerial wallpaper (VTDecoderXPCService responsible to
+# WallpaperAerialsExtension), so the size of the idle frame is what tells the states apart: the locked clock shot 141,528 B where
+# the desktop shot 6,905,432 B (docs/results-2026-12-01-the-boot-came-back-locked-and-the-lock-screen-decoded-its-wallpaper.md).
+$session = Board 'plutil -p /Library/Preferences/com.apple.loginwindow.plist 2>/dev/null | grep -iE "autoLoginUser|askForPassword"; pmset -g custom | grep -m2 displaysleep; pgrep -x Finder | head -1'
+L ('session: ' + (($session -split "`r?`n" | Where-Object { $_ -ne '' }) -join ' / '))
+if ($session -match 'autoLoginUserScreenLocked.*=>.*true') { L 'session: FAIL - auto-login comes back locked: the boot has no unlocked Aqua session (defaults write /Library/Preferences/com.apple.loginwindow autoLoginUserScreenLocked -bool false, then restart loginwindow)' }
+if ($idle -match 'SIZE=([0-9]+)') {
+  $frame = [int64]$Matches[1]
+  L ('idle frame bytes: ' + $frame)
+  if ($frame -lt 1000000) { L 'idle frame: too small for a desktop - a clock over a plain field is the lock screen, and a dark panel reads the same from here; check the session line above' }
+}
 
 # 2. The refresh the driver measured, and the refresh the INTF frame counters measure against the snapshot's own monotonic stamp.
 L ('refresh-hz: ' + (Board 'ioreg -l -c NativeGopDisplay | grep refresh-hz'))
