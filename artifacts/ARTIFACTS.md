@@ -957,3 +957,17 @@ plus `k273-store-header.img` `e36018d4...` (the old `bb6dd1c3` store header, sho
   marker `77895d33442ffec92dcf82cfc7d228a5` ????????? success=yes/retry=5 ???????
   ?????????? hold?????????? NativeGopDisplay ?????????????
   `docs/results-2026-12-01-the-backlight-hold-left-a-lit-lamp-over-a-dark-panel.md`?
+
+## 2026-12-01 晚：ul50 与 live 包（板子上现在还是 ul47）
+
+| 产物 | SHA-256 | 说明 |
+| --- | --- | --- |
+| `out/persistent/ul50-displayhold.img` | `f12ae28c5d85351b4c6cb31491543b25115c2e810c8a3745c1abadb47cb3a94a` | 从 `39edb0c4` 编的验收集，kernel `20fc1d04…`。写过一轮（`logs/ul50c-flash.log`，维护会话预检全过、store seed 读回一致），两次 `fastboot reboot` 都在约 50 s 自己回到 ABL fastboot，`slot-retry-count:a` 始终 5、`slot-successful:a` 始终 yes。**已回滚 ul47，别再拿它试错。** |
+| `out/userland/live-ul47h/userland-update.tar` | `c0797fa2154d1595b14ee703dd2f624fa0d1d9c40dc18cdbfaa39a9d74e31269` | 993,280 B，`apply-update.sh` 同目录。15:34 板上 `install.sh --live` 跑通，receipt 68 条含 `piano-display-hold`，`--check` = ok；证据 `logs/ul47h-live-daily.log`。 |
+| 回滚轮 `out/persistent/ul47-backlight.img` | `42f09c8423620107656b9d96f9c75fd2659a1568e0ce1f4dac8666d8703464d3` | 16:29 重新写入后 27 s 回到 macOS（`kern.boottime` 1796113790），DPU 快照 `mode: live 120 Hz`，`logs/ul47rb-flash.log`。写入前把 `boot_a`/`boot_b` 备份到 NAS `persistent-boot-20261201-162308-ellorq9j`。 |
+
+ul50 与 ul47 逐字节比对：boot args 全集一致（各自 entry 行 + 自己的 `boot_args_split.tail` = 75 个参数、1538 字节，双向差集为空），
+`scratch-data.img` `a1d64f60…`、trustcache `12c24bc4…`、两份固件、store seed `b2583ea5…` 全部一致，只有 `kernel.macho`、它的 ADT 和
+因此改形的 `unixnu.toml` 不同。`git diff --stat 2b2f6753..39edb0c4 -- package/` 只有 `package/PianoBacklight`，而它只改灯控的
+`displayOn_`。过程与判断写在
+`docs/results-2026-12-01-the-kernel-rebuilt-at-the-tip-reset-itself-fifty-seconds-in.md`。
