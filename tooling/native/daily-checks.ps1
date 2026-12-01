@@ -20,6 +20,11 @@ L "=== daily checks on $Board ==="
 # 1. The panel awake and the bytes the DPU is scanning: a shot of a dark panel is the same ~90 kB black boot frame every time,
 # and gop-shot refuses a frame while the scanout is still changing, so it gets several tries.
 L ('shot: ' + (Board 'cd /Users/Shared && rm -f q.png && caffeinate -u -t 25 >/dev/null 2>&1; for i in 1 2 3 4 5 6; do /usr/local/bin/gop-shot /Users/Shared/q.png >/tmp/shot.log 2>&1 && break; sleep 2; done; tail -1 /tmp/shot.log; ls -l /Users/Shared/q.png 2>&1'))
+# The stay-lit verdict (piano-backlight=3): with no user-activity assertion the panel has to survive the phantom 30 s idle off,
+# so this shot deliberately waits past it and takes no caffeinate. source=boot with a ~90 kB file is the dark panel, not a frame.
+$idle = Board 'cd /Users/Shared && rm -f idle.png && sleep 45; for i in 1 2 3 4 5 6; do /usr/local/bin/gop-shot /Users/Shared/idle.png >/tmp/idle.log 2>&1 && break; sleep 2; done; tail -1 /tmp/idle.log; ls -l /Users/Shared/idle.png 2>&1'
+L ('shot after 45 s idle: ' + $idle)
+if ($idle -match 'source=boot') { L 'panel lit after idle: FAIL - the phantom display off took the scanout down (check piano-backlight=3 is in the entry and honoured by NativeGopDisplay)' }
 
 # 2. The refresh the driver measured, and the refresh the INTF frame counters measure against the snapshot's own monotonic stamp.
 L ('refresh-hz: ' + (Board 'ioreg -l -c NativeGopDisplay | grep refresh-hz'))
