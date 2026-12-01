@@ -184,6 +184,8 @@ if ($probe -notmatch 'PROBE_PRESENT' -and (Test-Path 'out\native-tools\piano-fra
 }
 $probe = (Board 'test -x /Users/Shared/piano-frametime && echo PROBE_PRESENT || echo PROBE_ABSENT')
 if ($probe -match 'PROBE_PRESENT') {
+  # What WindowServer is spending decides how a cadence reading should be read, so it is sampled around the probe run (docs/results-2026-12-02-the-desktop-composes-at-119-hz-and-only-web-content-drops-it-to-58.md).
+  $wspre = (Board "ps -Ao pcpu,comm | awk '/WindowServer$/{print $1; exit}'")
   $ft = Board ("cd /Users/Shared; launchctl asuser 501 sudo -u piano /Users/Shared/piano-frametime --fps 120 --seconds 60 --load 16 >/tmp/ft-" + $Tag + ".json 2>/tmp/ft-" + $Tag + ".err; grep -E '^presented' /tmp/ft-" + $Tag + ".err | tail -1")
   L ('presented cadence: ' + $(if ($ft.Trim()) { $ft } else { 'none reported by the probe' }))
   # Every frame arrives with presentedTime == 0 until the driver sets it (HOLD in docs/drivers/presented-time.md), so the probe's
@@ -204,7 +206,15 @@ if ($probe -match 'PROBE_PRESENT') {
       $dlt = $oj.display_link_target
       $cad = 'display-link target cadence: {0} Hz over {1} intervals, p50/p99 {2}/{3} ms, {4} off the vsync grid, {5} missed vsyncs, {6} duplicates' -f $tc, $dlt.intervals, [math]::Round([double] $dlt.p50_ms, 2), [math]::Round([double] $dlt.p99_ms, 2), $dlt.off_grid_intervals, $dlt.missed_vsync, $dlt.duplicates
       L $cad
-      if ($tc -lt 55) { L 'cadence: FAIL - below the 55 Hz floor; the desktop baseline in docs/results-2026-11-30-the-panel-scans-120-hz-while-the-desktop-presents-at-60.md is 59.5 Hz' }
+      $ws = (Board "ps -Ao pcpu,comm | awk '/WindowServer$/{print $1; exit}'")
+      L ('cadence context: WindowServer CPU ' + $wspre + ' % before the probe, ' + $ws + ' % after')
+      if ($tc -lt 110) {
+        if ($ws -match '^[0-9.]+$' -and [double]$ws -ge 50) {
+          L ('cadence: ' + $tc + ' Hz while WindowServer sits at ' + $ws + ' % CPU - the swap path saturates under continuous full-screen content, the open perf item in docs/results-2026-12-02-the-desktop-composes-at-119-hz-and-only-web-content-drops-it-to-58.md, not a panel-rate change')
+        } else {
+          L ('cadence: FAIL - ' + $tc + ' Hz with WindowServer at ' + $ws + ' % CPU; the machine-measured desktop baseline is 120 Hz with p50 and p99 both on the 8.333 ms grid and nothing animating')
+        }
+      }
     } else { L 'display-link target cadence: absent from the json' }
   } else { L ('display-link target cadence: ' + $ftj + ' could not be pulled from the unit') }
   L ('presented json: ' + (Board ("ls -l /tmp/ft-" + $Tag + ".json 2>&1 | tail -1")))

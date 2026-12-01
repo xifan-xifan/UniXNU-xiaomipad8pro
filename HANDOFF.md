@@ -1,3 +1,11 @@
+## 2026-12-02 00:20 合成端基线其实是 120 Hz，不是 59.5 Hz；验收表的"60/120 缺口"重定性为满负荷 swap 的每帧代价
+
+- 三发同参数实测（`piano-frametime --fps 120 --seconds 60 --load 16`，读 `display_link_target`）：恢复的 B 站标签页在放 = **57.63 Hz**（p50 16.679 ms、missed 3729、WindowServer 99.9 %）；杀掉 Safari/WebKit 静置 20 s = **119.42 Hz**（p50=p99=8.333 ms、off-grid 34/7164）；Safari 放回去跑整套 `daily-checks -Tag ul64cad` = **120.00 Hz**（7198 间隔、0 off-grid、0 missed）。
+- 所以 12-01 验收表那条"零干预也是 59.43 Hz"是假的零干预（自动登录把 Safari 恢复了）；"有 WebContent 进程"也不是判据，判据是屏幕上有没有连续出全屏新帧。面板两条 INTF 全程 120 Hz 扫（`intf1` frame 92605→92859），A 的形态是合成端每两个 vsync 才提交一次。
+- 剩下真正要追的是**连续全屏内容下每帧 swap 的代价**（GPU 池、clean-skip、DPU flip），和机主报的"全屏来回切很卡""循环闪烁"同一条线；`presented-time.md` 的 HOLD 里节拍那一半算闭合了，呈现时间戳仍是全零（3457/3457、7165/7165、7200/7200），未动。
+- `tooling/native/daily-checks.ps1` 的节拍判据改了：地板 55→110 Hz，并且探针前后各取一次 WindowServer CPU 当上下文——CPU ≥50 % 时记为已知性能项，否则判 FAIL；旧的 55 Hz 地板引用的正是 59.5 Hz 这个被网页污染的基线。
+- 操作坑记进文档：连续出帧状态下 `gop-shot` 永远拒绝出帧，两发射击和 1b 的"用帧大小区分桌面/锁屏"就没有证据，量显示帧前得先把屏幕停下来。
+- 板上仍是 `ul47-backlight.img`（`42f09c84…`）+ `boot_a` `df6d5a18…`，HyperOS `OS3.0.309.0.WPYCNXM` 未动；`piano-usb-shell=1` 这条**没有**加进 daily：`docs/persistent-boot.md:414`、`docs/install-esp-v3.md:39`、`docs/data-store.md:644` 三处都写明那根线上的免鉴权 root shell 是机主的决定，等机主点头再进 `configs/daily-boot-args.json`。
 ## 2026-12-02 00:20 口令换回机主要求的短值；重启后自动登录仍进桌面，OD 顺带把 SRP 算对了
 
 - 板上 `piano` 的口令现在就是机主报的那个短值（值在 `private/piano-account-password.txt`，不入库），旧种子口令已被拒。
