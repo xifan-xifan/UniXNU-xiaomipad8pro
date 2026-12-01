@@ -6,7 +6,7 @@
 #   tooling/native/overnight-suite.ps1 -Prefix ul34 -Note "ul34-wb 38c38b91 (120 Hz, clean-skip, touch 19200, write-back)"
 param([Parameter(Mandatory=$true)][string]$Prefix,[string]$Note = "",[string]$Board = "",[int]$SshPort = 2222,
       [ValidateSet('yes','no')][string]$HardReset = 'yes',
-      [ValidateSet('all','colds','switches','hard')][string]$Legs = 'all')
+      [ValidateSet('all','colds','switches','hard')][string]$Legs = 'all', [switch]$NoReArm)
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $D
@@ -44,6 +44,16 @@ if ($HardReset -eq 'yes' -and $Legs -in @('all','hard')) {
   L "hard reset (mid-write) start"
   $rc = OneLeg (Join-Path $D "tooling\native\hard-reset-round.ps1") $argv_
   L ("hard exit=" + $rc); if ($rc) { $fail++ }
+}
+if ($Legs -in @('all','switches') -and -not $NoReArm) {
+  # The switch leg packs a new selector into boot_a, and a rewritten boot_a comes back slot-successful:a no with five retries.
+  # A suite that stops here is a suite that hands the next cold boot a budget that ABL spends, so the acceptance pass ends the way
+  # the board has to be found: bit 54 set, retries full, back in macOS (tooling/native/slot-rearm.ps1).
+  $argv_ = @('-Board', $Board, '-SshPort', "$SshPort")
+  if (-not $Board) { $argv_ = @('-SshPort', "$SshPort") }
+  L 'slot re-arm start'
+  $rc = OneLeg (Join-Path $D 'tooling\native\slot-rearm.ps1') $argv_
+  L ("slot re-arm exit=" + $rc); if ($rc) { $fail++ }
 }
 L ("suite done, failures=" + $fail)
 exit $fail

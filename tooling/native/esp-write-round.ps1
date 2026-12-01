@@ -10,7 +10,7 @@ $LOG = "logs\$Tag-flash.log"
 function L([string]$m) { Add-Content -Path $LOG -Value ((Get-Date -Format 'HH:mm:ss') + ' | ' + $m) }
 $F = "out\pt33\platform-tools\fastboot.exe"; $ID = '7ccdd855'; $KEY = 'retained\backups\usb-dev-key\dev2'
 function Str($b) { ($b | ForEach-Object { "$_" }) -join ' ' }
-function Board($c) { Str (& ssh -p 2222 -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "root@$Board" $c 2>&1) }
+function Board($c) { Str (& ssh -p 2222 -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "root@$Board" $c 2>&1) }
 function Fb() { (Str (& $F devices 2>&1)) -match $ID }
 function Wait-Board([int]$lim) { $e = (Get-Date).AddSeconds($lim); while ((Get-Date) -lt $e) { if ((Board 'echo up') -match 'up') { return $true }; Start-Sleep 10 }; return $false }
 function Sha([string]$p) { $h = [Security.Cryptography.SHA256]::Create(); $fs = [IO.File]::OpenRead($p); try { ([BitConverter]::ToString($h.ComputeHash($fs)) -replace '-','').ToLower() } finally { $fs.Dispose() } }

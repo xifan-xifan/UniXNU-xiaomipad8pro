@@ -18,7 +18,7 @@ $log = Join-Path $D ("logs\display-watch-" + $Tag + "-" + (Get-Date -Format "HHm
 function Val([string]$t, [string]$re) { return [regex]::Match($t, $re).Groups[1].Value }
 function Sample {
   $t0 = Get-Date
-  $out = (($probe | & ssh -p $SshPort -i $key -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=6 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 "root@$Board" "sh -s" 2>&1) | Out-String)
+  $out = (($probe | & ssh -p $SshPort -i $key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=6 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 "root@$Board" "sh -s" 2>&1) | Out-String)
   return @{ text = ($out -replace "`r", ""); ms = [int]((Get-Date) - $t0).TotalMilliseconds }
 }
 $prevFrame = 0; $prevStamp = 0; $prevSkip = -1; $prevSurf = ""; $sameStamp = 0

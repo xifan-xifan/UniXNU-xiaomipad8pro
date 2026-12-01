@@ -14,7 +14,7 @@ $LOG = "logs\$Tag-flash.log"
 function L([string]$m) { Add-Content -Path $LOG -Value ((Get-Date -Format 'HH:mm:ss') + ' | ' + $m) }
 $F = "out\pt33\platform-tools\fastboot.exe"; $ID = '7ccdd855'; $KEY = 'retained\backups\usb-dev-key\dev2'
 function Str($b) { ($b | ForEach-Object { "$_" }) -join ' ' }
-function Board($c) { Str (& ssh -p 2222 -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=12 root@$Board $c 2>&1) }
+function Board($c) { Str (& ssh -p 2222 -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=12 root@$Board $c 2>&1) }
 function Fb() { (Str (& $F devices 2>&1)) -match $ID }
 function Wait-Board([int]$lim) { $e = (Get-Date).AddSeconds($lim); while ((Get-Date) -lt $e) { if ((Board 'echo up') -match 'up') { return $true }; Start-Sleep 4 } ; return $false }
 function InAbl([int]$lim) { $e = (Get-Date).AddSeconds($lim); while ((Get-Date) -lt $e) { if (Fb) { return $true }; Start-Sleep 3 } ; return $false }
@@ -41,7 +41,7 @@ L ('pre boottime: ' + (Board 'sysctl -n kern.boottime'))
 L ('pre marker: ' + (Board ('printf "PIANO-' + $Tag + '-pre\n" > /Users/piano/Desktop/' + $Tag + '-pre.txt; sync; md5 -q /Users/piano/Desktop/' + $Tag + '-pre.txt')))
 $clean = $false
 for ($i = 1; $i -le 6; $i++) {
-  $r = Str (& ssh -p 2222 -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 root@$Board 'sync; sysctl -n machdep.piano_data_io 2>&1 | tr -s "\n" " "' 2>&1)
+  $r = Str (& ssh -p 2222 -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 root@$Board 'sync; sysctl -n machdep.piano_data_io 2>&1 | tr -s "\n" " "' 2>&1)
   $dirtyNow = ([regex]::Match(($r -replace '\s+', ' '), 'dirty=(\d+)')).Groups[1].Value
   L ('flush try ' + $i + ': dirty=' + $(if ($dirtyNow) { $dirtyNow } else { '?' }))
   if ($dirtyNow -eq '0') { $clean = $true; break }

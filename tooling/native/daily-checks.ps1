@@ -12,7 +12,7 @@ $log = "logs\$Tag-daily.log"
 function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $log -Value $line; $line }
 function Str($b) { ($b | ForEach-Object { "$_" }) -join ' ' }
 function Board([string]$c) {
-  (Str (& ssh -p $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes -o LogLevel=ERROR `
+  (Str (& ssh -p $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR `
         -o ConnectTimeout=15 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "root@$Board" $c 2>&1))
 }
 L "=== daily checks on $Board ==="
@@ -123,7 +123,7 @@ if ($probe -notmatch 'PROBE_PRESENT' -and (Test-Path 'out\native-tools\piano-fra
   # A macOS probe built on the Mac runs on the unit as it stands, so a missing copy is one copy away. out/native-tools is where
   # the Windows side keeps the staged binary (next to platform-tools, not in git); its digest is the piano-frametime row of
   # artifacts/ARTIFACTS.md, so a staged copy that hashes to something else is caught here rather than measured with.
-  (Str (& scp -P $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes -o LogLevel=ERROR `
+  (Str (& scp -P $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR `
         -o ConnectTimeout=15 'out\native-tools\piano-frametime' ("root@" + $Board + ":/Users/Shared/piano-frametime") 2>&1)) | Out-Null
   L ('probe staged: ' + (Board 'chmod 755 /Users/Shared/piano-frametime; md5 -q /Users/Shared/piano-frametime; test -x /Users/Shared/piano-frametime && echo PROBE_PRESENT || echo PROBE_ABSENT'))
   $probe = (Board 'test -x /Users/Shared/piano-frametime && echo PROBE_PRESENT || echo PROBE_ABSENT')

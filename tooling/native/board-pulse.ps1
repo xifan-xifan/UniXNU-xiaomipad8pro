@@ -19,7 +19,7 @@ $probe = (@(
   'date "+now=%F %T"') -join "`n")
 function Sample {
   $t0 = Get-Date
-  $out = (($probe | & ssh -p $SshPort -i $key -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=6 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 "root@$dev" 'sh -s' 2>&1) | Out-String)
+  $out = (($probe | & ssh -p $SshPort -i $key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=6 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 "root@$dev" 'sh -s' 2>&1) | Out-String)
   $bad = ($out -match 'refused|timed out|No route|closed|Could not resolve|reset by peer|broken pipe') -or (-not $out.Trim())
   return @{ ok = (-not $bad); text = ($out -replace '\s+', ' ').Trim(); ms = [int]((Get-Date) - $t0).TotalMilliseconds }
 }

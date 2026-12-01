@@ -39,7 +39,7 @@ function Refresh-Slot([string]$why) {
 $swaps = 0
 function SshRemote([string]$cmd,[int]$tries=1,[int]$waitS=12){
   for($i=1;$i -le $tries;$i++){
-    $out = & ssh -p $SshPort -i $key -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=$waitS -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "root@$dev" $cmd 2>&1 | Out-String
+    $out = & ssh -p $SshPort -i $key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=$waitS -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "root@$dev" $cmd 2>&1 | Out-String
     if($out -notmatch 'refused|timed out|No route|closed|Could not resolve'){ return @{ok=$true;text=$out} }
     $fresh = FindBoard                      # the address moves across a reboot: re-ask instead of hammering the old one
     if ($fresh -and $fresh -ne $dev -and $swaps -lt 2) { $script:dev = $fresh; $script:swaps = $swaps + 1; $i = $i - 1 }

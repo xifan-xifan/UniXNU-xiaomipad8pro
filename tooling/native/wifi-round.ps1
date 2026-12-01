@@ -38,7 +38,7 @@ function Find-Tablet([string]$prior) {
 function SshRemote([string]$ip, [string]$cmd, [int]$tries = 1, [int]$waitS = 12) {
   $o = ""
   for ($i = 1; $i -le $tries; $i++) {
-    $o = (& ssh -p $Port -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes -o ConnectTimeout=$waitS ("root@" + $ip) $cmd 2>&1 | Out-String)
+    $o = (& ssh -p $Port -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o ConnectTimeout=$waitS ("root@" + $ip) $cmd 2>&1 | Out-String)
     if ($LASTEXITCODE -eq 0 -and $o -notmatch "timed out|refused|No route") { return @{ ok = $true; text = $o } }
     if ($i -lt $tries) { Start-Sleep -Seconds 20 }
   }

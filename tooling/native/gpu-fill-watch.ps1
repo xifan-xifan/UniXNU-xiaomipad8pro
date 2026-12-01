@@ -15,7 +15,7 @@ $log = Join-Path $D ("logs\gpu-fill-" + $Tag + "-" + (Get-Date -Format "HHmmss")
 ("watching " + $Board + " every " + $Seconds + "s for " + $Minutes + " min -> " + $log) | Out-File -FilePath $log -Encoding utf8
 $end = (Get-Date).AddMinutes($Minutes)
 while ((Get-Date) -lt $end) {
-  $t = ((& ssh -p $SshPort -i $key -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=1 "root@$Board" $remote 2>&1) | Out-String) -replace "`r", ""
+  $t = ((& ssh -p $SshPort -i $key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=1 "root@$Board" $remote 2>&1) | Out-String) -replace "`r", ""
   $lines = @($t -split "`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
   $pool = ""; $bo = ""; $wired = ""; $up = ""; $hot = ""
   foreach ($l in $lines) {

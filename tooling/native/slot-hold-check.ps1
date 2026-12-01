@@ -10,7 +10,7 @@ if (-not $Log) { $Log = "logs\slot-hold-$(Get-Date -Format yyyyMMdd-HHmmss).log"
 function Log($m) { ('{0:HH:mm:ss} {1}' -f (Get-Date), $m) | Add-Content -Path $Log -Encoding UTF8 }
 function Str($blocks) { ($blocks | ForEach-Object { "$_" }) -join ' ' }
 function Board($cmd) {
-  Str (& ssh -p 2222 -i $Key -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes -o LogLevel=ERROR `
+  Str (& ssh -p 2222 -i $Key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR `
         -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "root@$Board" $cmd 2>&1)
 }
 function Wait-Board([int]$Limit) {
