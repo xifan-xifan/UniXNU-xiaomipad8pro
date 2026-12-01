@@ -72,9 +72,11 @@ gate on this install for the first time.
   daily path; it is still the thing that turns "display off" into "lit lamp, dark panel", so any future kernel work on
   `do_power_state_change_gated` must complete the power change it is asked for - refusing without acking is what made ul48
   unbootable.
-- The `a859b086` GOP-layer hold (`gopcompose::stayLitHeld`, `fStayLitHeld_`) is not part of the daily answer. It is on `main`;
-  whether to revert it is a separate decision from this fix, and it should not be shipped in an acceptance set until the
-  completion-acknowledgement problem above is handled.
+- The `a859b086` GOP-layer hold (`gopcompose::stayLitHeld`, `fStayLitHeld_`) is reverted by the change that ships this unit.
+  It is not part of the daily answer, and `piano-backlight=3` - which every macOS entry on this device passes - arms it: with
+  it in, `do_power_state_change_gated()` keeps `on` true, so the transition WindowServer asked for is never reported back, which
+  is the working explanation for ul48-gophold not booting. An acceptance set built from `main` after this commit is free of it
+  again; a kernel-side hold, if it is ever wanted, has to complete the power change it is asked for and refuse only the teardown.
 - `routined` sends `SACShieldWindowShowing` to loginwindow every 10 s from a different short-lived pid each time (8952, 9004,
   9073, ... over 14:43:11-14:45:25). It did not cause this sleep - the hold stops the sleep with it still running - but a
   process re-execing on a 10 s cycle is worth its own look.

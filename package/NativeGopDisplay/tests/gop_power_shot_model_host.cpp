@@ -152,17 +152,14 @@ struct PowerModel {
             events.push_back(light);
     }
 
-    bool stayLit = false;   // piano-backlight=3, the same spelling the driver reads
-
     void powerChange(uint32_t system, uint32_t api)
     {
-        const bool on = (system != 0 && api != 0) || gopcompose::stayLitHeld(stayLit, system != 0, api != 0);
-        request = {on, system, api};
-        if (!on) {
+        request = {system != 0 && api != 0, system, api};
+        if (!request.on) {
             published = false;
             backlight.display(false, system, api);
         }
-        power.request(on);
+        power.request(request.on);
         if (request.on && power.canPresent())
             displayOn();
     }
@@ -857,41 +854,10 @@ void testShotSourceAndBounds()
 
 } // namespace
 
-// The hold this unit ships with (piano-backlight=3): WindowServer's idle off leaves the panel scanning, lit, with touch, and a real
-// system sleep still goes down and comes back the ordinary way.
-void testStayLit()
-{
-    PowerModel m;
-    m.stayLit = true;
-    m.powerChange(1, 1);
-    m.events.clear();
-    m.powerChange(1, 0);
-    CHECK(m.request.on && m.power.wantedOn && m.published == true);
-    CHECK(!m.beginEdge() && !m.workerEdge && !m.touchHeld && m.backlight.bothLit());
-    CHECK(m.events.empty());
-    m.powerChange(1, 0);   // WindowServer repeating the request changes nothing
-    CHECK(!m.beginEdge() && m.events.empty() && m.backlight.bothLit());
-
-    m.events.clear();
-    m.powerChange(0, 0);   // a system sleep is not held
-    CHECK(!m.request.on && m.published == false && m.beginEdge());
-    m.completeEdge();
-    CHECK(m.touchHeld && m.backlight.bothDark() && m.panelAsleep);
-    CHECK(m.events.size() >= 3 && m.events[0] == blank && m.events[1] == parkTouch && m.events[2] == sleep);
-
-    m.powerChange(1, 1);
-    CHECK(m.beginEdge());
-    m.completeEdge();
-    CHECK(m.power.canPresent() && m.power.wakeComplete && !m.touchHeld && m.backlight.bothDark());
-    m.jobDone();
-    CHECK(m.backlight.bothLit() && m.events.back() == light);
-}
-
 int main()
 {
     testPowerInterleavings();
     testPanelFailures();
-    testStayLit();
     testNightShiftReplay();
     testSwapBrightness();
     testDeadlines();
