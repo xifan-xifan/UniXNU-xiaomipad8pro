@@ -65,3 +65,20 @@ row plus the owner refusing a set whose axis they can see is wrong.
 first and then stopped answering at all. A stage-7 driver with a live frame counter and a dead pointer is a different
 fault from a reversed axis, and the axis gate will not catch it: the next thing to read on that boot is whether
 `piano-touch-frames` is still advancing while the pointer is frozen, which is a one-shot `ioreg` diff over ssh.
+## Two holes closed the same night, after the first cut
+
+`piano-touch-inject=1` is the driver's TEST-ONLY path (TouchInject.h: root writes a scripted frame to
+`machdep.piano_touch_inject` and the frame thread plays it through the same HID posting path a finger uses). A probe run
+against a board built that way would have produced a `normal` axis verdict without a finger anywhere near the glass, so the
+probe records `inject` with the rest of the configuration, `daily-checks` voids a verdict for a boot that runs injection
+and for a verdict that was recorded while it ran, and the acceptance record fails the row naming the value. Injection is
+not armed on the installed set (no `piano_touch` sysctl exists there), so this is a guard for the diagnostic builds to
+come rather than a finding about today's board.
+
+The cadence row's CPU context was not a context: `Board "ps -Ao pcpu,comm | awk '/WindowServer$/{print $1; exit}'"` is a
+double-quoted PowerShell string, so `$1` was eaten on the Windows side and awk received `{print ; exit}`, which prints the
+whole line. The classifier then tested `^[0-9.]+$` against `/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer`
+and never matched, so every run since the floor moved to 110 Hz reported `cadence: FAIL` instead of naming the saturating
+swap path (`logs/ul65d-daily.log` 02:00:40 read 54.87 Hz with the CPU line unparsed). The same command written as a single-quoted
+PowerShell string returns the number: 4.2 on the same board minutes later. The classifier itself is unchanged - a low
+cadence with WindowServer at or over 50 % is the open swap-path item, and below that threshold it is a FAIL.

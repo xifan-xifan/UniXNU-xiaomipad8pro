@@ -803,3 +803,7 @@ file per axis, `daily-checks` fails any axis whose verdict was not taken under t
 needs both axes, and `esp-write-round` refuses an image that moves `piano-touch-flip` away from the newest measured-good
 verdict unless `-AllowTouchFlip` says the move is the point. [Why the gate is shaped like
 this](../results-2026-12-02-the-touch-axis-became-a-gate-on-both-sides-of-the-flash.md).
+
+`piano-touch-inject=1` (TouchInject.h, TEST ONLY, never in a daily profile) plays scripted frames through the same posting
+path a finger uses, so a probe run against such a build would record a verdict no finger gave: the probe stores `inject`
+with the rest of the configuration and all three readers void a verdict from, or taken while, an injected boot was running.

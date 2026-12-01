@@ -88,7 +88,7 @@ L ('touch frames decoded: ' + (Board 'ioreg -l -c PianoTouch | grep piano-touch-
 L 'bad-frame breakdown: the run console line "frames bad detail:" (reread N (M taken back), bad on edge/level/blind, first-diff front/middle/tail/no-whole)'
 # 4b. Which way the glass maps to the picture. The boot argument is only what the driver was told; the probe file is what a
 #     finger measured. The reversed Y survived three install sets because nothing compared the two.
-$flip = Board "ioreg -l -w 0 | grep -o -e 'piano-touch-flip=[0-9a-z]*' -e 'piano-dpu-flip=[0-9]*'"
+$flip = Board "ioreg -l -w 0 | grep -o -e 'piano-touch-flip=[0-9a-z]*' -e 'piano-dpu-flip=[0-9]*' -e 'piano-touch-inject=[0-9a-z]*'"
 L ('touch flip configured: ' + ($flip -replace '[ ]+', ' '))
 # 4c. Each axis graded on its own, against the knobs this boot actually runs. The row used to read one file written by
 #     whichever probe ran last, so a left/right pass could cover a reversed up/down, and a verdict taken before the
@@ -96,6 +96,7 @@ L ('touch flip configured: ' + ($flip -replace '[ ]+', ' '))
 #     boot's piano-touch-flip and piano-dpu-flip; an unmeasured or mismatched axis is a FAIL, not a note.
 $liveFlip = if ($flip -match 'piano-touch-flip=([0-9a-z]+)') { $Matches[1] } else { 'absent' }
 $liveDpi = if ($flip -match 'piano-dpu-flip=([0-9]+)') { $Matches[1] } else { 'absent' }
+$liveInj = if ($flip -match 'piano-touch-inject=([0-9a-z]+)') { $Matches[1] } else { 'off' }
 foreach ($ax in 'ud', 'lr') {
   $edge = if ($ax -eq 'ud') { 'top edge first, then the bottom edge' } else { 'left edge first, then the right edge' }
   $again = 'tooling/native/touch-axis-probe.ps1 -Judge -Axis ' + $ax + ' -Tag ' + $Tag + ' with ' + $edge
@@ -106,12 +107,14 @@ foreach ($ax in 'ud', 'lr') {
   $age = [int](((Get-Date) - [datetime]$j.at).TotalHours)
   $mflip = $(if ($j.flip) { [string]$j.flip } else { 'unrecorded' })
   $mdpi = $(if ($j.dpu_flip) { [string]$j.dpu_flip } else { 'unrecorded' })
-  L ('touch axis ' + $ax + ' measured: ' + $j.state + ' (' + $j.why + ') at ' + $j.at + ', ' + $age + ' h ago, tag ' + $j.tag + ', under flip ' + $mflip + ' dpu ' + $mdpi + ', stage ' + $j.stage)
-  if ($j.state -eq 'reversed') { L ('touch axis ' + $ax + ': FAIL - the glass and the picture disagree, and no acceptance leg counts while they do') }
+  $minj = $(if ($j.inject) { [string]$j.inject } else { 'off' })
+  L ('touch axis ' + $ax + ' measured: ' + $j.state + ' (' + $j.why + ') at ' + $j.at + ', ' + $age + ' h ago, tag ' + $j.tag + ', under flip ' + $mflip + ' dpu ' + $mdpi + ', stage ' + $j.stage + ', inject ' + $j.inject)
+  if ($liveInj -ne 'off' -and $liveInj -ne '0') { L ('touch axis ' + $ax + ': FAIL - this boot runs piano-touch-inject=' + $liveInj + ', so scripted frames are driving the pointer and nothing it does measures the glass; the TEST-ONLY injection voids the verdict') } elseif ($j.state -eq 'reversed') { L ('touch axis ' + $ax + ': FAIL - the glass and the picture disagree, and no acceptance leg counts while they do') }
   elseif ($j.state -ne 'normal') { L ('touch axis ' + $ax + ': FAIL - ' + $j.state + ' (' + $j.why + '): an unmeasured axis is not a pass; run ' + $again) }
   elseif ($mflip -eq 'unrecorded') { L ('touch axis ' + $ax + ': FAIL - measured before the probe saved the boot arguments it was taken under, so it says nothing about a boot that can move the knob; run ' + $again) }
   elseif ($mflip -ne $liveFlip) { L ('touch axis ' + $ax + ': FAIL - measured under piano-touch-flip=' + $mflip + ' while this boot runs ' + $liveFlip + ', so the finger never saw this configuration; run ' + $again) }
   elseif ($mdpi -ne 'unrecorded' -and $mdpi -ne $liveDpi) { L ('touch axis ' + $ax + ': FAIL - measured under piano-dpu-flip=' + $mdpi + ' while this boot runs ' + $liveDpi + '; run ' + $again) }
+  elseif ($minj -ne 'off' -and $minj -ne '0') { L ('touch axis ' + $ax + ': FAIL - the verdict was recorded while this board ran piano-touch-inject=' + $minj + ', so scripted frames moved the pointer and no finger was read; run ' + $again) }
   else { L ('touch axis ' + $ax + ': PASS - taps ' + ($j.taps -join '/') + ' under ' + $mflip + ' ' + $mdpi + ', the same knobs this boot runs, ' + $age + ' h ago') }
 }
 
@@ -214,7 +217,7 @@ if ($probe -notmatch 'PROBE_PRESENT' -and (Test-Path 'out\native-tools\piano-fra
 $probe = (Board 'test -x /Users/Shared/piano-frametime && echo PROBE_PRESENT || echo PROBE_ABSENT')
 if ($probe -match 'PROBE_PRESENT') {
   # What WindowServer is spending decides how a cadence reading should be read, so it is sampled around the probe run (docs/results-2026-12-02-the-desktop-composes-at-119-hz-and-only-web-content-drops-it-to-58.md).
-  $wspre = (Board "ps -Ao pcpu,comm | awk '/WindowServer$/{print $1; exit}'")
+  $wspre = (Board 'ps -Ao pcpu,comm | awk ''/WindowServer/{print $1; exit}''')
   $ft = Board ("cd /Users/Shared; launchctl asuser 501 sudo -u piano /Users/Shared/piano-frametime --fps 120 --seconds 60 --load 16 >/tmp/ft-" + $Tag + ".json 2>/tmp/ft-" + $Tag + ".err; grep -E '^presented' /tmp/ft-" + $Tag + ".err | tail -1")
   L ('presented cadence: ' + $(if ($ft.Trim()) { $ft } else { 'none reported by the probe' }))
   # Every frame arrives with presentedTime == 0 until the driver sets it (HOLD in docs/drivers/presented-time.md), so the probe's
@@ -235,7 +238,7 @@ if ($probe -match 'PROBE_PRESENT') {
       $dlt = $oj.display_link_target
       $cad = 'display-link target cadence: {0} Hz over {1} intervals, p50/p99 {2}/{3} ms, {4} off the vsync grid, {5} missed vsyncs, {6} duplicates' -f $tc, $dlt.intervals, [math]::Round([double] $dlt.p50_ms, 2), [math]::Round([double] $dlt.p99_ms, 2), $dlt.off_grid_intervals, $dlt.missed_vsync, $dlt.duplicates
       L $cad
-      $ws = (Board "ps -Ao pcpu,comm | awk '/WindowServer$/{print $1; exit}'")
+      $ws = (Board 'ps -Ao pcpu,comm | awk ''/WindowServer/{print $1; exit}''')
       L ('cadence context: WindowServer CPU ' + $wspre + ' % before the probe, ' + $ws + ' % after')
       if ($tc -lt 110) {
         if ($ws -match '^[0-9.]+$' -and [double]$ws -ge 50) {

@@ -61,14 +61,15 @@ if ($Judge) {
   # next, so the record now carries the two knobs that decide where a tap lands plus the stage the driver reached. That is
   # what tells apart the finger going the wrong way from the glass never being read, and both readers below refuse a
   # verdict whose configuration is not the one the board is running now.
-  $cfg = Board "ioreg -l -w 0 | grep -o -e 'piano-touch-flip=[0-9a-z]*' -e 'piano-dpu-flip=[0-9]*'"
+  $cfg = Board "ioreg -l -w 0 | grep -o -e 'piano-touch-flip=[0-9a-z]*' -e 'piano-dpu-flip=[0-9]*' -e 'piano-touch-inject=[0-9a-z]*'"
   $flp = if ($cfg -match 'piano-touch-flip=([0-9a-z]+)') { $Matches[1] } else { 'absent' }
   $dpi = if ($cfg -match 'piano-dpu-flip=([0-9]+)') { $Matches[1] } else { 'absent' }
+  $inj = if ($cfg -match 'piano-touch-inject=([0-9a-z]+)') { $Matches[1] } else { 'off' }
   $tst = [regex]::Match((Board 'ioreg -l -w 0 -c PianoTouch'), 'piano-touch-stage" = (\d+)')
   $stage = $(if ($tst.Success) { [long]$tst.Groups[1].Value } else { -1 })
   $rec = [ordered]@{ tag = $Tag; axis = $Axis; at = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'); board = $Board;
                      state = $state; why = $why; taps = $peaks; gestures = $gestures.Count;
-                     flip = $flp; dpu_flip = $dpi; stage = $stage;
+                     flip = $flp; dpu_flip = $dpi; stage = $stage; inject = $inj;
                      samples = @($samples | ForEach-Object { $_.x.ToString() + ',' + $_.y }) }
   $json = $rec | ConvertTo-Json -Compress
   $dir = Join-Path (Get-Location) 'logs'
@@ -79,7 +80,7 @@ if ($Judge) {
   # satisfied by whichever direction happened to be probed last (docs/drivers/touch.md, the reversed-Y round).
   [IO.File]::WriteAllText((Join-Path $dir ('touch-axis-' + $Axis + '-live.json')), $json)
   Write-Output ('gestures: ' + $gestures.Count + ' ' + ($peaks -join '/'))
-  Write-Output ('touch axis ' + $Axis + ': ' + $state.ToUpper() + ' - ' + $why + ' [' + $flp + ' ' + $dpi + ' stage ' + $stage + ']')
+  Write-Output ('touch axis ' + $Axis + ': ' + $state.ToUpper() + ' - ' + $why + ' [' + $flp + ' ' + $dpi + ' stage ' + $stage + ' inject ' + $inj + ']')
   exit $(if ($state -eq 'normal') { 0 } elseif ($state -eq 'reversed') { 1 } else { 2 })
 }
 

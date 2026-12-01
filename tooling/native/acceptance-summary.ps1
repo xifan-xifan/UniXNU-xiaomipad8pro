@@ -117,10 +117,12 @@ foreach ($ax in 'ud', 'lr') {
   $txt = ''
   if (Test-Path ('logs\touch-axis-' + $ax + '-live.json')) { $txt = (Get-Content ('logs\touch-axis-' + $ax + '-live.json') -Raw) }
   $mflip = if ($txt -match '"flip":"([0-9a-z]+)"') { $Matches[1] } else { '' }
+  $minj = [regex]::Match($txt, '"inject":"([^"]+)"').Groups[1].Value
   $one = $ax + ' ' + [regex]::Match(($raw -join ' '), '"state":"(\w+)"').Groups[1].Value + ' at ' + [regex]::Match($txt, '"at":"([^"]+)"').Groups[1].Value + ' flip=' + $(if ($mflip) { $mflip } else { 'unrecorded' })
   if (-not $raw) { $av += ($one + ' -> never measured'); $astate = 'missing'; continue }
   if ($raw -match '"state":"reversed"') { $av += ($one + ' -> reversed'); $astate = 'FAIL'; continue }
   if ($raw -notmatch '"state":"normal"') { if ($astate -ne 'FAIL') { $astate = 'inconclusive' }; $av += ($one + ' -> inconclusive'); continue }
+  if ($minj -and $minj -ne 'off' -and $minj -ne '0') { $astate = 'FAIL'; $av += ($one + ' -> the driver was playing scripted frames (piano-touch-inject=' + $minj + '), which measures nothing on the glass'); continue }
   if (-not $mflip) { $astate = 'FAIL'; $av += ($one + ' -> no recorded configuration'); continue }
   if ($liveFlip -and $mflip -ne $liveFlip) { $astate = 'FAIL'; $av += ($one + ' -> measured under ' + $mflip + ', this set runs ' + $liveFlip); continue }
   $av += ($one + ' -> measured good under ' + $mflip + ' as configured')

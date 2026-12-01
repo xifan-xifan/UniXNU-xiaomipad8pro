@@ -1,3 +1,10 @@
+## 2026-12-02 02:15 触摸门的两个洞，外加节拍行的 CPU 一直是空读
+
+- 补洞 1：`piano-touch-inject=1` 是驱动里 TEST-ONLY 的脚本帧注入（root 写 `machdep.piano_touch_inject`，帧线程按真手指同一条 HID 投递路径放帧）。探针现在把 `inject` 一起记进判据，`daily-checks` 对"这台开着注入"和"判据是开着注入时量的"都判 FAIL，校验表那行同样 FAIL。装机集没开注入（板子上没有 `piano_touch` 这个 sysctl），这条是给后面诊断集准备的。
+- 补洞 2：节拍行的 WindowServer CPU 从来没读到过数 —— `Board "ps ... awk '...{print $1; exit}'"` 是 PowerShell 双引号串，`$1` 在 Windows 这边就被吞了，awk 收到的是 `{print ; exit}`，于是打印整行；分类器再拿 `^[0-9.]+$` 去匹配 `/System/.../WindowServer` 自然永远不中，所以地板提到 110 Hz 之后每次都写 `cadence: FAIL`，而不是点名"合成端被连续全屏内容打满"。改成单引号串后同一台板子读回 4.2。`logs/ul65d-daily.log` 02:00:40 那次 54.87 Hz 就是这条。
+- 实机验证：`daily-checks -Tag ul65d`（装机集 ul47-backlight 原样）把新的两行原样打出来了 —— `touch flip configured: piano-dpu-flip=4 piano-touch-flip=2`，然后 ud/lr 各一条 `FAIL - never measured` 并给出该跑的命令；`touch stage: 7`、`piano-touch-frames=33761`、store `state=2 generation=6`、Class A 两单位 PASS、无音频（-Audio 未给，安静时段）。
+- 三种注入判据（本机开着注入 / 判据记着 inject=1 / 校验表读到 inject=1）都在主机上验过会 FAIL；判据文件用完即删，没留在 `logs\`。细节补在 `docs/results-2026-12-02-the-touch-axis-became-a-gate-on-both-sides-of-the-flash.md` 末节。
+
 ## 2026-12-02 02:10 触摸进校验清单：刷之前和刷之后各一道门，轴向判据绑在当时的 boot args 上
 
 - 反复出现的不是驱动坏，是 `piano-touch-flip` 在装机集之间被手改（ul31 0 -> ul35 2 -> ul41 0 -> ul45 2），而校验表里的轴向那一行读的是"最近一次探针"的单个文件：左右能顶替上下，旧配置下量的 normal 能一直绿到新配置。现在判据绑死了：探针把量的时候板子上的 `piano-touch-flip`/`piano-dpu-flip`/`piano-touch-stage` 一起记进记录，`logs\touch-axis-ud-live.json` 与 `-lr-live.json` 各管一条轴。
