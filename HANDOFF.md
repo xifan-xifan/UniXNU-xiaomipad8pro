@@ -1,3 +1,9 @@
+## 2026-12-01 20:12 连续播放的 `rate=0.93` 结清：是 30 s 预算的假象，实测实时；tick 假设排除
+
+- **`-t 30` 配 30.00 s 片子必然报 `played=28.00 … rate=0.93`**：探针的 `highest` 只取 2 s 媒体时间观察器的最后一个值，下一次观察要到墙钟 ~30.05 s，预算先到（`piano-play-probe.m` 95-115 行）。同一开机 `-t 40`：`played=30.00 of 30.00 wall=30.27 stalls=0 rate=0.99`，daily `-Audio -Tag ul57b` 20:07:04 同一行、整轮 `FAIL -` 0 条。播放腿现在留预算余量并断言 stalls/rate；连续硬解+音频在这台机器上是实时的（慢 0.8 %），以前那几条 `rate=0.93` 不是掉速。细节 `docs/results-2026-12-01-the-30-second-budget-made-real-time-playback-read-as-7-slow-and-the-vbl-tick-turns-out-to-follow-the-client.md`。
+- **“flip 模式强制停表 ⇒ 卡在 60 Hz”这条查过了，不成立**：串口里 `period 10008 ms: 597 VBL ticks, 597 times the tick stopped`、`0 VBL ticks over 20 ms late`（`logs/vbl-120-com.log`），代码上 `fFlipMode`（`piano-dpu-flip=4`）确实让 `native-gop-display-vbl=0` 压不住停表，但 `ul37-no-ns`（118.78 Hz）与 `ul39-120`（112.10 Hz）同样带 `piano-dpu-flip=4` —— tick 只是跟随客户端节拍。60/120 的分界仍未定，`presentedTime` 仍是 HOLD，本轮没动驱动；本轮仍是 59.51 Hz、3,539/3,570 离网格。
+- **Class A 时间戳钉住**：`AppSSODaemon-2026-12-01-021213.ips` / `-021733.ips` 之后无新增（目录 20 份），两次都早于用户态重装（约 02:20）；一天观察期满（明天 02:20 后无新增）才盖章。
+- **上游**：`git fetch upstream` 后 `HEAD..upstream/main` 只有两个 README 二维码提交（`4d9673cb`、`5ba8df86`），技术内容没有可摘的；`presentedTime`/节拍没有上游可抄。
 ## 2026-12-01 19:55 机主窗口更正：白天也不在平板跟前；presented cadence 这条腿改到可计数
 
 - **更正（机主原话“前面说错了，白天不在平板跟前”）**：机主白天不在平板前，要手指/耳朵的四项（触摸上下左右手感、连续播放听感、喇叭音量、ABL 菜单选条目）**没有可排的窗口**，不是“排到第二天白天”。所以 `daily-checks` 的 4b 触摸轴只能停在 `inconclusive`（`logs/touch-axis-latest.json` 还是 12-01 00:30 那次 0 tap），四项在文档里一律写“等机主在场”，不得进任何验收结论。09:00-22:00 仍是出声窗口（机主在家，只是不在平板前），不需要手指的音频仪表照跑。

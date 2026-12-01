@@ -148,7 +148,21 @@ L ('class A crash reports: ' + ((Board "ls /Library/Logs/DiagnosticReports 2>/de
 # the clip's audio, so it shares the -Audio gate and the owner's 09:00-22:00 window.
 if ($Audio) {
   $h2 = (Get-Date).Hour
-  if ($NowAudio -or ($h2 -ge 9 -and $h2 -lt 22)) { L ('playback: ' + ((Board "launchctl asuser 501 sudo -u piano /Users/Shared/piano-play-probe -f /Users/Shared/piano-1080p30.mp4 -t 30 2>&1 | grep -E 'end played|stalled|error' | tail -3") -join ' ')) }
+  if ($NowAudio -or ($h2 -ge 9 -and $h2 -lt 22)) {
+    # -t is the probe's wall-clock budget, and the probe can only report what its 2 s media-time observer last saw, so a 30 s clip
+    # measured with -t 30 always ended on the 28 s sample (logs/ul55-daily.log 18:36: "played=28.00 s of 30.00 s wall=30.12 s
+    # stalls=0 rate=0.93") and read for rounds as if the player lost 7 %. The same clip on the same boot with -t 40 completes:
+    # played=30.00 of 30.00 wall=30.27 stalls=0 rate=0.99, rc=0. Give the budget slack, then assert the two numbers that mean
+    # something here: stalls, and rate against a budget that is no longer the binding constraint.
+    $pb = ((Board "launchctl asuser 501 sudo -u piano /Users/Shared/piano-play-probe -f /Users/Shared/piano-1080p30.mp4 -t 40 2>&1 | grep -E 'end played|stalled|error' | tail -3") -join ' ')
+    L ('playback: ' + $pb)
+    $pl = [regex]::Match($pb, 'end played=(?<played>[0-9.]+) s of (?<dur>[0-9.]+) s wall=(?<wall>[0-9.]+) s stalls=(?<stalls>[0-9]+) rate=(?<rate>[0-9.]+)')
+    if (-not $pl.Success) { L 'playback: FAIL - no end line from the probe: a refused decode, a missing input, or a run that never got to play (the raw line above is all it said)' }
+    else {
+      if ([int] $pl.Groups['stalls'].Value -gt 0) { L ('playback: FAIL - ' + $pl.Groups['stalls'].Value + ' AVPlayerItemPlaybackStalled notifications during the clip') }
+      if ([double] $pl.Groups['rate'].Value -lt 0.95) { L ('playback: FAIL - rate ' + $pl.Groups['rate'].Value + ' below 0.95 with -t 40 on a 30 s clip: the player is losing ground, not the budget clipping it') }
+    }
+  }
   else { L "playback: SKIPPED outside 09:00-22:00 (hour $h2), the clip plays sound; -NowAudio is the owner's override" }
 } else { L 'playback: not asked for (-Audio)' }
 
