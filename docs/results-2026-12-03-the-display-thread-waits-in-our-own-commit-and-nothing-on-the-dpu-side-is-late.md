@@ -50,7 +50,7 @@ Of `Thread_589 ws_main_thread`:
 
 55 % of the display thread is inside **our** frontend: `waitUntilScheduled` calls `encodeDrain()` (`out/turnip-a830/plugin/frontend.mm:4404`
 and `:3074`), which hands the batch to the encode thread and then waits on `EncodeThread::idle` until that thread has translated every call.
-The encode thread is nearly idle in the same capture, so the wait is a handshake, and because the display thread does nothing else while it
+The encode thread is nearly idle in the same capture, so the wait is a handshake (the last section puts the rest of the period on the GPU), and because the display thread does nothing else while it
 waits, one frame's encode and the next frame's composite never overlap. The leaf totals say the same thing across the process: 526 samples in
 `__psynch_mutexwait` and 272 in `IOConnectCallStructMethod`.
 
