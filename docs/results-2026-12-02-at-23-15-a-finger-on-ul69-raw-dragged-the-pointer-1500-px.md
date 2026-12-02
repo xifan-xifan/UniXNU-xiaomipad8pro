@@ -49,3 +49,15 @@ the board being off, and that coincidence should not be mistaken for cause.
 `mode drag buttons 1 at 1447,1227` proves coordinates are being delivered; whether they land where the finger is, and in which
 direction Y runs, is the axis question the checklist carries (`piano-touch-flip=2`, `PIANO_TOUCH_INVERT_Y` for this unit). A slow
 bottom-to-top drag and a slow left-to-right drag, with the owner saying which way the cursor went, is the whole test.
+
+## The axis, graded by the owner's hand (`piano-touch-flip=2`, so Y reversed on this BOE unit)
+
+Asked at 23:43 whether the cursor follows and which way it goes, the owner's answer was **光标跟、方向对** - the cursor follows the
+finger and both directions are right. Recorded as `logs/touch-axis-ul69raw-finger.json` with `method: owner-hand` (this is not the
+`cursor-report` probe: that one needs a cursor rectangle in the driver's log and has been `inconclusive` all along, because the
+slides it slides are synthetic and never reached the glass). The console of the same boot backs it up: `mode drag buttons 1 at
+1447,1227`, `gesture: drag ends after 3466 ms, 1500 px from its start`, `562 reports sent` with 0 failures.
+
+That makes `piano-touch-flip=2` the measured-good setting for this unit, which is exactly what the guard in `esp-write-round.ps1`
+compares a new image against: an ESP that moves the knob away from 2 without `-AllowTouchFlip` is now refused rather than flashed.
+The four times the reversed Y went back onto the board all happened while no measured-good verdict existed to compare with.
