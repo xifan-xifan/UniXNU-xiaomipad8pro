@@ -110,3 +110,30 @@ by 2 in 68 s of 112 submits/s - the burst detector that would raise the clock ne
 the floor (`piano-gpu-boost=1` plus the input floor) and see whether 4.2 ms per submit becomes 1.2 ms and 58 Hz with it; and count the GPU work
 per composite, because two submits per displayed frame is itself a question.
 
+## The clock is not the limiter either, and the update loop is already running at 120
+
+`machdep.piano_gpu_input_floor` is a DCVS input floor held 80 ms after each submission (`PianoA830.cpp:1189`), so it does apply without
+`piano-gpu-boost`; the earlier "no effect" reading was taken after the probe had ended and the hold had lapsed. Read *during* `pair8` with the
+floor at 900: `lvl=11 mhz=900`, then `lvl=10 mhz=832`, against `lvl=2 mhz=222` in `pair6` and `pair7`. The cadence did not move:
+
+| set | floor | GPU during the probe | compositor target | glass shown |
+| --- | --- | --- | --- | --- |
+| `pair6` | 0 | `lvl=2 mhz=222` after | 59.94 Hz | 58.22 Hz |
+| `pair7` | 0 | `lvl=2 mhz=222`, 112 submits/s, 47 % busy | 59.94 Hz | 58.22 Hz |
+| `pair8` | 900 | `lvl=11 mhz=900` and `lvl=10 mhz=832` while measuring | 60.00 Hz | 58.18 Hz |
+
+Four times the clock, the same 58 Hz: the ~4.2 ms of GPU per submit at the floor is not what the display thread is waiting for. The floor was
+written back to 0 after the run.
+
+What the DPU says about the same window is the other half of the picture. `pair8`: 3840 presentations *plus 3840 refreshes skipped as
+unchanged* in 66 s = **116 refresh ticks a second at the glass**, of which the compositor handed something new on 58 of them. So the update
+loop is not running at 60 - it runs at the panel rate and CoreAnimation renders on alternate ticks. And the publication is not what limits it:
+`piano-frametime --list-displays` on this boot reports `native_gop.display_min_refresh_interval_raw` 35791394, which is 0x2222222 in 32.32 =
+8.333 ms = 120 Hz, with `timing_id` 1000 and the panel's own product name (the CG identity is `vendor 25001 product 34640`, `builtin 0`,
+`panel_match_available 1`).
+
+So the three candidates that the numbers could still be are now: the serialized commit handshake (55 % of `ws_main_thread`, and the encode
+thread spends 80 % of its own samples asleep, so the wait is latency rather than CPU), CoreAnimation choosing to render every other tick, or
+two command buffers per rendered frame for a reason worth naming. The first is the one with a design already written
+(`docs/display-hold-on-piano.md`), and it is the one that removes a round trip from the critical path instead of making the round trip cheaper -
+which is exactly what the clock test just showed does not help.
