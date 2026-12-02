@@ -2,6 +2,11 @@
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <Metal/Metal.h>
+#import <IOSurface/IOSurfaceRef.h>
+
+@interface NSObject (FtIOSurfaceBacked)
+- (IOSurfaceRef)iosurface;   // the plugin's texture keeps the surface it wraps
+@end
 #import <QuartzCore/QuartzCore.h>
 
 #include <errno.h>
@@ -173,6 +178,8 @@ static NSDictionary *stats_json(const FtStats *stats, double start, double end)
     Frame *_frames;
     size_t _count, _capacity;
     bool _overflow, _visibilityLost, _modeChanged;
+    NSMutableSet<NSNumber *> *_backingSurfaces;   // distinct IOSurface IDs behind the drawables
+    bool _backingSurfacesCapped;
 }
 
 - (instancetype)initWithOptions:(Options)options
@@ -328,6 +335,21 @@ static NSDictionary *stats_json(const FtStats *stats, double start, double end)
         }
 
         id<CAMetalDrawable> drawable = [_layer nextDrawable];
+        // Count the distinct IOSurface allocations behind the drawables. A swap chain that recycles its
+        // buffers shows a handful for a whole run; one allocation per frame means nothing is being reused,
+        // and then every WindowServer composite has to import a surface the GPU has never seen.
+        if ([drawable.texture respondsToSelector:@selector(iosurface)]) {
+            IOSurfaceRef backing = [drawable.texture iosurface];
+            const IOSurfaceID backingId = backing ? IOSurfaceGetID(backing) : 0;
+            if (backingId) {
+                if (!_backingSurfaces)
+                    _backingSurfaces = [NSMutableSet set];
+                if (_backingSurfaces.count < 64)
+                    [_backingSurfaces addObject:@(backingId)];
+                else if (![_backingSurfaces containsObject:@(backingId)])
+                    _backingSurfacesCapped = true;
+            }
+        }
         if (!drawable || (measuring && CACurrentMediaTime() >= _end))
             return;
         if (drawable.texture.width != _depth.width || drawable.texture.height != _depth.height) {
@@ -466,7 +488,8 @@ static NSDictionary *stats_json(const FtStats *stats, double start, double end)
         @"counts": @{@"display_link_callbacks": @(_count), @"submitted": @(submitted),
                      @"ticks_without_submit": @(_count - submitted), @"gpu_completed": @(completed),
                      @"gpu_errors": @(gpuErrors), @"missing_gpu_end_time": @(missingGpuEnd),
-                     @"missing_present_callback": @(missingPresentCallback), @"zero_presented_time": @(zeroPresentedTime)},
+                     @"missing_present_callback": @(missingPresentCallback), @"zero_presented_time": @(zeroPresentedTime),
+                     @"backing_surfaces": @(_backingSurfaces.count), @"backing_surfaces_capped": @(_backingSurfacesCapped)},
         @"presented": stats_json(&presented, _start, end),
         @"display_link_target": stats_json(&target, _start, end),
         @"kernel": @{@"scanout": ft_scanout_report(_snapshotBefore, snapshotAfter),
