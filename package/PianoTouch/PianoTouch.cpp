@@ -2293,7 +2293,7 @@ void PianoTouch::stats(uint64_t now)
   // at 400 characters, so matrix/decoded/peak/contacts sat past the cap and never reached the port. mode, buttons and the last
   // reported position are the frozen pointer read directly: mode drag or held with buttons 1 and nothing on the glass is macOS
   // mid-drag for a finger that never lifted (docs/results-2026-12-01-the-display-off-mute-put-the-pointer-in-a-drag-that-never-ended.md),
-  // while mode idle with contacts above zero is a contact the tracker is holding on to by itself.
+  // while mode idle with contacts above zero and in use above zero is a contact the tracker is holding on to by itself (contacts is the running count of contacts that came down and ups the count that lifted, so contacts 2 with in use 0 is two finished touches - a run of injections moves those two numbers and nothing else).
   note("frames live: matrix %s, decoded %u, peak %d; contacts %u, in use %u, active %u; mode %s buttons %u at %d,%d%s%s",
        fMatrix->haveReference ? "referenced" : fMatrix->refType >= 0 ? "learning the reference" : "learning the type",
        fMatrix->frames, fMatrix->maxDelta, fTracker.downs, trackerLive(fTracker), trackerActive(fTracker, true),
