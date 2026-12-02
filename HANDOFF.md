@@ -1,3 +1,12 @@
+## 2026-12-03 07:00 display hold 第一次落地：ul74-hold 已经在板上，但插件还没来要票
+
+- 内核两半写完并进了装机集：`15e37277`（tunnel `0x7200+10` 发票，显示侧把 swap 的 fence 抬到 hold 结束时 GPU 交出的 fence，等待放在拷贝线程，上限 `min(fGpuFenceWaitMs,250)` ms）、`1aa83bc7`（`%llu`）、`c41814b3`（插件补丁 0013）、`d0b1dc98`（放行 open type `0x4149`）。`15e37277` 之后 NativeGopDisplay 主机测试 `2501 checks, 0 failures`。
+- 装机集 `ul74-hold.img` `633edf54ced63bce0628578448b511b33075b4db266c65206b37d641a02e4628`（= 装机那套 ul73-cadence + 新 KC + 一个词 `piano-gpu-hold=1`），`esp-write-round -Tag ul74` 全绿：pre marker `174388375d2e75f6c72fa26944592fc5` 读回，live 120 Hz，shot 正常。
+- 但 `machdep.piano_gpu_hold` 报 `on: 0 tunnel connection(s), 0 tickets`：**插件从来没问过**。原因是 `frontend.mm` 的 displayhold/surfacesync 用 `IOServiceMatching("IOAcceleratorES")`，这块板子的加速器叫 `AGXAccelerator`（`ioreg -c AGXAccelerator` 有节点，Turnip 侧 `TU_DARWIN_SERVICE` 早就是这个名字）；`/Users/Shared/opentest`（`out/native-tools/opentest`）复现了"匹配不到服务，连 open 都走不到"。
+- 于是补 0013（先 `AGXAccelerator` 再回退 `IOAcceleratorES`），内核侧放行 open type `0x4149`：tunnel-only、不挂 GPU core、grant 走插件那条规则，`machdep.piano_gpu_hold` 顺带数连接数。
+- 进行中：bundle 已重建（`NativeAdrenoMetal` `d9d2f97d76c4408aad3f869472c98564c984c232`）、trust 已 stage（`out/turnip-a830/update/kernel.macho.trustcache`，451,804 B）、KC 正在重出（含 0x4149）。之后 `build-k273-esp.py --base out/persistent/ul74-hold.json --kc --adt --trust` 出 `ul75-hold`，`metal-bundle-swap.ps1` 换 bundle（留 `.prev`），`esp-write-round` 刷进去，先看 `machdep.piano_gpu_hold` 有没有票，再跑 `daily-checks -Tag ul75hold` 读节拍。
+- 节拍基线（同一块玻璃、同一套软件）：ul73 是 58.18/60 Hz、WindowServer 7.3 %，是验收表里唯一的 FAIL。
+
 ## 2026-12-03 05:40 ul73acc 验收链整条绿（failures=0），表里只剩 60 Hz 这一条 FAIL
 
 - `overnight-suite -Prefix ul73acc` 05:00:31→05:35:20 **failures=0**：三种冷启动（shutdown / console / ABL）各自写标记、重启后同一 md5 读回，`piano-boot-guard: healthy after 180 s`，store 每次 `state 2 ... seed b2583ea5` 恢复；两轮 macOS↔HyperOS 往返全 PASS，HyperOS 仍是 `OS3.0.309.0.WPYCNXM`、`boot_completed=1`；写盘进行中的 PMIC 硬复位 61 s 自己回来、标记全在、写手继续跑、`restart reason: 0`。记录 `logs/ul73acc-acceptance.md`（`acceptance-summary.ps1` 生成），叙述版 `docs/results-2026-12-03-the-acceptance-chain-passed-on-the-cadence-set-and-the-frame-period-is-the-only-fail.md`。
