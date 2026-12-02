@@ -1,3 +1,12 @@
+## 2026-12-03 03:45 节拍是"合成层数"的函数：同一套软件 59.96 Hz（WS 111 %）与 115.77 Hz（WS 56 %）都量到了；drawable 每 60 s 只有 4 面，churn 与 hold 钉池两条假设作废
+
+- 给探测工具加了 `counts.backing_surfaces`（调插件纹理的 `iosurface` 取 IOSurfaceID，Makefile 补 `-framework IOSurface`）：60 s 提交 **6946 帧、只有 4 个背面**，回收完全正常。所以 WS 的导入缓存不是被"每帧新分配"打穿的，b99fcddf 的 hold 也没有饿死 CoreAnimation 的池子——这条写进 `docs/results-2026-12-03-the-glass-scans-at-119-97-hz-while-the-compositor-latches-sixty-on-one-saturated-core.md` 的 addendum，并把上一节里"没有呈现回执就不会回收 drawable"那句明确作废。
+- 同机同时段两种状态：10:31 `59.96 Hz`、WS 108-112 %、DPU `latched 61.4/s`；11:23 `115.77 Hz`、WS 47.7→55.8 %、`gop-shot` 每帧都被判"画面在变"。中间只发生一件事：压在动画窗口上的那个 Finder 窗口没了。**一帧多一个合成层的代价约 5 ms**，正好把 120 打成 60。历史上 `artifacts/ARTIFACTS.md` 已有 119.900 Hz@73.7 % 与 59.94→118.78 两组同类读数。
+- 工具三处修复（`7e0b33f9`、`ad7278c9`、`71fbc674`，都推上去了）：`piano-frametime` 只收 `--seconds 60..600`，`windowserver-hotpath.ps1` 之前传 26 导致探测直接打 usage 退出、json 0 字节（`ul71wsh3`/`ul71m2` 两轮白跑就是这个），现在按 `max(60, Seconds+6)`、等探测退出再取文件、报退出码、把 stderr 普查拉回来；`daily-checks` 节拍腿多打一行 `panel latched N frames in T s = X Hz at the glass`。**节拍一行从来不是机器的单一属性**，读它必须连带 WS 占用与屏幕上的层数。
+- 构建侧记录：mac-lan 上**没有 `macosx27.3` SDK**（只有 27.2），探测是 `make SDK=macosx` 编的；新产物 117,280 B / `cce0e2db718cae…`，`artifacts/ARTIFACTS.md` 第 888 行已更新，板上 `/Users/Shared/piano-frametime` 已换成这份。当晚 `git fetch fork` 从 Mac 连 github 超时（curl 28），文件是 `scp` 过去的。
+- 板上还留着 `/private/var/ngpu/debug/client-mem`（普查 2 s 一条，眼下没有串口抓取在收，开销可忽略），这轮做完删；`tu-debug=sysmem` 是装机配置别动。没有跑任何发声测试（安静时段）。
+- 下一步按价值排：① 节拍腿把"屏幕上几层"记下来，并把验收基线改成同域比较；② 一个多带一层窗口就掉一半的具体归因（还是那条 host-import ioctl，但要先确认多层的合成路径）；③ 白天 09:00-22:00 补音频与连续播放两行；④ selector R1；⑤ A/B 成功位自标记（要扩内核 store 的可写范围到 GPT，先写 WRITE-PLAN 再动）。
+
 ## 2026-12-03 03:00 节拍定量完：面板按 119.97 Hz 扫，合成器一分钟只喂它 60 帧，WindowServer 一条核吃满；上一轮"0 字节 json"是自家工具把 --seconds 写成 26
 
 - 空载（Safari 已关）跑 `daily-checks -Tag ul71m3`：`intf1/intf2 119.97 Hz`、display-link `59.96 Hz`（p50 18.81/p99 19.37 ms、3596 个 off-grid）、同一段窗口 DPU `latched 31381->35188` = **61.4 帧/秒真的上了屏**、WindowServer 空载 0.6 %、探测期间 **108-112 % 持续 120 s**、GPU `mhz=222 cap=734-832 why=demand` busy 23 %。上限既不是面板也不是 GPU，是合成器每条核一帧多一点的开销落在第二个 vsync 上。数字与判读写在 `docs/results-2026-12-03-the-glass-scans-at-119-97-hz-while-the-compositor-latches-sixty-on-one-saturated-core.md`。
