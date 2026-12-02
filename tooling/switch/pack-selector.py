@@ -45,8 +45,9 @@ def align(n, a=PAGE):
 
 
 def read_input(path, limit):
-    # Nonblocking open lets fstat reject a FIFO without waiting for a writer.
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    # Nonblocking open lets fstat reject a FIFO without waiting for a writer; Windows has no
+    # O_NONBLOCK, and there no FIFO can be opened by this path at all, so the guard is POSIX-only.
+    fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0))
     with os.fdopen(fd, 'rb') as f:
         info = os.fstat(f.fileno())
         if not stat.S_ISREG(info.st_mode):
