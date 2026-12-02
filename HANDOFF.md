@@ -1,4 +1,10 @@
-## 2026-12-03 05:00 节拍的上限不在 DPU：合成线程 55 % 卡在我们自己的 commit 里，而 GPU 每次 submit 花 4.2 ms（装机集 ul73-cadence）
+## 2026-12-03 05:05 验收链在 ul73acc 上跑起来了；60 Hz 的第三个嫌疑人（census）也排除了
+
+- `tooling/native/overnight-suite.ps1 -Prefix ul73acc`（`logs/ul73acc-suite.log`，05:00:31 起，legs=all：三种冷启动 + 两轮往返 + 一次写盘中硬复位，全部无人值守）。装机集就是 `ul73-cadence` `7997db08…`。**验收结论只算这一套**，性能改落地后要重跑。
+- 又排除一条：把 `/private/var/ngpu/debug/census-log` 删掉重启（census 写手不再装载），`pair10` 仍然 57.91 Hz、玻璃每秒 116 次 refresh 里 58 次有新画面。60 Hz 与 census 插件无关。板上现在只剩 `tu-debug` 一个调试文件；插件里 0012 的 census 代码还在，定稿装机集应当把它一并去掉。
+- 也补了两条读数纪律进 `daily-checks`（`74a8e7f5`，built, to be run）：节拍腿先打印三个最忙进程、网页进程超过 150 % 就写 WARN，并在腿前后各读一次 `machdep.piano_gpu_state`。今晚那次 27.91 Hz 就是两个残留标签页把 WebKit.GPU 顶到 451 % 造成的。
+- `docs/display-hold-on-piano.md` 里补了一处实现前的硬约束：现有的 `native-adreno-fences` 只能回答"我已经给出的 fence 退了没有"，表达不了"这次 swap 之后还会提交的工作要等"，所以 hold 需要 API 上加第三个答复，不能只靠现有 fence 调用。
+节拍的上限不在 DPU：合成线程 55 % 卡在我们自己的 commit 里，而 GPU 每次 submit 花 4.2 ms（装机集 ul73-cadence）
 
 - 装机集第四次改动：ESP `ul73-cadence.img` `7997db08…`（只比 ul72 多一个词 `piano-dpu-cadence=10`），`boot_a` 仍是 `df6d5a18…`，store/seed 没动，`.prev` 还是 ul72 那份。构建第一次失败是**漏了 `PIANO_UNIT_PROFILE`**（不是 `--arg` 重名）：没有本机 profile 时 store 窗口按默认 `DATA_LAST` 124552186 算成 117998394，绑定检查直接拒。带 profile 15 s 出图。
 - 驱动自己的读数（`cadence 28`）：新画面到达间隔 p50=p95=p99=**16750 us**，`clean 250 us`、`work 250 us`、`latch 3500 us`、`arrive 13250 us`。DPU 侧一切都在几微秒级，60 Hz 是上面喂下来的节拍，不是显示端丢帧。

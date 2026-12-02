@@ -45,6 +45,11 @@ work still to come".
 2. Kernel, display side. Give the swap path one hook: before PianoDpu latches a swap, if the submitting session has an open ticket begun
    before the swap, wait for it the way the fence wait does - bounded by the frame deadline, with the same "cover the frame anyway" fallback
    the fence path already uses when a GPU work never retires. Reusing that budget matters: an unbounded wait here is a frozen panel.
+One correction found while reading the call itself: the fence question the display asks today is
+`callPlatformFunction("native-adreno-fences", false, uint32_t *submitted, uint32_t *retired)` (`PianoA830.cpp:1988`, answered at `:2199`, used at
+`NativeGopDisplay.cpp:2288`), and it answers about a fence value the display already holds. It cannot express "wait for whatever gets submitted
+after this swap", which is exactly what a hold needs, so the call needs a third answer or the hold op needs its own query. The API extension is
+part of step 2 rather than an afterthought.
 3. Frontend. Nothing new to write, only to permit: `displayhold::available()` must get a nonzero ticket. It logs the line above when it does,
    and `/private/var/ngpu/debug/no-display-hold` stays the per-boot off switch.
 4. Both gates in one ESP: the boot argument for the kernel and the debug file for the process are both in the ESP we already build per round,
