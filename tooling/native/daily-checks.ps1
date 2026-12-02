@@ -1,4 +1,4 @@
-﻿# The daily instruments, in one unattended pass on the installed set (the by-hand version is in
+# The daily instruments, in one unattended pass on the installed set (the by-hand version is in
 # docs/results-2026-11-29-the-battery-appears-and-the-daily-instruments-run.md). Read-only except one screenshot in /Users/Shared.
 # Audio is the one leg that makes noise: it runs only with -Audio, and only between 09:00 and 22:00, the window the owner asked for.
 #   tooling/native/daily-checks.ps1 -Tag ul36 [-Audio] [-Board 192.168.31.98]
@@ -259,6 +259,13 @@ $probe = (Board 'test -x /Users/Shared/piano-frametime && echo PROBE_PRESENT || 
 if ($probe -match 'PROBE_PRESENT') {
   # What WindowServer is spending decides how a cadence reading should be read, so it is sampled around the probe run (docs/results-2026-12-02-the-desktop-composes-at-119-hz-and-only-web-content-drops-it-to-58.md).
   $wspre = (Board 'ps -Ao pcpu,comm | awk ''/WindowServer/{print $1; exit}''')
+  # A web process is a different machine to measure on: two leftover Safari tabs left WebKit.GPU at 451 % with WindowServer at
+  # 120 % and the same probe reading 27.91 Hz (docs/results-2026-12-03-the-display-thread-waits-in-our-own-commit-and-nothing-on-the-dpu-side-is-late.md),
+  # so the leg names what is actually running and says out loud when the number is not the desktop's own.
+  $hogs = (Board "ps -Ao pcpu,comm | sort -rn | head -3 | tr '\n' ';'") -replace '\s+',' '
+  L ('busiest: ' + $hogs)
+  if ($hogs -match '([0-9.]+)\s+.*(WebKit\.GPU|WebKit\.WebContent)' -and [double]$Matches[1] -gt 150) { L ('WARN cadence leg graded with a web process at ' + $Matches[1] + ' %: quit the browser before reading a rate') }
+  $gpu0 = (Board 'sysctl -n machdep.piano_gpu_state') -replace '^(.{0,64}).*','$1'
   # The probe counts its own display-link callbacks, which keep ticking at the compositor's rate even when nothing reaches the
   # glass, so the leg also counts what the DPU actually latched over the same window: that is the frame rate the owner sees.
   $lat0 = 0; $dpu0 = Board 'sysctl -n machdep.piano_dpu_snapshot'
@@ -268,6 +275,7 @@ if ($probe -match 'PROBE_PRESENT') {
   $latS = $latClock.Elapsed.TotalSeconds
   $dpu1 = Board 'sysctl -n machdep.piano_dpu_snapshot'
   # `clean: shown` is flips plus reshows - every presentation the display driver accepted. The snapshot's
+  L ('gpu after the leg: ' + ((Board 'sysctl -n machdep.piano_gpu_state') -replace '^(.{0,64}).*','$1') + ' (before: ' + $gpu0 + ')')
   # `m2 ... latched` field is cleanFull under that label and counts cleans, not presentations.
   if ($dpu1 -match 'clean: shown (\d+)') { L ('glass shown ' + ([int64] $Matches[1] - $lat0) + ' presentations in ' + [math]::Round($latS, 1) + ' s = ' + [math]::Round(([int64] $Matches[1] - $lat0) / $latS, 2) + ' Hz at the glass') }
   L ('presented cadence: ' + $(if ($ft.Trim()) { $ft } else { 'none reported by the probe' }))
