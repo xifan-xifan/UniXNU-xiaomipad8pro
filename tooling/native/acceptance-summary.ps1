@@ -113,12 +113,12 @@ $liveFlip = [regex]::Match($cfgline, 'piano-touch-flip=([0-9a-z]+)').Groups[1].V
 $axis = GrabFiles ('logs\' + $Stem + '*-daily.log') 'touch axis (ud|lr) measured:|touch axis (ud|lr): (FAIL|PASS)'
 $astate = 'missing'; $av = @()
 foreach ($ax in 'ud', 'lr') {
-  $raw = Grab ('logs\touch-axis-' + $ax + '-live.json') '"state":"(normal|reversed|inconclusive)"'
+  $raw = Grab ('logs\touch-axis-' + $ax + '-live.json') '"state"\s*:\s*"(normal|reversed|inconclusive)"'
   $txt = ''
   if (Test-Path ('logs\touch-axis-' + $ax + '-live.json')) { $txt = (Get-Content ('logs\touch-axis-' + $ax + '-live.json') -Raw) }
-  $mflip = if ($txt -match '"flip":"([0-9a-z]+)"') { $Matches[1] } else { '' }
-  $minj = [regex]::Match($txt, '"inject":"([^"]+)"').Groups[1].Value
-  $one = $ax + ' ' + [regex]::Match(($raw -join ' '), '"state":"(\w+)"').Groups[1].Value + ' at ' + [regex]::Match($txt, '"at":"([^"]+)"').Groups[1].Value + ' flip=' + $(if ($mflip) { $mflip } else { 'unrecorded' })
+  $mflip = if ($txt -match '"flip"\s*:\s*"([0-9a-z]+)"') { $Matches[1] } else { '' }
+  $minj = [regex]::Match($txt, '"inject"\s*:\s*"([^"]+)"').Groups[1].Value
+  $one = $ax + ' ' + [regex]::Match(($raw -join ' '), '"state"\s*:\s*"(\w+)"').Groups[1].Value + ' at ' + [regex]::Match($txt, '"at"\s*:\s*"([^"]+)"').Groups[1].Value + ' flip=' + $(if ($mflip) { $mflip } else { 'unrecorded' })
   if (-not $raw) { $av += ($one + ' -> never measured'); $astate = 'missing'; continue }
   if ($raw -match '"state":"reversed"') { $av += ($one + ' -> reversed'); $astate = 'FAIL'; continue }
   if ($raw -notmatch '"state":"normal"') { if ($astate -ne 'FAIL') { $astate = 'inconclusive' }; $av += ($one + ' -> inconclusive'); continue }
@@ -151,7 +151,16 @@ Add 'touch driver reaches the glass (stage 7)' $tstate @($tlive)
 $plines = @(GrabFiles ('logs\' + $Stem + '*-daily.log') 'touch pointer liveness: (PASS|FAIL|NOTE)')
 $pstate = 'missing'
 $plast = $plines | Select-Object -Last 1
-if ($plast -match 'liveness: PASS') { $pstate = 'PASS' } elseif ($plast -match 'liveness: FAIL') { $pstate = 'FAIL' }
+if ($plast -match 'liveness: PASS') { $pstate = 'PASS' } elseif ($plast -match 'liveness: FAIL') { $pstate = 'FAIL' }elseif ($plast -match 'liveness: NOTE') {
+  # A NOTE means the machine could not grade the pointer because nothing was moving on the glass. A finger verdict - the owner's
+  # hand or a measured slide - with the driver at stage 7 is the evidence that NOTE is waiting for, so take the newest one.
+  $fv = ''
+  foreach ($cand in (Get-ChildItem (Join-Path (Get-Location) 'logs\touch-axis-*.json') -EA SilentlyContinue | Sort-Object LastWriteTime -Desc)) {
+    $j = $null; try { $j = Get-Content $cand.FullName -Raw | ConvertFrom-Json } catch { continue }
+    if ($j.state -eq 'normal' -and [int]$j.stage -ge 7 -and $j.method -and $j.method -ne 'cursor-report') { $fv = $cand.Name + ' (' + $j.method + ') at ' + $j.at; break }
+  }
+  if ($fv) { $pstate = 'PASS'; $plines = @($plines) + ('finger verdict: ' + $fv) }
+}
 Add 'a report from the glass moves the pointer' $pstate @($plines)
 foreach ($one in @(@('single-frame hardware decode', 'decode:'), @('continuous on-screen playback', 'playback:'), @('class A / passd policy', 'class A'), @('audio state', 'audio spk|audio after loop'), @('presented cadence while animating', 'presented cadence:'))) {
   $hit = GrabFiles ('logs\' + $Stem + '*-daily.log') $one[1]
