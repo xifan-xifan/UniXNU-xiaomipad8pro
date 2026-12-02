@@ -1,3 +1,10 @@
+## 2026-12-02 23:40 手指进了矩阵：ul69-raw 上 peak 984、contacts 5、拖拽 1500 px、562 条 HID 报告 0 失败
+
+- 判决见 `docs/results-2026-12-02-at-23-15-a-finger-on-ul69-raw-dragged-the-pointer-1500-px.md`。两轮独立窗口各自判 MOVED：`ul69raw-finger01-com.log`（23:15，delta 1027，5 taps/3 drags/1 pinch，432 reports 0 failed）、`ul69raw-finger09-com.log`（23:37，delta 1003，`peak 984`、`contacts 5, in use 1, active 1`、`mode drag buttons 1 at 1447,1227`、`drag ends after 3466 ms, 1500 px`）。静止分钟箱全程 -14..+14，`tooling/native/touch-raw-envelope.ps1` 不用人判。
+- ul68→ul69 只动了两件事：kc 换成从 `fork/main` 重编的那份，`piano-touch-inject=1` 从线上拿掉。**哪个才是解锁的那一刀还没归因**，下次动启动词要一个一个加，别一次两个。
+- 23:15:18 串口掉线十分钟（COM5/6/7 打不开），23:25:28 回来，`reset-reason: previous boot invalid (unknown reset cause)`、`SDAM restart reason 0x00 -> 0x04`、无 panic 报告、launchd 里程碑早在 1 s 达成 → 判为机主电源键循环，不是崩溃；记下来是因为"第一次看见手指有用"紧接着"板子没了"这个巧合容易被当成因果。
+- 待办（机主的眼睛）：慢速从下往上划一次、从左往右划一次，说光标往哪走 → 判 `piano-touch-flip=2` 的 Y 轴方向。抓取第二轮 `logs/touch-raw-capture-loop2.ps1` 到 00:09，`ul69raw-axisNN-com.log`。
+- 推送：`f412781b..52dec4b3` 与后面这两发一起到 `xifan-xifan/UniXNU-xiaomipad8pro main`。之前那次卡住的 `git push`（30 分钟无输出）已杀掉，`ls-remote` 8 秒就答，说明是那次连接本身卡住而不是认证问题。
 ## 2026-12-02 23:15 ul69-raw 上机：控制器原样平面开始出数，静止玻璃 delta -14..+14；判据脚本落地；安卓那条腿随时能测
 
 - 装机集第七次改动：ESP `out/persistent/ul69-raw.img` `95763381c5402799…`（基线 `ul68-cadence`，换 kc `d7f7295c…`+ADT `out/adt/piano-k27.adt`，去掉 `piano-touch-inject`，加 `piano-touch-raw=2`）。`esp-write-round -Tag ul69raw` 全程无 FAIL，Data store 原样续上（seed `b2583ea517732505` gen 6），`mode: live 120 Hz`，`source=flip` 5,787,134 B。细节 `artifacts/ARTIFACTS.md` 末节、判决位 `docs/results-2026-12-02-ul69-raw-prints-the-controllers-own-plane-and-the-glass-rests-at-delta-14.md`。
