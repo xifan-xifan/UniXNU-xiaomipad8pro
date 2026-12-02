@@ -44,7 +44,7 @@ if ($probe -match 'PROBE_PRESENT') {
   $remote = "launchctl asuser 501 sudo -u piano /Users/Shared/piano-frametime --fps 120 --seconds $probeRun --load $Load >/tmp/ft-$Tag.json 2>/tmp/ft-$Tag.err; echo probe_exit=$? >/tmp/ft-$Tag.exit"
   Start-Process -FilePath ssh -ArgumentList @('-n','-p',"$SshPort",'-i',$KEY,'-o','StrictHostKeyChecking=no',$KHS,'-o','BatchMode=yes','-o','LogLevel=ERROR',("root@" + $Board), $remote) -WindowStyle Hidden | Out-Null
 }
-$lat0 = 0; if ($d0 -match 'latched (\d+)') { $lat0 = [int64] $Matches[1] }
+  $lat0 = 0; if ($d0 -match 'clean: shown (\d+)') { $lat0 = [int64] $Matches[1] }
 $clock = [diagnostics.stopwatch]::StartNew()
 $sampled = Board ("sample WindowServer $Seconds -f /tmp/ws-$Tag.txt >/tmp/ws-$Tag.log 2>&1; wc -l /tmp/ws-$Tag.txt")
 if ($probeRun -gt $Seconds) { Start-Sleep -Seconds ($probeRun - $Seconds + 3) }   # the probe writes its json when it exits
@@ -53,7 +53,7 @@ Write-Output ('WindowServer CPU after: ' + (WSCpu) + ' %')
 Write-Output ('dpu before: ' + (Trim200 $d0))
 $d1 = Snap 'machdep.piano_dpu_snapshot'
 Write-Output ('dpu after : ' + (Trim200 $d1))
-if ($d1 -match 'latched (\d+)') { $elapsed = $clock.Elapsed.TotalSeconds; Write-Output ('panel latched ' + ([int64] $Matches[1] - $lat0) + ' frames in ' + [math]::Round($elapsed,1) + ' s = ' + [math]::Round(([int64] $Matches[1] - $lat0) / $elapsed, 2) + ' presented Hz') }
+  if ($d1 -match 'clean: shown (\d+)') { $elapsed = $clock.Elapsed.TotalSeconds; Write-Output ('glass shown ' + ([int64] $Matches[1] - $lat0) + ' presentations in ' + [math]::Round($elapsed,1) + ' s = ' + [math]::Round(([int64] $Matches[1] - $lat0) / $elapsed, 2) + ' presented Hz') }
 Write-Output ('gpu before: ' + (Trim200 $g0))
 Write-Output ('gpu after : ' + (Trim200 (Snap 'machdep.piano_gpu_state')))
 $dir = Join-Path (Get-Location) 'logs\ws-samples'
