@@ -578,6 +578,18 @@ enum : uint32_t {NativeAdrenoHandoffBase=0x7000,NativeAdrenoHandoffLast=0x7005,N
  * FrontendSecond.h), a tunnelled method on any of its connections. Only from the render server; kIOReturnUnsupported without the line, which
  * ends the plugin's sender for good. */
 enum : uint32_t {NativeAdrenoFrontendMethod=0x7101};
+/* The frontend's display hold (its displayhold namespace, tunnel method 0x7200+10): a ticket that says a swap taken now has GPU work
+ * still to come, so the render server's display thread can start the next frame while the GPU still owes this one. Piano answers it only
+ * with piano-gpu-hold=1 and only for the render server; NativeGopDisplay keeps the bargain by covering the swap with everything submitted
+ * by the time the hold ends (native_adreno_hold). A kernel without the op refuses, and the plugin asks no more for that process. */
+enum : uint32_t {NativeAdrenoDisplayHoldMethod=0x7200+10};
+extern "C" {
+void native_adreno_hold_enable(void);                                   /* the board, once, with piano-gpu-hold=1 */
+bool native_adreno_hold_in_use(void);                                   /* whether this boot answers the op at all */
+void native_adreno_hold_call(uint64_t ticket,uint64_t *answer);         /* take (ticket 0) answers a fresh one; end answers 0 */
+bool native_adreno_hold(uint32_t *outstanding,uint32_t *target,uint64_t *ends);   /* the display's query */
+int native_adreno_hold_line(char *line,size_t size);                     /* one line for the console and machdep.piano_gpu_hold */
+}
 /* Whether a tunnelled method number is forwarded to the presenter (0x7000..0x7005; M9 widened the range from 0x7003). */
 static inline bool NativeAdrenoIsHandoffMethod(uint32_t method)
 {

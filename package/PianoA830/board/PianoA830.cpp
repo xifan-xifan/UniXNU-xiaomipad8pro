@@ -1209,6 +1209,22 @@ void registerGpuInputFloor()
   oid.oid_descr="GPU DCVS input floor (MHz) held 80 ms after each submission; 0 off";
   oid.oid_version=SYSCTL_OID_VERSION;sysctl_register_oid(&oid);
 }
+// machdep.piano_gpu_hold (root, read only): the display hold's counters (NativeAdrenoPublish.cpp), the same line the enable logged.
+int sysctlGpuHold(struct sysctl_oid *oidp,void *,int,struct sysctl_req *req)
+{
+  char line[192]={};
+  if (native_adreno_hold_line(line,sizeof line)) return EINVAL;
+  return SYSCTL_OUT(req,line,strlen(line));
+}
+void registerGpuHold()
+{
+  static struct sysctl_oid oid;
+  oid.oid_parent=&sysctl__machdep_children;oid.oid_number=OID_AUTO;
+  oid.oid_kind=int(CTLTYPE_STRING|CTLFLAG_RD|CTLFLAG_LOCKED|CTLFLAG_OID2);
+  oid.oid_name="piano_gpu_hold";oid.oid_handler=sysctlGpuHold;oid.oid_fmt="S";
+  oid.oid_descr="display holds: outstanding tickets, ends and the fence the display must cover";
+  oid.oid_version=SYSCTL_OID_VERSION;sysctl_register_oid(&oid);
+}
 // ---- the boost floor (piano-gpu-boost, machdep.piano_gpu_boost) ----------------------------------------------------------------
 volatile uint32_t gBoostEnabled;   // piano-gpu-boost=1 at start; machdep.piano_gpu_boost 0/1 at run time
 uint32_t gBoostArg;                // piano-gpu-boost=1 on the command line (never changes)
@@ -2090,6 +2106,14 @@ bool PianoA830::start(IOService *provider)
                     pianogpu::presetActive(bootArgGetter, nullptr, gLevel) ? "on (no GPU qualification argument given)" :
                     "off (the boot arguments give the GPU knobs)");
   }
+  // The frontend's display holds (docs/display-hold-on-piano.md): the plugin asks once per process and stops on a refusal, so this is
+  // the switch for the whole feature. Nothing else changes on a boot without it: the display's query stays not-ready.
+  if (bootArg("piano-gpu-hold", 0)) {
+    native_adreno_hold_enable();
+    registerGpuHold();
+    piano_a830_note("display hold: piano-gpu-hold=1: a display thread's commit returns before its submission and the display covers the"
+                    " swap with the work submitted by the hold's end (machdep.piano_gpu_hold)");
+  }
   if (const uint32_t floorMhz = bootArg("piano-gpu-input-floor", 0))
     piano_a830_note("input floor: piano-gpu-input-floor=%u MHz, held 80 ms after each submission, a 50 ms busy burst to the top (machdep.piano_gpu_input_floor)", floorMhz);
   // 2026-11-22 (private 20261122-render/ANALYSIS.md): the recovery replays innocent clients' jobs unless piano-gpu-recovery-replay=0.
@@ -2199,6 +2223,14 @@ IOReturn PianoA830::callPlatformFunction(const OSSymbol *functionName, bool wait
   if (functionName && functionName->isEqualTo("native-adreno-fences")) {
     if (!param1 || !param2) return kIOReturnBadArgument;
     return native_adreno_fences(static_cast<uint32_t *>(param1), static_cast<uint32_t *>(param2)) ? kIOReturnSuccess : kIOReturnNotReady;
+  }
+  // The display hold's other half (docs/display-hold-on-piano.md): what the display has to wait for when a commit returned before its
+  // submission. param1 = uint32_t *outstanding, param2 = uint32_t *target (newest submitted fence at a hold end), param3 = uint64_t *ends.
+  // Not ready on a boot without piano-gpu-hold=1, which is how the display stops asking.
+  if (functionName && functionName->isEqualTo("native-adreno-hold")) {
+    if (!param1 || !param2) return kIOReturnBadArgument;
+    return native_adreno_hold(static_cast<uint32_t *>(param1), static_cast<uint32_t *>(param2),
+                              static_cast<uint64_t *>(param3)) ? kIOReturnSuccess : kIOReturnNotReady;
   }
   // PianoThermal's passive trip (docs/drivers/thermal.md §10.5) and the power profile (PianoPolicy, docs/policy.md §5.3): a reversible
   // DCVS ceiling, param1 = kHz (0 clears), param2 = the caller's slot (null: 0, thermal; 1 the power profile; 2..3 free). The lowest

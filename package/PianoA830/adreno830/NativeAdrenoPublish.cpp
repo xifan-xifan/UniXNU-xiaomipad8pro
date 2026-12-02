@@ -1202,6 +1202,23 @@ IOReturn AGXDeviceUserClient::run(uint32_t method,const void *input,size_t input
         adreno830_status_frontend(&frontend);
         return kIOReturnSuccess;
     }
+    /* The frontend's display hold: ticket 0 takes one and is answered with a fresh ticket, any other ticket ends it and is answered 0.
+     * The render server only, and only on a boot that asked for holds; anything else keeps the old refusal, so the plugin stops asking. */
+    if(method==NativeAdrenoDisplayHoldMethod) {
+#ifdef ADRENO830_MACOS
+        if(!native_adreno_hold_in_use())return kIOReturnUnsupported;
+        char caller[20]={};proc_selfname(caller,sizeof caller);
+        uint64_t ticket=0;
+        if(!isRenderServer(caller,sizeof caller)||!input||input_size<sizeof(ticket)||!output||output_size<sizeof(ticket))
+            return kIOReturnBadArgument;
+        memcpy(&ticket,input,sizeof ticket);
+        native_adreno_hold_call(ticket,&ticket);
+        memcpy(output,&ticket,sizeof ticket);
+        return kIOReturnSuccess;
+#else
+        return kIOReturnUnsupported;
+#endif
+    }
     if(handoffOnly_)return kIOReturnUnsupported;   /* a hand-off connection mounts no GPU core */
 #ifndef ADRENO830_MACOS
     if(method==NativeAdrenoMethodBoImport)return importBo(input,input_size,output,output_size);
@@ -2162,6 +2179,58 @@ extern "C" bool native_adreno_fences(uint32_t *submitted,uint32_t *retired)
     *submitted=g.ring->lastSubmitted();
     *retired=int32_t(written-recorded)>=0?written:recorded;
     return true;
+}
+/* Display holds (the plugin's displayhold, tunnel method 0x7200+10; docs/display-hold-on-piano.md). With piano-gpu-hold=1 a display
+ * thread's commit takes a ticket and returns before its work is submitted, so CoreAnimation builds the next frame while the GPU still
+ * draws this one, and the previous commit's submission is what the next commit waits for. The wait does not disappear: it moves to the
+ * display, which cannot show a frame the GPU has not written. native_adreno_hold answers what the display has to go by: how many holds
+ * are outstanding, and the newest submitted fence seen at a hold end (a 32-bit fence, compared with (int32_t)(a-b) like every other,
+ * published as a running maximum). Tickets are a plain counter, never 0; ends are counted rather than matched, so a buffer that ends the
+ * same hold twice (didSchedule and then finish) is a counted no-op, not a fault. */
+namespace {
+volatile uint32_t holdEnabled,holdOutstanding,holdTarget,holdLate;
+volatile uint64_t holdTicketSeq,holdEnds;
+}
+extern "C" void native_adreno_hold_enable(void)
+{
+    __atomic_store_n(&holdEnabled,1u,__ATOMIC_RELEASE);
+}
+extern "C" bool native_adreno_hold_in_use(void)
+{
+    return __atomic_load_n(&holdEnabled,__ATOMIC_ACQUIRE)!=0;
+}
+extern "C" void native_adreno_hold_call(uint64_t ticket,uint64_t *answer)
+{
+    if(!answer)return;
+    *answer=0;
+    if(!ticket) {
+        *answer=__atomic_add_fetch(&holdTicketSeq,1ull,__ATOMIC_RELAXED);
+        __atomic_add_fetch(&holdOutstanding,1u,__ATOMIC_RELAXED);
+        return;
+    }
+    if(__atomic_load_n(&holdOutstanding,__ATOMIC_RELAXED))__atomic_sub_fetch(&holdOutstanding,1u,__ATOMIC_RELAXED);
+    else __atomic_add_fetch(&holdLate,1u,__ATOMIC_RELAXED);   /* an end with nothing held: counted, refused nothing */
+    uint32_t submitted=0,retired=0;
+    if(native_adreno_fences(&submitted,&retired)&&int32_t(submitted-__atomic_load_n(&holdTarget,__ATOMIC_RELAXED))>0)
+        __atomic_store_n(&holdTarget,submitted,__ATOMIC_RELAXED);
+    __atomic_add_fetch(&holdEnds,1ull,__ATOMIC_RELAXED);
+}
+extern "C" bool native_adreno_hold(uint32_t *outstanding,uint32_t *target,uint64_t *ends)
+{
+    if(!__atomic_load_n(&holdEnabled,__ATOMIC_ACQUIRE))return false;
+    if(outstanding)*outstanding=__atomic_load_n(&holdOutstanding,__ATOMIC_RELAXED);
+    if(target)*target=__atomic_load_n(&holdTarget,__ATOMIC_RELAXED);
+    if(ends)*ends=__atomic_load_n(&holdEnds,__ATOMIC_RELAXED);
+    return true;
+}
+extern "C" int native_adreno_hold_line(char *line,size_t size)
+{
+    if(!line||!size)return -1;
+    return snprintf(line,size,"display hold %s: %u outstanding, %llu tickets, %llu ends (%u with nothing held), fence target %u",
+        __atomic_load_n(&holdEnabled,__ATOMIC_RELAXED)?"on":"off",__atomic_load_n(&holdOutstanding,__ATOMIC_RELAXED),
+        (unsigned long long)__atomic_load_n(&holdTicketSeq,__ATOMIC_RELAXED),
+        (unsigned long long)__atomic_load_n(&holdEnds,__ATOMIC_RELAXED),
+        __atomic_load_n(&holdLate,__ATOMIC_RELAXED),__atomic_load_n(&holdTarget,__ATOMIC_RELAXED))>0?0:-1;
 }
 /* UniXNU-piano (macOS 27): the hang verdict's snapshot (A830Recovery::capture plus the orchestrator's CP pipe and SMMU registers) as
  * three console lines, what a hang after login has to be read from: the cause, the fences, the ring pointers, where BR's IB1/IB2 stood,
