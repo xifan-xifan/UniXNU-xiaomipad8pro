@@ -93,6 +93,21 @@ if($Mode -eq 'abl'){
   & $fastboot -s $Serial reboot 2>&1 | Out-String | ForEach-Object { "fastboot reboot: $($_.Trim())" }
 }
 if($Mode -eq 'shutdown'){ Start-Sleep -Seconds 70 }
+# Early slot refresh. A retry budget of zero makes ABL refuse boot_a within seconds of the reset, and the wait below would then sit
+# out its whole HealthySeconds before the rescue at the bottom runs - thirteen minutes per leg for a two-second condition. Ask once,
+# a minute after the reset: a tablet that answers in fastboot then was refused by ABL, so refresh the budget and reboot now. The
+# rescue below stays as the backstop for the cases this probe cannot see (a console lost mid-boot, a boot that hangs before ABL
+# would have refused anything).
+if($Mode -ne 'abl'){
+  Start-Sleep -Seconds 60
+  $silence = $true
+  if(Test-Path $log){ $silence = @((Get-Content $log -Tail 400 -ErrorAction SilentlyContinue) | Where-Object { $_ -notmatch '^### ' }).Count -eq 0 }
+  $inbox0 = (((& $fastboot devices 2>&1) | Out-String) -match $Serial)
+  if($inbox0 -and $silence){
+    Refresh-Slot 'a minute after the reset the tablet answers in fastboot and the console has said nothing' | ForEach-Object { "early: $_" }
+    ((& $fastboot -s $Serial reboot 2>&1) | Out-String) -split "`r?`n" | Where-Object { $_.Trim() } | ForEach-Object { "early: fastboot reboot $($_.Trim())" }
+  }
+}
 $healthy=''; $store=''; $launchd=''; $armed=''; $inferred=''; $clSeen = 0; $clAt = $null
 $deadline=(Get-Date).AddSeconds($HealthySeconds)
 while((Get-Date) -lt $deadline){
@@ -158,3 +173,4 @@ if(-not $healthy -and -not $inferred){ $reasons += 'no healthy line and no ssh i
 if($reasons){ "### round $Name FAIL $('; ' -join $reasons) $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"; exit 1 }
 "### round $Name PASS marker $want read back, boot $rbBoot after $preEpoch, healthy $(if($healthy){'console'}else{'inferred'}) $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
 exit 0
+
