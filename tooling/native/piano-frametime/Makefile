@@ -4,7 +4,7 @@ SDK = macosx27.3
 MACOS_SDK ?= $(shell xcrun --sdk $(SDK) --show-sdk-path)
 OUT = ../../../out/piano-frametime
 CFLAGS = -O2 -Wall -Wextra -Werror
-FRAMEWORKS = -framework AppKit -framework CoreGraphics -framework IOKit -framework Metal -framework QuartzCore
+FRAMEWORKS = -framework AppKit -framework CoreGraphics -framework IOSurface -framework IOKit -framework Metal -framework QuartzCore
 HOST_CC ?= cc
 PYTHON ?= python3
 HOST_TEST_FLAGS = -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all

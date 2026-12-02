@@ -28,7 +28,7 @@ ws-oom2 backend va=77926400/1073741824 largest=995745792 holes=3 heap=77295616/1
 
 ## What to chase instead
 
-Two things remain, and both are already named upstream: the per-frame host import in `NativeAdrenoMetal` (`docs/results-2026-12-03-the-compositor-s-core-goes-into-wrapping-the-display-s-iosurface.md`, 615 of 685 WindowServer samples inside `nmb_buffer_new_no_copy_releasing` -> `tu_AllocateMemory` -> `IOConnectCallStructMethod`), and the absent presentation completion - `zero_presented_time` on all 3597 frames, `docs/drivers/presented-time.md`, with `docs/drivers/m120-swap-frameinfo-analysis.md` already recording that no positive drawable presentation series has ever been captured. A compositor that never learns a frame reached the glass has no reason to pipeline, and a swap chain with no acknowledgements has no reason to recycle its drawables. The 118.67 Hz reading at 00:00 on the same software shows the ceiling is not 60.
+Two things remain, and both are already named upstream: the per-frame host import in `NativeAdrenoMetal` (`docs/results-2026-12-03-the-compositor-s-core-goes-into-wrapping-the-display-s-iosurface.md`, 615 of 685 WindowServer samples inside `nmb_buffer_new_no_copy_releasing` -> `tu_AllocateMemory` -> `IOConnectCallStructMethod`), and the absent presentation completion - `zero_presented_time` on all 3597 frames, `docs/drivers/presented-time.md`, with `docs/drivers/m120-swap-frameinfo-analysis.md` already recording that no positive drawable presentation series has ever been captured. A compositor that never learns a frame reached the glass has no reason to pipeline. The recycling half of that sentence is now measured and false - see the next section.
 
 ## Instrument correction, the reason the last two rounds produced nothing
 
@@ -36,3 +36,31 @@ Two things remain, and both are already named upstream: the per-frame host impor
 
 - `windowserver-hotpath.ps1` passed `--seconds ($Seconds + 6)` = 26, which is why `ft-ul71wsh3.json` was empty and the reader threw `JSONDecodeError`. The probe duration is now `max(60, Seconds + 6)`, the script waits for the probe to exit before pulling its files, reports the probe's exit code, pulls its stderr so the census comes back with the sample, and prints the frames the DPU latched over the sample window.
 - `daily-checks` now prints `panel latched N frames in T s = X Hz at the glass` for the cadence leg, because a display-link number on its own cannot tell a slow compositor from a window that never reaches the screen.
+
+## Addendum, 11:01-11:25: the drawables do recycle, and the same software also does 115.77 Hz
+
+`piano-frametime` now records the distinct IOSurface IDs behind its own drawables (`counts.backing_surfaces`; the
+probe calls the plugin texture's `iosurface`, and the Makefile gained `-framework IOSurface`). Over a 60 s run at
+`--load 16` it submitted 6946 frames behind **4** distinct surfaces - a four-deep swap chain, reused the whole time.
+So the compositor is not being handed a fresh allocation every frame, the import cache's miss rate is not a drawable
+churn, and the pinning done by the held-import cache is not starving CoreAnimation's pool. That closes the theory this
+page raised an hour earlier.
+
+The same install, the same probe, an hour later:
+
+| run | cadence | WindowServer CPU | frames latched at the glass |
+|---|---|---|---|
+| `ul71m3` 10:31 | 59.96 Hz | 0.6 % idle, 108.2-112.3 % during | 61.4/s |
+| `ft-b2` 11:23 | 115.77 Hz | 47.7 % before, 55.8 % after | ~116/s (`gop-shot` now refuses every frame as changing) |
+
+Between the two the Finder window that had been sitting over the animation was closed. That is the whole difference we
+can attribute so far: the cost per composited frame tracks what else is on the panel, and a desktop carrying another
+window's layer spends about twice the core per frame and lands on every other vsync. `artifacts/ARTIFACTS.md` already
+carries a 119.900 Hz reading at WindowServer 73.7 % and a 59.94-to-118.78 pair from the ul39 round, which is the same
+pattern seen twice more.
+
+Consequences for the work: the cadence row cannot be read as one number for the machine, it is a function of the
+composited layer set, and the acceptance leg should record the layer set (the row now prints the latched rate; a window
+count is the next addition). The remaining perf question is specific: what does an extra on-screen window make
+WindowServer do that costs 5 ms a frame, and is it the same host-import ioctl path the sample shows. The build note for
+the Mac is that `macosx27.3` is not installed there - the probe above built against 27.2 with `make SDK=macosx`.
