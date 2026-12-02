@@ -156,7 +156,11 @@ if ($To -eq "android") {
     $rc = $LASTEXITCODE
   }
 } else {
-  $a = @{ Marker = $WriteMarker; Note = $Note; GraceSeconds = 300 }
+  # A macOS leg has to prove something. With no marker to write and nothing to read back it used to call the round PASS a
+  # second after the reboot, because wifi-verify.ps1 was handed an empty -Marker and did nothing (12:43:20, glassab-d).
+  $marker = $WriteMarker
+  if (-not $marker) { $marker = [IO.Path]::GetFileNameWithoutExtension($name) + "-macos" }
+  $a = @{ Marker = $marker; Note = $Note; GraceSeconds = 300 }
   if ($ExpectMd5List.Count) { $a["ExpectMd5"] = $ExpectMd5List }
   & (Join-Path $D "tooling\native\wifi-verify.ps1") @a
   $rc = $LASTEXITCODE

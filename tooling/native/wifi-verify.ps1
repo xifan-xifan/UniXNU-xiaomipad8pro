@@ -13,6 +13,9 @@ param([Parameter(Mandatory=$true)][string]$Marker,
       [switch]$NoSerial,
       [string[]]$ExpectMd5 = @())
 $ErrorActionPreference = "Continue"
+# An empty -Marker used to run the whole script into the floor: no address wait, no read, no write, exit 0, and the
+# round that called it reported PASS (12-02 12:43:20). Refuse instead.
+if ($Marker.Trim() -eq "") { Write-Output "wifi-verify: -Marker is empty, so nothing would be read or written and this leg cannot report PASS"; exit 2 }
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $PY = "D:\python3\python.exe"
 $KEY = "E:\project\UniXNU-xiaomipad8pro\retained\backups\usb-dev-key\dev2"
