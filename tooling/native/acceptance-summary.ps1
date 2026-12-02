@@ -162,11 +162,18 @@ if ($plast -match 'liveness: PASS') { $pstate = 'PASS' } elseif ($plast -match '
   if ($fv) { $pstate = 'PASS'; $plines = @($plines) + ('finger verdict: ' + $fv) }
 }
 Add 'a report from the glass moves the pointer' $pstate @($plines)
-foreach ($one in @(@('single-frame hardware decode', 'decode:'), @('continuous on-screen playback', 'playback:'), @('class A / passd policy', 'class A'), @('audio state', 'audio spk|audio after loop'), @('presented cadence while animating', 'presented cadence:'))) {
+foreach ($one in @(@('single-frame hardware decode', 'decode:'), @('continuous on-screen playback', 'playback:'), @('class A / passd policy', 'class A'), @('audio state', 'audio spk|audio after loop'), @('presented cadence while animating', 'presented cadence:|cadence: FAIL'))) {
   $hit = GrabFiles ('logs\' + $Stem + '*-daily.log') $one[1]
   # A line saying the leg was not asked for, or was skipped outside the audio window, proves the pass reached that point, not
   # that the leg ran; the quiet-hours skip and the -Audio switch both leave such lines behind.
   $ran = @($hit | Where-Object { $_ -notmatch 'not asked for|SKIPPED|no probe on the unit' })
+  if ($one[0] -eq 'presented cadence while animating') {
+    # The instrument's own verdict line is the row: the cadence number is only interesting because the leg knows the good shape
+    # (docs/results-2026-12-02-the-desktop-composes-at-120-hz-and-only-a-saturating-windowserver-pulls-it-to-58.md), so a FAIL there
+    # must not be smoothed into 'evidence' by the fact that the probe also printed a line.
+    $cfail = @($hit | Where-Object { $_ -match 'cadence: FAIL' })
+    if ($cfail) { Add $one[0] 'FAIL' (@($ran) + $cfail); continue }
+  }
   if (-not $hit) { Add $one[0] 'missing' $null }
   elseif (-not $ran) { Add $one[0] 'not run' $hit }
   else { Add $one[0] 'evidence' $ran }
