@@ -11,6 +11,12 @@ if (-not [IO.Path]::IsPathRooted($OutFile)) { $OutFile = Join-Path (Get-Location
 New-Item -ItemType Directory -Force -Path (Split-Path $OutFile) | Out-Null
 $sw = New-Object IO.StreamWriter($OutFile, $false, [Text.Encoding]::UTF8)
 function Log($s) { $sw.WriteLine(('### {0:HH:mm:ss.fff} {1}' -f (Get-Date), $s)); $sw.Flush() }
+# A resident capture (capture-com.ps1 -Resident) holds the CDC ports and lets go only while logs\usb-console\.busy
+# exists, so announce ourselves for the whole listen window: this probe re-opens the port across the restart, and
+# without the marker it reported "port never opened" and called the boot menu silent when the port was merely busy
+# (ul73acc-menu1 at 05:41:58).
+$pause = Join-Path (Split-Path $OutFile -Parent) ".busy"
+Set-Content -Path $pause -Value ("$PID abl-menu-probe $Port")
 $sp = $null; $buf = New-Object Text.StringBuilder; $sent = $false; $triggered = $false; $opened = 0
 $deadline = (Get-Date).AddSeconds($ListenSeconds)
 Log ("probe start ${ListenSeconds}s, port $Port, trigger $Trigger, key send " + $(if ($NoKey) { "off" } { "on banner: $Banner" }))
@@ -49,5 +55,6 @@ while ((Get-Date) -lt $deadline) {
 if ($sp) { try { $sp.Dispose() } catch { } }
 if (-not $triggered) { Log 'trigger never sent (port never opened)' }
 if (-not $sent -and -not $NoKey) { Log 'banner never seen, no key sent' }
+Remove-Item -LiteralPath $pause -ErrorAction SilentlyContinue
 Log 'probe end'
 $sw.Close()
