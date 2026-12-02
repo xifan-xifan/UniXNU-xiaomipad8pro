@@ -138,6 +138,8 @@ rotation is CGDisplayRotation's (degrees clockwise, 90 = the panel's left edge u
 | `piano-touch-baseline=0` | 1 | no idle-baseline command (default: sent with 1 as the stock driver and Ubuntu; 0 until 2026-11-12) |
 | `piano-touch-stylus=1` | 0 | stylus scanning left on (default: off, host command 0x04 = 0 first, as the stock driver without a pen and Ubuntu) |
 | `piano-touch-threshold=T` | 200 | contact threshold of the decoder |
+| `piano-touch-panel=N` | 2 | which panel this is, and so which firmware image gets downloaded: 0 CSOT, 1 BOE, 2 (absent) what the lcd-id pin gpio100 says. The A/B for a unit whose pin and glass disagree |
+| `piano-touch-raw=S` | 0 | one `raw N:` line every S seconds: the 40 x 60 plane as the controller sent it (min, max, mean, where its strongest node sits) and the frame's delta range |
 | `piano-touch-flip=B` | auto | auto: this unit's Y from the build (`PIANO_TOUCH_INVERT_Y`, §7) if given, else by the panel (BOE none, CSOT Y reversed; the calibration's panel wins over gpio100 here, its `invert_y` over both); 0..3: bit 0 X, bit 1 Y flipped (wins over all of them) |
 | `piano-touch-poll=MS` | 1 | edge polling interval while the panel is busy |
 | `piano-touch-idle=MS` | 50 | at rest the latch looked at once per MS (20..200): an announced frame waits at most that long (§13); 0: every frame at once, never at rest |
@@ -245,6 +247,7 @@ use (`calibration: none` in the log). Level 2 adds `HID device: touch screen poi
 | Line | Meaning, next step |
 |---|---|
 | no `PianoTouch: start` | KC without PianoTouch, or no `piano-touch` argument |
+| `raw N: min A max B mean C ... | delta D..E` for minutes with A, B and C all within a few counts of each other | the plane under the decoder's offset never moves. A wrong offset still moves with the packet (the `delta` range wanders, the header's `words` and `type` do not match a 40 x 60 int16 plane at 64); a plane that is genuinely live but senses nothing keeps a small noise band around a stable mean and stays there under a finger |
 | `calibration: none (linear map)` / `... INVALID: none` | the KC was built without the unit's file (or with an invalid one): positions are linear, the edges fall short |
 | `WARNING: lcd-id gpio100 says X but the calibration's project_vendor_id N is Y` | the pin and the file disagree on the panel: orientation follows the file, the firmware image the pin; one of them is wrong (check the panel, re-extract the file) |
 | `smmu: no bypass ...` / `... did not take` | SE DMA impossible this boot; GENI falls back to SPI by hand |

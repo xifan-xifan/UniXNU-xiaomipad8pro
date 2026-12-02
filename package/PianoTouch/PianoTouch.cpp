@@ -60,6 +60,10 @@
 //                            2026-11-12)
 //   piano-touch-stylus=1     leave stylus scanning on (default: off with host command 0x04 = 0 before the others, as Ubuntu)
 //   piano-touch-threshold=T  the contact threshold of the decoder (default 200)
+//   piano-touch-panel=N      the panel and its firmware image: 0 CSOT, 1 BOE; absent (2): the lcd-id pin gpio100
+//   piano-touch-raw=S        one raw line every S seconds: the 40 x 60 plane's min/max/mean and its strongest node, plus the
+//                            frame's delta range, so a plane carrying no finger and a plane read from the wrong offset tell
+//                            each other apart without anyone touching the glass
 //   piano-touch-flip=B       auto (default: by the panel, BOE as processor Y, CSOT Y reversed; the calibration's panel wins over
 //                            gpio100 for this, and its invert_y over both); 0..3 explicit: bit 0 X, bit 1 Y flipped
 //   piano-touch-poll=MS      edge polling while busy (default 1)
@@ -171,6 +175,7 @@ struct Args {
   uint32_t pm, display, reread;
   uint32_t mt, mtRefused, mtScale, mtTap, mtTrace, inject, injectMs;
   uint32_t native, nativeAxes;
+  uint32_t panel, rawSecs;
   char nativeUuid[40];
 };
 Args gArgs;
@@ -211,6 +216,8 @@ void readArgs()
   gArgs.irq = bootArg("piano-touch-irq", 0);
   gArgs.noEdgeMs = TouchPace::clampBlind(bootArg("piano-touch-noedge", 0));
   gArgs.rotate = bootArg("piano-touch-rotate", 0);
+  gArgs.panel = clampArg(bootArg("piano-touch-panel", 2), 0, 2);   // 2: whatever the lcd-id pin says
+  gArgs.rawSecs = clampArg(bootArg("piano-touch-raw", 0), 0, 600);
   // The gestures (TouchGesture.h) and the contacts (TouchTrack.h); 0 turns off what has an "off".
   gArgs.gestures = bootArg("piano-touch-gestures", 1);
   const uint32_t hold = bootArg("piano-touch-hold", 500);
@@ -671,6 +678,8 @@ class PianoTouch : public IOService {
   // serving statistics
   uint64_t fStartMs = 0, fLastReadMs = 0, fLastStatsMs = 0;
   uint64_t fLastDecodedMs = 0;
+  uint64_t fLastRawMs = 0;
+  uint32_t fRawReports = 0;
   bool fLastReadDecoded = false;
   uint32_t fEdges = 0, fReads = 0, fData = 0, fGood = 0, fBad = 0, fInconsistent = 0, fHand = 0, fWdt = 0, fReadErrors = 0;
   uint32_t fConsecutive = 0, fWdtRun = 0, fDownloads = 0, fGaps = 0, fShown = 0, fSent = 0, fSendErrors = 0;
@@ -1345,6 +1354,10 @@ bool PianoTouch::firmware()
       panel = level(kLcdId);
       setCtl(kLcdId, id.ctl);
     }
+    if (gArgs.panel < 2 && int(gArgs.panel) != panel)
+      note("firmware: piano-touch-panel=%u over lcd-id: the %s image (an A/B of which panel this unit really is)",
+           gArgs.panel, gArgs.panel == 1 ? "BOE" : "CSOT");
+    if (gArgs.panel < 2) panel = int(gArgs.panel);
     fPanel = panel == 1 ? kPanelBoe : panel == 0 ? kPanelCsot : kPanelUnknown;
     const bool boe = panel == 1;
     fFw = boe ? piano_touch_firmware_boe : piano_touch_firmware_csot;
@@ -2253,6 +2266,15 @@ void PianoTouch::frame(uint32_t readUs)
   if (!fPower.reporting()) return;   // the display off: the reference follows the drift, nothing is tracked or reported
   fLastReadDecoded = true;
   fLastDecodedMs = fLastReadMs;
+  // The glass's own counts, before the reference and the median removal: a live mutual-cap plane spans thousands of counts and
+  // its strongest node follows a finger; a plane read from the wrong place in the packet is one flat number, and a finger then
+  // never shows at any threshold. piano-touch-raw=S, one line every S seconds.
+  if (gArgs.rawSecs && fLastDecodedMs - fLastRawMs >= uint64_t(gArgs.rawSecs) * 1000) {
+    fLastRawMs = fLastDecodedMs;
+    note("raw %u: min %d max %d mean %d at row %u col %u | delta %d..%d | type %d, %u x %u", ++fRawReports,
+         fMatrix->rawMin, fMatrix->rawMax, fMatrix->rawMean, fMatrix->rawRow, fMatrix->rawCol,
+         fMatrix->minDelta, fMatrix->maxDelta, fMatrix->refType, fMatrix->rows, fMatrix->cols);
+  }
   const uint64_t now = nowMs();
   trackerUpdate(fTracker, fMatrix->points, fMatrix->pointCount, now);
   contacts(now);

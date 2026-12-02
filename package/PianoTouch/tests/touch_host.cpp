@@ -457,7 +457,11 @@ void testMatrix()
   for (unsigned n = 0; n < kRefFrames; ++n) CHECK(feed(1, nullptr) == Feed::learning);
   CHECK(m->haveReference && m->rows == 40 && m->cols == 60);
   CHECK(feed(1, nullptr) == Feed::decoded && !m->touching);
+  // The raw plane is reported as the controller sent it: a flat plane reads flat, and a finger's counts show up with their
+  // position even where the reference, the median removal or the threshold would hide them.
+  CHECK(m->rawMin == 0 && m->rawMax == 0 && m->rawMean == 0 && m->minDelta == 0 && m->maxDelta == 0);
   CHECK(feed(1, blobAndNoisyRow) == Feed::decoded && m->touching);
+  CHECK(m->rawMax == 600 && m->rawRow == 10 && m->rawCol == 45 && m->rawMin == 0 && m->rawMean >= 1 && m->rawMean <= 2);
   const int32_t x = int32_t((45 * 1024 + 512) * 3200ll / (60 * 1024)), y = 2136 - int32_t((10 * 1024 + 512) * 2136ll / (40 * 1024));
   CHECK(m->x >= x - 2 && m->x <= x + 2 && m->y >= y - 2 && m->y <= y + 2);
   CHECK(y > 2136 / 2 && !m->calibrated);   // reversed: row 10 of 40 lands in the lower half

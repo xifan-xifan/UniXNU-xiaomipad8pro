@@ -175,6 +175,8 @@ struct Matrix {
   int16_t samples[kRefFrames][kMaxNodes];
   int32_t reference[kMaxNodes], delta[kMaxNodes];
   int32_t maxDelta = 0, peaks = 0;
+  int32_t rawMin = 0, rawMax = 0, rawMean = 0, minDelta = 0;   // the plane as the controller sent it (piano-touch-raw)
+  uint16_t rawRow = 0, rawCol = 0;                              // where its strongest node sits
   bool touching = false;
   int32_t x = 0, y = 0;            // panel pixels
   bool calibrated = false;         // cfg.cal is used
@@ -287,7 +289,17 @@ inline Feed matrixFeed(Matrix &m, const uint8_t *p, uint32_t len)
     return Feed::learning;
   }
   if (rows != m.rows || cols != m.cols) { ++m.skipped; return Feed::skipped; }
-  for (uint32_t n = 0; n < nodes; ++n) m.delta[n] = int16_t(le16(p + 64 + n * 2)) - m.reference[n];
+  int32_t rawMin = 32767, rawMax = -32768, rawRow = 0, rawCol = 0;
+  int64_t rawSum = 0;
+  for (uint32_t n = 0; n < nodes; ++n) {
+    const int32_t raw = int16_t(le16(p + 64 + n * 2));
+    m.delta[n] = raw - m.reference[n];
+    if (raw > rawMax) { rawMax = raw; rawRow = int32_t(n / cols); rawCol = int32_t(n % cols); }
+    if (raw < rawMin) rawMin = raw;
+    rawSum += raw;
+  }
+  m.rawMin = rawMin; m.rawMax = rawMax; m.rawMean = int32_t(rawSum / int64_t(nodes));
+  m.rawRow = uint16_t(rawRow); m.rawCol = uint16_t(rawCol);
   int32_t line[256];
   for (uint32_t c = 0; c < cols; ++c) {
     for (uint32_t r = 0; r < rows; ++r) line[r] = m.delta[r * cols + c];
@@ -301,9 +313,11 @@ inline Feed matrixFeed(Matrix &m, const uint8_t *p, uint32_t len)
     const int32_t common = line[cols / 2];
     for (uint32_t c = 0; c < cols; ++c) m.delta[r * cols + c] -= common;
   }
-  m.maxDelta = 0;
-  for (uint32_t n = 0; n < nodes; ++n)
+  m.maxDelta = m.minDelta = 0;
+  for (uint32_t n = 0; n < nodes; ++n) {
     if (m.delta[n] > m.maxDelta) m.maxDelta = m.delta[n];
+    if (m.delta[n] < m.minDelta) m.minDelta = m.delta[n];
+  }
   if (m.maxDelta < m.cfg.threshold / 2)
     for (uint32_t n = 0; n < nodes; ++n) m.reference[n] += (int16_t(le16(p + 64 + n * 2)) - m.reference[n]) / 8;
   const int32_t R = int32_t(rows), C = int32_t(cols);
