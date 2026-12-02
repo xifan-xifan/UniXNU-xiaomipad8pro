@@ -1,4 +1,4 @@
-# The daily instruments, in one unattended pass on the installed set (the by-hand version is in
+﻿# The daily instruments, in one unattended pass on the installed set (the by-hand version is in
 # docs/results-2026-11-29-the-battery-appears-and-the-daily-instruments-run.md). Read-only except one screenshot in /Users/Shared.
 # Audio is the one leg that makes noise: it runs only with -Audio, and only between 09:00 and 22:00, the window the owner asked for.
 #   tooling/native/daily-checks.ps1 -Tag ul36 [-Audio] [-Board 192.168.31.98]
@@ -88,7 +88,7 @@ L ('touch frames decoded: ' + (Board 'ioreg -l -c PianoTouch | grep piano-touch-
 L 'bad-frame breakdown: the run console line "frames bad detail:" (reread N (M taken back), bad on edge/level/blind, first-diff front/middle/tail/no-whole)'
 # 4b. Which way the glass maps to the picture. The boot argument is only what the driver was told; the probe file is what a
 #     finger measured. The reversed Y survived three install sets because nothing compared the two.
-$flip = Board "ioreg -l -w 0 | grep -o -e 'piano-touch-flip=[0-9a-z]*' -e 'piano-dpu-flip=[0-9]*' -e 'piano-touch-inject=[0-9a-z]*'"
+$flip = Board "ioreg -l -w 0 | grep -o -e 'piano-touch-flip=[0-9a-z]*' -e 'piano-dpu-flip=[0-9]*' -e 'piano-touch-inject=[0-9a-z]*' -e 'piano-touch-mode=[0-9]*'"
 L ('touch flip configured: ' + ($flip -replace '[ ]+', ' '))
 # 4b2. Liveness: does a frame from the glass move the pointer? The stage says the driver reached the glass and the axis probes
 #      judge which way it maps, and both stayed green while the owner's finger did nothing at all, because neither one asks whether
@@ -105,11 +105,32 @@ elseif (-not $pm.Success) { L ('touch pointer liveness: FAIL - the pointer watch
 else {
   $prate = ([long]$p1.Groups[1].Value - [long]$p0.Groups[1].Value) / 8.0
   $pmoves = [int]$pm.Groups[3].Value
-  if ($prate -gt 5 -and $pmoves -eq 0) { L ('touch pointer liveness: FAIL - ' + $prate.ToString('0.0') + ' frames/s from the glass and the pointer did not move once: the reports stop between PianoTouch and WindowServer') }
+  $tmode = if ($flip -match 'piano-touch-mode=([0-9]+)') { [int]$Matches[1] } else { 2 }
+  if ($tmode -eq 1) {
+    # With the controller in active scanning (piano-touch-mode=1, what the install set has run since ul66) the rest rate is about
+    # 20 frames/s, not mode 2's 0.65/s, so "more than 5 frames a second and the pointer did not move" no longer means what this leg
+    # was written for: it would FAIL every unattended run with a perfectly good glass. The plane and the newest finger verdict grade
+    # it below (4b3); this leg reports what it cannot decide on its own.
+    L ('touch pointer liveness: NOTE - piano-touch-mode=1 scans about 20 frames/s at rest, so ' + $prate.ToString('0.0') + ' frames/s and ' + $pmoves + ' pointer moves cannot grade themselves; 4b3 reads the plane and the finger verdict')
+  }
+  elseif ($prate -gt 5 -and $pmoves -eq 0) { L ('touch pointer liveness: FAIL - ' + $prate.ToString('0.0') + ' frames/s from the glass and the pointer did not move once: the reports stop between PianoTouch and WindowServer') }
   elseif ($prate -gt 5) { L ('touch pointer liveness: PASS - ' + $prate.ToString('0.0') + ' frames/s from the glass and ' + $pmoves + ' pointer moves in the same window') }
   elseif ($pmoves -gt 0) { L ('touch pointer liveness: NOTE - the pointer moved ' + $pmoves + ' times while the glass stayed at rest (' + $prate.ToString('0.0') + ' frames/s), so something other than the panel drove it') }
   else { L ('touch pointer liveness: FAIL - nothing measured it: ' + $prate.ToString('0.0') + ' frames/s is the rest rate and the pointer did not move, so no finger crossed the glass during the window; run tooling/native/touch-passive-watch.ps1 for a verdict nobody has to schedule') }
 }
+# 4b3. The glass in two numbers that do not need a scheduled finger: the controller's own plane (piano-touch-raw=S) and the age of
+#      the newest verdict a finger actually gave. A driver can sit at stage 7 for hours over a dead glass, which is exactly the ul68
+#      round: frames decoding, checksums clean, injection moving the pointer, and 17,477 frames in which no finger ever appeared.
+#      Idle plane is about +-14 counts on this unit, a fingertip about a thousand.
+$cons = Get-ChildItem logs\usb-console -Filter '*.log' -Recurse -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+if ($cons) {
+  $env1 = (& pwsh -NoProfile -File tooling\native\touch-raw-envelope.ps1 -Log $cons.FullName 2>&1 | Select-Object -Last 1)
+  L ('glass plane (' + $cons.Name + '): ' + ($env1 -join ' '))
+  if ($env1 -join ' ' -match 'MOVED') { L 'glass since that log began: a finger moved the plane' }
+} else { L 'glass plane: FAIL - no console log under logs/usb-console to grade (tooling/native/capture-com.ps1 -Resident writes logs/usb-console/resident)' }
+$v = Get-ChildItem logs -Filter 'touch-axis-*.json' -ErrorAction SilentlyContinue | Where-Object { (Get-Content $_.FullName -Raw) -match '"state":"normal"' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+if ($v) { $hrs = [math]::Round(((Get-Date) - $v.LastWriteTime).TotalHours, 1); L ('finger verdict: ' + $v.Name + ' at ' + $v.LastWriteTime.ToString('MM-dd HH:mm') + ' (' + $hrs + ' h old)') }
+else { L 'finger verdict: FAIL - no touch-axis-*.json here says state normal, so no finger has been graded on this machine (touch-axis-probe.ps1, or the owner''s hand written up as method owner-hand)' }
 # 4c. Each axis graded on its own, against the knobs this boot actually runs. The row used to read one file written by
 #     whichever probe ran last, so a left/right pass could cover a reversed up/down, and a verdict taken before the
 #     axis knob moved kept passing a boot that had moved it. Both axes need their own measurement, taken under this
@@ -128,7 +149,7 @@ foreach ($ax in 'ud', 'lr') {
   $mflip = $(if ($j.flip) { [string]$j.flip } else { 'unrecorded' })
   $mdpi = $(if ($j.dpu_flip) { [string]$j.dpu_flip } else { 'unrecorded' })
   $minj = $(if ($j.inject) { [string]$j.inject } else { 'off' })
-  L ('touch axis ' + $ax + ' measured: ' + $j.state + ' (' + $j.why + ') at ' + $j.at + ', ' + $age + ' h ago, tag ' + $j.tag + ', under flip ' + $mflip + ' dpu ' + $mdpi + ', stage ' + $j.stage + ', inject ' + $j.inject)
+  L ('touch axis ' + $ax + ' measured: ' + $j.state + ' via ' + $(if ($j.method) { [string]$j.method } else { 'cursor-report' }) + ' (' + $j.why + ') at ' + $j.at + ', ' + $age + ' h ago, tag ' + $j.tag + ', under flip ' + $mflip + ' dpu ' + $mdpi + ', stage ' + $j.stage + ', inject ' + $j.inject)
   if ($liveInj -ne 'off' -and $liveInj -ne '0') { L ('touch axis ' + $ax + ': FAIL - this boot runs piano-touch-inject=' + $liveInj + ', so scripted frames are driving the pointer and nothing it does measures the glass; the TEST-ONLY injection voids the verdict') } elseif ($j.state -eq 'reversed') { L ('touch axis ' + $ax + ': FAIL - the glass and the picture disagree, and no acceptance leg counts while they do') }
   elseif ($j.state -ne 'normal') { L ('touch axis ' + $ax + ': FAIL - ' + $j.state + ' (' + $j.why + '): an unmeasured axis is not a pass; run ' + $again) }
   elseif ($mflip -eq 'unrecorded') { L ('touch axis ' + $ax + ': FAIL - measured before the probe saved the boot arguments it was taken under, so it says nothing about a boot that can move the knob; run ' + $again) }
