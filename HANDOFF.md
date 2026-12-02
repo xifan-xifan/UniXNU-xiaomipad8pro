@@ -1,3 +1,9 @@
+## 2026-12-03 05:40 ul73acc 验收链整条绿（failures=0），表里只剩 60 Hz 这一条 FAIL
+
+- `overnight-suite -Prefix ul73acc` 05:00:31→05:35:20 **failures=0**：三种冷启动（shutdown / console / ABL）各自写标记、重启后同一 md5 读回，`piano-boot-guard: healthy after 180 s`，store 每次 `state 2 ... seed b2583ea5` 恢复；两轮 macOS↔HyperOS 往返全 PASS，HyperOS 仍是 `OS3.0.309.0.WPYCNXM`、`boot_completed=1`；写盘进行中的 PMIC 硬复位 61 s 自己回来、标记全在、写手继续跑、`restart reason: 0`。记录 `logs/ul73acc-acceptance.md`（`acceptance-summary.ps1` 生成），叙述版 `docs/results-2026-12-03-the-acceptance-chain-passed-on-the-cadence-set-and-the-frame-period-is-the-only-fail.md`。
+- 表里唯一 FAIL 是 `presented cadence`：**60 Hz，而 WindowServer 只有 7.3 %**。至此 60 Hz 与负载、GPU 频率、census、合成层数全部无关，只剩"提交是串行的"这一条解释（见 05:00 条目与 `docs/display-hold-on-piano.md`）。
+- 槽额度照旧被吃掉（进 HyperOS 时 `successful=no retry=6`），收尾 `slot re-arm` 已补回并回到 macOS。**在 macOS 自己标成功位之前，每串验收都要带上这一步。**
+- 白天（09:00-22:00）欠两行：`daily-checks -Audio` 的音频与连续播放；另外触摸上下/左右要在当前这套上重新做一次机主手测，`acceptance-summary` 才不把它记成 inconclusive。
 ## 2026-12-03 05:05 验收链在 ul73acc 上跑起来了；60 Hz 的第三个嫌疑人（census）也排除了
 
 - `tooling/native/overnight-suite.ps1 -Prefix ul73acc`（`logs/ul73acc-suite.log`，05:00:31 起，legs=all：三种冷启动 + 两轮往返 + 一次写盘中硬复位，全部无人值守）。装机集就是 `ul73-cadence` `7997db08…`。**验收结论只算这一套**，性能改落地后要重跑。
