@@ -144,6 +144,15 @@ elseif ($tstage.Success) {
   if ($tstagev -ge 7) { $tstate = 'PASS' } else { $tstate = 'FAIL' }
 }
 Add 'touch driver reaches the glass (stage 7)' $tstate @($tlive)
+# Whether a report from the glass reaches WindowServer. The stage row and the axis pair both said nothing about the owner's
+# "the finger does nothing at all": one stops at the driver, the other needs two measured slides, and a boot where the pointer
+# never moves fails neither of them. This row is the daily-checks liveness leg, and a NOTE (the pointer moved with the glass at
+# rest) stays 'missing' on purpose - something else drove the pointer, which is not proof about the panel.
+$plines = @(GrabFiles ('logs\' + $Stem + '*-daily.log') 'touch pointer liveness: (PASS|FAIL|NOTE)')
+$pstate = 'missing'
+$plast = $plines | Select-Object -Last 1
+if ($plast -match 'liveness: PASS') { $pstate = 'PASS' } elseif ($plast -match 'liveness: FAIL') { $pstate = 'FAIL' }
+Add 'a report from the glass moves the pointer' $pstate @($plines)
 foreach ($one in @(@('single-frame hardware decode', 'decode:'), @('continuous on-screen playback', 'playback:'), @('class A / passd policy', 'class A'), @('audio state', 'audio spk|audio after loop'), @('presented cadence while animating', 'presented cadence:'))) {
   $hit = GrabFiles ('logs\' + $Stem + '*-daily.log') $one[1]
   # A line saying the leg was not asked for, or was skipped outside the audio window, proves the pass reached that point, not

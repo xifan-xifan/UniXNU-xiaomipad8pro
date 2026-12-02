@@ -90,6 +90,26 @@ L 'bad-frame breakdown: the run console line "frames bad detail:" (reread N (M t
 #     finger measured. The reversed Y survived three install sets because nothing compared the two.
 $flip = Board "ioreg -l -w 0 | grep -o -e 'piano-touch-flip=[0-9a-z]*' -e 'piano-dpu-flip=[0-9]*' -e 'piano-touch-inject=[0-9a-z]*'"
 L ('touch flip configured: ' + ($flip -replace '[ ]+', ' '))
+# 4b2. Liveness: does a frame from the glass move the pointer? The stage says the driver reached the glass and the axis probes
+#      judge which way it maps, and both stayed green while the owner's finger did nothing at all, because neither one asks whether
+#      a report from the panel reaches WindowServer. This leg asks: it counts the frames the driver read over a short window and
+#      watches the pointer in the same window (tooling/native/piano-pointer.c). Rest is about 0.65 frames/s and a finger about 79/s
+#      (docs/drivers/touch.md rows "Frames at rest" and "Active"), so >5/s is a finger and the pointer either follows it or does not.
+$p0 = [regex]::Match((Board 'ioreg -l -w 0 -c PianoTouch | grep piano-touch-frames'), '(\d+)')
+$pw = Board '/Users/Shared/piano-pointer watch 8'
+$p1 = [regex]::Match((Board 'ioreg -l -w 0 -c PianoTouch | grep piano-touch-frames'), '(\d+)')
+$pm = [regex]::Match($pw, 'watched (\d+) samples in (\d+) s: (\d+) position changes')
+if ($pw -match 'not found|No such file') { L 'touch pointer liveness: FAIL - /Users/Shared/piano-pointer is not on the board: copy out/native-tools/piano-pointer there (tooling/native/piano-pointer.c, built on the Mac)' }
+elseif (-not $p0.Success -or -not $p1.Success) { L 'touch pointer liveness: FAIL - piano-touch-frames did not read, so no frame count to compare with' }
+elseif (-not $pm.Success) { L ('touch pointer liveness: FAIL - the pointer watcher said nothing: ' + ($pw -replace '[\r\n]+', ' ')) }
+else {
+  $prate = ([long]$p1.Groups[1].Value - [long]$p0.Groups[1].Value) / 8.0
+  $pmoves = [int]$pm.Groups[3].Value
+  if ($prate -gt 5 -and $pmoves -eq 0) { L ('touch pointer liveness: FAIL - ' + $prate.ToString('0.0') + ' frames/s from the glass and the pointer did not move once: the reports stop between PianoTouch and WindowServer') }
+  elseif ($prate -gt 5) { L ('touch pointer liveness: PASS - ' + $prate.ToString('0.0') + ' frames/s from the glass and ' + $pmoves + ' pointer moves in the same window') }
+  elseif ($pmoves -gt 0) { L ('touch pointer liveness: NOTE - the pointer moved ' + $pmoves + ' times while the glass stayed at rest (' + $prate.ToString('0.0') + ' frames/s), so something other than the panel drove it') }
+  else { L ('touch pointer liveness: FAIL - nothing measured it: ' + $prate.ToString('0.0') + ' frames/s is the rest rate and the pointer did not move, so no finger crossed the glass during the window; run tooling/native/touch-passive-watch.ps1 for a verdict nobody has to schedule') }
+}
 # 4c. Each axis graded on its own, against the knobs this boot actually runs. The row used to read one file written by
 #     whichever probe ran last, so a left/right pass could cover a reversed up/down, and a verdict taken before the
 #     axis knob moved kept passing a boot that had moved it. Both axes need their own measurement, taken under this
