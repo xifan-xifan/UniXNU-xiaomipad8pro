@@ -573,7 +573,10 @@ static inline NativeAdrenoClientRecord *NativeAdrenoClientRecordFor(NativeAdreno
 /* The display hand-off methods forwarded unchanged to the presenter (NGP_METHOD 0..5 = MODE, PRESENT, WAIT_SWAP, COMPLETE_SWAP,
  * BAND (M9), WAIT_SWAP2 (M12)), without any GPU lock; memory type NativeAdrenoScanoutType is the scanout. */
 enum : uint32_t {NativeAdrenoHandoffBase=0x7000,NativeAdrenoHandoffLast=0x7005,NativeAdrenoScanoutType=0x5343,
-                 NativeAdrenoPluginOpenType=0x4147,NativeAdrenoHandoffOpenType=0x4148};
+                 NativeAdrenoPluginOpenType=0x4147,NativeAdrenoHandoffOpenType=0x4148,
+                 /* The frontend's own tunnel-only connection (frontend.mm displayhold / surfacesync, which open the accelerator with the
+                  * board's virtio 3D type). It mounts no GPU core: it exists to carry {magic, method, payload} calls. */
+                 NativeAdrenoTunnelOpenType=0x4149};
 /* The frontend's second (2026-11-01): the render server's record for the per-second line (Adreno830StatusFrontend, AdrenoMetal's
  * FrontendSecond.h), a tunnelled method on any of its connections. Only from the render server; kIOReturnUnsupported without the line, which
  * ends the plugin's sender for good. */

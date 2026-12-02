@@ -90,6 +90,8 @@ volatile uint64_t native_adreno_submit_outer[6];
  * no window), [2] global losses, [3] recoveries begun, [4] recoveries ended well, [5] the last unattributed FAR (low 32 bits),
  * [6] the last attributed slot, [7] the A830Reason of the loss. */
 volatile uint32_t native_adreno_fault_stats[8];
+/* How many of the frontend's tunnel-only connections (open type 0x4149) this boot has been asked for; read by native_adreno_hold_line. */
+volatile uint32_t native_adreno_tunnel_opens;
 }
 
 /* The display hand-off (boot-arg sheng-fb-gpu=1, PD NativeGOPPresenter) reaches the plugin through this already admitted connection:
@@ -1437,7 +1439,15 @@ extern "C" IOReturn native_adreno_new_user_client(IOService *provider,task_t own
         record.type=type;record.macf=macf;record.res=resolver;record.attach=attach_state;record.foreign=type!=NativeAdrenoPluginOpenType;
         native_adreno_open_log_count=native_adreno_open_log_count+1;
     }
-    if(type==NativeAdrenoHandoffOpenType) {
+    /* Two tunnel-only connections: the display hand-off (0x4148) and the frontend's display hold and surface sync (0x4149, its
+     * displayhold and surfacesync namespaces). Neither mounts a GPU core; both speak {magic, method, payload} through externalMethod.
+     * The grant follows the plugin's own rule, because a process this driver decides to serve is refused by the sandbox verdict above. */
+    if(type==NativeAdrenoHandoffOpenType||type==NativeAdrenoTunnelOpenType) {
+        if(type==NativeAdrenoTunnelOpenType)__atomic_add_fetch(&native_adreno_tunnel_opens,1u,__ATOMIC_RELAXED);
+        if(owningTask!=kernel_task&&(macf||resolver!=uint32_t(kIOReturnSuccess))) {
+            connection->setProperty("NativeSandboxGrant",kOSBooleanTrue);
+            native_adreno_metal_diag.grants=native_adreno_metal_diag.grants+1;
+        }
         connection->setHandoffOnly();
         *handler=connection;
         return kIOReturnSuccess;
@@ -2226,8 +2236,9 @@ extern "C" bool native_adreno_hold(uint32_t *outstanding,uint32_t *target,uint64
 extern "C" int native_adreno_hold_line(char *line,size_t size)
 {
     if(!line||!size)return -1;
-    return snprintf(line,size,"display hold %s: %u outstanding, %llu tickets, %llu ends (%u with nothing held), fence target %u",
-        __atomic_load_n(&holdEnabled,__ATOMIC_RELAXED)?"on":"off",__atomic_load_n(&holdOutstanding,__ATOMIC_RELAXED),
+    return snprintf(line,size,"display hold %s: %u tunnel connection(s), %u outstanding, %llu tickets, %llu ends (%u with nothing held), fence target %u",
+        __atomic_load_n(&holdEnabled,__ATOMIC_RELAXED)?"on":"off",
+        __atomic_load_n(&native_adreno_tunnel_opens,__ATOMIC_RELAXED),__atomic_load_n(&holdOutstanding,__ATOMIC_RELAXED),
         (unsigned long long)__atomic_load_n(&holdTicketSeq,__ATOMIC_RELAXED),
         (unsigned long long)__atomic_load_n(&holdEnds,__ATOMIC_RELAXED),
         __atomic_load_n(&holdLate,__ATOMIC_RELAXED),__atomic_load_n(&holdTarget,__ATOMIC_RELAXED))>0?0:-1;
