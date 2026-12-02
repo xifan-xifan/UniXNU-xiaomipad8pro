@@ -2360,7 +2360,8 @@ void NativeGopDisplay::holdCoverFence(uint32_t *fence)
         *fence = target;
         if (fHoldRaises++ == 0)
             GOPLOG("display hold: a swap's frame was still being submitted when its swap arrived; the copy now waits for the fence the "
-                   "hold's end handed out (%u waits, %u of them out of budget)\n", fHoldWaits, fHoldTimeouts);
+                   "hold's end handed out (%llu waits, %llu of them out of budget)\n",
+                   (unsigned long long)fHoldWaits, (unsigned long long)fHoldTimeouts);
     }
 }
 
