@@ -1,0 +1,20 @@
+--- a/frontend.mm
++++ b/frontend.mm
+@@ -3109,7 +3109,7 @@
+   gCall=(CallFn)dlsym(iokit,"IOConnectCallStructMethod");
+   if(!matching || !service || !open || !release || !gCall)return false;
+   // A connection of its own, as Turnip's (open type 0x4149, virtgpu only); the tunnel's selector is whichever one is admitted.
+-  const unsigned accelerator=service(0,matching("IOAcceleratorES"));if(!accelerator)return false;
++  unsigned accelerator=service(0,matching("AGXAccelerator"));if(!accelerator)accelerator=service(0,matching("IOAcceleratorES"));if(!accelerator)return false;
+   const int status=open(accelerator,mach_task_self(),0x4149,&gConnection);release(accelerator);
+   if(status)return false;
+   const uint32_t probe[2]={0x4e544e4cu,0xffffffffu};
+@@ -3168,7 +3168,7 @@
+   auto release=(int (*)(unsigned))dlsym(iokit,"IOObjectRelease");
+   gCall=(displayhold::CallFn)dlsym(iokit,"IOConnectCallStructMethod");
+   if(!matching || !service || !open || !release || !gCall)return false;
+-  const unsigned accelerator=service(0,matching("IOAcceleratorES"));if(!accelerator)return false;
++  unsigned accelerator=service(0,matching("AGXAccelerator"));if(!accelerator)accelerator=service(0,matching("IOAcceleratorES"));if(!accelerator)return false;
+   const int status=open(accelerator,mach_task_self(),0x4149,&gConnection);release(accelerator);
+   if(status)return false;
+   const uint32_t probe[2]={0x4e544e4cu,0xffffffffu};
