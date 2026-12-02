@@ -2200,6 +2200,9 @@ extern "C" bool native_adreno_fences(uint32_t *submitted,uint32_t *retired)
 namespace {
 volatile uint32_t holdEnabled,holdOutstanding,holdTarget,holdLate;
 volatile uint64_t holdTicketSeq,holdEnds;
+/* The submitted fence each end saw, in one slot per end of the last 8, indexed by (ends - 1) & 7. A swap asks for the target of a known
+ * number of ends, so an end that belongs to a later frame cannot pull this frame's fence up. */
+volatile uint32_t holdEndTarget[8];
 }
 extern "C" void native_adreno_hold_enable(void)
 {
@@ -2223,14 +2226,24 @@ extern "C" void native_adreno_hold_call(uint64_t ticket,uint64_t *answer)
     uint32_t submitted=0,retired=0;
     if(native_adreno_fences(&submitted,&retired)&&int32_t(submitted-__atomic_load_n(&holdTarget,__ATOMIC_RELAXED))>0)
         __atomic_store_n(&holdTarget,submitted,__ATOMIC_RELAXED);
+    const uint64_t done=__atomic_load_n(&holdEnds,__ATOMIC_RELAXED);
+    __atomic_store_n(&holdEndTarget[done&7u],submitted,__ATOMIC_RELAXED);
     __atomic_add_fetch(&holdEnds,1ull,__ATOMIC_RELAXED);
 }
-extern "C" bool native_adreno_hold(uint32_t *outstanding,uint32_t *target,uint64_t *ends)
+extern "C" bool native_adreno_hold(uint64_t want,uint32_t *outstanding,uint32_t *target,uint64_t *ends)
 {
     if(!__atomic_load_n(&holdEnabled,__ATOMIC_ACQUIRE))return false;
+    const uint64_t e=__atomic_load_n(&holdEnds,__ATOMIC_ACQUIRE);
     if(outstanding)*outstanding=__atomic_load_n(&holdOutstanding,__ATOMIC_RELAXED);
-    if(target)*target=__atomic_load_n(&holdTarget,__ATOMIC_RELAXED);
-    if(ends)*ends=__atomic_load_n(&holdEnds,__ATOMIC_RELAXED);
+    if(ends)*ends=e;
+    uint32_t t=__atomic_load_n(&holdTarget,__ATOMIC_RELAXED);
+    /* The target of the want-th end, when its slot still holds it: a slot the query has fallen behind holds a later end's target, which
+     * is never smaller, so a late reader only over-waits and a swap in step with the holds gets exactly its own fence. */
+    if(want&&e>=want&&e-want<8) {
+        const uint32_t one=__atomic_load_n(&holdEndTarget[(want-1)&7u],__ATOMIC_ACQUIRE);
+        if(one&&int32_t(t-one)>0)t=one;
+    }
+    if(target)*target=t;
     return true;
 }
 extern "C" int native_adreno_hold_line(char *line,size_t size)

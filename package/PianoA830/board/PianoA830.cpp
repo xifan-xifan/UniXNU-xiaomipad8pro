@@ -2225,12 +2225,12 @@ IOReturn PianoA830::callPlatformFunction(const OSSymbol *functionName, bool wait
     return native_adreno_fences(static_cast<uint32_t *>(param1), static_cast<uint32_t *>(param2)) ? kIOReturnSuccess : kIOReturnNotReady;
   }
   // The display hold's other half (docs/display-hold-on-piano.md): what the display has to wait for when a commit returned before its
-  // submission. param1 = uint32_t *outstanding, param2 = uint32_t *target (newest submitted fence at a hold end), param3 = uint64_t *ends.
-  // Not ready on a boot without piano-gpu-hold=1, which is how the display stops asking.
+  // submission. param1 = the number of ends this swap needs (by value), param2 = uint32_t *outstanding, param3 = uint32_t *target (the
+  // submitted fence that end was worth), param4 = uint64_t *ends. Not ready without piano-gpu-hold=1, which is how the display stops asking.
   if (functionName && functionName->isEqualTo("native-adreno-hold")) {
-    if (!param1 || !param2) return kIOReturnBadArgument;
-    return native_adreno_hold(static_cast<uint32_t *>(param1), static_cast<uint32_t *>(param2),
-                              static_cast<uint64_t *>(param3)) ? kIOReturnSuccess : kIOReturnNotReady;
+    if (!param2 || !param3) return kIOReturnBadArgument;
+    return native_adreno_hold(uintptr_t(param1), static_cast<uint32_t *>(param2), static_cast<uint32_t *>(param3),
+                              static_cast<uint64_t *>(param4)) ? kIOReturnSuccess : kIOReturnNotReady;
   }
   // PianoThermal's passive trip (docs/drivers/thermal.md §10.5) and the power profile (PianoPolicy, docs/policy.md §5.3): a reversible
   // DCVS ceiling, param1 = kHz (0 clears), param2 = the caller's slot (null: 0, thermal; 1 the power profile; 2..3 free). The lowest

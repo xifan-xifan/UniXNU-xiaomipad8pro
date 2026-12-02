@@ -633,8 +633,9 @@ private:
     uint64_t fReadOnlyPrepares = 0, fMapFailures = 0;
     uint64_t fRefreshSkipped, fInvalidateNs, fInvalidates;
     bool gpuFence(uint32_t *fence);
-    bool gpuHoldState(uint32_t *outstanding, uint32_t *target, uint64_t *ends);
-    void holdCoverFence(uint32_t *fence);
+    bool gpuHoldState(uint64_t want, uint32_t *outstanding, uint32_t *target, uint64_t *ends);
+    void holdWantAtSwap(uint64_t *want);
+    void holdCoverFence(uint32_t *fence, uint64_t want);
     bool waitGpuFence(uint32_t fence, bool *answered);
     bool gpuRetired(uint32_t fence);
     SwapInfo fSwapInfo[kSwapInfoRing];   // held while kSwapInfoHeld is set, sent in order afterwards
@@ -1892,8 +1893,12 @@ void NativeGopDisplay::program_hardware_gated()
     }
     uint32_t fence = 0;
     const bool fenced = gpuFence(&fence);
+    uint64_t holdWant = 0;
+    if (fenced)
+        holdWantAtSwap(&holdWant);   // the holds already taken when this swap arrives: their commits can still submit this frame's work
     gopcompose::LayerChange change;
-    const Job job = fPipe.swapJob(layers, fenced, fence, fFlipMode, &change);
+    Job job = fPipe.swapJob(layers, fenced, fence, fFlipMode, &change);
+    job.holdWant = holdWant;
     for (const void *taken : change.taken)   // the layers' own references
         if (taken)
             reinterpret_cast<const OSObject *>(taken)->retain();
@@ -2320,40 +2325,53 @@ bool NativeGopDisplay::gpuFence(uint32_t *fence)
 
 // The copy thread: until the GPU retired fence (32-bit sequence numbers), at most fGpuFenceWaitMs (the hang guard). True when the GPU
 // retired it; *answered false when the GPU does not answer (no fence to go by: the job is drawn as without fences).
-// The GPU's hold counters, or false on a GPU without holds (which also stops the asking for this instance).
-bool NativeGopDisplay::gpuHoldState(uint32_t *outstanding, uint32_t *target, uint64_t *ends)
+// The GPU's hold counters as seen by a swap that needs `want` ends: what is outstanding, the ends so far, and the fence that the want-th
+// end was worth. False on a GPU without holds, which also stops the asking for this instance.
+bool NativeGopDisplay::gpuHoldState(uint64_t want, uint32_t *outstanding, uint32_t *target, uint64_t *ends)
 {
     IOService *gpu = __atomic_load_n(&fGpu, __ATOMIC_ACQUIRE);
     if (!gpu || !fGpuHold || !fGpuHoldSymbol)
         return false;
-    if (gpu->callPlatformFunction(fGpuHoldSymbol, false, outstanding, target, ends, nullptr) != kIOReturnSuccess) {
+    if (gpu->callPlatformFunction(fGpuHoldSymbol, false, reinterpret_cast<void *>(static_cast<uintptr_t>(want)), outstanding, target,
+                                  ends) != kIOReturnSuccess) {
         fGpuHold = false;
         return false;
     }
     return true;
 }
 
+// How many ends this swap has to see: every hold taken before it arrived, since each of those commits may still hand the GPU work this
+// frame is made of. A hold taken after the swap is the next frame's business and must not hold this one back.
+void NativeGopDisplay::holdWantAtSwap(uint64_t *want)
+{
+    uint32_t outstanding = 0, target = 0;
+    uint64_t ends = 0;
+    *want = 0;
+    if (gpuHoldState(0, &outstanding, &target, &ends))
+        *want = ends + outstanding;
+}
+
 // A commit that returned before its submission (a display hold) means the pixels this frame shows are still to come: its swap arrived
 // with a fence that predates them. Cover them here, in the copy thread, where the frame is already waiting for the GPU: while a hold is
 // outstanding wait for it to end (bounded, so a plugin that dies holding one cannot stop the panel), then take the newest fence the GPU
 // handed out by then. Fences are 32-bit sequence numbers, so the newer of two is the signed difference.
-void NativeGopDisplay::holdCoverFence(uint32_t *fence)
+void NativeGopDisplay::holdCoverFence(uint32_t *fence, uint64_t want)
 {
     uint32_t outstanding = 0, target = 0;
     uint64_t ends = 0;
-    if (!gpuHoldState(&outstanding, &target, &ends))
+    if (!want || !gpuHoldState(want, &outstanding, &target, &ends))
         return;
-    if (outstanding) {
+    if (ends < want) {
         unsigned waitedMs = 0;
         const unsigned budget = fGpuFenceWaitMs < 250 ? fGpuFenceWaitMs : 250;
-        while (outstanding && waitedMs < budget) {
+        while (ends < want && waitedMs < budget) {
             IOSleep(1);
             waitedMs++;
-            if (!gpuHoldState(&outstanding, &target, &ends))
+            if (!gpuHoldState(want, &outstanding, &target, &ends))
                 return;
         }
         fHoldWaits++;
-        if (outstanding)
+        if (ends < want)
             fHoldTimeouts++;
     }
     if (int32_t(target - *fence) > 0) {
@@ -2484,7 +2502,7 @@ void NativeGopDisplay::copyLoop()
             }
         }
         if (job.fenced)
-            holdCoverFence(&job.fence);   // a hold outstanding at this swap: the frame's own work is behind the swap's fence
+            holdCoverFence(&job.fence, job.holdWant);   // work this frame was still owed when its swap arrived is behind that fence
         bool answered = false;   // a GPU that does not answer has no fence to go by: drawn as without fences
         const bool retired = !job.fenced || waitGpuFence(job.fence, &answered) || !answered;
         const bool covered = job.fenced && answered && retired;

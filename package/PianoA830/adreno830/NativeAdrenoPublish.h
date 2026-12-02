@@ -590,7 +590,7 @@ extern "C" {
 void native_adreno_hold_enable(void);                                   /* the board, once, with piano-gpu-hold=1 */
 bool native_adreno_hold_in_use(void);                                   /* whether this boot answers the op at all */
 void native_adreno_hold_call(uint64_t ticket,uint64_t *answer);         /* take (ticket 0) answers a fresh one; end answers 0 */
-bool native_adreno_hold(uint32_t *outstanding,uint32_t *target,uint64_t *ends);   /* the display's query */
+bool native_adreno_hold(uint64_t want,uint32_t *outstanding,uint32_t *target,uint64_t *ends);   /* the display's query for `want` ends */
 int native_adreno_hold_line(char *line,size_t size);                     /* one line for the console and machdep.piano_gpu_hold */
 }
 /* Whether a tunnelled method number is forwarded to the presenter (0x7000..0x7005; M9 widened the range from 0x7003). */

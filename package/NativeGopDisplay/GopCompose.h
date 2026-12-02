@@ -438,6 +438,7 @@ struct Job {
   bool last = false;      // the countdown's last refresh (tick 30): it runs even after a fence-covered frame
   bool fenced = false;    // wait for the GPU's fence first
   uint32_t fence = 0;
+  uint64_t holdWant = 0;  // the display holds taken before this swap arrived: the copy waits for that many to end before its fence (0: none)
   bool flip = false;      // flip mode: a full job may be shown by the DPU itself
   // What of layer 0 the job must compose (damage, 2026-11-12): frameAll, the whole panel (a frame without a dirty region, layer 0
   // off, a forced refresh); else only frameDamage (a frame's dirty region, possibly empty; a cursor job's is empty). A refresh of the
