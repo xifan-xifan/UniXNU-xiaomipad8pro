@@ -1,0 +1,32 @@
+Frontend patch: put the import census where WindowServer can write it.
+
+The census the bounded-import work added goes to stderr, which for a launchd job such as WindowServer
+is nowhere, so the one process whose import behaviour matters was unreadable. With an optional
+/private/var/ngpu/debug/census-log switch file each process appends its own 2 s record - held bytes and
+count, imports made and hit, drops, and whether GPU pressure has disabled holding - to a per-program file
+under the same debug directory, 2000 lines at most.
+
+diff --git a/frontend.mm b/frontend.mm
+--- a/frontend.mm
++++ b/frontend.mm
+@@ -1396,6 +1396,20 @@
+    trimHeldImports(false);
+    if(raised)trimIdleSurfaceTextures();
+    if(gDevice)gTrimmedBlocks+=nmb_device_trim_memory(gDevice,raised?0:2000);
++   // The census WindowServer can actually reach: a launchd job's stderr goes nowhere, so with
++   // /private/var/ngpu/debug/census-log each process appends its own record every 2 s, 2000 lines at most.
++   static unsigned censusLogLines=0;
++   if(gDevice && censusLogLines<2000 && access("/private/var/ngpu/debug/census-log",F_OK)==0) {
++    static FILE*log=[]{char path[160];snprintf(path,sizeof path,"/private/var/ngpu/debug/census-%s.txt",getprogname());return fopen(path,"ae");}();
++    if(log){++censusLogLines;
++     fprintf(log,"%llu held=%llu count=%llu made=%llu released=%llu dropped=%llu hit=%llu joined=%llu bypassed=%llu failed=%llu nocopy=%llu/%llu nohold=%u raised=%u\n",
++      (unsigned long long)nowUs(),(unsigned long long)gHeldImportBytes.load(),(unsigned long long)gHeldImportCount.load(),
++      (unsigned long long)gSurfaceImportsMade.load(),(unsigned long long)gSurfaceImportsReleased.load(),(unsigned long long)gHeldImportsDropped.load(),
++      (unsigned long long)gSurfaceImportHits.load(),(unsigned long long)gSurfaceImportJoined.load(),(unsigned long long)gSurfaceImportBypassed.load(),
++      (unsigned long long)gSurfaceImportFailures.load(),(unsigned long long)gNoCopyMade.load(),(unsigned long long)gNoCopyReleased.load(),
++      unsigned(gNoHoldImports.load()),unsigned(raised));
++     fflush(log);}
++   }
+    // Opt-in every-process census, toggled live by the qualification spec. The
+    // unified log keeps the full record; stderr's ordinary rate limit still applies.
+    if(gDevice && access("/private/var/ngpu/debug/client-mem",F_OK)==0) {
