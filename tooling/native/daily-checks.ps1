@@ -262,12 +262,14 @@ if ($probe -match 'PROBE_PRESENT') {
   # The probe counts its own display-link callbacks, which keep ticking at the compositor's rate even when nothing reaches the
   # glass, so the leg also counts what the DPU actually latched over the same window: that is the frame rate the owner sees.
   $lat0 = 0; $dpu0 = Board 'sysctl -n machdep.piano_dpu_snapshot'
-  if ($dpu0 -match 'latched (\d+)') { $lat0 = [int64] $Matches[1] }
+  if ($dpu0 -match 'clean: shown (\d+)') { $lat0 = [int64] $Matches[1] }
   $latClock = [diagnostics.stopwatch]::StartNew()
   $ft = Board ("cd /Users/Shared; launchctl asuser 501 sudo -u piano /Users/Shared/piano-frametime --fps 120 --seconds 60 --load 16 >/tmp/ft-" + $Tag + ".json 2>/tmp/ft-" + $Tag + ".err; grep -E '^presented' /tmp/ft-" + $Tag + ".err | tail -1")
   $latS = $latClock.Elapsed.TotalSeconds
   $dpu1 = Board 'sysctl -n machdep.piano_dpu_snapshot'
-  if ($dpu1 -match 'latched (\d+)') { L ('panel latched ' + ([int64] $Matches[1] - $lat0) + ' frames in ' + [math]::Round($latS, 1) + ' s = ' + [math]::Round(([int64] $Matches[1] - $lat0) / $latS, 2) + ' Hz at the glass') }
+  # `clean: shown` is flips plus reshows - every presentation the display driver accepted. The snapshot's
+  # `m2 ... latched` field is cleanFull under that label and counts cleans, not presentations.
+  if ($dpu1 -match 'clean: shown (\d+)') { L ('glass shown ' + ([int64] $Matches[1] - $lat0) + ' presentations in ' + [math]::Round($latS, 1) + ' s = ' + [math]::Round(([int64] $Matches[1] - $lat0) / $latS, 2) + ' Hz at the glass') }
   L ('presented cadence: ' + $(if ($ft.Trim()) { $ft } else { 'none reported by the probe' }))
   # Every frame arrives with presentedTime == 0 until the driver sets it (HOLD in docs/drivers/presented-time.md), so the probe's
   # own line cannot be counted on. Its JSON carries the display-link target timestamps for the same window and the same submitted
