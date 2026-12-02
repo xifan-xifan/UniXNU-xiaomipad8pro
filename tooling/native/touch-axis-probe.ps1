@@ -16,12 +16,18 @@ function Stage {
   $html = '<!doctype html><meta charset=utf-8><title>AX start</title><body style="margin:0;font:20px -apple-system"><div id=t style="padding:24px">tap the glass, then re-run the probe</div><script>function upd(e){var px=Math.round(100*e.clientX/innerWidth),py=Math.round(100*e.clientY/innerHeight);document.title="AX x"+px+" y"+py;}addEventListener("mousemove",upd);addEventListener("mousedown",upd);addEventListener("touchmove",upd);addEventListener("touchstart",upd);</script>'
   $tmp = Join-Path $env:TEMP 'piano-axis.html'
   [IO.File]::WriteAllText($tmp, $html)
-  $tmp | Board 'cat > /Users/Shared/axis.html' | Out-Null
-  Write-Output ('page staged: ' + (Board 'wc -c /Users/Shared/axis.html'))
+  # The osascript that reads the window title went through ssh as a quoted one-liner and arrived broken (the quotes around
+  # "Safari" were gone, and System Events answered 50:56: syntax error ... plural class name). It is a file on the board now,
+  # copied with the same scp as the page, so nothing quotes it.
+  $as = Join-Path $env:TEMP 'piano-axis-title.applescript'
+  [IO.File]::WriteAllText($as, "with timeout of 8 seconds`ntell application `"System Events`" to get name of window 1 of process `"Safari`"`nend timeout`n")
+  $scp = Str (& scp -P 2222 -i $Key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=12 $tmp $as ("root@" + $Board + ":/Users/Shared/") 2>&1)
+  if ($LASTEXITCODE -ne 0) { Write-Output ('stage scp failed: ' + $scp) }
+  Write-Output ('page staged: ' + (Board 'wc -c /Users/Shared/axis.html /Users/Shared/piano-axis-title.applescript'))
   Write-Output ('opened: ' + (Board 'launchctl asuser 501 open file:///Users/Shared/axis.html'))
   Start-Sleep -Seconds 8
 }
-function Title { (Board "launchctl asuser 501 osascript -e $se") }
+function Title { (Board "launchctl asuser 501 osascript /Users/Shared/piano-axis-title.applescript") }
 function Parse([string]$t) { if ($t -match 'AX x(-?\d+) y(-?\d+)') { return @{ x = [int]$Matches[1]; y = [int]$Matches[2] } } ; return $null }
 
 if ($Judge) {

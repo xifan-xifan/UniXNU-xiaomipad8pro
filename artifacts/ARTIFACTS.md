@@ -985,3 +985,17 @@ ul50 与 ul47 逐字节比对：boot args 全集一致（各自 entry 行 + 自�
   `piano-make-clip piano-1080p30.mp4 1920 1080 30 30` (`tooling/native/piano-play-check/piano-make-clip.m`, 900 frames of avc1
   1920x1080 at 30 fps). The 2026-11-28 clip was the same size with different bytes, so the leg now grades what the probe reports
   rather than the clip's digest.
+
+## 2026-12-02 three ESP rounds built on the Mac (`~/Codex/upstream-tip`, PIANO_UNIT_PROFILE=out/unit-profile/piano-7ccdd855-shim.json)
+
+- `out/persistent/ul48-cadence.img` 1073741824 B SHA-256 `dee315c993a5757fe8d2c0d83c3b208d55bf526f0f920553fa7147c51659c98e`
+  -> `build-k273-esp.py --base out/persistent/ul47-backlight.json --entry macos --root-part linux_rootfs --name ul48-cadence --expect-seed b2583ea517732505 --expect-store-lba 117735999 --expect-store-part linux_data --arg piano-dpu-cadence=5`
+  written 09:17 this morning by `esp-write-round -Tag ul48cad`: marker `1564d324...` read back, DPU snapshot `mode: live 120 Hz`.
+  It is the round that produced `piano-dpu-cadence` (the `cadence N:` lines in `docs/results-2026-12-02-the-desktop-is-pinned-to-58-hz-...`): latch p50 4.75 ms, work p50 0.25 ms, next request arriving p50 13.5 ms.
+- `out/persistent/ul49-defer0.img` 1073741824 B SHA-256 `300a6fc3d7778796a849c846d37a667c02f8bf218eacac25fe51a597bec07964`
+  -> same builder over `ul49-defer0.json` with `--arg native-gop-display-defer=0`. Written and booted (`esp-write-round -Tag ul49def`, marker `adb19a92...` read back).
+  **The argument did not reach the driver**: NativeGopDisplay still logged `native-gop-display-defer=2`, so the round measures nothing about the completion rule. The argument is in the ESP's tail (`boot_args_split.tail` ends with it, `tail_bytes` 906); PianoDpu, which parses the ADT itself, did take its own `piano-dpu-cadence=5` from the same tail.
+- `out/persistent/ul50-touchfw.img` 1073741824 B SHA-256 `f3856df86f98bc3058baf31e09d73c0d1a08b063e7909b359a36736d9632336c`
+  -> `build-k273-esp.py --base out/persistent/ul49-defer0.json --entry macos --root-part linux_rootfs --name ul50-touchfw --kc out/k27/kc-ul64-touchfw.bin --adt out/persistent/base-ul46-kernel.macho.adt --expect-seed b2583ea517732505 --expect-store-lba 117735999 --expect-store-part linux_data`
+  `EFI/UniXNU/Payloads/kernel.macho` in it is `kc-ul64-touchfw.bin` (SHA-256 `8c05e96255695f291c8bcccea65461b7b6965013bed6042f2125f4d1947327da`), the first installed collection that carries `novatek_nt36532_piano_fw_csot.bin` and `..._fw_boe.bin` (245760 B each).
+  Why: the boot before it logged `PianoTouch: firmware CSOT: not built in` and `firmware BOE: not built in`, so PianoTouch stopped before step 7 and the glass was dead (`daily-checks -Tag ul49def`: `touch: FAIL - PianoTouch is in the IORegistry but published no piano-touch-stage`).
