@@ -120,8 +120,8 @@ foreach ($ax in 'ud', 'lr') {
   $minj = [regex]::Match($txt, '"inject"\s*:\s*"([^"]+)"').Groups[1].Value
   $one = $ax + ' ' + [regex]::Match(($raw -join ' '), '"state"\s*:\s*"(\w+)"').Groups[1].Value + ' at ' + [regex]::Match($txt, '"at"\s*:\s*"([^"]+)"').Groups[1].Value + ' flip=' + $(if ($mflip) { $mflip } else { 'unrecorded' })
   if (-not $raw) { $av += ($one + ' -> never measured'); $astate = 'missing'; continue }
-  if ($raw -match '"state":"reversed"') { $av += ($one + ' -> reversed'); $astate = 'FAIL'; continue }
-  if ($raw -notmatch '"state":"normal"') { if ($astate -ne 'FAIL') { $astate = 'inconclusive' }; $av += ($one + ' -> inconclusive'); continue }
+  if ($raw -match '"state"\s*:\s*"reversed"') { $av += ($one + ' -> reversed'); $astate = 'FAIL'; continue }
+  if ($raw -notmatch '"state"\s*:\s*"normal"') { if ($astate -ne 'FAIL') { $astate = 'inconclusive' }; $av += ($one + ' -> inconclusive'); continue }
   if ($minj -and $minj -ne 'off' -and $minj -ne '0') { $astate = 'FAIL'; $av += ($one + ' -> the driver was playing scripted frames (piano-touch-inject=' + $minj + '), which measures nothing on the glass'); continue }
   if (-not $mflip) { $astate = 'FAIL'; $av += ($one + ' -> no recorded configuration'); continue }
   if ($liveFlip -and $mflip -ne $liveFlip) { $astate = 'FAIL'; $av += ($one + ' -> measured under ' + $mflip + ', this set runs ' + $liveFlip); continue }
