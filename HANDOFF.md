@@ -1,3 +1,13 @@
+## 2026-12-02 12:50 手指上了玻璃仍然进不了矩阵；两枚固件与上游逐字节相同；装机集里没有 selector
+
+- 判决见 `docs/results-2026-12-02-a-finger-on-the-glass-never-reaches-the-matrix-and-what-that-rules-out.md`：机主按屏幕时 `logs/touch-glass-ul68.jsonl` 采到 17,477 帧，peak 8-10、contacts 0、单一 type 3；同一轮注入能把指针带走 1505/451 px。帧头 `type 3 rows 40 cols 60 words 1219` 说明矩阵就在 offset 64、且在校验窗内（4864 <= 4896）。
+- 排除：kext 里 BOE b7999389 / CSOT 14b30bb7 与 xiaomipad-8pro-mainline `firmware/novatek/piano/novatek_nt36532_piano_fw_{boe,csot}.bin` 逐字节相同；那份上游树里没有 mp_ 那两枚，所以不存在"我们漏发第二枚 blob"。
+- 唯一没证的驱动决策是 `lcd-id gpio100 = 1: BOE`（维护机是 CSOT）。本机 /odm/firmware 两种屏的 fw/mp/ini 都在，shell 只能列名不能读，本机 ini 仍要 HyperOS root。
+- 为此上机（`3e204e71`、`aae94663`）：`piano-touch-panel=N` 直接选镜像做 A/B；`piano-touch-raw=S` 打控制器原样的平面 `raw N: min/max/mean at row col | delta D..E`。主机测试已过。
+- 装机集没有 selector：`out/persistent/ul68-cadence.json` 的 `switcher` 是 null，ul42 那份是 `entries [android, android-default, macos-default] + bootflag_write true`，而且它注明还要"带 patch 0003 的 FD + pack-selector.py 打的 boot_a"。所以 once-Android flag 写完重启后仍是 0xa1、板子回 macOS 是必然；"设备内菜单"这条验收现在不可能过。
+- 切换走电脑端：`switch-round.ps1 -To android` 已把 HyperOS 起来（boot_completed=1、slot _a、BP2A.250605.031.A3、marker 写入，PASS）。坑：`piano-console.ps1` 要用 COM5，`capture-com.ps1` 占着就发不出复位，脚本不报错只干等 120 s。
+- 构建：kc 必须在拥有 out/ 的树里编（native-main 的 out 软链让 kc 构建停在 `out/k27/kext/PianoA830.json is not a descriptor of this repository`）。upstream-tip 已切到 fork/main（旧改动在 stash `tip experiments before building the ul69 kc from fork main`）；kext 构建要 `PIANO_K27_TREE=$PWD/out/k273/k27-tree` 和 `K27_KERNEL=.../kernel-k273-0075-s0001-native.macho`（已过，`/tmp/kext-ul69.log`），kc 在 `screen -r kc70`、日志 `/tmp/kc-ul69b.log`。
+
 ## 2026-12-02 11:45 ul66-mode1：控制器被强制 active，静止也有 20 帧/秒；手指随时落上去都跑不掉
 
 - 装机集第五次改动：ESP `ul66-mode1.img` `5d1c96cc…`（kc 沿用 `kc-ul65-net.bin` `e268101e…`，只多一个启动词 `piano-touch-mode=1`）。`esp-write-round -Tag ul66-mode1 -AllowTouchFlip`：pre marker `f90bade7…` 重启后读回、`boot_a` 仍是 `df6d5a18…`、gop-shot `source=flip`、round done 无 FAIL；seed `b2583ea5` / store `linux_data` LBA 117735999 不变。细节进 `artifacts/ARTIFACTS.md` 末节。
