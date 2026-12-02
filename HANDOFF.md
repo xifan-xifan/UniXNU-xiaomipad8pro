@@ -1,3 +1,11 @@
+## 2026-12-03 03:00 节拍定量完：面板按 119.97 Hz 扫，合成器一分钟只喂它 60 帧，WindowServer 一条核吃满；上一轮"0 字节 json"是自家工具把 --seconds 写成 26
+
+- 空载（Safari 已关）跑 `daily-checks -Tag ul71m3`：`intf1/intf2 119.97 Hz`、display-link `59.96 Hz`（p50 18.81/p99 19.37 ms、3596 个 off-grid）、同一段窗口 DPU `latched 31381->35188` = **61.4 帧/秒真的上了屏**、WindowServer 空载 0.6 %、探测期间 **108-112 % 持续 120 s**、GPU `mhz=222 cap=734-832 why=demand` busy 23 %。上限既不是面板也不是 GPU，是合成器每条核一帧多一点的开销落在第二个 vsync 上。数字与判读写在 `docs/results-2026-12-03-the-glass-scans-at-119-97-hz-while-the-compositor-latches-sixty-on-one-saturated-core.md`。
+- `gop-shot source=flip` 两张间隔 3 s 的截图在空载桌面上 md5 相同，10:35 与 10:41 两张只差菜单栏时钟：**玻璃是活的**，只是每分钟只拿到 60 帧。
+- 探测进程自己的普查（`client-mem` 开着）：`made=3`、`imports hit=0 nocopy=0/0`、后端 `largest=995745792 holes=3`——`piano-frametime` 一个 IOSurface 都不导入，抖动全在 WindowServer 里；`b99fcddf` 在机器上是中性的（前 59.98 / 后 59.96），留下它是因为主机测试已经把策略钉住，不是因为它能动这个数。
+- 剩下的两条都有上游名字：`NativeAdrenoMetal` 每帧一次的 host import（685 个样本里 615 个），以及**每帧 `presentedTime` 都是 0**（`docs/drivers/presented-time.md` 的 HOLD、`docs/drivers/m120-swap-frameinfo-analysis.md` 从没抓到过正的 drawable 呈现序列）。同一套软件在 00:00 测到 118.67 Hz，说明 60 不是天花板。
+- 工具修好两处（`piano-frametime` 只接受 `--seconds 60..600`，短了直接打印 usage 退出、留下 0 字节 json，这就是 `ul71wsh3`/`ul71m2` 两轮白跑的根因）：`windowserver-hotpath.ps1` 现在按 `max(60, Seconds+6)` 跑、等探测退出再取文件、报探测退出码、把 stderr 的普查一起拉回来，并打印采样窗口里 DPU 真正 latch 的帧数；`daily-checks` 的节拍腿多打一行 `panel latched N frames in T s = X Hz at the glass`。
+
 ## 2026-12-03 01:20 ul69acc 全链跑完（failures=0）：三冷启动、两轮往返、写盘中硬复位都过了；剩下的 FAIL 只有一行——节拍
 
 - 验收表 `logs/ul69acc-acceptance.md`（`acceptance-summary.ps1 -Prefix ul69acc`）：cold1/cold2/cold3 PASS（marker 逐一读回：`79d250d8…`、`af1f420e…`、`bf4342aa…`，boot epoch 严格递增），sw1/sw2 往返各两腿 PASS（HyperOS 侧 `boot_completed=1`、`ro.build.version.incremental = OS3.0.309.0.WPYCNXM`），写盘中硬复位 `DONE-HARDRESET` + `restart reason: 0`，装机集身份 `boot_a df6d5a18…` / Android `7c444a2d…`，触摸 stage 7、轴向 ud/lr、指针、class A、解码都在表里。**只有 `presented cadence while animating` 是 FAIL**：`59.98 Hz with WindowServer at 24.3 % CPU`（同一次 00:00 那轮是 118.67 Hz）。audio/连续播放两行等白天 09:00-22:00 的 `-Audio` 轮。

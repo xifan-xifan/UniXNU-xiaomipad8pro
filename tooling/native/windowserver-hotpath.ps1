@@ -40,19 +40,26 @@ $d0 = Snap 'machdep.piano_dpu_snapshot'
 $g0 = Snap 'machdep.piano_gpu_state'
 $probe = Board 'test -x /Users/Shared/piano-frametime && echo PROBE_PRESENT || echo PROBE_ABSENT'
 if ($probe -match 'PROBE_PRESENT') {
-  $remote = "launchctl asuser 501 sudo -u piano /Users/Shared/piano-frametime --fps 120 --seconds $($Seconds + 6) --load $Load >/tmp/ft-$Tag.json 2>/tmp/ft-$Tag.err"
+  $probeRun = [Math]::Max(60, $Seconds + 6)   # the probe refuses --seconds below 60; a shorter value exits on its usage text and leaves a 0-byte json
+  $remote = "launchctl asuser 501 sudo -u piano /Users/Shared/piano-frametime --fps 120 --seconds $probeRun --load $Load >/tmp/ft-$Tag.json 2>/tmp/ft-$Tag.err; echo probe_exit=$? >/tmp/ft-$Tag.exit"
   Start-Process -FilePath ssh -ArgumentList @('-n','-p',"$SshPort",'-i',$KEY,'-o','StrictHostKeyChecking=no',$KHS,'-o','BatchMode=yes','-o','LogLevel=ERROR',("root@" + $Board), $remote) -WindowStyle Hidden | Out-Null
 }
+$lat0 = 0; if ($d0 -match 'latched (\d+)') { $lat0 = [int64] $Matches[1] }
+$clock = [diagnostics.stopwatch]::StartNew()
 $sampled = Board ("sample WindowServer $Seconds -f /tmp/ws-$Tag.txt >/tmp/ws-$Tag.log 2>&1; wc -l /tmp/ws-$Tag.txt")
+if ($probeRun -gt $Seconds) { Start-Sleep -Seconds ($probeRun - $Seconds + 3) }   # the probe writes its json when it exits
 Write-Output ('sample: ' + ($sampled -replace '\s+', ' '))
 Write-Output ('WindowServer CPU after: ' + (WSCpu) + ' %')
 Write-Output ('dpu before: ' + (Trim200 $d0))
-Write-Output ('dpu after : ' + (Trim200 (Snap 'machdep.piano_dpu_snapshot')))
+$d1 = Snap 'machdep.piano_dpu_snapshot'
+Write-Output ('dpu after : ' + (Trim200 $d1))
+if ($d1 -match 'latched (\d+)') { $elapsed = $clock.Elapsed.TotalSeconds; Write-Output ('panel latched ' + ([int64] $Matches[1] - $lat0) + ' frames in ' + [math]::Round($elapsed,1) + ' s = ' + [math]::Round(([int64] $Matches[1] - $lat0) / $elapsed, 2) + ' presented Hz') }
 Write-Output ('gpu before: ' + (Trim200 $g0))
 Write-Output ('gpu after : ' + (Trim200 (Snap 'machdep.piano_gpu_state')))
 $dir = Join-Path (Get-Location) 'logs\ws-samples'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
-foreach ($f in @("/tmp/ws-$Tag.txt", "/tmp/ft-$Tag.json")) {
+Write-Output ('probe exit: ' + ((Board "cat /tmp/ft-$Tag.exit 2>/dev/null") -replace '\s+', ' '))
+foreach ($f in @("/tmp/ws-$Tag.txt", "/tmp/ft-$Tag.json", "/tmp/ft-$Tag.err")) {
   & scp -P $SshPort -i $KEY -o StrictHostKeyChecking=no $KHS -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=15 ("root@" + $Board + ":" + $f) (Join-Path $dir (Split-Path $f -Leaf)) 2>&1 | Out-Null
 }
 $txt = Join-Path $dir ("ws-" + $Tag + ".txt")
@@ -68,7 +75,13 @@ if (Test-Path $txt) {
 } else {
   Write-Output ('FAIL - no sample came back; the board said: ' + ($sampled -replace '\s+', ' '))
 }
+$fterr = Join-Path $dir ("ft-" + $Tag + ".err")
+if ((Test-Path $fterr) -and ((Get-Item $fterr).Length -gt 0)) {
+  Write-Output '--- probe census (the plugin record kept in the animating process) ---'
+  Get-Content $fterr | Select-String -Pattern 'ws-oom2' | Select-Object -Last 3 | ForEach-Object { Write-Output $_.Line.Trim() }
+}
 $ftj = Join-Path $dir ("ft-" + $Tag + ".json")
+if ((Test-Path $ftj) -and ((Get-Item $ftj).Length -eq 0)) { Remove-Item $ftj }
 if (Test-Path $ftj) {
   try {
     $oj = Get-Content $ftj -Raw | ConvertFrom-Json
