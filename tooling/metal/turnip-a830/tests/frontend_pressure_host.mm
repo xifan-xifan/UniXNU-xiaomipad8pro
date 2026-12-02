@@ -131,24 +131,40 @@ static IOSurfaceRef makeSurface() {
 }
 static void policyTests() {
  HeldImportPolicy<int,int> cache;std::vector<int> gone;
- cache.prune(0,0,0,true,[](int){return false;},gone);
- cache.hold(1,1,1,0,0,gone);assert(cache.count()==0 && cache.bytes()==0 && gone.empty());
- cache.hold(1,1,1,0,1,gone);
- cache.prune(0,0,1,false,[](int){return false;},gone);
+ cache.prune(0,0,0,0,true,[](int){return false;},gone);
+ cache.hold(1,1,1,0,0,0,gone);assert(cache.count()==0 && cache.bytes()==0 && gone.empty());
+ cache.hold(1,1,1,0,1,1,gone);
+ // A ceiling of zero is the memory-pressure path, and it holds nothing: hot entries go with the rest.
+ cache.prune(0,0,0,1,false,[](int){return false;},gone);
  assert(cache.count()==0 && cache.bytes()==0 && gone==std::vector<int>{1});gone.clear();
- cache.hold(1,1,20,0,64,gone);cache.hold(2,2,30,1,64,gone);cache.hold(1,1,20,2,64,gone);
- cache.hold(3,3,40,3,64,gone);assert(cache.bytes()==60 && cache.count()==2 && gone==std::vector<int>{2});gone.clear();
- cache.hold(4,4,65,4,64,gone);cache.hold(5,5,0,4,64,gone);assert(cache.count()==2 && gone.empty());
- cache.prune(12,64,10,false,[](int){return false;},gone);assert(gone==std::vector<int>{1} && cache.bytes()==40);gone.clear();
- cache.prune(13,64,10,false,[](int){return false;},gone);assert(gone==std::vector<int>{3} && cache.bytes()==0);gone.clear();
- cache.hold(6,6,64,20,64,gone);cache.prune(20,64,10,false,[](int){return true;},gone);assert(cache.count()==0 && gone==std::vector<int>{6});
- // UINT64_MAX sizing must not overflow the budget arithmetic.
- gone.clear();cache.hold(7,7,UINT64_MAX-1,30,UINT64_MAX,gone);cache.hold(8,8,2,31,UINT64_MAX,gone);
- assert(cache.bytes()==2 && gone==std::vector<int>{7});
+ // Below the hard bound the ceiling retires dead and idle imports only, so a live rotation survives it.
+ cache.hold(1,1,20,0,64,256,gone);cache.hold(2,2,30,1,64,256,gone);cache.hold(1,1,20,2,64,256,gone);
+ cache.hold(3,3,40,3,64,256,gone);assert(cache.bytes()==90 && cache.count()==3 && gone.empty());
+ cache.hold(4,4,65,4,64,256,gone);cache.hold(5,5,0,4,64,256,gone);assert(cache.count()==3 && gone.empty());
+ const std::vector<int> idlePair{1,2};cache.prune(12,64,256,10,false,[](int){return false;},gone);assert(gone==idlePair && cache.bytes()==40);gone.clear();
+ cache.prune(13,64,256,10,false,[](int){return false;},gone);assert(gone==std::vector<int>{3} && cache.bytes()==0);gone.clear();
+ cache.hold(6,6,64,20,64,256,gone);cache.prune(20,64,256,10,false,[](int){return true;},gone);assert(cache.count()==0 && gone==std::vector<int>{6});
+ // UINT64_MAX sizing must not overflow the budget arithmetic: with no room left, nothing new is held.
+ gone.clear();cache.hold(7,7,UINT64_MAX-1,30,UINT64_MAX,UINT64_MAX,gone);cache.hold(8,8,2,31,UINT64_MAX,UINT64_MAX,gone);
+ assert(cache.bytes()==UINT64_MAX-1 && cache.count()==1 && gone.empty());
+ // A display rotation is not a churn. Four 26 MiB surfaces at this panel's 3200x2136 are 104 MiB against a
+ // 64 MiB ceiling, and the old ceiling re-imported the whole set once per frame; now the set is held and the
+ // only misses are the four first touches.
+ HeldImportPolicy<int,int> rotation;std::vector<int> rgone;unsigned misses=0;
+ for(unsigned frame=0;frame<120;frame++)for(unsigned i=0;i<4;i++) {
+  if(!rotation.holds((int)i))misses++;
+  rotation.hold((int)i,(int)i,26u<<20,frame*8u,64u<<20,256u<<20,rgone);
+ }
+ assert(misses==4 && rotation.count()==4 && rotation.bytes()==4ull*(26u<<20) && rgone.empty());
+ // Past the hard bound what is held is a churn rather than a rotation, and it stays bounded: the oldest
+ // import goes even while it is hot.
+ HeldImportPolicy<int,int> churn;std::vector<int> cgone;unsigned retiredCount=0;
+ for(unsigned i=0;i<60;i++){churn.hold((int)i,(int)i,8,i,64,256,cgone);retiredCount+=(unsigned)cgone.size();cgone.clear();}
+ assert(retiredCount>=8 && churn.bytes()<=256+8);
  struct Token {bool *inside;unsigned *drops;~Token(){assert(!*inside);++*drops;}};
  bool locked=false;unsigned drops=0;auto live=std::make_shared<Token>(Token{&locked,&drops});drops=0;
  HeldImportPolicy<int,std::shared_ptr<Token>> owned;std::vector<std::shared_ptr<Token>> retired;
- owned.hold(1,live,1,0,1,retired);locked=true;owned.prune(0,0,1,true,[](auto){return false;},retired);
+ owned.hold(1,live,1,0,1,1,retired);locked=true;owned.prune(0,0,0,1,true,[](auto){return false;},retired);
  locked=false;retired.clear();assert(drops==0);live.reset();assert(drops==1);
  ImportPressureWindow pressure;assert(!pressure.active(10));pressure.raise(10);assert(pressure.active(5000009));
  pressure.system=true;assert(pressure.active(9000000));pressure.system=false;assert(!pressure.active(9000000));
@@ -157,7 +173,7 @@ static void policyTests() {
  assert(importCapacityError("VK_ERROR_OUT_OF_DEVICE_MEMORY"));assert(importCapacityError("ERROR_OUT_OF_HOST_MEMORY"));
  assert(!importCapacityError("DeviceLost(OutOfMemory(Device))"));assert(!importCapacityError("unsupported host import"));
  assert(!importCapacityError("invalid shape exceeds limit"));assert(!importCapacityError(nullptr));
- puts("PASS policy: byte/LRU/idle/dead/overflow/lifetime/hysteresis/capacity classification");
+ puts("PASS policy: byte/hot-rotation/hard-bound/idle/dead/overflow/lifetime/hysteresis/capacity classification");
 }
 static void retryTests() {
  assert(runtimeAllocatedBytes()==56);unsigned attempts=0;uint64_t retries=gCapacityRetries;

@@ -30,7 +30,7 @@ This does not change the terminal WindowServer capture failure boundary.
  static NSString *nbMiB(uint64_t bytes) {return [NSString stringWithFormat:@"%.1fM",bytes/1048576.0];}
  // A four-character code as text ('444v'), or its hex when a byte is not printable.
  static NSString *fourCC(uint32_t code) {
-@@ -1185,102 +1187,278 @@
+@@ -1185,102 +1187,292 @@
  // caller-owned no-copy buffers do not enter this cache.
  static NSMapTable<NSValue *,NBBuffer *> *gSurfaceImports;
  static std::mutex gSurfaceImportLock;
@@ -69,21 +69,35 @@ This does not change the terminal WindowServer capture failure boundary.
 +public:
 + uint64_t bytes() const {return held;}
 + size_t count() const {return entries.size();}
-+ template<class Dead> void prune(uint64_t now,uint64_t budget,uint64_t age,bool all,Dead dead,std::vector<Value> &gone) {
++ bool holds(const Key &key) const {return entries.count(key)!=0;}
++ template<class Dead> void prune(uint64_t now,uint64_t budget,uint64_t hard,uint64_t age,bool all,Dead dead,std::vector<Value> &gone) {
 +  for(auto it=entries.begin();it!=entries.end();) {
 +   auto old=it++;
 +   if(all || dead(old->second.value) || (now>=old->second.lastUse && now-old->second.lastUse>=age))remove(old,gone);
 +  }
++  // The ceiling retires imports that are dead or idle. An import used inside the idle window belongs to a live
++  // rotation, and retiring one costs a fresh GPU import on every frame it comes back: this panel's 3200x2136
++  // display buffer is 26 MiB, so the desktop's own rotation is already past a 64 MiB ceiling, and the least
++  // recently used buffer was dropped just before it was needed again. Past the hard bound what is held is a
++  // churn rather than a rotation and the oldest import goes even while it is hot. Real memory pressure is not
++  // settled here: it stops holding imports at all.
 +  while(held>budget) {
-+   auto oldest=std::min_element(entries.begin(),entries.end(),[](const auto &a,const auto &b){return a.second.order<b.second.order;});
-+   remove(oldest,gone);
++   auto victim=entries.end(),oldest=entries.end();
++   for(auto it=entries.begin();it!=entries.end();++it) {
++    const bool idle=now>=it->second.lastUse&&now-it->second.lastUse>=age;
++    if((idle||dead(it->second.value))&&(victim==entries.end()||it->second.lastUse<victim->second.lastUse))victim=it;
++    if(oldest==entries.end()||it->second.order<oldest->second.order)oldest=it;
++   }
++   if(victim==entries.end()){if(held>hard&&oldest!=entries.end())victim=oldest;else break;}
++   remove(victim,gone);
 +  }
 + }
-+ void hold(const Key &key,const Value &value,uint64_t bytes,uint64_t now,uint64_t budget,std::vector<Value> &gone) {
++ void hold(const Key &key,const Value &value,uint64_t bytes,uint64_t now,uint64_t budget,uint64_t hard,std::vector<Value> &gone) {
 +  auto it=entries.find(key);
 +  if(it!=entries.end()){it->second.lastUse=now;it->second.order=++sequence;return;}
-+  if(!bytes || bytes>budget)return;
-+  prune(now,budget-bytes,UINT64_MAX,false,[](const Value &){return false;},gone);
++  if(!bytes || bytes>budget || held>UINT64_MAX-bytes)return;
++  prune(now,budget-bytes,hard,UINT64_MAX,false,[](const Value &){return false;},gone);
++  if(held>hard)return;
 +  entries.emplace(key,Entry{value,bytes,now,++sequence});held+=bytes;
 + }
 +};
@@ -106,7 +120,7 @@ This does not change the terminal WindowServer capture failure boundary.
 +struct HeldImport {NBBuffer *buffer;IOSurfaceRef surface;uint64_t bytes;};
 +// Never destroyed: completion threads may still trim during process exit. All policy access is under the import lock.
 +static auto &gHeldImports=*new HeldImportPolicy<ImportKey,HeldImport>;
-+static constexpr uint64_t kHeldImportBytes=64ull<<20,kHeldImportIdleUs=2000000;
++static constexpr uint64_t kHeldImportBytes=64ull<<20,kHeldImportHardBytes=256ull<<20,kHeldImportIdleUs=2000000;
 +static std::atomic<bool> gNoHoldImports{false};
 +static std::atomic<uint64_t> gHeldImportBytes,gHeldImportCount,gHeldImportsDropped,gHeldImportBytesDropped,gSurfaceImportFailures;
 +static std::atomic<uint64_t> gSurfaceImportHits,gSurfaceImportJoined,gSurfaceImportBypassed;
@@ -127,7 +141,7 @@ This does not change the terminal WindowServer capture failure boundary.
 +}
 +static void pruneHeldImports(bool all,std::vector<HeldImport> &gone) {
 + const uint64_t before=gHeldImports.bytes();const size_t count=gone.size();
-+ gHeldImports.prune(nowUs(),gNoHoldImports?0:kHeldImportBytes,kHeldImportIdleUs,all,
++ gHeldImports.prune(nowUs(),gNoHoldImports?0:kHeldImportBytes,gNoHoldImports?0:kHeldImportHardBytes,kHeldImportIdleUs,all,
 +  [](const HeldImport &v){return CFGetRetainCount(v.surface)<=1;},gone);
 + gHeldImportsDropped+=gone.size()-count;countHeldImports(before);
  }
@@ -279,7 +293,7 @@ This does not change the terminal WindowServer capture failure boundary.
   pruneHeldImports(false,gone);
 - gHeldImports[{identity,address,bytes}]={buffer,buffer.importedSurface};
 + const size_t count=gone.size();
-+ gHeldImports.hold(key,{buffer,buffer.importedSurface,std::get<2>(key)},std::get<2>(key),nowUs(),gNoHoldImports?0:kHeldImportBytes,gone);
++ gHeldImports.hold(key,{buffer,buffer.importedSurface,std::get<2>(key)},std::get<2>(key),nowUs(),gNoHoldImports?0:kHeldImportBytes,gNoHoldImports?0:kHeldImportHardBytes,gone);
 + gHeldImportsDropped+=gone.size()-count;
 + // Insertions can replace LRU entries with the same byte count; count drops from the actual retirement list.
 + uint64_t dropped=0;for(size_t i=count;i<gone.size();i++)dropped+=gone[i].bytes;
@@ -379,7 +393,7 @@ This does not change the terminal WindowServer capture failure boundary.
  }
  // PVRTC (PowerVR's compressed formats, MTLPixelFormatPVRTC_* 160-167) has no Vulkan format on Adreno, and metal2vulkan keeps such a
  // texture's blocks for copies only: every command that samples it is refused (GFXBench's T-Rex drew nothing, half its command
-@@ -1504,7 +1683,7 @@
+@@ -1504,7 +1697,7 @@
  }
  static NBTexture *textureOnBuffer(NBBuffer *buffer,MTLTextureDescriptor *d,NSUInteger offset,NSUInteger row,bool surface) {
   NmbTextureDescriptor descriptor;if(!buffer || !textureDescriptor(d,&descriptor))return nil;
@@ -388,7 +402,7 @@ This does not change the terminal WindowServer capture failure boundary.
   if(!handle){NBLOG(@"native-metal: texture over buffer refused: %@",lastError());return nil;}
   NBTexture *texture=[NBTexture new];texture.handle=handle;nmb_texture_describe(handle,&descriptor);texture.descriptor=descriptor;
   texture.buffer=buffer;texture.offset=offset;texture.rowBytes=row;return texture;
-@@ -1535,8 +1714,8 @@
+@@ -1535,8 +1728,8 @@
   uint64_t chromaOffset=chroma>=base?chroma-base:0,chromaRow=IOSurfaceGetBytesPerRowOfPlane(surface,1);
   size_t computed[4];   // myron: a 'b3a8' surface without plane rows
   if(!chromaRow && b3a8Planes(surface,IOSurfaceGetAllocSize(surface),computed)){chromaOffset=computed[2];chromaRow=computed[3];}
@@ -399,7 +413,7 @@ This does not change the terminal WindowServer capture failure boundary.
   if(!handle)return nil;
   NBTexture *texture=[NBTexture new];texture.handle=handle;nmb_texture_describe(handle,&descriptor);texture.descriptor=descriptor;
   texture.buffer=buffer;texture.offset=offset;texture.rowBytes=row;return texture;
-@@ -1571,7 +1750,7 @@
+@@ -1571,7 +1764,7 @@
  }
  - (id<MTLTexture>)newLinearTextureWithDescriptor:(MTLTextureDescriptor *)d offset:(NSUInteger)offset bytesPerRow:(NSUInteger)row bytesPerImage:(NSUInteger)image {
   NmbTextureDescriptor descriptor;if(!textureDescriptor(d,&descriptor))return nil;
@@ -408,7 +422,7 @@ This does not change the terminal WindowServer capture failure boundary.
   if(!handle){NBLOG(@"native-metal: linear texture refused: %@",lastError());return nil;}
   NBTexture *texture=[NBTexture new];texture.handle=handle;nmb_texture_describe(handle,&descriptor);texture.descriptor=descriptor;
   texture.buffer=self;texture.offset=offset;texture.rowBytes=row;return (id<MTLTexture>)texture;
-@@ -4455,7 +4634,7 @@
+@@ -4455,7 +4648,7 @@
   return (MTLPurgeableState)answer;
  }
  - (id<MTLBuffer>)bufferWithLength:(NSUInteger)length options:(MTLResourceOptions)options offset:(uint64_t)offset {
@@ -417,7 +431,7 @@ This does not change the terminal WindowServer capture failure boundary.
   if(!handle){NBLOG(@"native-metal: heap buffer refused: %@",lastError());return nil;}
   NBBuffer *buffer=[NBBuffer new];buffer.handle=handle;buffer.options=options;buffer.parentHeap=(id<MTLHeap>)self;
   buffer.heapOffset=offset==UINT64_MAX?0:offset;return (id<MTLBuffer>)buffer;
-@@ -4466,7 +4645,7 @@
+@@ -4466,7 +4659,7 @@
  }
  - (id<MTLTexture>)textureWithDescriptor:(MTLTextureDescriptor *)d offset:(uint64_t)offset {
   NmbTextureDescriptor descriptor;if(!textureDescriptor(d,&descriptor))return nil;
@@ -426,7 +440,7 @@ This does not change the terminal WindowServer capture failure boundary.
   // An automatic heap promises its textures no shared memory, only a place: one the heap cannot take is made on its own, so the caller
   // (Core Image's intermediate images, iconservicesagent, i-33765e1ad) gets a texture instead of nil, which it dereferenced. A placement
   // heap's texture aliases the memory at its offset; that one stays refused.
-@@ -4481,7 +4660,7 @@
+@@ -4481,7 +4674,7 @@
          (unsigned long)_heapType,(unsigned long long)answer[0],(unsigned long long)answer[1],(unsigned long)nmb_heap_size(_handle),
          (unsigned long)nmb_heap_used_size(_handle),(unsigned long)nmb_heap_max_available_size(_handle,answer[1]?answer[1]:1));
    if(offset!=UINT64_MAX)return nil;
@@ -435,7 +449,7 @@ This does not change the terminal WindowServer capture failure boundary.
    if(!handle){NBLOG(@"native-metal: texture (fmt %lu %lux%lu, %lu levels) refused: %@",(unsigned long)d.pixelFormat,(unsigned long)d.width,(unsigned long)d.height,(unsigned long)d.mipmapLevelCount,lastError());return nil;}
    NBTexture *own=[NBTexture new];own.handle=handle;countAskedTexture(own,descriptor);nmb_texture_describe(handle,&descriptor);own.descriptor=descriptor;
    if(isPvrtc(d.pixelFormat))own.pvrtc=(uint32_t)d.pixelFormat;
-@@ -4618,7 +4797,7 @@
+@@ -4618,7 +4811,7 @@
  - (NSUInteger)maxTextureDimensionCube {return (NSUInteger)gTurnipLimits[7];}
  - (NSUInteger)maxTextureBufferWidth {return (NSUInteger)gTurnipLimits[9];}
  - (uint64_t)recommendedMaxWorkingSetSize {return gTurnipLimits[3];}
@@ -444,7 +458,7 @@ This does not change the terminal WindowServer capture failure boundary.
  - (BOOL)hasUnifiedMemory {return YES;}
  - (BOOL)respondsToSelector:(SEL)selector {
   if(selector==sel_registerName("targetDeviceInfo"))return NO;   // the inherited _MTLDevice one, NULL without IOGPU
-@@ -4680,7 +4859,7 @@
+@@ -4680,7 +4873,7 @@
  }
  - (id<MTLHeap>)newHeapWithDescriptor:(MTLHeapDescriptor *)d {
   if(!d)return nil;
@@ -453,7 +467,7 @@ This does not change the terminal WindowServer capture failure boundary.
   if(!handle){NBLOG(@"native-metal: heap refused: %@",lastError());return nil;}
   NBLOG(@"native-metal: heap %lu bytes type %ld options %lx -> %llu",(unsigned long)d.size,(long)d.type,(unsigned long)d.resourceOptions,nmb_heap_size(handle));
   NBHeap *heap=[NBHeap new];heap.handle=handle;heap.options=d.resourceOptions;heap.heapType=d.type;
-@@ -4730,7 +4909,7 @@
+@@ -4730,7 +4923,7 @@
  }
  - (id<MTLCommandQueue>)newCommandQueueWithMaxCommandBufferCount:(NSUInteger)count {(void)count;return [(id<MTLDevice>)self newCommandQueue];}
  - (id<MTLBuffer>)newBufferWithLength:(NSUInteger)length options:(MTLResourceOptions)options {
@@ -462,7 +476,7 @@ This does not change the terminal WindowServer capture failure boundary.
   // UniXNU-piano (0003): the length and the limit with a refusal; a large buffer on the console.
   if(!handle){NBLOG(@"native-metal: buffer of %@ (options %lx, maxBufferLength %@) refused: %@",nbMiB(length),(unsigned long)options,
    nbMiB(nmb_device_max_buffer_length(gDevice)),lastError());return nil;}
-@@ -4742,20 +4921,21 @@
+@@ -4742,20 +4935,21 @@
  }
  - (id<MTLBuffer>)newBufferWithBytes:(const void *)bytes length:(NSUInteger)length options:(MTLResourceOptions)options {
   if(!bytes)return nil;
@@ -492,7 +506,7 @@ This does not change the terminal WindowServer capture failure boundary.
   NBBuffer *buffer=[NBBuffer new];buffer.handle=handle;buffer.options=options;buffer.wrapped=pointer;
   return (id<MTLBuffer>)buffer;
  }
-@@ -4766,7 +4946,7 @@
+@@ -4766,7 +4960,7 @@
    std::max<uint64_t>(descriptor.array_length,1)*std::max<uint64_t>(descriptor.samples,1);
   uint64_t layout[2]={0,0};
   if(texels>=(uint64_t(16)<<20)){NmbTextureDescriptor asked=descriptor;if(!nmb_device_heap_texture_size_and_align(gDevice,&asked,layout))layout[0]=0;}
@@ -501,7 +515,7 @@ This does not change the terminal WindowServer capture failure boundary.
   if(handle && layout[0]>=kLargeAllocationBytes)
    NBNOTE(@"native-metal: texture %llux%llux%llu fmt %llu L%llu s%llu a%llu: made, %@ by the runtime's layout (maxBufferLength %@)",
     (unsigned long long)descriptor.width,(unsigned long long)descriptor.height,(unsigned long long)descriptor.depth,
-@@ -4810,9 +4990,10 @@
+@@ -4810,9 +5004,10 @@
 - NBBuffer *buffer=surfaceBuffer(surface,base,bytes);
 + NSString *importError=nil;
 + NBBuffer *buffer=surfaceBuffer(surface,base,bytes,&importError);
@@ -515,7 +529,7 @@ This does not change the terminal WindowServer capture failure boundary.
   if(!texture){
    refuseSurface(5,surface,d,plane,start-(uintptr_t)base,row);
    noteSurfaceTexture(false,5,d,surface,plane,start-(uintptr_t)base,row,made,lastError());return nil;}
-@@ -5517,6 +5698,14 @@
+@@ -5517,6 +5712,14 @@
   row("N no-copy %llu dealloc %llu/%llu surface %llu/%llu",(unsigned long long)gNoCopyAll.load(),(unsigned long long)gNoCopyReleased.load(),
    (unsigned long long)gNoCopyMade.load(),
    (unsigned long long)gSurfaceImportsReleased.load(),(unsigned long long)gSurfaceImportsMade.load());
