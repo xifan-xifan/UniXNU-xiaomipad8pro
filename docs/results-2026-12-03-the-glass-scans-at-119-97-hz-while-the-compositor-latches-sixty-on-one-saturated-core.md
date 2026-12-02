@@ -51,7 +51,14 @@ The same install, the same probe, an hour later:
 | run | cadence | WindowServer CPU | frames latched at the glass |
 |---|---|---|---|
 | `ul71m3` 10:31 | 59.96 Hz | 0.6 % idle, 108.2-112.3 % during | 61.4/s |
-| `ft-b2` 11:23 | 115.77 Hz | 47.7 % before, 55.8 % after | ~116/s (`gop-shot` now refuses every frame as changing) |
+| `ft-b2` 11:01 | 115.77 Hz | 47.7 % before, 55.8 % after | not counted; `gop-shot` refused every frame as changing |
+| `ul71m4` 11:10 | 108.67 Hz, p50 8.33 ms on grid, p99 26.34 ms, 600 missed vsyncs | 111.4 % before, 111.7 % after | **`panel latched 2527 frames in 66.7 s = 37.86 Hz at the glass`** |
+
+That last row is the one to work from. The app is paced at 108 Hz with its median interval exactly on the 8.333 ms grid,
+WindowServer is burning a core, and the glass took 38 flips a second. Frame dropping is happening between the
+compositor's callback and the DPU latch, and until the row is read as a pair - target cadence and latched rate - the
+display-link number hides it. The earlier 59.96 Hz row was different in kind, not worse: there the two numbers agreed at
+sixty, so nothing was being dropped and the compositor simply could not go faster.
 
 Between the two the Finder window that had been sitting over the animation was closed. That is the whole difference we
 can attribute so far: the cost per composited frame tracks what else is on the panel, and a desktop carrying another
