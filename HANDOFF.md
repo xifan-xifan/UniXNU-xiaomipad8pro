@@ -1,3 +1,10 @@
+## 2026-12-02 23:15 ul69-raw 上机：控制器原样平面开始出数，静止玻璃 delta -14..+14；判据脚本落地；安卓那条腿随时能测
+
+- 装机集第七次改动：ESP `out/persistent/ul69-raw.img` `95763381c5402799…`（基线 `ul68-cadence`，换 kc `d7f7295c…`+ADT `out/adt/piano-k27.adt`，去掉 `piano-touch-inject`，加 `piano-touch-raw=2`）。`esp-write-round -Tag ul69raw` 全程无 FAIL，Data store 原样续上（seed `b2583ea517732505` gen 6），`mode: live 120 Hz`，`source=flip` 5,787,134 B。细节 `artifacts/ARTIFACTS.md` 末节、判决位 `docs/results-2026-12-02-ul69-raw-prints-the-controllers-own-plane-and-the-glass-rests-at-delta-14.md`。
+- 静止七分钟：平面 9944..10076、delta -14..+14、最强节点永远 row24 col1。判据：`tooling/native/touch-raw-envelope.ps1`（每分钟包络，|delta|>=40 判 MOVED，自测 `logs/touch-raw-selftest.log` 能打 MOVED 也能拒绝无 raw 的日志）。**手指一按就能看见，不需要人判断。**
+- 新钉死两件事：(1) `PianoDpu: panel id gpio100 … -> p81 35-02-0b` 和 `PianoTouch: lcd-id gpio100 = 1: BOE` 是同一根输入，所以"显示正常"不能替 BOE 作证，屏型 A/B 只能靠 `piano-touch-panel=N`。(2) 厂商文件在 HyperOS 里读不到（`/odm/firmware/*` 只给列名，属性文件 `Permission denied`；`/proc/device-tree` 只给目录名），macOS 里也没有裸盘节点（`ls /dev | grep sd` 只有 `sdt`）→ 要拿 `piano_nova_<panel>_thp_config.ini` 和 `…_mp_boe.bin`，只有维护镜像 `tablet.sh peek/send` 这一条读通道（只读，不写盘）。
+- 安卓那条腿已铺好：`switch-round -To android` 起 HyperOS（`_a`、`OS3.0.309.0.WPYCNXM`、`boot_completed=1`），`adb shell getevent /dev/input/event11`（`NVTCapacitiveTouchScreen`）shell 直接可读，60 s 零事件 `exit=124`（无手指时的正确负对照）。窗口内没有手指，所以没取判决，已 `switch-round -To macos` 交还（`boot_a` 回 `df6d5a18…`）。判据脚本 `logs/hyperos-touch-watch.ps1` 留着（150 s x12 窗带时间戳）。
+- 现场：板子在 macOS ul69-raw，`piano-touch-raw=2` 每 2 s 一行；串口抓取循环 `logs/touch-raw-capture-loop.ps1`（10 x 180 s，`logs/usb-console/ul69raw-fingerNN-com.log`）在跑，机主任何时候摸屏幕都会被 `touch-raw-envelope` 判掉。`capture-com -Resident` 这一发没起来（没建日志），先用分片抓取顶住。
 ## 2026-12-02 12:50 手指上了玻璃仍然进不了矩阵；两枚固件与上游逐字节相同；装机集里没有 selector
 
 - 判决见 `docs/results-2026-12-02-a-finger-on-the-glass-never-reaches-the-matrix-and-what-that-rules-out.md`：机主按屏幕时 `logs/touch-glass-ul68.jsonl` 采到 17,477 帧，peak 8-10、contacts 0、单一 type 3；同一轮注入能把指针带走 1505/451 px。帧头 `type 3 rows 40 cols 60 words 1219` 说明矩阵就在 offset 64、且在校验窗内（4864 <= 4896）。
