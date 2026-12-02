@@ -59,7 +59,7 @@ surface retain count has fallen to ours), and counts misses in `gSurfaceImportsM
 
 Getting that number needs the dump, and neither route tried reached it: the frontend's `GLOG` lines are not on the serial console
 (`logs/usb-console/wsh1-com.log`: 0 `texture-log` lines) and not in the unified log (`log show --last 6m --info --debug | grep -c texture-log`
-=> 0, and a 25 s `log stream` while the page presented => 0), even though `/private/var/ngpu/debug/texture-log` existed before the 00:06
+=> 0, and a 25 s `log stream` while the page presented => 0), even though `/private/var/ngpu/debug/texture-log` existed before the 01:06
 reboot that `gLogTextures` reads at startup. That routing question is the next thing to solve, not the perf fix.
 
 ## What is already ruled out
@@ -68,3 +68,4 @@ reboot that `gLogTextures` reads at startup. That routing question is the next t
   put 16.9 ms in the fence hop with 0 late sleeps - consistent with work waiting to be submitted rather than the GPU being slow.
 - The panel and the DPU: both links scan at 119.93 Hz, `mode: live 120 Hz`, the clean check costs 102 ms per 1,000 s of shown frames.
 - The controller/console: the sample is WindowServer's own threads; no driver interrupt path appears in the hot branch.
+
