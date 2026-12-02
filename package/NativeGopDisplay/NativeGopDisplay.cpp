@@ -486,6 +486,13 @@ private:
     volatile uint64_t fAbortSerial;   // work loop -> copy thread: the refresh with this serial stops at its next row
     uint64_t fUnfinishedJobs, fRetries, fRefreshAborts;
     uint64_t fDeferred, fDeferNs, fDeferMaxNs, fDeferStart;
+    // The line above is one number for four hops, and any of the four could be the slow one: programmed to the copy thread taking
+    // the job, that to the GPU fence clearing, that to the flip latching, and that to jobDoneAction running on the work loop.
+    // Counted only for a pass that answered a waiting swap (fHopJob), so a pass with no waiter says nothing about the wait.
+    uint64_t fHopTake, fHopFence, fHopFlip, fHopRun;
+    uint64_t fHopMaxTake, fHopMaxFence, fHopMaxFlip, fHopMaxRun, fHopN;
+    volatile uint64_t fStampTake, fStampFence, fStampFlip;
+    volatile bool fHopJob;
     uint64_t fCursorJobs, fCursorNs, fCursorMaxNs, fCursorForced;
     int32_t fCursorX, fCursorY;       // copy thread: where the cursor was drawn last (its layer origin)
     uint32_t fCursorLogs;
@@ -1460,6 +1467,11 @@ IOReturn NativeGopDisplay::swap_begin_gated()
             GOPLOG("%llu swaps completed once the copy thread was done (native-gop-display-defer=%u), mean %llu us max %llu us after "
                   "they were programmed; %llu times a newer swap was queued behind the one waiting (not stalls)\n", fDeferred, fDefer,
                   fDeferred ? fDeferNs / fDeferred / 1000 : 0, fDeferMaxNs / 1000, fBehind);
+        if (fHopN)
+            GOPLOG("and the four hops of those swaps (mean over %llu, then max): programmed to the copy thread %llu us (%llu), to "
+                  "the GPU fence %llu us (%llu), to the flip latched %llu us (%llu), to jobDoneAction running %llu us (%llu)\n", fHopN,
+                  fHopTake / fHopN / 1000, fHopMaxTake / 1000, fHopFence / fHopN / 1000, fHopMaxFence / 1000,
+                  fHopFlip / fHopN / 1000, fHopMaxFlip / 1000, fHopRun / fHopN / 1000, fHopMaxRun / 1000);
         if (fRefreshSkipped)
             GOPLOG("%llu refresh copies not needed (their frame's fence wait saw the GPU done)\n", fRefreshSkipped);
         if (fUnfinishedJobs || fRetries || fRefreshAborts)
@@ -1512,6 +1524,8 @@ IOReturn NativeGopDisplay::swap_begin_gated()
         fFenceWaits = fFenceWaitNs = fFenceWaitMaxNs = 0;
         fPeakFps = 0;
         fWakeLate = fWakeMaxNs = fVBLLate = fVBLLateMaxNs = 0;
+        fHopTake = fHopFence = fHopFlip = fHopRun = fHopN = 0;
+        fHopMaxTake = fHopMaxFence = fHopMaxFlip = fHopMaxRun = 0;
         fCopies = fCopyNs = fCopyMaxNs = fPrepareNs = fReadNs = fConvertNs = fWriteNs = 0;
     }
     // D6: no tick while the second display is disconnected and nothing is queued (a submitted swap calls this anyway).
@@ -2019,8 +2033,24 @@ void NativeGopDisplay::jobDoneAction(OSObject *owner, IOInterruptEventSource *, 
     absolutetime_to_nanoseconds(mach_absolute_time() - display->fDeferStart, &waited);
     display->fDeferred++;
     display->fDeferNs += waited;
-    if (waited > display->fDeferMaxNs)
+    if (waited > display->fDeferMaxNs) {
         display->fDeferMaxNs = waited;
+    }
+        if (display->fHopJob) {   // the four stamps come from the pass that answered this swap
+            const uint64_t now = mach_absolute_time();
+            uint64_t take = 0, fence = 0, flip = 0, run = 0;
+            absolutetime_to_nanoseconds(display->fStampTake - display->fDeferStart, &take);
+            absolutetime_to_nanoseconds(display->fStampFence - display->fStampTake, &fence);
+            absolutetime_to_nanoseconds(display->fStampFlip - display->fStampFence, &flip);
+            absolutetime_to_nanoseconds(now - display->fStampFlip, &run);
+            display->fHopTake += take; display->fHopFence += fence; display->fHopFlip += flip; display->fHopRun += run;
+            if (take > display->fHopMaxTake) { display->fHopMaxTake = take; }
+            if (fence > display->fHopMaxFence) { display->fHopMaxFence = fence; }
+            if (flip > display->fHopMaxFlip) { display->fHopMaxFlip = flip; }
+            if (run > display->fHopMaxRun) { display->fHopMaxRun = run; }
+            display->fHopN++;
+            display->fHopJob = false;
+        }
     display->fPipe.swapDone(__atomic_load_n(&display->fLastFlipped, __ATOMIC_ACQUIRE));
     if (at<IOMFBSwapIORequest *>(display, kCurrentSwap) == swap)
         display->swap_complete_gated();
@@ -2380,6 +2410,10 @@ void NativeGopDisplay::copyLoop()
         }
         uint64_t waited = 0;
         absolutetime_to_nanoseconds(mach_absolute_time() - fCopyRequestTime, &waited);
+        // The job is in hand, so programmed-to-here covers the queue and the wakeup of this thread. Whether a swap waits for this
+        // pass is read under the lock on the same pass, which is what ties the three stamps below to one swap instead of three.
+        fHopJob = fWaitSerial != 0;
+        fStampTake = mach_absolute_time();
         IOLockUnlock(fCopyLock);
         if (waited > 20000000) {
             fWakeLate++;
@@ -2397,6 +2431,7 @@ void NativeGopDisplay::copyLoop()
         bool answered = false;   // a GPU that does not answer has no fence to go by: drawn as without fences
         const bool retired = !job.fenced || waitGpuFence(job.fence, &answered) || !answered;
         const bool covered = job.fenced && answered && retired;
+        fStampFence = mach_absolute_time();   // the GPU work behind this frame is over, or there was no fence to wait for
         bool flipped = false;
         if (fShotEnabled)
             __atomic_add_fetch(&fShotEpoch, 1, __ATOMIC_ACQ_REL);
@@ -2404,6 +2439,7 @@ void NativeGopDisplay::copyLoop()
         if (fShotEnabled)
             __atomic_add_fetch(&fShotEpoch, 1, __ATOMIC_RELEASE);
         __atomic_store_n(&fLastFlipped, flipped, __ATOMIC_RELEASE);
+        fStampFlip = mach_absolute_time();   // runJob returned: on a flip, the hardware has latched this surface by now
         IOLockLock(fCopyLock);
         uint64_t done = 0;
         const bool signal = gopcompose::finishJob(fBusy, &done, fWaitSerial);
