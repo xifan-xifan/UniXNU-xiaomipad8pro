@@ -27,7 +27,7 @@ Rebooting   OKAY
 ```
 
 and 00:25:42 the board booted macOS normally: `healthy; restart reason normal; health at 180 s ... exec of launchd at 1 s`,
-`MD5 (ul69acc-cold2.txt) = af1f420e8881555d616f0f93f04cff7` read back (exact value in `logs/ul69acc-suite.log`), which is the leg's own
+`MD5 (ul69acc-cold2.txt) = af1f420e8881555d5616f0f93f04cff7` read back, which is the leg's own
 PASS line at 00:28:50.
 
 ## What changed in tooling, and what is still open
@@ -44,7 +44,7 @@ PASS line at 00:28:50.
   verified write of the A/B metadata in `misc`, 4 MiB on this unit; needs a read of the live structure before any write is designed),
   or handle it where the decision is actually made - the ABL/selector path the selector round was going to install.
 - The A/B bookkeeping is also why the acceptance chain has to interleave: upstream's own daily-boot list
-  (`SKILL.zh-CN.md` §5.x) asks for exactly what the goal asks for - "冷启动能再次启动 macOS；Android 仍能来回切换" - and a chain of
+  (`SKILL.zh-CN.md` 的日用启动记录一节) asks for exactly what the goal asks for - "冷启动能再次启动 macOS；Android 仍能来回切换" - and a chain of
   macOS-only cold boots is not something a real device can do six times in a row today.
 
 ## Acceptance caveat, recorded where it belongs
@@ -53,3 +53,4 @@ PASS line at 00:28:50.
 retry 0** and only booted after `fastboot --set-active=a` on the host; it is graded PASS on the boot that followed the refresh. That
 belongs in the acceptance table rather than being smoothed over, because the condition is reproducible and will recur after roughly
 six macOS boots with no Android boot in between.
+
