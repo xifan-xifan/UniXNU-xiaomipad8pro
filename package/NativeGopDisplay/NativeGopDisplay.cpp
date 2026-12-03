@@ -233,6 +233,12 @@ static constexpr size_t kElementScore = 24;
 template <typename T> static T &at(void *base, size_t offset) {return *reinterpret_cast<T *>(static_cast<uint8_t *>(base) + offset);}
 
 // Swap info notifications held (27.0.1: the u16 at kSwapInfoHeld; 27.3: never, see above).
+// The family reads the swap info timestamp at IOMobileFramebuffer + kSwapInfoTime when it completes a swap, and nothing here
+// ever wrote it, so every client's presentedTime came back zero and the compositor never put a second frame in flight
+// (docs/results-2026-12-03-two-clients-still-latch-58-a-second-and-each-frame-arrives-just-after-the-midpoint.md).
+// native-gop-display-swap-time=0 keeps the old silence.
+static uint32_t gSwapInfoTime = 1;
+
 static inline bool swapInfoHeld(void *display)
 {
 #if NATIVE_GOP_IOMFB_ABI == 2
@@ -956,6 +962,7 @@ bool NativeGopDisplay::start(IOService *provider)
     fAuditState = 0x9e3779b9u;
     unsigned vbl = fDamageMode ? 2 : 1;
     PE_parse_boot_argn("native-gop-display-vbl", &vbl, sizeof(vbl));
+    PE_parse_boot_argn("native-gop-display-swap-time", &gSwapInfoTime, sizeof(gSwapInfoTime));
     fVblDarkStop = vbl != 0 && !fExternal;
     fVblIdleStop = vbl >= 2 && !fExternal;
     unsigned backlight = 0;
@@ -1913,6 +1920,10 @@ void NativeGopDisplay::program_hardware_gated()
                    fExternal ? ": WindowServer draws on the second display" : "; boot console released from the screen", fFirstFrameMs);
         }
         uint64_t now = mach_absolute_time(), second = 0;
+        // The panel has this frame from here on: hand the family a positive time in its own host ticks so the
+        // presentation reaches the client instead of dying as a zero.
+        if (gSwapInfoTime)
+            at<uint64_t>(this, kSwapInfoTime) = now;
         fLastFrameTime = now;
         absolutetime_to_nanoseconds(now - fSecondStart, &second);
         if (second >= 1000000000) {

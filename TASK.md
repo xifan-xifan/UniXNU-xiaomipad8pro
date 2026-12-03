@@ -33,8 +33,14 @@ Mac 的 `~/Codex/upstream-tip` 是 detached 在 `aae94663`（落后 fork tip 60 
 ## 剩余验收
 1. cadence（唯一硬 FAIL）。方向已定：双客户端对照仍然 57.7 Hz、驱动 `arrive p50 8750 / latch p50 8000` 说明每帧都错过下一个 latch、
    全在等一次串行往返；缺的是正向 presented time（`DpuFrameInfo.h` 的 `SameFrame` 把 99.97% 的样本判废）。
-   下一改：`package/PianoDpu` 的采样对（`DpuFlip.cpp` 的 `waitLatch`/`frameInfoEnd` + `DpuFrameInfo.h` 判据），
-   让两次采样跨过一次真实 latch。见 docs/results-2026-12-03-two-clients-still-latch-58-a-second-and-each-frame-arrives-just-after-the-midpoint.md。
+   本线里根本没有 frame-info 实现（`GopFrameInfo.h`/`DpuFrameInfo.h` 不在仓库也不在 Mac 树，`package/**` 里搜不到 FrameInfo），
+   所以先补最小的一步：`program_hardware_gated` 把 latch 时刻写进族对象的 swap-info 时间槽（`kSwapInfoTime`，此前没人写过→恒 0），
+   开关 `native-gop-display-swap-time=0|1`（默认 1）。已提交但**未过 kext 工具链**：`tooling/k27/build-native-gop-display.sh`
+   需要 `$PIANO_K27_TREE/out/kc/kc27.bin` 做 ABI 参考，这份 checkout 里没有（只有 host sim 跑到 2501 checks 0 failures）。
+   下一步：先定位参考 kc（`out/k273/k27-tree` 或 `IOMFB_ABI_REFERENCE_KC`/`KC_BASE` 指过去），编译过后再走
+   `tooling/k273/build-k273-image.sh` -> `tooling/k273/build-k273-esp.py` -> `esp-write-round.ps1`；
+   验收就看 `piano-frametime` 的 `zero_presented_time` 是否归零、glass/link 是否上到 ~110 Hz。
+   Mac 树 `package/NativeGopDisplay/NativeGopDisplay.cpp` 已是 HEAD+这一改动，原件备份在同目录 `.pre-swaptime-1203`。见 docs/results-2026-12-03-two-clients-still-latch-58-a-second-and-each-frame-arrives-just-after-the-midpoint.md。
 2. 定稿要去掉 census（0012），去完整套验收重跑：`overnight-suite.ps1 -Prefix ul82acc` → `acceptance-summary.ps1` → 链尾 `slot-rearm.ps1`。
 3. 设备内菜单：被实体键门挡住，见 `docs/write-plan-2026-11-29-selector-boot-a-and-switcher-esp.md` 第四节 R1。
 4. 白天补 `daily-checks.ps1 -Tag X -Audio`。
