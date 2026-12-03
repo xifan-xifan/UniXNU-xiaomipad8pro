@@ -1,0 +1,112 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: UniXNU-piano
+Date: Thu, 4 Dec 2026 03:40:00 +0800
+Subject: [PATCH] k27: piano-restart-word: a restart asked for takes the restart reason with it
+
+The boot guard holds the PMIC restart reason at bootloader from EARLY_BOOT to its health point (180 s) so that a board whose
+installed system is broken stops in ABL fastboot for the host. A restart asked for by the running system inherits that word:
+measured 2026-12-04, shutdown -r now at 75 s of an armed boot (guard: armed; restart reason bootloader) left the board sitting in
+ABL fastboot 30 s later, and the same restart at 50 min of a healthy boot came back by itself. A power-off asks the same question:
+with the reason at bootloader, plugging the cable back in hands the board to ABL instead of to the installed system.
+
+- piano_halt_policy.h gains CLAIMED and piano_restart_take_normal(): a restart that has begun may take the reason back to normal
+  when nobody claimed it. piano_set_restart_reason() claims it when it writes while a restart is under way, so PianoDwc3's
+  `reset fastboot'' (mark, then write 2) still lands in ABL fastboot; the boot guard cannot claim, because its write needs the word
+  at 0, and piano-reset-to writes before any restart has begun.
+- piano_restart_begin() takes the reason after its wait, so a restart of the running system ends in the installed system. The host
+  test now grades that restart 0 (normal) instead of the reason it inherited.
+---diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
+index 6211af2..8cfdb33 100644
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -1122,6 +1122,9 @@ piano_spmi_wait(volatile uint32_t *status)
+ 	return false;
+ }
+ 
++/* k27 0078: the restart word (piano_halt_policy.h), declared above the reason writer so a write after a restart began can claim it. */
++static uint32_t piano_restart_word;
++
+ static int
+ piano_set_restart_reason(uint8_t reason, const char *who)
+ {
+@@ -1165,7 +1168,14 @@ piano_set_restart_reason(uint8_t reason, const char *who)
+ 	(void)piano_spmi_wait(&obsv[2]);
+ 	uint8_t now = (uint8_t)obsv[6];
+ 	printf("%s: SDAM restart reason 0x%02x -> 0x%02x (APID %u)\n", who, old, now, apid);
+-	return (now >> 1) == reason ? 0 : -7;                    /* k27 0063: the read-back must say it */
++	if ((now >> 1) != reason) {
++		return -7;                                   /* k27 0063: the read-back must say it */
++	}
++	if (piano_restart_is_started(&piano_restart_word)) {
++		/* k27 0078: a reason written while a restart is under way was written for that restart: it keeps it */
++		piano_restart_claim(&piano_restart_word);
++	}
++	return 0;
+ }
+ 
+ static void
+@@ -1244,7 +1254,6 @@ piano_guard_uptime_ns(void)
+  * the panic restart booted the installed system instead of ABL fastboot. The word and its order are piano_halt_policy.h's
+  * (host-tested, tooling/k27/test-piano-halt.sh); STARTED is never cleared in a boot.
+  */
+-static uint32_t piano_restart_word;
+ static uint64_t piano_restart_ns;
+ static const char *piano_restart_who = "";
+ 
+@@ -1265,6 +1274,14 @@ piano_restart_begin(const char *who, int wait)
+ 	for (int i = 0; wait && i < 2000 && piano_restart_guard_busy(&piano_restart_word); i++) {
+ 		delay(100);
+ 	}
++	/* k27 0078: the restart takes the reason with it unless someone claimed it for this restart. The guard cannot be writing here (its
++	 * write needs the word at 0), so the wait above is only for a write that was already in flight. A power-off is the same: with the
++	 * reason at bootloader, plugging the cable back in would hand the board to ABL instead of to the installed system. */
++	if (piano_restart_take_normal(&piano_restart_word)) {
++		int err = piano_set_restart_reason(0, who);
++		printf("piano-restart-word: the restart begun at %llu ms (%s) carries %s (%d)\n",
++		    piano_guard_uptime_ns() / NSEC_PER_MSEC, who, err == 0 ? "normal" : "the reason as it is", err);
++	}
+ }
+ 
+ int
+diff --git a/osfmk/arm64/piano_halt_policy.h b/osfmk/arm64/piano_halt_policy.h
+index 6537350..7d4b51c 100644
+--- a/osfmk/arm64/piano_halt_policy.h
++++ b/osfmk/arm64/piano_halt_policy.h
+@@ -48,10 +48,12 @@ piano_halt_type_begins(unsigned int type)
+  * machdep.piano_restart_started), never cleared in a boot; WRITING while the boot guard writes the restart reason. The guard writes
+  * only from 0 (piano_restart_guard_enter), so after STARTED it never writes again; a restarter that writes a reason of its own marks
+  * first and waits while WRITING is set (piano_restart_guard_busy), so its write comes after any guard write already in flight and
+- * no guard write comes after it.
++ * no guard write comes after it. CLAIMED (k27 0078) says a reason was written on purpose for a restart that has already
++ * begun, so that restart keeps its reason; the guard can never claim, because it writes only from 0.
+  */
+ #define PIANO_RESTART_STARTED           0x1u
+ #define PIANO_RESTART_WRITING           0x2u
++#define PIANO_RESTART_CLAIMED           0x4u
+ 
+ /* The guard, about to write the restart reason: true (WRITING now set) when no restart has begun, false: leave the reason alone. */
+ static inline bool
+@@ -87,4 +89,23 @@ piano_restart_is_started(const uint32_t *word)
+ 	return (__atomic_load_n(word, __ATOMIC_ACQUIRE) & PIANO_RESTART_STARTED) != 0;
+ }
+ 
++/* A reason written on purpose after a restart began (PianoDwc3's console reset, which wants ABL fastboot) claims the word: this
++ * restart keeps its reason. The guard cannot claim, and the boot-arg piano-reset-to writes before any restart has begun. */
++static inline uint32_t
++piano_restart_claim(uint32_t *word)
++{
++	return __atomic_fetch_or(word, PIANO_RESTART_CLAIMED, __ATOMIC_ACQ_REL);
++}
++
++/* An explicit restart or power-off is beginning and nobody claimed the word for it: the restart takes the restart reason with it,
++ * back to normal, so ABL boots the installed system. The case is a restart asked for before the guard's health point, which holds
++ * the reason at bootloader on purpose: a shutdown -r now at 75 s of an armed boot parked the board in ABL fastboot 30 s later
++ * (measured 2026-12-04, docs/results-2026-12-04-a-restart-before-the-health-point-parked-and-the-guard-was-the-one-who-said-so.md). */
++static inline bool
++piano_restart_take_normal(const uint32_t *word)
++{
++	const uint32_t now = __atomic_load_n(word, __ATOMIC_ACQUIRE);
++	return (now & (PIANO_RESTART_STARTED | PIANO_RESTART_CLAIMED)) == PIANO_RESTART_STARTED;
++}
++
+ #endif /* PIANO_HALT_POLICY_H */

@@ -31,11 +31,13 @@ test_psci_function(void)
 }
 
 /* One boot's steps: G the guard's health decision (enter, write 0, leave), R a restart with a reason of its own (mark, wait while
- * the guard writes, write 2), H a restart without one (PEHaltRestart: mark only). */
+ * the guard writes, take the reason if it is still unclaimed, write 2 and claim it), H a restart without one (PEHaltRestart: mark,
+ * then take the reason: k27 0078). */
 struct sim {
 	uint32_t word;
 	int reason;
 	int guard_writes;
+	int takes;
 };
 
 static void
@@ -52,9 +54,16 @@ static void
 sim_restart(struct sim *s, bool own_reason)
 {
 	(void)piano_restart_mark(&s->word);
+	/* k27 0078: a restart that has begun takes an unclaimed reason back to normal */
+	if (piano_restart_take_normal(&s->word)) {
+		s->reason = 0;
+		s->takes++;
+	}
 	if (own_reason) {
 		CHECK(!piano_restart_guard_busy(&s->word));   /* single-threaded: never mid-write */
 		s->reason = 2;
+		piano_restart_claim(&s->word);                /* writing the reason claims it for this restart */
+		CHECK(!piano_restart_take_normal(&s->word));
 	}
 }
 
@@ -76,11 +85,12 @@ test_sequences(void)
 	sim_guard(&b);
 	CHECK(b.reason == 2 && b.guard_writes == 0);
 
-	/* shutdown -r / PEHaltRestart only: the reason is whatever it was, the guard leaves it */
+	/* shutdown -r / PEHaltRestart only, before the health point: the restart takes the guard's bootloader back to normal and the
+	 * guard still does not write (2026-12-04: this is the restart that used to park the board in ABL fastboot) */
 	struct sim c = { .reason = 2 };
 	sim_restart(&c, false);
 	sim_guard(&c);
-	CHECK(c.reason == 2 && c.guard_writes == 0);
+	CHECK(c.reason == 0 && c.takes == 1 && c.guard_writes == 0);
 	struct sim d = { .reason = 2 };
 	sim_guard(&d);
 	sim_restart(&d, false);
@@ -96,6 +106,9 @@ test_sequences(void)
 	CHECK(w == PIANO_RESTART_STARTED && !piano_restart_guard_busy(&w));
 	CHECK(piano_restart_mark(&w) == PIANO_RESTART_STARTED);
 	CHECK(!piano_restart_guard_enter(&w));
+	CHECK(piano_restart_take_normal(&w));              /* started and unclaimed: a restart takes the reason */
+	CHECK(piano_restart_claim(&w) == PIANO_RESTART_STARTED);
+	CHECK(!piano_restart_take_normal(&w));             /* claimed for this restart: the word stands */
 }
 
 /* Two threads, many rounds: the guard (enter, write 0 in two halves with a yield, leave) against the reset (mark, wait while busy,
@@ -168,6 +181,6 @@ main(void)
 		fprintf(stderr, "test_piano_halt_policy: %d failure(s)\n", failures);
 		return 1;
 	}
-	printf("test_piano_halt_policy: all checks passed (PSCI mapping, restart word sequences, 20000 guard/reset races)\n");
+	printf("test_piano_halt_policy: all checks passed (PSCI mapping, restart word sequences, the reason taken and claimed, 20000 races)\n");
 	return 0;
 }

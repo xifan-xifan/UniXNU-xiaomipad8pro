@@ -48,10 +48,12 @@ piano_halt_type_begins(unsigned int type)
  * machdep.piano_restart_started), never cleared in a boot; WRITING while the boot guard writes the restart reason. The guard writes
  * only from 0 (piano_restart_guard_enter), so after STARTED it never writes again; a restarter that writes a reason of its own marks
  * first and waits while WRITING is set (piano_restart_guard_busy), so its write comes after any guard write already in flight and
- * no guard write comes after it.
+ * no guard write comes after it. CLAIMED (k27 0078) says a reason was written on purpose for a restart that has already
+ * begun, so that restart keeps its reason; the guard can never claim, because it writes only from 0.
  */
 #define PIANO_RESTART_STARTED           0x1u
 #define PIANO_RESTART_WRITING           0x2u
+#define PIANO_RESTART_CLAIMED           0x4u
 
 /* The guard, about to write the restart reason: true (WRITING now set) when no restart has begun, false: leave the reason alone. */
 static inline bool
@@ -85,6 +87,25 @@ static inline bool
 piano_restart_is_started(const uint32_t *word)
 {
 	return (__atomic_load_n(word, __ATOMIC_ACQUIRE) & PIANO_RESTART_STARTED) != 0;
+}
+
+/* A reason written on purpose after a restart began (PianoDwc3's console reset, which wants ABL fastboot) claims the word: this
+ * restart keeps its reason. The guard cannot claim, and the boot-arg piano-reset-to writes before any restart has begun. */
+static inline uint32_t
+piano_restart_claim(uint32_t *word)
+{
+	return __atomic_fetch_or(word, PIANO_RESTART_CLAIMED, __ATOMIC_ACQ_REL);
+}
+
+/* An explicit restart or power-off is beginning and nobody claimed the word for it: the restart takes the restart reason with it,
+ * back to normal, so ABL boots the installed system. The case is a restart asked for before the guard's health point, which holds
+ * the reason at bootloader on purpose: a shutdown -r now at 75 s of an armed boot parked the board in ABL fastboot 30 s later
+ * (measured 2026-12-04, docs/results-2026-12-04-a-restart-before-the-health-point-parked-and-the-guard-was-the-one-who-said-so.md). */
+static inline bool
+piano_restart_take_normal(const uint32_t *word)
+{
+	const uint32_t now = __atomic_load_n(word, __ATOMIC_ACQUIRE);
+	return (now & (PIANO_RESTART_STARTED | PIANO_RESTART_CLAIMED)) == PIANO_RESTART_STARTED;
 }
 
 #endif /* PIANO_HALT_POLICY_H */
