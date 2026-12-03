@@ -39,3 +39,19 @@ Read together with `docs/results-2026-12-02-the-desktop-composes-at-119-hz-and-o
 with nothing animating is the number to compare with the 8.333 ms grid, and this probe window is continuous full-screen content
 at `--load 16`. The cadence row of `daily-checks -Tag ul91hold` decides whether this is the row's PASS (>= 110 Hz) or the
 saturating-swap-path note, and the idle desktop reading is recorded with it.
+
+## Where the frame goes now (same boot)
+
+Load does not move it: the same probe at `--load 0`, `4` and `32` read 72.64, 71.68 and 71.76 Hz with p50 13.95, 14.24 and 14.24 ms
+(`logs/ft-ul91L{0,4,32}.json`). So the 14 ms is a fixed per-frame wait, not GPU throughput.
+
+`sample 158` while the probe runs, on `ws_main_thread` (89 samples inside `-[NBCommandBuffer commitAndWaitUntilSubmitted]`):
+
+    75  -[NBCommandBuffer commit] -> displayhold::take() -> IOConnectCallStructMethod -> IOConnectCallMethod -> io_connect_method -> mach_msg2_trap
+    14  -[NBCommandBuffer waitUntilScheduled] -> __ulock_wait
+
+The render server spends the bulk of every frame inside the one tunnel call that takes a hold ticket. The kernel's hold path is
+lock-free atomics (`native_adreno_hold_call`, `NativeAdrenoPublish.cpp:2236`), and `run()` reaches it before taking any lock, so
+the wait is either in XNU's user-client message path or in something this driver does before it answers. To tell those apart the
+kernel now times the call from `externalMethod`'s entry to its return and prints it on `machdep.piano_gpu_tunnels`
+(`; held n=… tot=… avg=… max=…` plus a per-ask `us`), `ad31f223`, to be read on `ul92-holdus`.
