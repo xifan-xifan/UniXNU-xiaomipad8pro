@@ -36,7 +36,7 @@ function Wait-Back {
 }
 # Labeled fields on one line: the guard's own sentence holds semicolons and spaces, so the labels, not the separators, carry the parse.
 $STATE = 'echo GUARD $(sysctl -n machdep.piano_boot_guard) STARTED $(sysctl -n machdep.piano_restart_started) ' +
-         'UP_AT $(date +%s) $(sysctl -n kern.boottime | sed -E "s/[^0-9]*([0-9]+).*/\1/") ' +
+         'UP_AT $(date +%s) $(sysctl -n kern.boottime | sed -E ''s/[^0-9]*([0-9]+).*/\1/'') ' +   # ssh on Windows eats ", so the remote program stays in single quotes
          'STALLS $(ls /Library/Logs/DiagnosticReports 2>/dev/null | grep -c shutdownStall)'
 function Parse([string]$s) {
   if ($s -notmatch 'GUARD (.+?) STARTED (\S+) UP_AT (\d+) (\d+) STALLS (\d+)') { return $null }
