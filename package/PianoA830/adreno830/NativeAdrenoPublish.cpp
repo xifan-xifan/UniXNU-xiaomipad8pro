@@ -301,6 +301,10 @@ volatile uint32_t native_adreno_open_log_count;
  * open ring cannot promise: every Metal process opens the accelerator, and the render server's open is evicted long before login. */
 char native_adreno_tunnel_names[16][20];
 volatile uint32_t native_adreno_tunnel_seq;
+/* Every display-hold or surface-sync call that reached the kernel, with the process that sent it and the answer it got: the plugin caches a refusal for the life of the process, so this is the only record of why it stopped asking. */
+struct NativeAdrenoHoldAsk {char name[20]; uint32_t method, status;};
+NativeAdrenoHoldAsk native_adreno_hold_asks[8];
+volatile uint32_t native_adreno_hold_ask_seq;
 /* One row per process name that opened the plugin type (NativeAdrenoClientRecord, NativeAdrenoPublish.h: the listed clients, the poster
  * extensions among them, the apps, and adrenoprobed): opens granted, refused (sandbox, cap, no free slot, hangs or a lost device),
  * closes, the slot of its live connection (0xff none), the highest GPU address its mappings reached (MiB), its last refusal, and the
@@ -387,6 +391,8 @@ class AGXDeviceUserClient : public IOUserClient {
     IOReturn importBo(const void *input,size_t input_size,void *output,size_t output_size,NativeAdrenoFailureSnapshot *failure=nullptr);
 public:
     void setHandoffOnly() {handoffOnly_=true;}
+    /* The process that opened this connection, for the tunnel-only opens that never mount a core and so never call mount() (which is what fills name_ otherwise). */
+    void setName(const char *who) { if(who) strlcpy(name_,who,sizeof name_); }
     IOReturn mount(bool kernel);
     CoreBox *box() const {return box_;}
     /* This second's calls by class into classes, and their sum; the tick's only, under g.lock. */
@@ -1309,6 +1315,12 @@ IOReturn AGXDeviceUserClient::externalMethod(uint32_t selector,IOExternalMethodA
         const IOReturn tunneled=run(header[1],reinterpret_cast<const uint8_t *>(arguments->structureInput)+8,
             arguments->structureInputSize-8,arguments->structureOutput,arguments->structureOutputSize);
         native_adreno_metal_diag.ext_status=uint32_t(tunneled);
+        /* A hold or surface-sync ask is the one tunnel call whose refusal is remembered forever, so keep who sent it and what it was told. */
+        if(header[1]>=NativeAdrenoDisplayHoldMethod && header[1]<=NativeAdrenoDisplayHoldMethod+1) {
+            const uint32_t at=__atomic_fetch_add(&native_adreno_hold_ask_seq,1u,__ATOMIC_RELAXED);
+            NativeAdrenoHoldAsk &ask=native_adreno_hold_asks[at&7];
+            strlcpy(ask.name,name_,sizeof ask.name);ask.method=header[1];ask.status=uint32_t(tunneled);
+        }
         return tunneled;
     }
     native_adreno_metal_diag.ext_selector=selector;
@@ -1457,6 +1469,7 @@ extern "C" IOReturn native_adreno_new_user_client(IOService *provider,task_t own
             native_adreno_metal_diag.grants=native_adreno_metal_diag.grants+1;
         }
         connection->setHandoffOnly();
+        {char who[20]={}; proc_selfname(who,sizeof who); connection->setName(who);}
         *handler=connection;
         return kIOReturnSuccess;
     }
@@ -2295,6 +2308,13 @@ extern "C" int native_adreno_tunnel_line(char *line,size_t size)
         char who[sizeof native_adreno_tunnel_names[0]+1];
         memcpy(who,native_adreno_tunnel_names[i&15],sizeof native_adreno_tunnel_names[0]);who[sizeof native_adreno_tunnel_names[0]]=0;
         used+=(size_t)snprintf(line+used,size-used,",%s",who);
+    }
+    const uint32_t asks=__atomic_load_n(&native_adreno_hold_ask_seq,__ATOMIC_RELAXED);
+    used+=(size_t)snprintf(line+used,size-used,asks?"; asks %u":"; asks none",asks>8?8u:asks);
+    for(uint32_t i=asks>8?asks-8:0;i<asks&&used+34<size;++i){
+        const NativeAdrenoHoldAsk &a=native_adreno_hold_asks[i&7];
+        char who[21]; memcpy(who,a.name,sizeof a.name);who[sizeof a.name]=0;
+        used+=(size_t)snprintf(line+used,size-used,",%s/%x=%x",who,a.method,a.status);
     }
     return used>0?0:-1;
 }
