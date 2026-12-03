@@ -114,3 +114,10 @@ What 0069 does not do: the console `reset` still restarts without a file-system 
 panic path's PSCI calls work; an unattended test cannot press the power key afterwards, so the halt2 checklist leaves it out).
 
 Source walk and the probe's design: `private/host-checks/20261114-halt/REPORT.md` (local). Patches: `patches/k27/0068-*`, `0069-*`.
+
+## The claim (k27 0078)
+
+piano_restart_begin() takes the restart reason back to normal for a restart nobody claimed. A writer that writes a reason while
+a restart is under way claims it (PIANO_RESTART_CLAIMED, piano_restart_claim), which is what keeps PianoDwc3's `reset
+fastboot'' on its way to ABL fastboot; the boot guard cannot claim, because piano_restart_guard_enter only lets it write from a
+word of 0, and piano-reset-to writes long before any restart has begun. The host test drives both courses.
