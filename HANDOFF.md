@@ -1,3 +1,11 @@
+## 2026-12-04 01:05 ul95fixacc2 整条验收链绿（failures=0）；cold3 那一发停在 ABL fastboot，用 --set-active=a 救回
+
+- 三次冷启动、两轮 Android->macOS->Android、写盘途中 PMIC 硬复位、之后的 slot re-arm 全部 PASS；表 `logs/ul95fixacc2-acceptance.md`，判决 `docs/results-2026-12-04-the-acceptance-chain-went-green-and-a-boot-parked-cold3-in-fastboot.md`。HyperOS 仍是 `OS3.0.309.0.WPYCNXM`。
+- 00:24:30 之后板子停在 ABL fastboot 十分钟，CDC-ACM 一个都不在（cold1/cold2 期间 COM5/6/7 是开着的），`fastboot reboot` 两次都回到 fastboot；`--set-active=a` + `reboot` 一次就起。槽位当时仍 `successful=yes unbootable=no`，所以不是 12-03 那条预算耗尽。
+- 表里剩下 9 行 missing 只认 `logs/ul95fixacc2-daily.log`：`daily-checks -Tag ul95fixacc2` 01:03 起跑（无音频），音频那条按安静时段留到白天 `-Audio`。
+- 两行要手指：stage 7 之后的「玻璃的报告能挪光标」与 ud/lr 轴判决（`touch-axis-probe.ps1 -Judge`，现值 flip=2 是 20:38 在 ul92 上判的，要在 ul95-holdend 上重取）。设备内 ABL 菜单要机主按一次电源+音量下（`docs/write-plan-2026-11-29-selector-boot-a-and-switcher-esp.md` §四 R1）。
+- 闪烁仍未归因，机主 ~00:30 那句「现在就不闪了」是 ABL fastboot 文屏上说的，不算 macOS 判决。
+- 推送：`4a7c57be`（inconclusive 的触摸判决不再覆盖 live 判决）。
 ## 2026-12-04 00:3x 我把轴判决的 live 文件覆盖掉了，已从 ul92 还原；上下方向在不同开机之间会翻，是另一条待办的间歇故障
 
 - 00:00 那发 `touch-axis-probe -Judge -Axis ud` 一tap 都没采到（机主不在玻璃前，控制台静止平面 `delta -11..+17`），但它照样写了 `logs\touch-axis-ud-live.json`，把 ul92 那份真判决顶掉了 —— `acceptance-summary.ps1:116` 读的就是这两个 `-live.json`。已用 `logs\touch-axis-ul92-{ud,lr}.json` 还原 `ud-live`/`lr-live`/`latest`，那两枚是 `state normal`、`method owner-hand`、`flip 2`、`inject off`、boot `1796300397`（装机集 ul92-holdus）。**当前装机集上的判决仍然欠**，下一次机主在玻璃前 40 秒就能补上；空判决别再覆盖有判决的 live 文件（`logs\touch-axis-ul95ud.json` 保留那次的空结果作记录）。
