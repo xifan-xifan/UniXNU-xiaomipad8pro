@@ -1,0 +1,40 @@
+# available() answers every gate with the same plain false and caches the verdict for the life of the process, so a boot
+# whose display hold never engaged leaves nothing but machdep.piano_gpu_hold at zero tickets. 0014 fixed the one gate this
+# board was known to fail and the counter is still zero, which means either another gate closed or the render server never
+# reaches the hold at all. Name the gate that closes, with the IOReturn where there is one.
+--- a/frontend.mm
++++ b/frontend.mm
+@@ -3100,23 +3100,26 @@
+ }
+ static bool available() {
+  static const bool ok=[]{
+-  if(!gEncodeThread || !(isRenderServer() || !strcmp(getprogname(),"WindowServer")) || access("/private/var/ngpu/debug/no-display-hold",F_OK)==0)return false;
+-  void *iokit=dlopen("/System/Library/Frameworks/IOKit.framework/IOKit",RTLD_NOW|RTLD_LOCAL);if(!iokit)return false;
++  auto gate=[](const char *what,int detail){NSLog(@"native-metal: display hold gate %s (%d, pid %d)",what,detail,getpid());return false;};
++  if(!gEncodeThread)return gate("no encode thread",0);
++  if(!(isRenderServer() || !strcmp(getprogname(),"WindowServer")))return gate("not the render server",0);
++  if(access("/private/var/ngpu/debug/no-display-hold",F_OK)==0)return gate("the debug file",0);
++  void *iokit=dlopen("/System/Library/Frameworks/IOKit.framework/IOKit",RTLD_NOW|RTLD_LOCAL);if(!iokit)return gate("dlopen IOKit",errno);
+   auto matching=(CFMutableDictionaryRef (*)(const char *))dlsym(iokit,"IOServiceMatching");
+   auto service=(unsigned (*)(unsigned,CFDictionaryRef))dlsym(iokit,"IOServiceGetMatchingService");
+   auto open=(int (*)(unsigned,unsigned,uint32_t,unsigned *))dlsym(iokit,"IOServiceOpen");
+   auto release=(int (*)(unsigned))dlsym(iokit,"IOObjectRelease");
+   gCall=(CallFn)dlsym(iokit,"IOConnectCallStructMethod");
+-  if(!matching || !service || !open || !release || !gCall)return false;
++  if(!matching || !service || !open || !release || !gCall)return gate("IOKit symbols",0);
+   // A connection of its own, as Turnip's (open type 0x4149, virtgpu only); the tunnel's selector is whichever one is admitted.
+-  unsigned accelerator=service(0,matching("AGXAccelerator"));if(!accelerator)accelerator=service(0,matching("IOAcceleratorES"));if(!accelerator)return false;
++  unsigned accelerator=service(0,matching("AGXAccelerator"));if(!accelerator)accelerator=service(0,matching("IOAcceleratorES"));if(!accelerator)return gate("no accelerator service",0);
+   const int status=open(accelerator,mach_task_self(),0x4149,&gConnection);release(accelerator);
+-  if(status)return false;
++  if(status)return gate("IOServiceOpen of 0x4149",status);
+   const uint32_t probe[2]={0x4e544e4cu,0xffffffffu};
+   for(gSelector=0;gSelector<256;gSelector++)if(gCall(gConnection,gSelector,probe,sizeof probe,nullptr,nullptr)==0)break;
+-  if(gSelector==256)return false;
++  if(gSelector==256)return gate("no admitted tunnel selector",0);
+   const uint64_t ticket=call(0);   // a kernel without holds refuses the op
+-  if(!ticket)return false;
++  if(!ticket)return gate("the kernel refused the first ticket",0);
+   call(ticket);
+   NSLog(@"native-metal: commits return before submission (display holds)");
+   return true;
