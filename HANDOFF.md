@@ -123,3 +123,6 @@ cadence 这一条仍然 FAIL，但从"不知道为什么"变成"知道为什么"
 三次冷启动、两轮 macOS↔HyperOS 往返并写读标记、一次写盘途中的 PMIC 硬复位。跑完接 acceptance-summary.ps1 与 slot-rearm.ps1。
 白天 09:00 以后还欠：daily-checks -Tag ul87acc -Audio（音量/连续播放）、触摸上下左右的手感复测（装机集换了，ul81 的手指判决按规矩要重新取）。
 触摸复测已补：16:3x 机主在 ul87 这套上答「光标跟、方向对」，ud 与 lr 两份判决在 `logs/touch-axis-ul87-finger*.json`（flip 2 / dpu 4 / inject 缺席，stage 7、frames 1796），判决文档 `docs/results-2026-12-03-a-finger-graded-the-set-that-ships-and-both-axes-came-back-right.md`。FAIL-0c 的 measured-good 现在是这套上量到的。
+
+禁刷样本：`out/persistent/ul85-swaptime.img` 带 `data-store-lba=117998394`（装机种子是 117735999），是带 `--seed` 构建出来的产物，任何情况下都不刷；留在原地只作对照，判据见 `tooling/k273/check-daily-args.py` 的 data-store-lba 一条。
+清场：仓库根的串口件已挪到 `logs/usb-console/ul84-probe-com.log`，一次性 IOKit 探针挪到 `retained/scratch/opentest.c`。
