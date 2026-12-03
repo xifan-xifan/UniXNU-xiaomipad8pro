@@ -238,6 +238,9 @@ template <typename T> static T &at(void *base, size_t offset) {return *reinterpr
 // (docs/results-2026-12-03-two-clients-still-latch-58-a-second-and-each-frame-arrives-just-after-the-midpoint.md).
 // native-gop-display-swap-time=0 keeps the old silence.
 static uint32_t gSwapInfoTime = 1;
+// The family hands notify_swap_done_gated its own SwapInfoBlob and we used to leave it empty while dispatching our own copy.
+// Filling both costs nothing and says which of the two the clients read: =0 leaves the caller's buffer untouched.
+static uint32_t gSwapInfoBlob = 1;
 
 static inline bool swapInfoHeld(void *display)
 {
@@ -649,6 +652,11 @@ private:
     // swapped before its work was done (a GPU) is shown complete once it finishes. Only while the family keeps it on screen (it does
     // not hand a surface on a layer back to WindowServer); a frame whose fence wait saw the GPU done needs only the last.
     unsigned fSwapInfoRead, fSwapInfoWrite;
+    // The swap-info path, readable from ioreg once a second: how often the family asked us to complete a swap, how often we
+    // refused it for the swap's drop reasons (and with which bits), the OR of the words the clients asked for, and the last
+    // presentation time we wrote. Zero notifies with nonzero calls means the clients never asked for swap info at all.
+    unsigned fSiCalls, fSiDropped, fSiNotifies, fSiDropBits, fSiMaskOr;
+    uint64_t fSiTime;
     // D6 (docs/drivers/displayport.md, package/PianoDp/DpFake.h): the second instance, matched by the personality whose
     // NativeGopDisplayRole is "piano-dp-fake". It has no framebuffer: a RAM surface stands in (its copies and thumbnails go there,
     // nothing scans it out), none of the panel's callouts run (backlight, PianoDpu), and it starts disconnected until the plug
@@ -963,6 +971,7 @@ bool NativeGopDisplay::start(IOService *provider)
     unsigned vbl = fDamageMode ? 2 : 1;
     PE_parse_boot_argn("native-gop-display-vbl", &vbl, sizeof(vbl));
     PE_parse_boot_argn("native-gop-display-swap-time", &gSwapInfoTime, sizeof(gSwapInfoTime));
+    PE_parse_boot_argn("native-gop-display-swap-blob", &gSwapInfoBlob, sizeof(gSwapInfoBlob));
     fVblDarkStop = vbl != 0 && !fExternal;
     fVblIdleStop = vbl >= 2 && !fExternal;
     unsigned backlight = 0;
@@ -1931,6 +1940,12 @@ void NativeGopDisplay::program_hardware_gated()
                 fPeakFps = fSecondFrames;
             fSecondStart = now;
             fSecondFrames = 0;
+            setProperty("piano-si-calls", fSiCalls, 32);
+            setProperty("piano-si-dropped", fSiDropped, 32);
+            setProperty("piano-si-drop-bits", fSiDropBits, 32);
+            setProperty("piano-si-notifies", fSiNotifies, 32);
+            setProperty("piano-si-mask", fSiMaskOr, 32);
+            setProperty("piano-si-time", fSiTime, 64);
         }
         fSecondFrames++;
         if (fDpuSwaps && fDpuSwapSymbol) {   // PianoDpu's refresh policy: a frame is shown
@@ -3669,13 +3684,20 @@ IOReturn NativeGopDisplay::set_frame_info_notification_state_gated(IOMFBNotifyRe
 
 // AppleParavirtDisplay::notify_swap_done_gated: the family calls it as the current swap completes; the swap info goes to the
 // clients (swap_info_notify_dispatch_gated, which calls do_swap_info_notify_gated per request) unless notifications are held.
-IOReturn NativeGopDisplay::notify_swap_done_gated(unsigned int swapID, ::SwapInfoBlob *, unsigned int *, unsigned int)
+IOReturn NativeGopDisplay::notify_swap_done_gated(unsigned int swapID, ::SwapInfoBlob *blob, unsigned int *, unsigned int)
 {
     IOMFBSwapIORequest *swap = at<IOMFBSwapIORequest *>(this, kCurrentSwap);
-    if (at<uint32_t>(swap, kSwapDropReasons))
+    fSiCalls++;
+    if (uint32_t drop = at<uint32_t>(swap, kSwapDropReasons)) {
+        fSiDropped++;
+        fSiDropBits = drop;
         return kIOReturnUnsupported;
+    }
     SwapInfo *info = &fSwapInfo[fSwapInfoWrite];
     *info = {swapID, {at<uint64_t>(this, kSwapInfoTime), 0, at<uint64_t>(swap, kSwapInfoA), at<uint32_t>(swap, kSwapInfoB), 0}};
+    fSiTime = info->words[0];
+    if (gSwapInfoBlob && blob)
+        *reinterpret_cast<SwapInfo *>(blob) = *info;   // the same 48 bytes in the buffer the family passed us
     if (swapInfoHeld(this)) {
         fSwapInfoWrite = (fSwapInfoWrite + 1) % kSwapInfoRing;
         return kIOReturnSuccess;
@@ -3691,6 +3713,8 @@ IOReturn NativeGopDisplay::do_swap_info_notify_gated(IOMFBNotifyRequest *request
 {
     const SwapInfo *info = reinterpret_cast<const SwapInfo *>(blob);
     uint32_t mask = at<uint32_t>(request, kNotifyMask);
+    fSiNotifies++;
+    fSiMaskOr |= mask;
     io_user_reference_t args[12] = {mask, info->swapID};
     unsigned count = 2;
     for (unsigned word = 0; word < 5; word++) {
