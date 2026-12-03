@@ -1,3 +1,9 @@
+## 2026-12-04 00:3x 找到一条有根的嫌疑：flip 模式在面板还在扫描这块 surface 时就把 swap 判完成
+
+- `DpuFlip.cpp:382-389`「current follows only a latch」+ `DpuFlip.h:357 waitLatch()` + `cfg.latchMs`（默认 50 ms）说明 `dpuFlip()` 是**等 latch 才返回**；返回后 `jobDoneAction` 立刻完成这发 swap。`docs/drivers/native-gop-display.md` §5a 那句「Flip mode has always used `=2` (the surface it replaces is free once the new one latched)」讲的是被换掉的 A 可以回收，没说刚上屏的 B —— 但完成这发 swap 同时告诉 WindowServer「B 也可以复用了」，而 `current` 就是 B，面板接下来每个周期都在从内存里读 B。拷贝路径没这问题（我们只读 WS 的 surface，面板扫的是我们自己的 backing），所以这正好解释「只有直接翻页才会闪」。
+- 写成设计说明 `docs/display-flip-release-period.md`，**没有实现也没有刷**：修法是把 flip 的 swap 完成推到「下一发 latch 换掉它」，带两三个帧周期的超时，并且要先满足两个前置证据 —— ① 手指拖时抓扫描面截图，静止桌面的两张截图必须 `diff=0`，整屏差或指针扫过行带之外的带外差就是半帧上屏；② `machdep.native_gop_flip_lossless=0`（S3，在线开关）让所有帧走拷贝，闪停/回来即归因。落地代价写在文档里：`piano-frametime` 的 120 Hz 契约、`piano-dpu-cadence=10` 的 latch 分位、period 行的 `newer swap queued behind`。
+- 验收链改在 `ul95fixacc2` 上重跑（pid 114380，00:15:18 起，`logs/ul95fixacc2-suite.log`）：上一串 `ul95fixacc` 的 cold1/cold2 标记都读回一致，但我在 23:51 为了取触摸判决中断了整串，所以整串在新集上重取。
+
 ## 2026-12-04 00:2x 闪烁是「状态」不是「这一版」；我们没法自己造出拖鼠标
 
 - 机主 23:32 在 0021 上报拖鼠标一直闪；00:0x 在同一套、经过三次重启之后说「现在就不闪了」，中间没重刷任何东西，23:35 那轮开关阶梯也把三个旋钮都回读成装机值。所以这是会自己进出的状态（和 `docs/results-2026-12-03-three-leaked-holds-cost-every-frame-the-whole-fence-budget.md` 的好坏态同一族），开关阶梯的逐段判决要等到它真的在闪时再取。前一份文档里那三条排除（38953 直接翻页 / 1 次拷贝、damage 空转、无 `flip refused`）仍然成立。
