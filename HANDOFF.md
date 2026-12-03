@@ -1,4 +1,10 @@
-## 2026-12-04 01:05 ul95fixacc2 整条验收链绿（failures=0）；cold3 那一发停在 ABL fastboot，用 --set-active=a 救回
+## 2026-12-04 01:20 装上 cadence-ladder 并量到「flip 模式三个 vsync 只吃两个，拷贝模式再慢一半」
+
+- 新工具 `tooling/native/cadence-ladder.ps1`：逐档在线切 `native_gop_flip_lossless`，每档跑 `piano-frametime --fps 120 --seconds 60 --load 16`，同时数 DPU 的 `clean: shown` 与探针自己的 display-link 目标时间。日志 `logs/ul95cad-cadence-ladder.log`，逐档 json `logs/ft-ul95cad-S{1,2,3}.json`。
+- 装机档 flip：玻璃 70.31 / 73.86 Hz，客户端 72.85 / 76.8 Hz，backing 3 面，WindowServer 0.6 % -> 65 %。`flip_lossless=0` 拷贝：34.95 Hz、backing 6 面 —— 拷贝路径不是平滑度的退路。
+- 60 s 的 json 里 4789 次回调对 7200 个 vsync，间隔按 8.3/8.3/14.1/19.2 五个一循环（均值 12.53 ms = 79.8 Hz）：三个 vsync 吃两个，偶尔连跳两个。形状指向 `DpuFlip` 里 flush 之后 `waitLatch()` 串在 swap 作业里（`package/PianoDpu/DpuFlip.cpp:382-389`、`DpuFlip.h:357`），和 `docs/display-flip-release-period.md` 怀疑的完成契约是同一刀。
+- `package/NativeGopDisplay`、`package/PianoDpu` 都在本仓可改（不是 pin），所以队列深度 2 / 完成契约这两个实验可以直接在这里做，编完再挑有眼睛的时段刷。
+- 验收表现在这条链上只剩两条：音频与连续播放要白天 `-Audio`；presented cadence 这条 FAIL 就是上面这件事。## 2026-12-04 01:05 ul95fixacc2 整条验收链绿（failures=0）；cold3 那一发停在 ABL fastboot，用 --set-active=a 救回
 
 - 三次冷启动、两轮 Android->macOS->Android、写盘途中 PMIC 硬复位、之后的 slot re-arm 全部 PASS；表 `logs/ul95fixacc2-acceptance.md`，判决 `docs/results-2026-12-04-the-acceptance-chain-went-green-and-a-boot-parked-cold3-in-fastboot.md`。HyperOS 仍是 `OS3.0.309.0.WPYCNXM`。
 - 00:24:30 之后板子停在 ABL fastboot 十分钟，CDC-ACM 一个都不在（cold1/cold2 期间 COM5/6/7 是开着的），`fastboot reboot` 两次都回到 fastboot；`--set-active=a` + `reboot` 一次就起。槽位当时仍 `successful=yes unbootable=no`，所以不是 12-03 那条预算耗尽。
