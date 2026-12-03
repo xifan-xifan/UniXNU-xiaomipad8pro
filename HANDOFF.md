@@ -1,3 +1,11 @@
+## 2026-12-04 02:00 「正常重启」不诚实：立即重启有时卡在 ABL fastboot，验收链的自愈把这件事藏起来了
+
+- 新工具 `tooling/native/reboot-mode-probe.ps1`（按「先应答的是 fastboot 还是 ssh」判 PARKED/回 macOS）与 `tooling/native/park-hunt.ps1`（反复重启直到抓到一次 park，同时在板上跑 `log stream`）。
+- 数据：`shutdown -r now` 在 01:28/01:35/01:38/01:40 四次都 PARK（16-31 s 就弹回 fastboot，必须 `--set-active=a` 才起）；01:51/01:53/01:57 三次同一命令都自己回来了（74/83/50 s）。开机时长不是判据（144 s park 过也回过，93 s 回过，289 s 回过）。
+- 真判据是「关机有没有 stall」：`/Library/Logs/DiagnosticReports` 今天有 6 份 `shutdownStall`（板钟 06:19/06:45/06:53/08:16/09:28/09:38），每一次 park 前面都有一份，干净的重启一份都没有；park 之后 boot guard 读 `restart reason bootloader`，干净回来读 `restart reason normal`。
+- 09:38 那次 launchd 自己说：runningboardd / opendirectoryd / analyticsd / diskarbitrationd 都是 `exited due to SIGKILL ... during system shutdown, ran for 61xxx ms`，WindowServer 是 SIGABRT —— launchd 等满 60 s 才动手杀，然后这次 reset 就没干净收尾。spindump 里没有不可中断的驱动等待，我们这边只有 `NativeUfs` 一两格样本。
+- 影响：验收表里重启那几条要能把「被主机救回来的 park」写出来，不能只写 PASS；工具在没定位到卡住的服务之前应该用 `shutdown -r +1`；已经 `slot-successful:a: yes` 的槽位在 ABL 侧不该等人。判决细节 `docs/results-2026-12-04-an-immediate-shutdown-sometimes-stalls-and-the-next-boot-parks-in-abl-fastboot.md`。
+- 重试计数：这几天 7 -> 5，每次 `--set-active=a` 复位回 7。
 ## 2026-12-04 01:45 USB 调试网：L2 通、L3 不通，缺一次 Windows 提权；`native_gop_fence_deadline=1` 不是节拍的那把锁
 
 - 板上 `n=1` 的接口是 en1（MAC `02:50:49:41:4e:02`，seed 的 NetworkInterfaces.plist 让它一开机就叫 en1）。开机时它自分配 `169.254.19.2/16`，和 Wi-Fi 的 en0 同属 `169.254/16`，`route -n get 169.254.142.124` 走的是 en0 —— 这就是验收链「169.254.80.2 不应答」的直接原因。

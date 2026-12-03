@@ -3,7 +3,7 @@
 # call the same thing a pass. This takes the two forms separately and grades each attempt by what answers first: a fastboot
 # device (parked) or ssh (back in macOS). Recovery after a park is the documented one, and every attempt is timed.
 #   tooling/native/reboot-mode-probe.ps1 [-Mode immediate|graceful] [-Attempts 3]
-param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Serial = '7ccdd855', [ValidateSet('immediate','graceful')][string]$Mode = 'immediate', [int]$Attempts = 3, [int]$BootSeconds = 540)
+param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Serial = '7ccdd855', [ValidateSet('immediate','graceful')][string]$Mode = 'immediate', [int]$Attempts = 3, [int]$BootSeconds = 540, [int]$WaitUpSeconds = 0)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
@@ -24,6 +24,16 @@ function Settle([int]$limit) {          # ssh answering is not enough: the Aqua 
 L "=== reboot mode $Mode, $Attempts attempts (parked = a fastboot device answers before ssh)"
 for ($n = 1; $n -le $Attempts; $n++) {
   if (-not (Settle $BootSeconds)) { L ("attempt $n : the board never came back to macOS before the limit; nothing to reboot"); break }
+  # The park happens on some reboots and not others, and the difference so far is how long the board had been up: three parks
+  # at 87-106 s of uptime, one clean return at 406 s. piano-boot-guard decides at 180 s, so record the uptime at the moment of
+  # the reboot and let -WaitUpSeconds hold the reboot until past the guard.
+  $el0 = (Board 'echo $(( $(date +%s) - $(sysctl -n kern.boottime | sed -E "s/.*sec = ([0-9]+).*/\1/)) ))')
+  if ($el0 -notmatch '^\d+$') { $el0 = '?' }
+  if ($WaitUpSeconds -gt 0 -and [int]$el0 -lt $WaitUpSeconds) {
+    L ("  waiting " + ($WaitUpSeconds - [int]$el0) + " s so the board has been up past the guard")
+    Start-Sleep -Seconds ($WaitUpSeconds - [int]$el0); $el0 = (Board 'echo $(( $(date +%s) - $(sysctl -n kern.boottime | sed -E "s/.*sec = ([0-9]+).*/\1/)) ))')
+  }
+  L ("  board uptime at the reboot: " + $el0 + " s")
   L ("attempt $n : macOS up, boot " + ((Board 'sysctl -n kern.boottime') -replace '\s+', ' '))
   $cmd = if ($Mode -eq 'immediate') { '/sbin/shutdown -r now' } else { '/sbin/shutdown -r +1' }
   $t0 = Get-Date
