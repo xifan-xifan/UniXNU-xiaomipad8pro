@@ -294,3 +294,10 @@ failures=0（三次冷启动、两轮往返、写盘中硬复位、槽位重新�
 - 这一腿的判决：`exit 1`（回不到 macOS）才停链；`exit 3`（标志读不到）只记一条日志继续，因为真花光也是在 ABL 里被主机捞回来（`fastboot --set-active=a`），05:13 那种「整条链不肯走」才是更坏的结果。
 - 05:33 已停掉两个 0 字节的常驻抓取（PID 130448、125552），COM5/6/7 空着留给 `console-witness.ps1`；要挂常驻就别在链跑的时候挂。
 - 机主只需要做一件事：长按电源键 15-20 s 强制断电，再按一下开机；后面写 ul97、补额度、四趟重启轮（带 witness）、三冷启动、两趟往返、写盘中硬复位、验收表都由 127464 自己跑，日志 `logs\ul97failover-resume.log`。
+
+## 2026-12-12 06:2x 停机报告其实读得出来：k27 内核符号是打包编码的，采样窗口开得太早（判决见 `docs/results-2026-12-04-the-stall-report-did-have-samples-and-our-kernel-symbol-table-is-packed.md`）
+
+- 新工具 `tooling\native\stall-report.py`（在 Mac 上跑）把 base64 包装、`spindump -i`、nlist 解码、替换一次做完；`logs\shutdown_stall-093836.txt` 出 111 个内核帧、0 个没解出来。核出来的报告属于 **0075** 那次开机（kernel_task UUID 538600B5 = `kernel-k273-0075-s0001-native.macho`），不是当时以为的 0078。
+- 那份采样（停机后 2 s 起、只 1 s）显示内核是**闲着的**：8 个 idle 全闲，kernel_task 共 0.085 s CPU，唯一在跑的是 PianoTouch 的轮询线程（0.042 s）和 PianoKeyboard 的定速线程（0.027 s）；`IOServiceTerminateThread` 100 个采样全在 `IOService::terminateThread -> lck_mtx_sleep`（批次之间等活），IOPMrootDomain 等工作循环都在 `IOWorkLoop::threadMain+0`；NativeUfs/IOStorageFamily 的帧只出现在 spindump 自己读盘和 `apfs_purgatory_cleaner` 下面。
+- 所以"停机里没有不可中断等待"这句作废：窗口根本没覆盖等待的那几分钟。下一个内核候选除 246/275/281/289/313/355 的 begin 标记外，**再加一条**：0079 到点时打印全线程回溯，并让 `piano-restart-failover=panic` 改成 panic（panic 路径会把每个线程的符号化回溯打到 console，而 console ring 是 pstore 保留的，事后用 console-witness 就能取）；装机集仍走 `piano_psci_reset()`。
+- 06:2x 板子状态不变：console 口还在打心跳、host→device 那个口不回话、sshd 2222 无、fastboot 无；链 PID 127464 还在等，日志最后一条仍是 05:50:23 的表头。
