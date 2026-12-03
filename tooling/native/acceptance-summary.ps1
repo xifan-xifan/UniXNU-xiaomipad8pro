@@ -24,6 +24,20 @@ function GrabFiles($filter, [string]$pattern) {
   (Select-String -Path $files.FullName -Pattern $pattern | ForEach-Object { ($_.Filename + ': ' + $_.Line.Trim()) })
 }
 $row = [string[]]@()
+# A round that ABL refused rescues itself inside cold-boot-round, and Refresh-Slot always prints
+# "slot: refreshing because <why>" (cold-boot-round.ps1:35). A cold boot that needed that did not return by itself, so the
+# row quotes the rescue rather than the PASS line the same round also printed. Every parked boot on 2026-12-04 had a
+# stalled shutdown in front of it, and each --set-active=a put the retry budget back to 7.
+function ParkLine($filter, [string]$round) {
+  $open = '(?s)### round ' + $Alt + [regex]::Escape($round) + '.*?### round ' + $Alt + [regex]::Escape($round) + '(PASS|FAIL)'
+  foreach ($f in @(Get-ChildItem -Path $filter -ErrorAction SilentlyContinue)) {
+    $m = [regex]::Match([IO.File]::ReadAllText($f.FullName), $open)
+    if (-not $m.Success) { continue }
+    $p = [regex]::Match($m.Value, '(?m)^.*slot: refreshing because.*$')
+    if ($p.Success) { return ($f.Name + ': ' + ($p.Value -replace '\s+', ' ').Trim()) }
+  }
+  return ''
+}
 function Add($req, $state, $evidence) {
   $short = if ($evidence) { ($evidence | Select-Object -First 3) -join ' ;; ' } else { '(none)' }
   if ($short.Length -gt 300) { $short = $short.Substring(0, 300) + '...' }
@@ -47,7 +61,9 @@ if ($store) { Add 'Data store binding' 'evidence' $store } else { Add 'Data stor
 $colds = GrabFiles ('logs\*' + $Stem + '*.log') ('### round ' + $Alt + '-cold\d (PASS|FAIL)')
 foreach ($n in 1..3) {
   $hit = $colds | Where-Object { $_ -match ('cold' + $n + ' ') }
-  if ($hit) { Add ('cold boot ' + $n) $(if ($hit -match 'PASS') { 'PASS' } else { 'FAIL' }) $hit }
+  $park = ParkLine ('logs\*' + $Stem + '*.log') ('-cold' + $n + ' ')
+  if ($hit -and $park) { Add ('cold boot ' + $n) 'FAIL' (@('ABL refused this boot and only a host opened the door: ' + $park) + @($hit)) }
+  elseif ($hit) { Add ('cold boot ' + $n) $(if ($hit -match 'PASS') { 'PASS' } else { 'FAIL' }) $hit }
   else { Add ('cold boot ' + $n) 'missing' $null }
 }
 $guard = GrabFiles ('logs\*' + $Stem + '*.log') 'machdep.piano_boot_guard|healthy after'

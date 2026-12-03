@@ -3,6 +3,9 @@
 # live sysctl is the only way to compare settings without a flash, so every stage measures and the last stage restores.
 #   tooling/native/cadence-ladder.ps1 [-Tag ul95] [-Seconds 30]
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'cadence', [int]$Seconds = 60)
+# piano-frametime refuses --seconds below 60, and it exits with its usage line rather than measuring, so a shorter
+# request would silently produce '0 presentations in 0.4 s' at every stage (logs/ul95now-cadence-ladder.log 02:25).
+if ($Seconds -lt 60) { $Seconds = 60 }
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'

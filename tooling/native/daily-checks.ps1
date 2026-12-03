@@ -172,6 +172,12 @@ L ('gpu: ' + (Board 'sysctl -n machdep.piano_gpu_state machdep.piano_gpu_busy 2>
 L ('data: ' + (Board 'sysctl -n machdep.piano_data_io 2>&1 | head -2'))
 L ('display path flags: ' + (Board 'sysctl -n machdep.piano_dpu_clean_threads machdep.native_gop_flip_lossless 2>&1'))
 L ('battery: ' + (Board 'pmset -g batt | head -2'))
+# A shutdown that needed launchd's 60 s leaves a stall report behind, and the reset that follows a stall is the one that can
+# park the next boot in ABL fastboot, where only a host opens the door. The report belongs to the boot before this one, so
+# the row says how long ago it was: fresh means the restart you just came from was not clean.
+$stall = Board 'd=/Library/Logs/DiagnosticReports; n=$(ls $d 2>/dev/null | grep -c shutdownStall); f=$(ls -t $d/*shutdownStall 2>/dev/null | head -1); if [ -n "$f" ]; then echo "$n reports, newest $(basename $f) is $(( ( $(date +%s) - $(stat -f%m "$f") ) / 60 )) min old"; else echo "0 reports"; fi'
+L ('shutdown stalls: ' + $stall)
+if ($stall -match 'is (\d+) min old') { if ([int]$Matches[1] -lt 180) { L 'shutdown stalls: FAIL - the restart before this boot did not finish inside launchd''s 60 s; tooling/native/shutdown-tail.sh names the state it stuck in, and the reboot forms that stall are in the 2026-12-04 result file' } }
 L ('boot guard: ' + ((Board 'sysctl -n machdep.piano_boot_guard machdep.piano_bootflag') -join ' '))
 
 # 5b. The two playback legs read one clip through one probe, and both files live on Data: a store that was started over has
