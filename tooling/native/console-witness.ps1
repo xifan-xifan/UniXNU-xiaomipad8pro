@@ -44,6 +44,19 @@ L ('lines matching ' + $Grep + ': ' + $hits.Count)
 foreach ($h in ($hits | Select-Object -Last 20)) { L ('  | ' + ($h.Substring(0, [Math]::Min(190, $h.Length)))) }
 Raw @('-s', 'piano-uefi', 'reboot') | Out-Null
 Start-Sleep -Seconds 15
-if (Seen $Serial 120) { Raw @('-s', $Serial, 'reboot') | Out-Null; L 'rebooted, the installed set boots next' }
-else { L 'the board is not in ABL fastboot after the dump image: check whether it booted on its own' }
-exit 0
+if (Seen $Serial 120) { Raw @('-s', $Serial, 'reboot') | Out-Null }
+else { L 'the board is not in ABL fastboot after the dump image: it may have booted the installed set on its own' }
+# Hand the caller a board that answers, not a board that was merely rebooted: the dump image's UEFI may have moved on by itself, and
+# the round that called this wants to keep grading without guessing how long the boot takes.
+function Answers {
+  $seen = ((& D:\python3\python.exe 'tooling\native\find-tablet.py' 2>$null) | Out-String).Trim()
+  if (-not $seen) { return $false }
+  $addr = (($seen -split "`r?`n")[0]).Trim()
+  $SSH = @('-n', '-p', "$SshPort", '-i', $KEY, '-o', 'StrictHostKeyChecking=no', $UKH, '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR', '-o', 'ConnectTimeout=6')
+  return ((((ssh @SSH ('root@' + $addr) 'echo UP' 2>&1) | Out-String) -match 'UP'))
+}
+$ok = $false
+for ($i = 0; $i -lt 20 -and -not $ok; $i++) { $ok = Answers; if (-not $ok) { Start-Sleep -Seconds 15 } }
+if ($ok) { L 'the installed set answers again over SSH'; exit 0 }
+L 'the board did not come back over SSH within 300 s of the witness round'
+exit 10
