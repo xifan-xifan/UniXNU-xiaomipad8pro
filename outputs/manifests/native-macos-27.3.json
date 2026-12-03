@@ -38,10 +38,20 @@
     "image": "out/no-demura-control/boot-piano-handoff-cvp.img",
     "image_sha256": "eb0a498455886c42321bde9f1185247ffd7faa8ee0bafeeae9a856653a78d86e",
     "cvp_sha256": "9385cf5ef67224ab4017eb0ba8f22a6c125b631b26b85df93b4d65a93a64a5b0",
-    "handoff_stages_observed": [1, 2, 3, 4],
+    "handoff_stages_observed": [
+      1,
+      2,
+      3,
+      4
+    ],
     "xnu_entry_verified": false,
     "android_return": "OS3.0.309.0.WPYCNXM slot A boot completed",
-    "fvmain_changed_entries": ["DarwinBoot", "BdsDxe", "PcdDxe", "SmBiosTableDxe"]
+    "fvmain_changed_entries": [
+      "DarwinBoot",
+      "BdsDxe",
+      "PcdDxe",
+      "SmBiosTableDxe"
+    ]
   },
   "host_no_demura_entry_control": {
     "kc": "out/no-demura-control/control.kc",
@@ -1882,7 +1892,8 @@
     "data_store_state": "blank",
     "signed_v5_persistent_boot_present": false,
     "result": "docs/results-2026-11-25-layout-recheck.md"
-  },  "host_stock_root_v2": {
+  },
+  "host_stock_root_v2": {
     "host": "mac",
     "path": "/private/tmp/piano-stock-root.1ubLtk/root.img",
     "bytes": 17547919360,
@@ -1922,5 +1933,67 @@
     "kc_sha256": "4bca26d9983f1441200fd731e18a8b41be20f57d2f9443f5f278bd8b28c6bcc2",
     "post_mmu_stage": "0x0f",
     "low_capture_sha256": "7da8b64e8b4fde48bbdbbf4936c2ad64a843f3775bb3b5c4fe00ec2ae969a5a2"
+  },
+  "locked_set_2026_12_04": {
+    "note": "The version set in play on 2026-12-04, locked so a round cannot drift: one ESP, one kernel collection, one trust cache, one seed.",
+    "upstream_tip": "lenzhang/main 5ba8df86 (fetched 06:5x; HEAD..lenzhang/main = 0, nothing to merge)",
+    "plan_baseline": "2438556c77c90c22c7b76e57eb8b40c44b35f1af",
+    "device_repository_commit": "0907dfb0 (origin/main, this record included)",
+    "mac_build_checkout": "/Users/zhangqi/Codex/upstream-tip on 85b25742, with patches/k27 0079 and 0080 applied in out/k273/k27-tree (prepare-k27-tree.sh refuses to re-run on that clone: 0067 does not reverse-apply over later patches, so the kernel is built by K27_VARIANT=native build-k27-piano.sh and named by hand)",
+    "metal_plugin": "0021 acbc2022 (unchanged since ul88; trust cache byte for byte 688a1a9b35b5 across ul96/ul97/ul98, which is what proves the kext set did not move)",
+    "installed_now": {
+      "esp": "out/persistent/ul96-restartword.img",
+      "sha256": "9b3b55b70a8d1af514a996e70af93c6c64efaab3fc9f2522179bf5efceb3781c",
+      "written": "2026-12-04 03:52:44",
+      "kernel_collection": "3c9eb28ba80f3908",
+      "adt": "7fb282efd8272580",
+      "trust": "688a1a9b35b521de",
+      "k27_series_through": "0078",
+      "no_failover_on_this_line": true
+    },
+    "under_acceptance": {
+      "esp": "out/persistent/ul97-failover.img",
+      "sha256": "8a398af62f94ee6eddc70a685f85ec78ffcd3dee472fb8c1c3195be27ba71501",
+      "kernel": "kernel-k273-0079-s0001-native.macho 185b100062dc75aa",
+      "adt": "edf0b0e9a6ab5bef",
+      "trust": "688a1a9b35b521de",
+      "boot_line": "the base 700-byte macos line with piano-restart-failover=120 appended in the piano-boot-args-macos tail",
+      "never_written_to_the_tablet": true,
+      "chain": "watch PID 120164 -> resume pass PID 122440, logs/ul97failover-watch.log"
+    },
+    "candidate_next": {
+      "esp": "out/persistent/ul98-haltwatch.img",
+      "sha256": "bf40bbb14de3e38ac3ad699a42aa4f890e31a7f8cc213d956f74cf0d4ca71abc",
+      "kernel": "kernel-k273-0080-s0001-native.macho 653cde69e8881b87",
+      "kernel_collection": "4444ee6bc82623b4",
+      "adt": "ad8b7b83a9633873",
+      "trust": "688a1a9b35b521de",
+      "differs_from_under_acceptance_by": "the kernel collection only (same 700-byte line, same trust cache)",
+      "host_test": "tooling/k27/test-piano-guard.sh all passed, byte-for-byte check a 0063+0080 series"
+    },
+    "diagnostic_ram_image": {
+      "file": "out/ram-dump/boot-piano-macos-ram-diag-bundled.img",
+      "sha256": "4549232a8a6ea399251255abb46aee0daa9c9be5cb229b6f76fdfa66efe5b24e",
+      "bytes": 160735232,
+      "data_persist": 0,
+      "volatile_seed": "7e9bd39b",
+      "args_added": [
+        "piano-restart-failover=120",
+        "piano-restart-failover-panic=1",
+        "piano-touch-inject=1"
+      ],
+      "for": "the parked-restart backtrace (panic at the deadline into the pstore console) and the injector-driven flicker ladder (tooling/native/flicker-catch.ps1)"
+    },
+    "data_store": {
+      "seed": "b2583ea517732505",
+      "store_lba": 117735999,
+      "store_partition": "linux_data",
+      "touched_by_any_of_these_sets": "none; ul97 and ul98 resume the same store"
+    },
+    "android_side": {
+      "build": "OS3.0.309.0.WPYCNXM",
+      "slot": "a",
+      "note": "userdata factory-reset by the owner before this task; nothing to back up, and the switch rounds overwrite /data/local/tmp markers only"
+    }
   }
 }
