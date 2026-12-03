@@ -31,7 +31,10 @@ Mac 的 `~/Codex/upstream-tip` 是 detached 在 `aae94663`（落后 fork tip 60 
 `esp-write-round.ps1` 的 FAIL-0c 会挡住任何把它挪开的 ESP；`daily-checks` 同时检查 PianoTouch stage 7 与 frames。
 
 ## 剩余验收
-1. cadence（唯一硬 FAIL）＋ display hold 在真 WindowServer 里的票数。
+1. cadence（唯一硬 FAIL）。方向已定：双客户端对照仍然 57.7 Hz、驱动 `arrive p50 8750 / latch p50 8000` 说明每帧都错过下一个 latch、
+   全在等一次串行往返；缺的是正向 presented time（`DpuFrameInfo.h` 的 `SameFrame` 把 99.97% 的样本判废）。
+   下一改：`package/PianoDpu` 的采样对（`DpuFlip.cpp` 的 `waitLatch`/`frameInfoEnd` + `DpuFrameInfo.h` 判据），
+   让两次采样跨过一次真实 latch。见 docs/results-2026-12-03-two-clients-still-latch-58-a-second-and-each-frame-arrives-just-after-the-midpoint.md。
 2. 定稿要去掉 census（0012），去完整套验收重跑：`overnight-suite.ps1 -Prefix ul82acc` → `acceptance-summary.ps1` → 链尾 `slot-rearm.ps1`。
 3. 设备内菜单：被实体键门挡住，见 `docs/write-plan-2026-11-29-selector-boot-a-and-switcher-esp.md` 第四节 R1。
 4. 白天补 `daily-checks.ps1 -Tag X -Audio`。
