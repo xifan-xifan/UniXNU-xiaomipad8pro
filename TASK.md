@@ -1,23 +1,24 @@
-# TASK (2026-12-04 03:4x)
+# TASK (2026-12-04 07:1x)
 
-目标：piano 原生 macOS 27.3（26C5035r）日用可接受，保留 HyperOS OS3.0.309.0.WPYCNXM。
-装机集：ESP out/persistent/ul95-holdend.img + boot_a df6d5a18… + 插件 0021 acbc2022…；种子 b2583ea517732505、store LBA 117735999 未动。
+目标：piano 原生 macOS 27.3（26C5035r）日用可接受，保留 HyperOS OS3.0.309.0.WPYCNXM，全程无人值守（不再要求机主按键/确认/新备份）。
+装机集现状：**已装 `out/persistent/ul96-restartword.img`（9b3b55b7…，k27 到 0078，启动词里没有 piano-restart-failover）**；待验收 `ul97-failover.img`（8a398af6…，0079）从未写过；候选 `ul98-haltwatch.img`（bf40bbb1…，0080，只差 kernel collection）。锁版见 `outputs/manifests/native-macos-27.3.json` 的 `locked_set_2026_12_04`。
+Data：seed b2583ea517732505、store LBA 117735999（linux_data）未动；userdata 出厂重置过，无需备份。
 
-验收（缺一不可，全要实机）：三次冷启动、两轮 macOS<->HyperOS 往返、写盘中硬复位、正常重启自愈、单帧硬解+连续播放、
-电脑切换与设备内 ABL 菜单分别验收、tooling/native/daily-checks.ps1 全绿。
-已绿：logs/ul95fixacc2-suite.log failures=0（冷启动/往返/硬复位/重新武装），logs/ul95fixacc2-daily.log 只剩 cadence。
+## 板子状态与恢复入口（唯一的人工步骤）
+机主长按电源 15-20 s 再开机。`tooling/native/watch-and-resume.ps1`（watch PID 120164 → 子链 PID 122440，`logs\ul97failover-watch.log`）会自己写 ul97 并跑完整套腿；每趟等 300 min、歇 20 min、最多 12 趟，只有 exit 5（板子没答）才重试。
 
-未完成：
-1. 正常重启自愈：原因已经实测定死（开机 75 s、守卫 armed 时 shutdown -r now → 30 s 后停在 ABL；50 min  healthy 时自己回来）。
-   修法 k27 0078 已写、主机测试三套全过、内核 kernel-k273-0078-s0001-native.macho 已出，待出 ESP 刷机后用
-   tooling/native/normal-restart-round.ps1 验收（180 s 内与 healthy 后各一次，pass=1 parked=0）。
-2. 额度：macOS 每开机吃一个 slot-retry，只有安卓标成功；要在守卫 healthy 后由 NativeUfs 写 boot_a 的 bit 54（含两份 GPT 与两个 CRC）。
-3. 白天 09:00-22:00：daily-checks -Tag ul95fixacc3 -Audio。
-4. 机主在场：touch-axis-probe.ps1 -Judge（本 boot 判决）、指针活性、设备内 ABL 菜单。
-5. GPU 日用：全屏进出动画卡、bilibili 白色控件透明、拖鼠标闪烁（状态型，需在场复现）。
-6. cadence：装机集实测 114.3/114.6 Hz；presented 79.8 Hz 判据方向 package/PianoDpu/DpuFlip.h:357-391。
-7. 日历：被救回的那次开机后板上日历比主机慢约 8.5 天（Data 卷没有 org.droidvm.run.0.plist，没有 settime.sh）。
+## 验收（缺一不可，全要实机；表由 `tooling/native/acceptance-summary.ps1 -Prefix ul97failover` 出）
+三次冷启动 / 两轮 macOS<->HyperOS 往返 / 写盘中硬复位恢复 / 正常重启自愈 / 单帧硬解 + 连续播放 / 电脑切换与设备内 ABL 菜单分别验收 / `daily-checks.ps1` 全绿。GPU 日用三项（全屏进出动画卡、bilibili 白色控件透明、拖鼠标闪烁）不在表里，量法：`flicker-catch.ps1`（诊断 RAM 镜像带 piano-touch-inject=1）、`daily-checks.ps1` 的 cadence 腿。
 
-安静时段：音频类实测只在 09:00-22:00。
-本轮改动：k27 0078（内核补丁＋piano_halt_policy.h＋主机测试＋check-policy-header.py 支持补丁序列）、
-tooling/native/normal-restart-round.ps1（新增验收腿）、docs/results-2026-12-04-a-restart-before-the-health-point-parked-the-board-and-the-guard-had-said-so.md。
+## 未完成任务
+1. ul97 验收跑完 → 读 `logs\ul97failover-acceptance.md` 的 OPEN 行。重启腿的 witness 会给 `last stage completed: X`；配合 0080 的 `piano-halt: begin <stage>` 定位停机卡住的那一步。
+2. 触摸两轴要真手指且同 boot：ul97 装完后跑 `tooling/native/touch-axis-probe.ps1 -Judge`（ud、lr 各两下）。
+3. 白天（09:00-22:00）跑 `tooling/native/daily-checks.ps1 -Tag ul97failover -Audio`（音频与连续播放）。
+4. ul97 判决出来后：若 `piano_psci_reset()` 到点仍不能自愈，写 `ul98-haltwatch` 再看 bite 是否兜住；若停了那一步被指认，再谈 0081 的真修复（先证据后补丁）。
+5. 上游每轮 `git fetch lenzhang main` 看一眼；现在 tip `5ba8df86`，`HEAD..lenzhang/main`=0。
+
+## 本轮改过的文件（都已 push，origin/main tip `93d6f7f3`）
+`patches/k27/0080-*.patch`、`patches/k27/README.md`、`tooling/k27/piano-guard/piano_guard_policy.h`、`tooling/k27/test-piano-guard.sh`、`docs/halt.md`、`docs/boot-guard.md`、`docs/display-flip-release-period.md`、`docs/results-2026-12-04-the-parked-restart-stops-printing-as-well-and-only-the-network-stack-still-answers.md`、`tooling/native/flicker-catch.ps1`、`tooling/native/watch-and-resume.ps1`、`artifacts/ARTIFACTS.md`、`outputs/manifests/native-macos-27.3.json`、`HANDOFF.md`。
+
+## 阻塞
+板子停在停机半途（console 停打、命令口不回、2222 refused、只有网络栈回 ping），`reset` 动词在哑掉的那条口上，软件无解；解除条件＝机主长按电源。压缩后先读本文件。
