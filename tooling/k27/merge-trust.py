@@ -11,13 +11,18 @@ import argparse, hashlib, importlib.util, struct, uuid
 from pathlib import Path
 
 D = Path(__file__).resolve().parents[2]
-_spec = importlib.util.spec_from_file_location('stage_soft_metal', D / 'tooling/k27/stage-soft-metal.py')
-_stage = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_stage)
 
 
 def bundle_hashes(directory):
-    return [h for f in sorted(Path(directory).rglob('*')) if f.is_file() and (h := _stage.cdhash(f))]
+    """Every Mach-O CDHash under a directory, through stage-soft-metal.py's own cdhash().
+
+    Imported lazily on purpose: that module reads the k27 tree at import time, and merge() has to be callable from a host
+    test on a machine with no k27 tree (tooling/k27/test-merge-trust.py).
+    """
+    spec = importlib.util.spec_from_file_location('stage_soft_metal', D / 'tooling/k27/stage-soft-metal.py')
+    stage = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(stage)
+    return [h for f in sorted(Path(directory).rglob('*')) if f.is_file() and (h := stage.cdhash(f))]
 
 
 def modules(cache):
@@ -31,6 +36,29 @@ def modules(cache):
     return out
 
 
+def merge(base, wanted):
+    """base cache bytes + an iterable of CDHash bytes -> a cache with the new hashes in a module of their own, in front.
+
+    The header is one u32 count and then one u32 offset per module, so the first module starts at 4 + 4 * count; getting that
+    wrong by four bytes (as this tool did once) leaves every module reading 4 bytes late, which is a cache whose module count
+    and offsets look sane and whose every version and count field is garbage. The board did not come back from that image.
+    """
+    before = modules(base)
+    have = {h for module in before for h in module[5]}
+    fresh = sorted({h.hex() if isinstance(h, bytes) else h for h in wanted} - have)
+    if not fresh:
+        return base
+    own = struct.pack('<I16sI', 2, uuid.uuid5(uuid.NAMESPACE_URL, 'unixnu-piano-merged:' + ''.join(fresh)).bytes, len(fresh))
+    own += b''.join(bytes.fromhex(h) + bytes([2, 0, 0, 0]) for h in fresh)
+    bodies = [base[start:end] for start, end, *_ in before]
+    header = 4 + 4 * (len(bodies) + 1)
+    offsets, cursor = [], header + len(own)
+    for body in bodies:
+        offsets.append(cursor)
+        cursor += len(body)
+    return struct.pack(f'<{len(bodies) + 2}I', len(bodies) + 1, header, *offsets) + own + b''.join(bodies)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--base', type=Path, required=True, help='the trust cache the installed ESP carries')
@@ -40,24 +68,19 @@ def main():
     a = p.parse_args()
     base = a.base.read_bytes()
     before = modules(base)
-    have = {h for module in before for h in module[5]}
     wanted = list(bundle_hashes(a.bundle)) if a.bundle else []
     wanted += [bytes.fromhex(h.strip()) for h in a.add]
-    fresh = sorted({h for h in wanted if h.hex() not in have})
-    if fresh:
-        own = struct.pack('<I16sI', 2, uuid.uuid5(uuid.NAMESPACE_URL, 'unixnu-piano-merged:' + ''.join(h.hex() for h in fresh)).bytes, len(fresh))
-        own += b''.join(h + bytes([2, 0, 0, 0]) for h in fresh)
-        bodies = [base[s:e] for s, e, *_ in before]
-        offsets, cursor = [], 4 + 4 * (len(bodies) + 2) + len(own)
-        for body in bodies:
-            offsets.append(cursor)
-            cursor += len(body)
-        merged = struct.pack(f'<{len(bodies) + 2}I', len(bodies) + 1, 4 + 4 * (len(bodies) + 2), *offsets) + own + b''.join(bodies)
-    else:
-        merged = base
+    merged = merge(base, wanted)
     a.out.write_bytes(merged)
     after = modules(merged)
+    for index, (start, end, version, ident, n, hashes) in enumerate(after):
+        if version != 2 or end - start != 24 + 24 * n or len(hashes) != n:
+            raise SystemExit(f'{a.out}: module {index} does not parse (version {version}, {end - start} B, count {n}): '
+                             'a kernel or DarwinBoot that walks this by offsets would read garbage here')
     every = {h for module in after for h in module[5]}
+    lost = {h for module in before for h in module[5]} - every
+    if lost:
+        raise SystemExit(f'{a.out}: the merge dropped {len(lost)} hash(es) the base carried, e.g. {sorted(lost)[0]}')
     print(f'{a.out}: {len(before)} -> {len(after)} modules, {len(every)} hashes, '
           f'{len(merged)} B, sha256 {hashlib.sha256(merged).hexdigest()}')
     for h in wanted:
