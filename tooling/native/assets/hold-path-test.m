@@ -1,6 +1,13 @@
-// Does the display hold work end to end when the caller is named the way this board names its render server?
-// The process is run under the name WindowServer (getprogname is what both the frontend and the kernel check), the calling
-// thread carries the name CoreAnimation gives its display thread, and the only Metal call is the hold path itself.
+// Does the board's display hold work end to end, and does the render server reach it?
+//
+// The process runs under the name WindowServer, because that name is what both the frontend's gate and the kernel's
+// isRenderServer accept, and its calling thread carries the name CoreAnimation gives its display thread; the only Metal call
+// is the hold path itself. machdep.piano_gpu_hold going from 0 tickets to 6 proves the whole chain - gate, connection of its
+// own, admitted selector, kernel ticket, end on didSchedule - and leaves the render server as the only thing that could still
+// be failing to ask. Build it and run it as:
+//   cc -arch arm64 -Wall -ObjC tooling/native/assets/hold-path-test.m -framework Foundation -framework Metal -o WindowServer
+//   codesign -f -s - WindowServer
+//   scp WindowServer root@<board>:/Users/Shared/WindowServer && ssh -p 2222 root@<board> /Users/Shared/WindowServer
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <objc/message.h>
