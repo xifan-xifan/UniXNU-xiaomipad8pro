@@ -1,0 +1,42 @@
+# 0020 asked the hold from its own thread, and three holds leaked into a permanent `outstanding 3`: the end arrived while
+# the ask was still queued, gave up after its 5 ms ceiling, and the ticket landed afterwards with nobody left to end it. The
+# display counts `ends + outstanding` at every swap (NativeGopDisplay.cpp holdWantAtSwap) and waits 1 ms at a time for that
+# many ends, so three holds that never end cost the whole fence budget on every frame - the probe read 3.17 Hz with p50 317 ms
+# (docs: the ul94-holdask round). Hand the end over instead of giving up: the slot carries an `end pending` marker, and the
+# ask thread ends the ticket it is about to store.
+index 4afaac7..68498e0 100644
+--- a/frontend.mm
++++ b/frontend.mm
+@@ -3181,6 +3181,7 @@ static void noteCommitThreadOnce() {
+ // independent of the probe's load (0/16/32 gave 94.9/95.0/95.2, p50 exactly 8.33 ms throughout).
+ static std::atomic<uint64_t> gAskRing[64];   // the pending marker, then this frame's ticket, then 0 once it has been ended
+ static const uint64_t gAskPending=~0ull;
++static const uint64_t gAskEndPending=~0ull-1;   // the end arrived first; whoever holds the ticket ends it
+ static pthread_mutex_t gAskLock=PTHREAD_MUTEX_INITIALIZER;
+ static pthread_cond_t gAskWake=PTHREAD_COND_INITIALIZER;
+ static pthread_t gAskThread;
+@@ -3191,7 +3192,7 @@ static void noteCommitThreadOnce() {
+   while(gAskRead==gAskWrite)pthread_cond_wait(&gAskWake,&gAskLock);
+   job=gAskJobs[gAskRead++&127];
+   pthread_mutex_unlock(&gAskLock);
+-  gAskRing[job&63].store(askOffThread());
++  { const uint64_t t=askOffThread(); const uint64_t prev=gAskRing[job&63].exchange(t); if(prev==gAskEndPending&&t)call(t); }
+  }
+ }
+ static uint32_t askSoon() {
+@@ -3207,9 +3208,12 @@ static uint32_t askSoon() {
+ // that is backed up, and a hold still pending there is left for the next reader rather than ended with the marker.
+ static void endSlot(uint32_t &slot) {
+  if(!slot)return; std::atomic<uint64_t> &ring=gAskRing[(slot-1)&63];
+- for(int i=0;i<200&&ring.load()==gAskPending;++i)usleep(25);
+- if(ring.load()==gAskPending)return;
+- end(ring); slot=0;
++ for(int i=0;i<40;++i){ const uint64_t v=ring.load();
++  if(!v||v==gAskEndPending)break;                                            // already ended, or the ask thread took the hand-off
++  if(v==gAskPending){ if(ring.exchange(gAskEndPending)==gAskPending)break; continue; }   // leave it to the ask, which ends what it takes
++  uint64_t take=v; if(ring.compare_exchange_strong(take,0ull)){ call(v); break; }
++ }
++ slot=0;
+ }
+ // The last commit that returned before its submission. The next one waits for it to be submitted: a frame's runtime work overlaps
+ // the next frame's CoreAnimation work, and no more (without it the display thread went on a frame each refresh while the encoding
