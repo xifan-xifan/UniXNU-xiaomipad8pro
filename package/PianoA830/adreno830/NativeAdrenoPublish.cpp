@@ -302,8 +302,11 @@ volatile uint32_t native_adreno_open_log_count;
 char native_adreno_tunnel_names[16][20];
 volatile uint32_t native_adreno_tunnel_seq;
 /* Every display-hold or surface-sync call that reached the kernel, with the process that sent it and the answer it got: the plugin caches a refusal for the life of the process, so this is the only record of why it stopped asking. */
-struct NativeAdrenoHoldAsk {char name[20]; uint32_t method, status;};
+struct NativeAdrenoHoldAsk {char name[20]; uint32_t method, status, us;};
 NativeAdrenoHoldAsk native_adreno_hold_asks[8];
+/* How long the kernel itself kept a hold ask (count, total us, max us of 0x7200+10). The render server's commit blocks in this
+ * one call per frame and the frame period follows it, so the number separates our handler from the message that carries it. */
+volatile uint32_t native_adreno_hold_ask_us[3];
 volatile uint32_t native_adreno_hold_ask_seq;
 /* One row per process name that opened the plugin type (NativeAdrenoClientRecord, NativeAdrenoPublish.h: the listed clients, the poster
  * extensions among them, the apps, and adrenoprobed): opens granted, refused (sandbox, cap, no free slot, hangs or a lost device),
@@ -1298,6 +1301,7 @@ IOReturn AGXDeviceUserClient::externalMethod(uint32_t selector,IOExternalMethodA
         {&action,0,sizeof(NativeAdrenoAbiBoCpuUnmap),0,0},
         {&action,0,0,0,sizeof(NativeAdrenoAbiDeviceInfo)},
         {&action,0,sizeof(NativeAdrenoAbiBoImport),0,sizeof(NativeAdrenoAbiBoAllocReply)}};
+    const uint64_t enteredAt=nowUs();
     native_adreno_metal_diag.ext_entries=native_adreno_metal_diag.ext_entries+1;
     if(selector<256)native_adreno_metal_diag.sel_bits[selector>>5]|=1u<<(selector&31);
     /* Tunnel. The sandbox resolves a filter policy for this class at open time and then admits only the selectors its profile lists,
@@ -1315,11 +1319,19 @@ IOReturn AGXDeviceUserClient::externalMethod(uint32_t selector,IOExternalMethodA
         const IOReturn tunneled=run(header[1],reinterpret_cast<const uint8_t *>(arguments->structureInput)+8,
             arguments->structureInputSize-8,arguments->structureOutput,arguments->structureOutputSize);
         native_adreno_metal_diag.ext_status=uint32_t(tunneled);
+        const uint32_t heldUs=(uint32_t)(nowUs()-enteredAt);
         /* A hold or surface-sync ask is the one tunnel call whose refusal is remembered forever, so keep who sent it and what it was told. */
         if(header[1]>=NativeAdrenoDisplayHoldMethod && header[1]<=NativeAdrenoDisplayHoldMethod+1) {
             const uint32_t at=__atomic_fetch_add(&native_adreno_hold_ask_seq,1u,__ATOMIC_RELAXED);
             NativeAdrenoHoldAsk &ask=native_adreno_hold_asks[at&7];
-            strlcpy(ask.name,name_,sizeof ask.name);ask.method=header[1];ask.status=uint32_t(tunneled);
+            strlcpy(ask.name,name_,sizeof ask.name);ask.method=header[1];ask.status=uint32_t(tunneled);ask.us=heldUs;
+            if(header[1]==NativeAdrenoDisplayHoldMethod) {
+                __atomic_fetch_add(&native_adreno_hold_ask_us[0],1u,__ATOMIC_RELAXED);
+                __atomic_fetch_add(&native_adreno_hold_ask_us[1],heldUs,__ATOMIC_RELAXED);
+                uint32_t top=__atomic_load_n(&native_adreno_hold_ask_us[2],__ATOMIC_RELAXED);
+                while(heldUs>top&&!__atomic_compare_exchange_n(&native_adreno_hold_ask_us[2],&top,heldUs,false,
+                    __ATOMIC_RELAXED,__ATOMIC_RELAXED));
+            }
         }
         return tunneled;
     }
@@ -2311,11 +2323,15 @@ extern "C" int native_adreno_tunnel_line(char *line,size_t size)
     }
     const uint32_t asks=__atomic_load_n(&native_adreno_hold_ask_seq,__ATOMIC_RELAXED);
     used+=(size_t)snprintf(line+used,size-used,asks?"; asks %u":"; asks none",asks>8?8u:asks);
-    for(uint32_t i=asks>8?asks-8:0;i<asks&&used+34<size;++i){
+    for(uint32_t i=asks>8?asks-8:0;i<asks&&used+46<size;++i){
         const NativeAdrenoHoldAsk &a=native_adreno_hold_asks[i&7];
         char who[21]; memcpy(who,a.name,sizeof a.name);who[sizeof a.name]=0;
-        used+=(size_t)snprintf(line+used,size-used,",%s/%x=%x",who,a.method,a.status);
+        used+=(size_t)snprintf(line+used,size-used,",%s/%x=%x/%uus",who,a.method,a.status,a.us);
     }
+    const uint32_t held=__atomic_load_n(&native_adreno_hold_ask_us[0],__ATOMIC_RELAXED);
+    const uint32_t tot=__atomic_load_n(&native_adreno_hold_ask_us[1],__ATOMIC_RELAXED);
+    used+=(size_t)snprintf(line+used,size-used,held?"; held n=%u tot=%uus avg=%uus max=%uus":"; held none",
+        held,tot,tot/(held?held:1),__atomic_load_n(&native_adreno_hold_ask_us[2],__ATOMIC_RELAXED));
     return used>0?0:-1;
 }
 /* UniXNU-piano (macOS 27): the hang verdict's snapshot (A830Recovery::capture plus the orchestrator's CP pipe and SMMU registers) as

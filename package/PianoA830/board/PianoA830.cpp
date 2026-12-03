@@ -1249,7 +1249,7 @@ void registerGpuOpens()
 // whole boot, so "the render server never opened the tunnel" can be read rather than inferred.
 int sysctlGpuTunnels(struct sysctl_oid *oidp,void *,int,struct sysctl_req *req)
 {
-  char line[512]={};
+  char line[900]={};
   if (native_adreno_tunnel_line(line,sizeof line)) return EINVAL;
   return SYSCTL_OUT(req,line,strlen(line));
 }
