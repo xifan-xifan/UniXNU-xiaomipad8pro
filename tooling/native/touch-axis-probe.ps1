@@ -81,10 +81,18 @@ if ($Judge) {
   $dir = Join-Path (Get-Location) 'logs'
   if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
   [IO.File]::WriteAllText((Join-Path $dir ('touch-axis-' + $Tag + '.json')), $json)
-  [IO.File]::WriteAllText((Join-Path $dir 'touch-axis-latest.json'), $json)
-  # One live file per axis: the last probe I ran is not a verdict for the other axis, and the checklist used to be
-  # satisfied by whichever direction happened to be probed last (docs/drivers/touch.md, the reversed-Y round).
-  [IO.File]::WriteAllText((Join-Path $dir ('touch-axis-' + $Axis + '-live.json')), $json)
+  # An inconclusive probe is a failed measurement, not a verdict. It used to overwrite the live file, so a window
+  # where the glass was never read could erase the direction a real probe had established (the 00:00 round on
+  # ul95fixacc2 replaced the ul92 owner-hand verdicts with empty ones). The per-tag file always records the attempt.
+  $live = Join-Path $dir ('touch-axis-' + $Axis + '-live.json')
+  $prior = 'inconclusive'
+  if (Test-Path $live) { $raw = Get-Content $live -Raw; if ($raw -match '"state":"([a-z]+)"') { $prior = $Matches[1] } }
+  if ($state -ne 'inconclusive' -or $prior -eq 'inconclusive') {
+    [IO.File]::WriteAllText((Join-Path $dir 'touch-axis-latest.json'), $json)
+    [IO.File]::WriteAllText($live, $json)
+  } else {
+    Write-Output ('keeping the ' + $prior + ' verdict in touch-axis-' + $Axis + '-live.json; this probe was inconclusive')
+  }
   Write-Output ('gestures: ' + $gestures.Count + ' ' + ($peaks -join '/'))
   Write-Output ('touch axis ' + $Axis + ': ' + $state.ToUpper() + ' - ' + $why + ' [' + $flp + ' ' + $dpi + ' stage ' + $stage + ' inject ' + $inj + ']')
   exit $(if ($state -eq 'normal') { 0 } elseif ($state -eq 'reversed') { 1 } else { 2 })
