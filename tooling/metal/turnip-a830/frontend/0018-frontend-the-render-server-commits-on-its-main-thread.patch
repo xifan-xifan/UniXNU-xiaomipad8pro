@@ -1,0 +1,33 @@
+--- a/frontend.mm
++++ b/frontend.mm
+@@ -3085,7 +3085,12 @@
+ // "WindowServer wrote nothing" indistinguishable from "WindowServer never got here".
+ static void holdNote(const char *what,const char *detail,unsigned long long code) {
+  static FILE *log=nullptr; static unsigned attempts=0,lines=0;
+- char path[160]; snprintf(path,sizeof path,"/private/tmp/hold-%s.txt",getprogname());
++ char path[200]; char dir[176]={}; const char *base="/private/tmp";
++ /* The render server refuses both of the sinks this used to have, which made "WindowServer wrote nothing" mean nothing: try its own
++  * darwin temp directory (confstr creates it) and /private/var/tmp before giving up on a note for a whole boot. */
++ if(!log){ if(attempts%3==1){ const size_t n=confstr(_CS_DARWIN_USER_TEMP_DIR,dir,sizeof dir); if(n&&n<sizeof dir)base=dir; }
++  else if(attempts%3==2){ if(strlcpy(dir,"/private/var/tmp",sizeof dir)<sizeof dir)base=dir; } }
++ snprintf(path,sizeof path,"%s/hold-%s.txt",base,getprogname());
+  if(!log && attempts<60){ ++attempts;
+   if((log=fopen(path,"ae"))){ fprintf(log,"%llu open attempts=%u pid=%d prog=%s\n",(unsigned long long)nowUs(),attempts,getpid(),getprogname()); fflush(log); }
+   else if(attempts==1 || attempts==60){ int why=errno; char bad[170]; snprintf(bad,sizeof bad,"/Users/Shared/hold-open-fail-%s.txt",getprogname());
+@@ -3143,10 +3148,14 @@
+  return ok;
+ }
+ // Only a display thread's commits (com.apple.coreanimation.display.*: the frame its swap shows next); the render server's other
+-// work waits as Metal says.
++// work waits as Metal says. The render server has no such thread of its own: sample 158 over an animated window puts all 65
++// NBCommandBuffer commits of an 8 s span on ws_main_thread, and com.apple.coreanimation.display.external-0 none at all, so the
++// presenting thread in WindowServer is its main thread and counting only the CA name kept the hold away from the one process
++// that owns the swap (docs/results-2026-12-03-the-hold-was-never-asked-because-the-render-server-commits-on-its-main-thread.md).
+ static bool displayThread() {
+  static thread_local int answer=-1;
+- if(answer<0){char name[64]={};pthread_getname_np(pthread_self(),name,sizeof name);answer=!strncmp(name,"com.apple.coreanimation.display.",32);}
++ if(answer<0){char name[64]={};pthread_getname_np(pthread_self(),name,sizeof name);
++  answer=!strncmp(name,"com.apple.coreanimation.display.",32)||!strcmp(name,"ws_main_thread");}
+  return answer;
+ }
+ static void noteCommitThreadOnce() {
