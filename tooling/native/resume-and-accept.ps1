@@ -63,7 +63,7 @@ if (-not $SkipFlash) {
   $addr = Board-Address
 }
 if (-not $RestartTag) { $RestartTag = 'nr' + (($Tag -replace '[^0-9]', '') + 'x') }
-$rc = One 'tooling\native\normal-restart-round.ps1' @('-Tag', $RestartTag, '-Tries', '4', '-Board', $addr, '-SshPort', "$SshPort")
+$rc = One 'tooling\native\normal-restart-round.ps1' @('-Tag', $RestartTag, '-Tries', '4', '-Board', $addr, '-SshPort', "$SshPort", '-Witness')
 L ('normal-restart-round exit=' + $rc + ' (0 clean, 2 parked, 3 back only at the deadline, 1 hung or lost)')
 if ($Legs -ne 'none') {
   $rc = One 'tooling\native\overnight-suite.ps1' @('-Prefix', $Tag, '-Note', ($Tag + ' resumed'), '-Board', $addr, '-SshPort', "$SshPort", '-Legs', $Legs)

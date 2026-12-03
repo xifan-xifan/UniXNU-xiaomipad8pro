@@ -14,13 +14,14 @@
 #   tooling/native/normal-restart-round.ps1 -Tag nr3 -UptimeFloor 300
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Serial = '7ccdd855', [string]$Tag = 'nr',
       [int]$Tries = 1, [int]$UptimeFloor = 0, [int]$SettleLimit = 540, [string]$Log = '',
-      [string]$ConsolePort = 'COM5', [switch]$NoMonitorReset, [ValidateSet('reset', 'panic')][string]$OnHang = 'reset', [int]$FailoverFloor = 100)
+      [string]$ConsolePort = 'COM5', [switch]$NoMonitorReset, [ValidateSet('reset', 'panic')][string]$OnHang = 'reset', [int]$FailoverFloor = 100, [switch]$Witness)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
 $FB = 'out\pt33\platform-tools\fastboot.exe'
 $SSH = @('-n','-p',"$SshPort",'-i',$KEY,'-o','StrictHostKeyChecking=no',('-oUserKnownHostsFile=' + $env:TEMP + '\piano-known-hosts'),'-o','BatchMode=yes','-o','LogLevel=ERROR','-o','ConnectTimeout=8','-o','ServerAliveInterval=5','-o','ServerAliveCountMax=2')
 if (-not $Log) { $Log = 'logs\' + $Tag + '-normal-restart.log' }
+$PS = 'C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe'
 function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $Log -Value $line; $line }
 function Board([string]$c) { ((& ssh @SSH ('root@' + $Board) $c 2>&1) | ForEach-Object { "$_" }) -join ' ' }
 function Answers { return ((Board 'echo NR_UP') -match 'NR_UP') }
@@ -102,7 +103,22 @@ for ($n = 1; $n -le $Tries; $n++) {
   # k27 0079's failover resets the tablet when the restart stops on its own way, so a board that comes back at or past the deadline
   # was not restarted by its own sequence: it never reached PE_halt_restart and never flushed the disks. Honest grade: self-healed,
   # but by the deadline, not by the restart - kept out of pass so the tally says what actually happened.
-  if ($secs -ge $FailoverFloor) { $failover++; L ("try $n : FAIL-4 back after ${secs}s, at or past the piano-restart-failover deadline: the restart stopped and 0079 reset the tablet"); continue }
+  if ($secs -ge $FailoverFloor) {
+    $failover++
+    L ("try $n : FAIL-4 back after ${secs}s, at or past the piano-restart-failover deadline: the restart stopped and 0079 reset the tablet")
+    if ($Witness) {
+      # The ring that holds 0079's "last stage completed" line is overwritten as the new boot prints, so the witness runs while it is
+      # still fresh: RAM boot of our own UEFI, oem dump, decode, back to the installed set. Nothing written, nothing pressed.
+      & $PS -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'console-witness.ps1') -Tag ($Tag + 'w' + $n) -FromMacos -Board $Board -SshPort $SshPort 2>&1 |
+        ForEach-Object { L ('  witness | ' + (($_ -replace '\s+', ' '))) }
+      $wrc = $LASTEXITCODE
+      L ("  console-witness exit=$wrc, its quotes are in logs\" + $Tag + 'w' + $n + '-witness.log')
+      $again = Wait-Back
+      L ("  back after the witness: $($again[0]) after " + $again[1] + 's')
+      if ($again[0] -ne 'macos') { L "try $n : FAIL-5 lost the board after the witness round"; $failed++; break }
+    }
+    continue
+  }
   $pass++
   L ("try $n : PASS self-healed in ${secs}s, shutdown stalls +$($post.stalls - $pre.stalls), guard after: [" + $post.guard + ']')
 }

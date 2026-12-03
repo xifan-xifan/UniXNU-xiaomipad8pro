@@ -273,3 +273,8 @@ failures=0（三次冷启动、两轮往返、写盘中硬复位、槽位重新�
 - 0079 的 `last stage completed: X` 会打进 console，但 shutdown 起头 2 s 后 PianoDwc3 的 CDC-ACM 就随关机拆掉，常驻抓不到；能留下的只有 retained console ring（pstore-console=，k27 0055）。读它的现成路子在 maint-session 的 ram_test 里：`fastboot boot` 自家 RAM/UEFI 镜像 → `fastboot -s piano-uefi oem dump 9cb00000 700000` → `get_staged` → `tooling/native/xnu-log.py decode`。
 - 新腿 `tooling/native/console-witness.ps1` 把这条单独拿出来（只 RAM boot，`data-persist=0` 的 ram-dump 构建，不写盘、不动装机集）：`-Tag wit1 -FromMacos` 会先 `reset fastboot` 进 ABL，RAM boot 后取 dump、解码、按 `-Grep`（默认 `piano-restart-failover|restarting|panic|PSCI`）把命中行原样引到 `logs\<Tag>-witness.log`，再 `reboot` 回装机集。05:18 空跑：板子不在 ABL 时 exit 7，什么都不 boot。
 - 取证用镜像已从 Mac 取到本机：`out\ram-dump\boot-piano-macos-ram-A-bundled.img`（205,824,000，0079 载荷）、`boot-piano-uefi-ram-A-bundled.img`（11,837,440，sha256 `c9126f692171b53d…`）。上游 `lenzhang/UniXNU-xiaomipad8pro` 05:16 fetch：tip `5ba8df86`，`HEAD..FETCH_HEAD` 为 0，没有新东西要合。
+
+## 2026-12-04 05:2x 停机证言接进无人值守链路
+
+- `normal-restart-round.ps1 -Witness`：某一次回来落在 0079 的 deadline 之后（FAIL-4）就当场跑 `console-witness.ps1 -FromMacos`，趁 console ring 还没被新开机覆掉把 `last stage completed: X` 取回来，取完等板子回 macOS 再进下一轮； witnesses 的引文在 `logs\<Tag>w<N>-witness.log`。
+- `resume-and-accept.ps1` 现在固定给重启腿加 `-Witness`。05:20:30 起重启后的唯一一条链路 PID **126900**（`logs\ul97failover-resume.log`，等待上限 7 h）；重启动作只发生在 `Get-CimInstance ... -match '-File .*resume-and-accept'` 挑出来的旧 PID 上，别再用不含 `-File` 的过滤，否则会把自己的 shell 一起杀掉（05:19 就这么自杀过一次，导致同一时刻起了两条链，已留一条）。
