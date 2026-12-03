@@ -121,3 +121,22 @@ piano_restart_begin() takes the restart reason back to normal for a restart nobo
 a restart is under way claims it (PIANO_RESTART_CLAIMED, piano_restart_claim), which is what keeps PianoDwc3's `reset
 fastboot'' on its way to ABL fastboot; the boot guard cannot claim, because piano_restart_guard_enter only lets it write from a
 word of 0, and piano-reset-to writes long before any restart has begun. The host test drives both courses.
+## The deadline and its backstop (k27 0079, 0080)
+
+0079 gives a requested restart a deadline (`piano-restart-failover=SECS'', armed by `reboot_kernel'' and `piano_restart_begin'',
+one per boot) and a kernel thread that holds the tablet to it: it prints who asked, when the restart began, how long it has sat, the
+last halt-log stage that completed, records PRR_REQUESTED, and calls `piano_psci_reset()`. 0080 covers the case 0079 left open -
+that call coming back. It cannot be the only exit while the watchdog has keepers, because 0056''s tick, 0063''s guard ping and
+0062''s wake window each pet every 10 s and keep doing it through a restart, so a refused SMC leaves a parked boot with a
+healthy watchdog and no backstop at all. At the deadline the failover therefore holds the watchdog itself (fourth holder
+`PIANO_WDT_RESTART'', 30 s bark / 32 s bite) and freezes the pings; from then on the bite ends the boot whether or not the reset is
+honoured. `piano-restart-failover-panic=1'' panics at the deadline instead, which prints every thread into the pstore console that
+the next boot''s witness reads back; the installed line keeps the reset.
+
+The same patch makes the wait legible: every halt-log stage in `system_shutdown'' prints `piano-halt: begin <stage>'' as it is
+entered, while a restart is under way. Before this a witness could only name the last completed stage, so the four rounds of
+2026-12-04 each described the hang as an interval (proc_shutdown to sync, sync to vfs_unmountall, vfs_unmountall to if_down_all)
+rather than a place.
+
+Built and host-tested (0063''s guard test drives the fourth holder); not yet run on the tablet, whose kernel set is the acceptance
+subject - see `docs/boot-guard.md'' and `HANDOFF.md''. Patches: `patches/k27/0079-*'', `0080-*''.
