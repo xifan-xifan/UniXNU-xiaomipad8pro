@@ -1,0 +1,74 @@
+# Resume an unattended acceptance pass from whatever the tablet is doing, so one hand on the power key is the only human step:
+# find the board, get it into macOS, write the installed set, then run the legs the acceptance list is made of and build the record.
+#   tooling/native/resume-and-accept.ps1 -Tag ul97failover -ESP ul97-failover.img -Expect 8a398af6... -Legs all
+# Nothing here presses a button and nothing asks: the board is reached over USB (fastboot) or over the SSH the daily set listens on.
+# A step that fails stops the chain, because a leg run after a failure would grade something other than what it claims to grade.
+param([Parameter(Mandatory=$true)][string]$Tag,[string]$ESP = '',[string]$Expect = '',
+      [string]$Serial = '7ccdd855',[string]$Key = 'retained\backups\usb-dev-key\dev2',[int]$SshPort = 2222,
+      [int]$WaitMinutes = 360,[ValidateSet('all','colds','switches','hard','none')][string]$Legs = 'all',
+      [switch]$SkipFlash,[string]$RestartTag = '')
+$ErrorActionPreference = 'Continue'
+$D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+Set-Location $D
+$FB = 'out\pt33\platform-tools\fastboot.exe'
+$ADB = 'out\pt33\platform-tools\adb.exe'
+$PS = 'C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe'
+$LOG = 'logs\' + $Tag + '-resume.log'
+$UKH = '-oUserKnownHostsFile=' + (Join-Path $env:TEMP 'piano-known-hosts')
+function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $LOG -Encoding ascii -Value $line; $line }
+function One([string]$file, [string[]]$argv_) {
+  & $PS -NoProfile -ExecutionPolicy Bypass -File $file @argv_ 2>&1 |
+    ForEach-Object { Add-Content -Path $LOG -Encoding ascii -Value ('    ' + (($_ -replace '\s+', ' '))) }
+  return $LASTEXITCODE
+}
+function Board-Address {
+  $seen = ((& D:\python3\python.exe 'tooling\native\find-tablet.py' 2>$null) | Out-String).Trim()
+  if (-not $seen) { return '' }
+  return (($seen -split "`r?`n")[0]).Trim()
+}
+# The three ways the board can answer, in the order that costs least: fastboot over USB, the daily set's SSH, then HyperOS' adb.
+function State {
+  if (((& $FB devices 2>&1) | Out-String) -match [regex]::Escape($Serial)) { return 'fastboot' }
+  $addr = Board-Address
+  if ($addr) {
+    $SSH = @('-n', '-p', "$SshPort", '-i', $Key, '-o', 'StrictHostKeyChecking=no', $UKH, '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR', '-o', 'ConnectTimeout=6')
+    if ((((ssh @SSH ('root@' + $addr) 'echo UP' 2>&1) | Out-String) -match 'UP')) { return 'macos' }
+  }
+  if (((& $ADB devices 2>&1) | Out-String) -match [regex]::Escape($Serial)) { return 'android' }
+  return 'off'
+}
+function Wait-Any {
+  $t0 = Get-Date
+  $end = $t0.AddMinutes($WaitMinutes)
+  while ((Get-Date) -lt $end) {
+    $s = State
+    if ($s -ne 'off') { L ("the board answers as $s after " + [int]((Get-Date) - $t0).TotalSeconds + 's'); return $s }
+    Start-Sleep -Seconds 20
+  }
+  return 'off'
+}
+L ('=== resume: tag ' + $Tag + ', ESP ' + $(if ($ESP) { $ESP } else { '(no flash)' }) + ', legs ' + $Legs)
+$s = Wait-Any
+if ($s -eq 'off') { L 'nothing answered inside the wait: the board is still held by the stalled restart, and only a hand on the power key opens the door'; exit 5 }
+if ($s -eq 'fastboot') { L 'in ABL fastboot: rebooting it, which touches no partition'; & $FB -s $Serial reboot 2>&1 | Out-Null; Start-Sleep -Seconds 25; $s = Wait-Any }
+if ($s -eq 'android') { L 'HyperOS is up: asking it for the bootloader, whose default entry is the installed set'; & $ADB -s $Serial reboot bootloader 2>&1 | Out-Null; Start-Sleep -Seconds 30; & $FB -s $Serial reboot 2>&1 | Out-Null; Start-Sleep -Seconds 25; $s = Wait-Any }
+if ($s -ne 'macos') { L "the board came up as $s and the chain needs macOS: stopping here rather than grading the wrong thing"; exit 6 }
+$addr = Board-Address
+L ('macOS at ' + $addr)
+if (-not $SkipFlash) {
+  if (-not $ESP -or -not $Expect) { L 'a flash needs -ESP and -Expect: refusing to guess which set to write'; exit 7 }
+  $rc = One 'tooling\native\esp-write-round.ps1' @('-ESP', $ESP, '-Expect', $Expect, '-Tag', $Tag, '-Board', $addr)
+  L ('esp-write-round exit=' + $rc)
+  if ($rc -ne 0) { L 'the write round did not prove itself, stopping before any grading'; exit 8 }
+  $addr = Board-Address
+}
+if (-not $RestartTag) { $RestartTag = 'nr' + (($Tag -replace '[^0-9]', '') + 'x') }
+$rc = One 'tooling\native\normal-restart-round.ps1' @('-Tag', $RestartTag, '-Tries', '4', '-Board', $addr, '-SshPort', "$SshPort")
+L ('normal-restart-round exit=' + $rc + ' (0 clean, 2 parked, 3 back only at the deadline, 1 hung or lost)')
+if ($Legs -ne 'none') {
+  $rc = One 'tooling\native\overnight-suite.ps1' @('-Prefix', $Tag, '-Note', ($Tag + ' resumed'), '-Board', $addr, '-SshPort', "$SshPort", '-Legs', $Legs)
+  L ('overnight-suite exit=' + $rc)
+}
+$rc = One 'tooling\native\acceptance-summary.ps1' @('-Prefix', $Tag)
+L ('acceptance-summary exit=' + $rc + ' -> logs\' + $Tag + '-acceptance.md')
+exit 0
