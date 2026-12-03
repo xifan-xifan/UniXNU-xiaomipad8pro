@@ -59,3 +59,20 @@ ul93 在同一份镜像上出现 95 / 120 两态，与 probe 负载无关（0/16
 **同一份镜像为什么会落在两种帧周期上**：在同一次开机里每隔几分钟重复一次 60 s 探针，同时记
 `machdep.piano_gpu_state`（skinband 的 lvl/mhz）与 `machdep.piano_dpu_snapshot` 的 late/fallback 计数，
 看它是随时间退化、随温度退化，还是随开机后桌面上的窗口数退化；这决定下一步该往内核 fence、DPU 时序还是前端流水线里找。
+
+## 23:0x 两次开机的差别量到了：不是 GPU，是提交落在 vsync 之后第几毫秒
+
+把两份 probe 的逐帧记录（`frames` 列 `display_link_timestamp_s` / `cpu_submit_s` / `gpu_start` / `gpu_end`）按
+「提交比这一帧的 link 时间戳晚多少」分桶：
+
+| 那次开机 | 帧数 | 平均晚多少 | 分桶（晚 X ms : 帧数） | 平均 GPU |
+|---|---|---|---|---|
+| 119.97 Hz（`logs/ft-ul93.json`） | 7198 | 9.70 ms | 9 ms：7140 / 10 ms：54 | 2.30 ms |
+| 95.00 Hz（`logs/ft-r1.json`） | 5703 | 10.39 ms | 2 ms：700，6 ms：658，8 ms：669，10 ms：2103，14 ms：667 | 0.94 ms |
+
+快的这一次是锁死的：每一帧都在 link 之后 9.7 ms 提交，一格不差，慢的那一次同一段延迟摊在 2/6/8/10/14 ms 上。
+也就是说这两态的差别不在 GPU（快的那次 GPU 反而更忙，2.30 ms vs 0.94 ms），也不在 hold（两态都是
+tickets==ends、内核 handler 0-1 µs），而在 vsync 之后渲染服务器线程多久能把这一帧提交出去 —— 9.7 ms 只剩 3 ms 富余，
+抖 ±4 ms 就整帧滑一格，这正是慢态里每四帧一个双倍间隔的来源。
+下一步该量的是 link 回调 → commit 这一段花在哪（`waitUntilScheduled` 等的是上一帧的 scheduling handler，
+在 hold 开着的时候它就是节拍的来源），而不是再换地方问 hold。
