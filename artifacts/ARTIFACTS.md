@@ -1049,3 +1049,11 @@ ul50 与 ul47 逐字节比对：boot args 全集一致（各自 entry 行 + 自�
 |---|---|---|---|
 | `out/persistent/ul77-hold.img` | 1073741824 | `44fb40b879651bf541edb6864160625db76321d03e0c7b96ddab5cf953450600` | base `ul75-hold.img`, only `kernel.macho.trustcache` replaced; boot line byte for byte the same, kc/adt/seed unchanged, store `linux_data` LBA 117735999, seed `b2583ea517732505`; built on the Mac and checked after `scp` |
 | `out/turnip-a830/update3/kernel.macho.trustcache` | 451856 | `a894a014fa972a92?` (first 16) | `merge-trust.py` after f91f57c4 over `/tmp/ul75-installed.trustcache`: 7 modules, 18,815 hashes, `d9d2f97d` and `0a382abc` both present; `update2` (`3fa5ded9?`) is the off-by-four cache that went into `ul76-hold.img` and is not to be used |
+
+## 2026-12-03 23:1x ul85-kctime: the installed line with only the kernel collection changed
+
+| artifact | size | sha256 / CDHash | note |
+|---|---|---|---|
+| `out/persistent/ul85-kctime.img` | 1073741824 | `b6affdc7c2c16c9a0651b3b321c51d8d22315c96f00c377e314bff5fa8010c98` | base `ul84-nocontract.img` `c5d688bdb9dbc865eb3afd8061879dc7dbbf0d93b4e549ce06aa1ea51f2aa299`; of the ESP's files only `EFI/UniXNU/Payloads/kernel.macho` (`70e4ea69` to `7990bc4b`) and the `unixnu.toml` header differ, so ADT, seed, trust cache and the 700-byte boot line are the installed set's byte for byte; store `linux_data` LBA 117735999 bound, seed `b2583ea517732505`; built on the Mac with `--entry macos --root-part linux_rootfs` and `PIANO_UNIT_PROFILE=out/unit-profile/piano-7ccdd855-shim.json`'s geometry, and re-hashed after `scp` |
+| `out/k27/kc-k27-native.bin` (Mac) | 115130368 | `7990bc4bfe41de817898f42aa99105dd020b0a4e893b31bb204a6910687565f3` | the 27.3 collection with fba90903's swap-info time write (`native-gop-display-swap-time`, default on); it changed nothing a client could see (docs/results-2026-12-03-a-positive-presentation-time-did-not-move-the-glass-and-never-reached-the-client.md) |
+| `out/persistent/ul85-swaptime.img` (Mac) | 1073741824 | `eaeb6129…` (first 8) | do not flash: built without the unit profile, so its line carries `data-store-lba=117998394`, the reference unit's window for this seed rather than this unit's 117735999 |
