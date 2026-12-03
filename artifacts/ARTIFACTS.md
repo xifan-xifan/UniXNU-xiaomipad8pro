@@ -1067,3 +1067,20 @@ ul50 与 ul47 逐字节比对：boot args 全集一致（各自 entry 行 + 自�
 | `out/persistent/ul87-nocensus.img` | 1073741824 | `eeadc5c573662e4d948fb6ec5565b8a214f4f37be2ee5b8066d780cf109a816d` | base `ul86-swapblob.img`, kc/adt/seed unchanged, only `kernel.macho.trustcache` replaced (`01ea41e1…` by `merge-trust.py`, holding both plugin CDHashes); boot line byte for byte the base's, store `linux_data` LBA 117735999 bound, seed `b2583ea517732505` |
 | `out/bundle-stage/ul87/NativeAdrenoMetal` | 23338016 | sha256 `6800e8fe12b079b46518209a03be0d203b56e69198be29d5779795b8d457fc1b`, CDHash `11b97fe9a4a1c919c4b8dd040cad08b1188c4921` | frontend 0001..0017 with 0012 (import census) retired to `frontend/not-on-this-frontend/`; on the tablet since `logs/ul87bundle-bundle.log` (`PASS swap`, back after 60 s), replacing `7fdff98d…` with `.prev` as the way back |
 | `out/bundle-stage/ul87/libvulkan_freedreno.dylib` | 17667296 | `534acdc8e45aaa38c5b487f12fa35e1792acfc9e3dd44f2f3c71111082db43e1`, CDHash `abf4a177…` | unchanged from the installed bundle; pushed anyway so the pair is one unit |
+
+## 2026-12-04 05:5x ul95-holdend, ul96-restartword and ul97-failover: the three sets the records had not caught up with
+
+`ul87-nocensus` was the last ESP written into this file; three more were built after it and the set now under acceptance is the
+last of them. Each was built on the Mac in `/Users/zhangqi/Codex/upstream-tip` with `tooling/k273/build-k273-esp.py`, base
+recorded per build, unit profile `out/unit-profile/piano-7ccdd855-shim.json`, store `linux_data` LBA 117735999-124027647 bound
+and seed `b2583ea517732505` unchanged through all three; each was copied to Windows and re-hashed with `Get-FileHash`.
+
+| artifact | size | sha256 | note |
+|---|---|---|---|
+| `out/persistent/ul95-holdend.img` | 1073741824 | `ecf61390452576a090a0c44e060f4697cbe938658da1ae52d5bfca265b1ff7be` | base `ul94-holdask.img` `2054676abae6baa9...`; kernel `b7970706b799` and ADT `ea6f92034c89` as they were, only `kernel.macho.trustcache` replaced (`34a59d67fa19`, holding both plugin CDHashes so the 0021 frontend loads); the set that measured 120.00 Hz with `tickets==ends` 38972/38972 (docs/results-2026-12-03-three-leaked-holds-cost-every-frame-the-whole-fence-budget.md) |
+| `out/persistent/ul96-restartword.img` | 1073741824 | `9b3b55b70a8d1af514a996e70af93c6c64efaab3fc9f2522179bf5efceb3781c` | base `ul95-holdend.img`; kernel `3c9eb28ba80f`, ADT `7fb282efd827` from `piano-k27.adt` `ac8881a4fef5`, trust cache `688a1a9b35b5`; the retained reset record learned to carry a requested restart, which is what the failover below reads |
+| `out/persistent/ul97-failover.img` | 1073741824 | `8a398af62f94ee6eddc70a685f85ec78ffcd3dee472fb8c1c3195be27ba71501` | **the set under acceptance from 2026-12-04 05:5x** (`resume-and-accept.ps1 -Tag ul97failover`). Base `ul96-restartword.img`; of the ESP's files only `kernel.macho` (`3c9eb28b` to `185b100062dc75aaf74db5052c95317c7f7e8fbe759db53c9c90995a7222e3b3`, the 27.3 collection with k27 0079 `piano-restart-failover`) and the ADT (`2883e7f363645f9e` in, `edf0b0e9a6ab5bef` placed) change; trust cache byte for byte the base's `688a1a9b35b5`; the 700-byte macos line keeps the base's arguments and its tail gains `piano-restart-failover=120`, with `piano-touch-flip=2` as the finger verdict had set it; built per `logs/esp-ul97-failover.log` on the Mac, and the Windows copy hashes to the same value |
+
+All three records (`out/persistent/ul9{5,6,7}-*.json`) still carry `status = OFFLINE_BUILD_NOT_DEVICE_TESTED`: ul95 and ul96 each
+booted and were graded on the tablet, ul97 has not been flashed yet as of this entry, and its acceptance is what
+`logs/ul97failover-acceptance.md` will say.
