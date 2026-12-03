@@ -1043,3 +1043,9 @@ ul50 与 ul47 逐字节比对：boot args 全集一致（各自 entry 行 + 自�
 | `out/metal-stage/ul76/NativeAdrenoMetal` | 23337584 | sha256 `0e15d59ae23fb5c0a2a27c4094f4c4a849693277c8fbc364b8b3eef4cd12f964`, CDHash `0a382abcac9ab05df529130822a7c2f0e17f1f59` | frontend 0001..0014; 0014 accepts `WindowServer` as the render server in `displayhold::available()` |
 | `/tmp/ul75-installed.trustcache` (Mac) | 451804 | `22dfc4e4a40016fa…` | the cache the installed ESP really carries, read with `common.fat32_read`; `out/installed/kernel.macho.trustcache` is stale (no plugin module) and must not be the base |
 
+## 2026-12-03 09:05 ul77-hold: the same line with a trust cache that walks module by module
+
+| artifact | size | sha256 / CDHash | note |
+|---|---|---|---|
+| `out/persistent/ul77-hold.img` | 1073741824 | `44fb40b879651bf541edb6864160625db76321d03e0c7b96ddab5cf953450600` | base `ul75-hold.img`, only `kernel.macho.trustcache` replaced; boot line byte for byte the same, kc/adt/seed unchanged, store `linux_data` LBA 117735999, seed `b2583ea517732505`; built on the Mac and checked after `scp` |
+| `out/turnip-a830/update3/kernel.macho.trustcache` | 451856 | `a894a014fa972a92?` (first 16) | `merge-trust.py` after f91f57c4 over `/tmp/ul75-installed.trustcache`: 7 modules, 18,815 hashes, `d9d2f97d` and `0a382abc` both present; `update2` (`3fa5ded9?`) is the off-by-four cache that went into `ul76-hold.img` and is not to be used |
