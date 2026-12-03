@@ -1,0 +1,80 @@
+# The hold was hooked on commitAndWaitUntilSubmitted, the method the DroidVM guest's CoreAnimation calls. This board's
+# WindowServer runs the same plugin and takes no ticket at all, while a process named WindowServer that calls that method
+# itself gets 6 tickets in five commits, so what is missing is the caller, not the chain. Take the hold where macOS really
+# announces a display commit - commit, ended by the runtime's didSchedule - and let waitUntilScheduled wait for the frame
+# before this one instead of for this one's submission. The first commit also names its thread, because displayThread()
+# is a name test on a name this board has only ever read out of a sampler.
+--- a/frontend.mm
++++ b/frontend.mm
+@@ -2773,6 +2773,7 @@
+  BOOL earlyEligible;   // made by the render server's thread: its completed handlers may run at submission (see fireEarly)
+  std::vector<WatchedSource> watched;
+  std::atomic<uint64_t> holdTicket;   // the display hold its commit took (displayhold), ended once the runtime has submitted it
++ NBCommandBuffer *deferredPrevious=nil;   // the last commit that returned before its submission, waited for at waitUntilScheduled
+  std::atomic<uint64_t> surfaceTicket;   // the kernel's record of the IOSurfaces it uses (surfacesync), ended at its completion
+ }
+ @property(nonatomic) NmbCommandBuffer *handle;
+@@ -3133,6 +3134,14 @@
+  if(answer<0){char name[64]={};pthread_getname_np(pthread_self(),name,sizeof name);answer=!strncmp(name,"com.apple.coreanimation.display.",32);}
+  return answer;
+ }
++static void noteCommitThreadOnce() {
++ static std::atomic<bool> done{false};
++ bool expected=false;
++ if(!done.compare_exchange_strong(expected,true))return;
++ char name[64]={};
++ pthread_getname_np(pthread_self(),name,sizeof name);
++ NSLog(@"native-metal: first display-side commit on thread "%s" (display thread %d)",name,displayThread());
++}
+ static uint64_t take() {return displayThread() && available()?call(0):0;}
+ static void end(std::atomic<uint64_t> &ticket) {if(const uint64_t t=ticket.exchange(0))call(t);}
+ // The last commit that returned before its submission. The next one waits for it to be submitted: a frame's runtime work overlaps
+@@ -4095,15 +4104,8 @@
+ - (CFTimeInterval)kernelStartTime {return 0;}
+ - (CFTimeInterval)kernelEndTime {return 0;}
+ - (BOOL)commitAndWaitUntilSubmitted {
+- if(!self.committed && !onEncodeQueue())
+-  if(const uint64_t ticket=displayhold::take()){
+-   holdTicket=ticket;
+-   [(id<MTLCommandBuffer>)self commit];
+-   NBCommandBuffer *previous;
+-   {std::lock_guard<std::mutex> lock(displayhold::gDeferredLock);previous=displayhold::gDeferred;displayhold::gDeferred=self;}
+-   if(previous)dispatch_group_wait(previous.schedulingHandlers,DISPATCH_TIME_FOREVER);
+-   return YES;
+-  }
++ // Everything the hold does now lives in commit and waitUntilScheduled, which is where this board's CoreAnimation actually goes;
++ // a guest that calls this method gets the same sequence by asking for exactly those two steps.
+  [(id<MTLCommandBuffer>)self commit];[self waitUntilScheduled];return !self.failedLocally;
+ }
+ - (CFTimeInterval)GPUStartTime {return self.submitted && !self.failedLocally?nmb_command_buffer_gpu_time(_handle,false):0;}
+@@ -4332,6 +4334,10 @@
+ }
+ - (void)commit {
+  if(self.committed){NBLOG(@"native-metal: commit twice");return;}
++ if(!holdTicket && !onEncodeQueue() && displayThread() && (isRenderServer() || !strcmp(getprogname(),"WindowServer"))){
++  displayhold::noteCommitThreadOnce();
++  if(displayhold::available())holdTicket=displayhold::take();
++ }
+  self.committed=YES;
+  self.committedUs=nowUs();
+  commitCpu=threadCpuUs();commitTid=threadIdLow();sampleWindowClose();
+@@ -4348,6 +4354,7 @@
+  surfaceTicket=surfacesync::begin(_surfaces,_writtenSurfaces);   // before the commit returns: the caller may lock a surface next
+  ENCODE([self submit]);
+  encodeFlush();
++ if(holdTicket){std::lock_guard<std::mutex> lock(displayhold::gDeferredLock);deferredPrevious=displayhold::gDeferred;displayhold::gDeferred=self;}
+ }
+ // The runtime's half of a commit, on the encoding thread after the command buffer's encoders.
+ - (void)submit {
+@@ -4406,6 +4413,11 @@
+ }
+ - (void)waitUntilScheduled {
+  if(!self.committed)return;
++ if(holdTicket){
++  NBCommandBuffer *previous=deferredPrevious;deferredPrevious=nil;
++  if(previous)dispatch_group_wait(previous->_schedulingHandlers,DISPATCH_TIME_FOREVER);
++  return;
++ }
+  encodeDrain();
+  const uint64_t began=nowUs();
+  if(!self.failedLocally && !nmb_command_buffer_wait_scheduled(_handle)){
