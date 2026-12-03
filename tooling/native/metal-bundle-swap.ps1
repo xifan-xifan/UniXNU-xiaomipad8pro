@@ -70,13 +70,14 @@ $FB=Join-Path $D 'out\pt33\platform-tools\fastboot.exe'
 $end=(Get-Date).AddSeconds($WaitSecs); $n=0; $rearms=0
 while((Get-Date) -lt $end){
   Start-Sleep -Seconds 20; $n++
-  if(-not $back -and $rearms -lt 3 -and (((& $FB devices 2>&1)|Out-String) -match $Id)){
+  if(-not $answered -and $rearms -lt 3 -and (((& $FB devices 2>&1)|Out-String) -match $Id)){
     $rearms++; L ('the board sits in ABL fastboot ' + $rearms + '/3 after the swap reboot; rebooting it from the host')
     (& $FB -s $Id reboot 2>&1 | Out-Null); Start-Sleep -Seconds 15
   }
   $back=(SH ('codesign -dvvv ' + $BUNDLE + '/NativeAdrenoMetal 2>&1 | sed -n "s/^CDHash=//p"; sysctl -n machdep.piano_gpu_state 2>/dev/null'))
+  $answered=[bool]$back -and (($back -join ' ') -notmatch 'connect to host|timed out|refused|No route to host')
   if($back -match [regex]::Escape($ExpectCDHash)){L ('back after ' + ($n*20) + ' s on the new plugin: ' + (($back -split "`n") -join ' | ')); L 'PASS swap'; exit 0}
-  if($back){L ('tablet answered without the plugin line: ' + (($back -split "`n")[0]))}
+  if($answered){L ('tablet answered without the plugin line: ' + (($back -split "`n")[0]))}
 }
 L ('FAIL: no tablet back on the new plugin within ' + $WaitSecs + ' s; ' + $BUNDLE + '/NativeAdrenoMetal.prev is the old binary and this ESP boots it')
 exit 11
