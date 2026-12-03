@@ -1084,3 +1084,12 @@ and seed `b2583ea517732505` unchanged through all three; each was copied to Wind
 All three records (`out/persistent/ul9{5,6,7}-*.json`) still carry `status = OFFLINE_BUILD_NOT_DEVICE_TESTED`: ul95 and ul96 each
 booted and were graded on the tablet, ul97 has not been flashed yet as of this entry, and its acceptance is what
 `logs/ul97failover-acceptance.md` will say.
+
+## 2026-12-04 06:5x ul98-haltwatch (k27 0080) and a diagnostic RAM image that carries the injector
+
+| file | bytes | sha256 | what it is |
+| --- | --- | --- | --- |
+| `out/persistent/ul98-haltwatch.img` | 1073741824 | `bf40bbb14de3e38ac3ad699a42aa4f890e31a7f8cc213d956f74cf0d4ca71abc` | candidate only, not installed: base `ul97-failover.img`, the `macos` entry's 700-byte line byte for byte (so the boot arguments are identical to the set under acceptance), Data store bound at `linux_data` LBA 117735999 with seed `b2583ea517732505`, dropped 0 of the base's files. What changed is the kernel collection: `kernel-k273-0080-s0001-native.macho` (`653cde69e8881b870fcb`, k27 0080 on 0079's base) into `out/k27/kc-k27-native.bin` (`4444ee6bc82623b4d53b`), ADT `out/adt/piano-k27.adt` (`ad8b7b83a96338730b9e`), trust cache byte for byte ul97's `688a1a9b35b5` - the same kext set, so ul98 and ul97 differ by the kernel and nothing else. Built on the Mac (`logs/esp-ul98-haltwatch.log`, esp exit=0) and the Windows copy hashes the same (`Get-FileHash`). |
+| `out/ram-dump/boot-piano-macos-ram-diag-bundled.img` | 160735232 | `4549232a8a6ea399251255abb46aee0daa9c9be5cb229b6f76fdfa66efe5b24e` | the diagnostic RAM boot for the two open questions, built from ul98's collection with `data-persist=0` (volatile seed `7e9bd39b`, so it cannot touch the installed store): `piano-restart-failover=120 piano-restart-failover-panic=1` hands a parked restart to a panic, which prints every thread into the pstore console the next boot's witness reads, and `piano-touch-inject=1` lets `tooling/native/flicker-catch.ps1` drive the pointer without a finger. Built on the Mac at `out/ram-diag/` and copied to this host under its own name, because `out/ram-dump/` holds the forensic image the witness legs use. |
+
+Neither is installed: ul97-failover (`8a398af6...`) is still the set whose acceptance is running, and an acceptance pass grades one locked set.
