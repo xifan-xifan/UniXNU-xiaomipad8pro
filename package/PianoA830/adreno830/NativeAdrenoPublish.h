@@ -593,6 +593,7 @@ void native_adreno_hold_call(uint64_t ticket,uint64_t *answer);         /* take 
 bool native_adreno_hold(uint64_t want,uint32_t *outstanding,uint32_t *target,uint64_t *ends);   /* the display's query for `want` ends */
 int native_adreno_hold_line(char *line,size_t size);                     /* one line for the console and machdep.piano_gpu_hold */
 int native_adreno_open_line(char *line,size_t size);                     /* the last eight opens with their type, for machdep.piano_gpu_opens */
+int native_adreno_tunnel_line(char *line,size_t size);                   /* the frontend tunnel opens by name, for machdep.piano_gpu_tunnels */
 }
 /* Whether a tunnelled method number is forwarded to the presenter (0x7000..0x7005; M9 widened the range from 0x7003). */
 static inline bool NativeAdrenoIsHandoffMethod(uint32_t method)

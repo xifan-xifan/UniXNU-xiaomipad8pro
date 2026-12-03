@@ -295,8 +295,12 @@ extern const struct io_filter_callbacks *gIOUCFilterCallbacks;
 extern "C" {
 /* One entry per IOServiceOpen of the accelerator (not markers): who, which type, what the two sandbox gates said. */
 struct NativeAdrenoOpenRecord {char name[20]; uint32_t type, macf, res, attach, foreign;};
-struct NativeAdrenoOpenRecord native_adreno_open_log[8];
+struct NativeAdrenoOpenRecord native_adreno_open_log[32];
 volatile uint32_t native_adreno_open_log_count;
+/* The frontend's display-hold tunnel opens, by name. A boot opens that tunnel a handful of times, so all of them fit here, which the
+ * open ring cannot promise: every Metal process opens the accelerator, and the render server's open is evicted long before login. */
+char native_adreno_tunnel_names[16][20];
+volatile uint32_t native_adreno_tunnel_seq;
 /* One row per process name that opened the plugin type (NativeAdrenoClientRecord, NativeAdrenoPublish.h: the listed clients, the poster
  * extensions among them, the apps, and adrenoprobed): opens granted, refused (sandbox, cap, no free slot, hangs or a lost device),
  * closes, the slot of its live connection (0xff none), the highest GPU address its mappings reached (MiB), its last refusal, and the
@@ -1434,7 +1438,7 @@ extern "C" IOReturn native_adreno_new_user_client(IOService *provider,task_t own
     native_adreno_metal_diag.chk_macf=macf;
     native_adreno_metal_diag.chk_res=resolver;
     {
-        NativeAdrenoOpenRecord &record=native_adreno_open_log[native_adreno_open_log_count&7];
+        NativeAdrenoOpenRecord &record=native_adreno_open_log[native_adreno_open_log_count&31];
         proc_selfname(record.name,sizeof(record.name));
         record.type=type;record.macf=macf;record.res=resolver;record.attach=attach_state;record.foreign=type!=NativeAdrenoPluginOpenType;
         native_adreno_open_log_count=native_adreno_open_log_count+1;
@@ -1443,7 +1447,11 @@ extern "C" IOReturn native_adreno_new_user_client(IOService *provider,task_t own
      * displayhold and surfacesync namespaces). Neither mounts a GPU core; both speak {magic, method, payload} through externalMethod.
      * The grant follows the plugin's own rule, because a process this driver decides to serve is refused by the sandbox verdict above. */
     if(type==NativeAdrenoHandoffOpenType||type==NativeAdrenoTunnelOpenType) {
-        if(type==NativeAdrenoTunnelOpenType)__atomic_add_fetch(&native_adreno_tunnel_opens,1u,__ATOMIC_RELAXED);
+        if(type==NativeAdrenoTunnelOpenType){
+            __atomic_add_fetch(&native_adreno_tunnel_opens,1u,__ATOMIC_RELAXED);
+            const uint32_t at=__atomic_fetch_add(&native_adreno_tunnel_seq,1u,__ATOMIC_RELAXED);
+            proc_selfname(native_adreno_tunnel_names[at&15],sizeof native_adreno_tunnel_names[0]);
+        }
         if(owningTask!=kernel_task&&(macf||resolver!=uint32_t(kIOReturnSuccess))) {
             connection->setProperty("NativeSandboxGrant",kOSBooleanTrue);
             native_adreno_metal_diag.grants=native_adreno_metal_diag.grants+1;
@@ -2259,19 +2267,34 @@ extern "C" int native_adreno_hold_line(char *line,size_t size)
 
 /* Who opened this accelerator, with which type, oldest of the ring first. Whether a commit can ever return before its
  * submission turns on the render server being among them, and a sandboxed render server writes none of the plugin's own
- * notes, so this is the only place that can say so. The ring keeps eight (NativeAdrenoOpenRecord); the type shown is its low
+ * notes, so this is the only place that can say so. The ring keeps thirty-two (NativeAdrenoOpenRecord); the type shown is its low
  * 16 bits: the plugin's own, the display hand-off 0x4148, the frontend's display hold and surface sync tunnel 0x4149. */
 extern "C" int native_adreno_open_line(char *line,size_t size)
 {
     if(!line||!size)return -1;
     const uint32_t total=__atomic_load_n(&native_adreno_open_log_count,__ATOMIC_RELAXED);
-    const uint32_t first=total>8?total-8:0;
-    size_t used=(size_t)snprintf(line,size,"opens %u",total>8?8u:total);
+    const uint32_t first=total>32?total-32:0;
+    size_t used=(size_t)snprintf(line,size,"opens %u",total>32?32u:total);
     for(uint32_t i=first;i<total&&used+26<size;++i){
-        const NativeAdrenoOpenRecord&r=native_adreno_open_log[i&7];
+        const NativeAdrenoOpenRecord&r=native_adreno_open_log[i&31];
         char who[sizeof r.name+1];
         memcpy(who,r.name,sizeof r.name);who[sizeof r.name]=0;
         used+=(size_t)snprintf(line+used,size-used,",%s/%x",who,r.type&0xffff);
+    }
+    return used>0?0:-1;
+}
+/* The names behind the frontend's tunnel opens (0x4149), oldest first. Whether a commit can return before its submission depends on the
+ * render server being in this list: without it the plugin never asks the kernel for a hold ticket. */
+extern "C" int native_adreno_tunnel_line(char *line,size_t size)
+{
+    if(!line||!size)return -1;
+    const uint32_t total=__atomic_load_n(&native_adreno_tunnel_seq,__ATOMIC_RELAXED);
+    const uint32_t first=total>16?total-16:0;
+    size_t used=(size_t)snprintf(line,size,"tunnel opens %u",total>16?16u:total);
+    for(uint32_t i=first;i<total&&used+22<size;++i){
+        char who[sizeof native_adreno_tunnel_names[0]+1];
+        memcpy(who,native_adreno_tunnel_names[i&15],sizeof native_adreno_tunnel_names[0]);who[sizeof native_adreno_tunnel_names[0]]=0;
+        used+=(size_t)snprintf(line+used,size-used,",%s",who);
     }
     return used>0?0:-1;
 }

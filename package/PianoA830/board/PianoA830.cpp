@@ -1244,6 +1244,24 @@ void registerGpuOpens()
   oid.oid_descr="the last eight opens of the Adreno accelerator: the process and the open type";
   oid.oid_version=SYSCTL_OID_VERSION;sysctl_register_oid(&oid);
 }
+// machdep.piano_gpu_tunnels (root, read only): every open of the frontend's display-hold tunnel (0x4149) with the name of the process
+// that opened it (NativeAdrenoPublish.cpp). The open ring above is 32 deep and the desktop fills it before login; this one holds a
+// whole boot, so "the render server never opened the tunnel" can be read rather than inferred.
+int sysctlGpuTunnels(struct sysctl_oid *oidp,void *,int,struct sysctl_req *req)
+{
+  char line[512]={};
+  if (native_adreno_tunnel_line(line,sizeof line)) return EINVAL;
+  return SYSCTL_OUT(req,line,strlen(line));
+}
+void registerGpuTunnels()
+{
+  static struct sysctl_oid oid;
+  oid.oid_parent=&sysctl__machdep_children;oid.oid_number=OID_AUTO;
+  oid.oid_kind=int(CTLTYPE_STRING|CTLFLAG_RD|CTLFLAG_LOCKED|CTLFLAG_OID2);
+  oid.oid_name="piano_gpu_tunnels";oid.oid_handler=sysctlGpuTunnels;oid.oid_fmt="S";
+  oid.oid_descr="every open of the display-hold tunnel: the process that opened it";
+  oid.oid_version=SYSCTL_OID_VERSION;sysctl_register_oid(&oid);
+}
 // ---- the boost floor (piano-gpu-boost, machdep.piano_gpu_boost) ----------------------------------------------------------------
 volatile uint32_t gBoostEnabled;   // piano-gpu-boost=1 at start; machdep.piano_gpu_boost 0/1 at run time
 uint32_t gBoostArg;                // piano-gpu-boost=1 on the command line (never changes)
@@ -2131,6 +2149,7 @@ bool PianoA830::start(IOService *provider)
     native_adreno_hold_enable();
     registerGpuHold();
     registerGpuOpens();
+    registerGpuTunnels();
     piano_a830_note("display hold: piano-gpu-hold=1: a display thread's commit returns before its submission and the display covers the"
                     " swap with the work submitted by the hold's end (machdep.piano_gpu_hold)");
   }
