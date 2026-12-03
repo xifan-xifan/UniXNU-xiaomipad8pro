@@ -69,6 +69,24 @@ foreach ($n in 1..3) {
 $guard = GrabFiles ('logs\*' + $Stem + '*.log') 'machdep.piano_boot_guard|healthy after'
 if ($guard) { Add 'boot verdict provenance' 'evidence' $guard } else { Add 'boot verdict provenance' 'weak (boottime only)' $null }
 
+# A restart asked for from macOS: k27 0078 carries the restart reason with it and 0079 ends one that stops on its own way. The leg's
+# own tally is the verdict, and the try lines say which kind of failure it was (parked / never completed / back only at the deadline).
+$nrFiles = @(Get-ChildItem -Path 'logs\*-normal-restart.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
+$nrState = 'missing'; $nrEvidence = @()
+if ($nrFiles) {
+  $nrLog = $nrFiles[0].FullName
+  $tl = @(Select-String -Path $nrLog -Pattern 'tally: pass=')
+  $nrTally = if ($tl) { ($tl[-1].Line.Trim() -replace '^\d\d:\d\d:\d\d \| ', '') } else { '' }
+  $nrState = 'evidence'
+  if (-not $nrTally) { $nrState = 'missing' }
+  elseif ($nrTally -match 'pass=(\d+) parked=(\d+) restart-hangs=(\d+) fail=(\d+)') {
+    $nrTally = $nrTally -replace 'fail=', 'failover=0 fail='
+    if ([int]$Matches[1] -gt 0 -and [int]$Matches[2] -eq 0 -and [int]$Matches[3] -eq 0 -and [int]$Matches[4] -eq 0 -and [int]$Matches[5] -eq 0) { $nrState = 'PASS' } else { $nrState = 'FAIL' }
+  }
+  $nrEvidence = @($nrTally, ($nrFiles[0].Name + ' ' + $nrFiles[0].LastWriteTime.ToString('MM-dd HH:mm')))
+  $nrEvidence += @(Select-String -Path $nrLog -Pattern 'try \d+ : ' | ForEach-Object { $_.Line.Trim() -replace '^\d\d:\d\d:\d\d \| ', '' })
+}
+Add 'a restart asked for from macOS comes back on its own' $nrState $nrEvidence
 # The upstream defect that normal restarts report a Halt/Restart timeout: our own console logs are the evidence either way.
 # Only the last two days of captures, so the pass stays cheap as the log pile grows.
 $recent = @(Get-ChildItem (Join-Path $D 'logs\usb-console\*.log') -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt (Get-Date).AddDays(-2) } | Select-Object -First 60)
