@@ -1,0 +1,55 @@
+--- a/frontend.mm
++++ b/frontend.mm
+@@ -3093,6 +3093,19 @@
+ static CallFn gCall;
+ static unsigned gConnection,gSelector=256;
+ // 0: take a hold, answering its ticket (0 when refused); else end that ticket.
++// Why the hold never engaged, where a reader can actually find it: with /private/var/ngpu/debug/hold-log present, every
++// process that loads the plugin appends its own verdicts to /private/var/ngpu/debug/hold-<progname>.txt. NSLog's destination on
++// this board carries none of the plugin's lines, and a launchd job's stderr goes nowhere, so a gate that closed left the boot
++// silent. 400 lines per process, then silence; without the file this costs one access() per note.
++static void holdNote(const char *what,const char *detail,unsigned long long code) {
++ static FILE *log=nullptr; static bool tried=false; static unsigned lines=0;
++ if(!tried){ tried=true; if(access("/private/var/ngpu/debug/hold-log",F_OK)==0){
++   char path[160]; snprintf(path,sizeof path,"/private/var/ngpu/debug/hold-%s.txt",getprogname()); log=fopen(path,"ae"); } }
++ if(!log || lines>=400) return; ++lines;
++ char name[64]={}; pthread_getname_np(pthread_self(),name,sizeof name);
++ fprintf(log,"%llu %s %s code=%llu pid=%d thread=%s\n",(unsigned long long)nowUs(),what,detail?detail:"-",code,getpid(),name);
++ fflush(log);
++}
+ static uint64_t call(uint64_t ticket) {
+  uint32_t in[4]={0x4e544e4cu,0x7200+10};   // the tunnel's magic and the method (DROIDVM_VIRTGPU_METHOD + the hold op)
+  memcpy(in+2,&ticket,sizeof ticket);
+@@ -3101,7 +3114,7 @@
+ }
+ static bool available() {
+  static const bool ok=[]{
+-  auto gate=[](const char *what,int detail){NSLog(@"native-metal: display hold gate %s (%d, pid %d)",what,detail,getpid());return false;};
++  auto gate=[](const char *what,int detail){holdNote("gate",what,(unsigned long long)detail);NSLog(@"native-metal: display hold gate %s (%d, pid %d)",what,detail,getpid());return false;};
+   if(!gEncodeThread)return gate("no encode thread",0);
+   if(!(isRenderServer() || !strcmp(getprogname(),"WindowServer")))return gate("not the render server",0);
+   if(access("/private/var/ngpu/debug/no-display-hold",F_OK)==0)return gate("the debug file",0);
+@@ -3122,6 +3135,7 @@
+   const uint64_t ticket=call(0);   // a kernel without holds refuses the op
+   if(!ticket)return gate("the kernel refused the first ticket",0);
+   call(ticket);
++  holdNote("hold on","first ticket",0);
+   NSLog(@"native-metal: commits return before submission (display holds)");
+   return true;
+  }();
+@@ -3140,6 +3154,7 @@
+  if(!done.compare_exchange_strong(expected,true))return;
+  char name[64]={};
+  pthread_getname_np(pthread_self(),name,sizeof name);
++ holdNote("first commit thread",name,displayThread());
+  NSLog(@"native-metal: first display-side commit on thread %s (display thread %d)",name,displayThread());
+ }
+ static uint64_t take() {return displayThread() && available()?call(0):0;}
+@@ -4337,6 +4352,7 @@
+  if(!holdTicket && !onEncodeQueue() && displayhold::displayThread() && (isRenderServer() || !strcmp(getprogname(),"WindowServer"))){
+   displayhold::noteCommitThreadOnce();
+   if(displayhold::available())holdTicket=displayhold::take();
++  displayhold::holdNote("commit",nullptr,holdTicket?1:0);
+  }
+  self.committed=YES;
+  self.committedUs=nowUs();
