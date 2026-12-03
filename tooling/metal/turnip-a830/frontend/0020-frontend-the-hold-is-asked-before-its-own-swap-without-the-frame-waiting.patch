@@ -1,0 +1,101 @@
+# 0019 took the hold onto the encode queue and the frame period followed it: p50 stayed exactly 8.33 ms, but every fourth
+# interval became a double one, and the same image with the same probe read 95 Hz where an hour earlier it had read 119.97.
+# It is not the GPU and not the load (0/16/32 gave 94.9/95.0/95.2): the swap, not the commit, is what counts holds.
+# NativeGopDisplay.cpp's holdWantAtSwap takes `ends + outstanding` the moment a swap arrives and holdCoverFence then waits
+# 1 ms at a time for that many ends, so a hold asked on the encode queue can land after the swap it belongs to and the copy
+# thread pays it in whole vsyncs. Ask from a thread of our own, started by commit: the render server's thread pays a store
+# and a signal, the hold is on the books long before this frame can reach the glass, and nothing on the frame's path waits.
+
+index a49918d..4afaac7 100644
+--- a/frontend.mm
++++ b/frontend.mm
+@@ -2760,6 +2760,7 @@ @interface NBCommandBuffer : NBObject {
+  std::vector<WatchedSource> watched;
+  std::atomic<uint64_t> holdTicket;   // the display hold its commit took (displayhold), ended once the runtime has submitted it
+  BOOL holdWanted;   // this frame's commit will hold the display; the ticket itself arrives on the encode queue, so the thread that builds the next frame never waits for the round trip (0019)
++ uint32_t holdSlot;   // 0 = none, else the displayhold ring slot this frame's ticket arrives in (0020)
+  NBCommandBuffer *deferredPrevious;   // the last commit that returned before its submission, waited for at waitUntilScheduled (nil ivars start clear)
+  std::atomic<uint64_t> surfaceTicket;   // the kernel's record of the IOSurfaces it uses (surfacesync), ended at its completion
+ }
+@@ -3173,6 +3174,43 @@ static void noteCommitThreadOnce() {
+ // Take a hold from a thread that is not the display thread (0019). take() asks who is calling because a commit from a
+ // worker must not hold the display; here the caller has already decided, on the queue that submits the frame anyway.
+ static uint64_t askOffThread() {return available()?call(0):0;}
++// 0020: the hold is asked from here, a thread of our own, so a commit neither waits for it nor leaves it to arrive after its own
++// swap. NativeGopDisplay.cpp holdWantAtSwap takes `ends + outstanding` as the swap arrives, and holdCoverFence then waits 1 ms at
++// a time for that many ends - so a hold asked on the encode queue can land after the swap it belongs to, and the copy thread
++// covers the difference in whole vsyncs. That is how one image and one probe read 119.97 Hz on one boot and 95 Hz on the next,
++// independent of the probe's load (0/16/32 gave 94.9/95.0/95.2, p50 exactly 8.33 ms throughout).
++static std::atomic<uint64_t> gAskRing[64];   // the pending marker, then this frame's ticket, then 0 once it has been ended
++static const uint64_t gAskPending=~0ull;
++static pthread_mutex_t gAskLock=PTHREAD_MUTEX_INITIALIZER;
++static pthread_cond_t gAskWake=PTHREAD_COND_INITIALIZER;
++static pthread_t gAskThread;
++static int gAskJobs[128],gAskWrite,gAskRead;
++static void *askRun(void *) {
++ for(;;){ int job;
++  pthread_mutex_lock(&gAskLock);
++  while(gAskRead==gAskWrite)pthread_cond_wait(&gAskWake,&gAskLock);
++  job=gAskJobs[gAskRead++&127];
++  pthread_mutex_unlock(&gAskLock);
++  gAskRing[job&63].store(askOffThread());
++ }
++}
++static uint32_t askSoon() {
++ static pthread_once_t started=PTHREAD_ONCE_INIT; static std::atomic<uint32_t> seq{0};
++ pthread_once(&started,[](){pthread_create(&gAskThread,nullptr,askRun,nullptr);});
++ const uint32_t one=seq.fetch_add(1)+1;
++ gAskRing[(one-1)&63].store(gAskPending);
++ pthread_mutex_lock(&gAskLock); gAskJobs[gAskWrite++&127]=(int)(one-1); pthread_mutex_unlock(&gAskLock);
++ pthread_cond_signal(&gAskWake);
++ return one;
++}
++// The end waits for the ask, which is microseconds behind a commit that already returned; the ceiling is a safety net for a queue
++// that is backed up, and a hold still pending there is left for the next reader rather than ended with the marker.
++static void endSlot(uint32_t &slot) {
++ if(!slot)return; std::atomic<uint64_t> &ring=gAskRing[(slot-1)&63];
++ for(int i=0;i<200&&ring.load()==gAskPending;++i)usleep(25);
++ if(ring.load()==gAskPending)return;
++ end(ring); slot=0;
++}
+ // The last commit that returned before its submission. The next one waits for it to be submitted: a frame's runtime work overlaps
+ // the next frame's CoreAnimation work, and no more (without it the display thread went on a frame each refresh while the encoding
+ // thread fell further behind).
+@@ -4292,7 +4330,7 @@ - (void)encodeSignalEvent:(id<MTLEvent>)event value:(uint64_t)value {[self event
+ - (void)encodeWaitForEvent:(id<MTLEvent>)event value:(uint64_t)value {[self event:event value:value signal:false];}
+ // The runtime has submitted the work. Deliver scheduling without waiting for GPU completion.
+ - (void)didSchedule {
+- displayhold::end(holdTicket);
++ displayhold::endSlot(holdSlot);
+  {
+   const uint64_t took=nowUs()-self.committedUs;
+   std::lock_guard<std::mutex> lock(gCommitLock);
+@@ -4313,7 +4351,7 @@ - (void)didSchedule {
+ }
+ // After completion (or a refusal): invalidate the CPU's view of imported surfaces, then completed handlers, once.
+ - (void)finish {
+- displayhold::end(holdTicket);   // a command buffer that never scheduled (a refusal) holds no swap back
++ displayhold::endSlot(holdSlot);   // a command buffer that never scheduled (a refusal) holds no swap back
+  surfacesync::end(surfaceTicket);   // its GPU work is done: a lock of its surfaces waits for it no more
+  flushSurfaces(_surfaces);
+  // Actual GPU completion (or a local refusal that never submitted) is the
+@@ -4366,7 +4404,7 @@ - (void)commit {
+  if(displayhold::commitProbe())displayhold::holdNote("commit",nullptr,(unsigned long long)(onEncodeQueue()+2*displayhold::displayThread()+4*(isRenderServer()?1:0)));
+  if(!holdTicket && !onEncodeQueue() && displayhold::displayThread() && (isRenderServer() || !strcmp(getprogname(),"WindowServer"))){
+   displayhold::noteCommitThreadOnce();
+-  if(displayhold::available())holdWanted=true;
++  if(displayhold::available()){holdWanted=true;holdSlot=displayhold::askSoon();}
+   displayhold::holdNote("commit hook",nullptr,holdWanted?1:0);
+  }
+  self.committed=YES;
+@@ -4389,10 +4427,6 @@ - (void)commit {
+ }
+ // The runtime's half of a commit, on the encoding thread after the command buffer's encoders.
+ - (void)submit {
+- if(holdWanted && !holdTicket) {   // 0019: the hold's round trip, moved off the thread that has to build the next frame
+-  const uint64_t began=nowUs();holdTicket=displayhold::askOffThread();
+-  static unsigned asks=0; if((++asks%120)==1)displayhold::holdNote("ask wall",nullptr,(unsigned long long)(nowUs()-began));
+- }
+  if(!self.encodeFailure) {
+   flushSurfaces(_surfaces);
+   if(getenv("METAL2VULKAN_YCBCR_PLANES_ONLY"))for(NBTexture *texture in _surfaces)
