@@ -287,3 +287,10 @@ failures=0（三次冷启动、两轮往返、写盘中硬复位、槽位重新�
 - 面板的闪烁在 05:40 前后自己停了，板子仍旧谁也够不着、也没人碰它 —— 再给「闪烁是状态」记一个点。
 - 主机侧坑（重要）：`capture-com.ps1 -Resident` 两个常驻（PID 130448、125552）从 03:38 到 05:30 写了 0 字节，同期我新开 COM5 12 s 就收 327 KB；05:33 已把这两个进程停了，**链在跑的时候 COM 口留给 `console-witness.ps1`，别再并排挂常驻**。
 - 机主只需要做一件事：长按电源键（15-20 s）强制断电，再按一下开机。之后的写装机集、四趟重启轮（带 witness）、三冷启动、两趟往返、写盘中硬复位、验收表都由 PID 133000 的 `resume-and-accept.ps1 -Tag ul97failover` 自己跑，日志 `logs\ul97failover-resume.log`。
+
+## 2026-12-04 05:5x 链重挂 PID 127464，装机集写完之后、重启轮之前先补 A/B 额度
+
+- `resume-and-accept.ps1` 多了 `tooling\native\slot-rearm.ps1` 这一腿（在 esp-write-round 之后、normal-restart-round 之前，`-SkipReArm` 可关）：剩 `slot-retry-count:a 6 / successful:a no`，四趟重启轮加三冷启动一台机器花不到，12-03 就是中途花光的（见那天的 results 文件）。slot-rearm 走 `tooling\persist\maint-session.py` 的 `slot-success-crc` 标 bit 54，动手前先把 LUN 4 的两份 GPT 各备份一份；它要靠 console 的 `reset fastboot` 进 ABL，所以 COM 口得空着。
+- 这一腿的判决：`exit 1`（回不到 macOS）才停链；`exit 3`（标志读不到）只记一条日志继续，因为真花光也是在 ABL 里被主机捞回来（`fastboot --set-active=a`），05:13 那种「整条链不肯走」才是更坏的结果。
+- 05:33 已停掉两个 0 字节的常驻抓取（PID 130448、125552），COM5/6/7 空着留给 `console-witness.ps1`；要挂常驻就别在链跑的时候挂。
+- 机主只需要做一件事：长按电源键 15-20 s 强制断电，再按一下开机；后面写 ul97、补额度、四趟重启轮（带 witness）、三冷启动、两趟往返、写盘中硬复位、验收表都由 127464 自己跑，日志 `logs\ul97failover-resume.log`。

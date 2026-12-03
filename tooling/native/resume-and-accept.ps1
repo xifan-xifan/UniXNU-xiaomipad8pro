@@ -69,7 +69,8 @@ if (-not $SkipReArm) {
   if (-not $addr) { $addr = Board-Address }
   $rc = One 'tooling\native\slot-rearm.ps1' @('-Board', $addr, '-SshPort', "$SshPort", '-Key', $Key)
   L ('slot re-arm before the legs exit=' + $rc)
-  if ($rc -ne 0) { L 'the slot did not come back armed, stopping before the legs spend a budget that would run out mid-chain'; exit 9 }
+  if ($rc -eq 1) { L 'the re-arm leg could not bring the board back to macOS: stopping before the legs grade the wrong thing'; exit 9 }
+  if ($rc -ne 0) { L ('the re-arm leg left the A/B flags unreadable (exit ' + $rc + '); the legs go ahead, because a mid-chain park is caught in ABL by a host and the suite re-arms at the end') }
   $addr = Board-Address
 }
 if (-not $RestartTag) { $RestartTag = 'nr' + (($Tag -replace '[^0-9]', '') + 'x') }
