@@ -14,7 +14,7 @@
 #   tooling/native/normal-restart-round.ps1 -Tag nr3 -UptimeFloor 300
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Serial = '7ccdd855', [string]$Tag = 'nr',
       [int]$Tries = 1, [int]$UptimeFloor = 0, [int]$SettleLimit = 540, [string]$Log = '',
-      [string]$ConsolePort = 'COM5', [switch]$NoMonitorReset, [ValidateSet('reset', 'panic')][string]$OnHang = 'reset')
+      [string]$ConsolePort = 'COM5', [switch]$NoMonitorReset, [ValidateSet('reset', 'panic')][string]$OnHang = 'reset', [int]$FailoverFloor = 100)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
@@ -43,8 +43,8 @@ function Parse([string]$s) {
   if ($s -notmatch 'GUARD (.+?) STARTED (\S+) UP_AT (\d+) (\d+) STALLS (\d+)') { return $null }
   return @{ guard = $Matches[1]; started = $Matches[2]; now = [int64]$Matches[3]; boot = [int64]$Matches[4]; stalls = [int]$Matches[5] }
 }
-L ("=== normal restart: $Tries tries, uptime floor $UptimeFloor s, settle limit $SettleLimit s")
-$pass = 0; $parked = 0; $failed = 0; $hung = 0
+L ("=== normal restart: $Tries tries, uptime floor $UptimeFloor s, settle limit $SettleLimit s, failover floor $FailoverFloor s")
+$pass = 0; $parked = 0; $failed = 0; $hung = 0; $failover = 0
 for ($n = 1; $n -le $Tries; $n++) {
   if (-not (Answers)) { L "try $n : board not reachable, waiting"; if ((Wait-Back)[0] -ne 'macos') { L "try $n : FAIL-0 unreachable"; $failed++; continue } }
   $pre = Parse (Board $PROBE)
@@ -99,10 +99,15 @@ for ($n = 1; $n -le $Tries; $n++) {
   if (-not $post) { L "try $n : FAIL-1 the board answers but its state line did not parse"; $failed++; break }
   if ($post.boot -le $pre.boot) { L 'FAIL-2 the boot time did not move: the board never went through a restart'; $failed++; break }
   if ($rescued -eq 'yes') { L ("try $n : PARKED-RESCUED (a host opened the door), ${secs}s to park; grade FAIL for self-healing"); continue }
+  # k27 0079's failover resets the tablet when the restart stops on its own way, so a board that comes back at or past the deadline
+  # was not restarted by its own sequence: it never reached PE_halt_restart and never flushed the disks. Honest grade: self-healed,
+  # but by the deadline, not by the restart - kept out of pass so the tally says what actually happened.
+  if ($secs -ge $FailoverFloor) { $failover++; L ("try $n : FAIL-4 back after ${secs}s, at or past the piano-restart-failover deadline: the restart stopped and 0079 reset the tablet"); continue }
   $pass++
   L ("try $n : PASS self-healed in ${secs}s, shutdown stalls +$($post.stalls - $pre.stalls), guard after: [" + $post.guard + ']')
 }
-L ("tally: pass=$pass parked=$parked restart-hangs=$hung fail=$failed of $Tries")
+L ("tally: pass=$pass parked=$parked restart-hangs=$hung failover=$failover fail=$failed of $Tries")
+if ($failover -gt 0) { exit 3 }
 if ($failed -gt 0) { exit 1 }
 if ($parked -gt 0) { exit 2 }
 exit 0
