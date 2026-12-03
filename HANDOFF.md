@@ -1,3 +1,8 @@
+## 2026-12-04 00:3x 我把轴判决的 live 文件覆盖掉了，已从 ul92 还原；上下方向在不同开机之间会翻，是另一条待办的间歇故障
+
+- 00:00 那发 `touch-axis-probe -Judge -Axis ud` 一tap 都没采到（机主不在玻璃前，控制台静止平面 `delta -11..+17`），但它照样写了 `logs\touch-axis-ud-live.json`，把 ul92 那份真判决顶掉了 —— `acceptance-summary.ps1:116` 读的就是这两个 `-live.json`。已用 `logs\touch-axis-ul92-{ud,lr}.json` 还原 `ud-live`/`lr-live`/`latest`，那两枚是 `state normal`、`method owner-hand`、`flip 2`、`inject off`、boot `1796300397`（装机集 ul92-holdus）。**当前装机集上的判决仍然欠**，下一次机主在玻璃前 40 秒就能补上；空判决别再覆盖有判决的 live 文件（`logs\touch-axis-ul95ud.json` 保留那次的空结果作记录）。
+- 值得单独立一条：同一个 `piano-touch-flip=2`，机主在 ul92 那开机说方向对，稍晚在 ul93/ul95 的开机又说「触摸上下又反了」，再后又报「触摸怎么没了」。也就是说触摸方向/触摸本身在不同开机之间会自己翻或消失，和闪烁、好坏态是同一族「按开机抽签」的现象。抓到它的办法和闪烁一样：机主在玻璃前那 40 秒里同时留坐标采样（`logs\axis-live.ps1`）和原始平面包络，别只信一次判决。
+
 ## 2026-12-04 00:3x 找到一条有根的嫌疑：flip 模式在面板还在扫描这块 surface 时就把 swap 判完成
 
 - `DpuFlip.cpp:382-389`「current follows only a latch」+ `DpuFlip.h:357 waitLatch()` + `cfg.latchMs`（默认 50 ms）说明 `dpuFlip()` 是**等 latch 才返回**；返回后 `jobDoneAction` 立刻完成这发 swap。`docs/drivers/native-gop-display.md` §5a 那句「Flip mode has always used `=2` (the surface it replaces is free once the new one latched)」讲的是被换掉的 A 可以回收，没说刚上屏的 B —— 但完成这发 swap 同时告诉 WindowServer「B 也可以复用了」，而 `current` 就是 B，面板接下来每个周期都在从内存里读 B。拷贝路径没这问题（我们只读 WS 的 surface，面板扫的是我们自己的 backing），所以这正好解释「只有直接翻页才会闪」。
