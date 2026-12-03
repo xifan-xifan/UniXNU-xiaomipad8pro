@@ -161,3 +161,9 @@ DPU `clean: shown` 7590 帧 / 65.8 s = **玻璃上 115.31 Hz**，WindowServer CP
 `overnight-suite -Prefix ul95acc -Legs all` 接在它后面跑。已经绿过的：`-Prefix ul93acc -Legs all` 在 ul93 上
 failures=0（三次冷启动、两轮往返、写盘中硬复位、槽位重新武装，21:10:30-21:45:23）。
 还欠：白天的 `daily-checks -Audio`、ul93/ul95 上的手指判决（旋钮未动，现挂 ul92 那份）、设备内菜单那条要机主按键的腿。
+
+`23:3x` 补：只推插件重启的这次开机，0021 连着五次 60 s 探针都是 **120.00 Hz（p50/p99 8.33/8.33 ms，missed 0/0/0/0/1）**，
+`tickets==ends` 38972/38972 —— 前面 78 Hz 是上一次开机（ESP 整盘写入 + 首次登录 + 桌面留着 TextEdit/VTDecoder）的状态。
+现在装机集定为 **ESP `ul95-holdend` `ecf61390…` + 插件 0021 `acbc2022…`**（顺序正确：hold 在 swap 之前问，主线程不等回执，不漏票），
+`23:3x` 起在它上面跑 `overnight-suite.ps1 -Prefix ul95fixacc -Legs all`（三次冷启动 + 两轮往返 + 写盘中硬复位 + 槽位重新武装；
+之前 `-Prefix ul95acc` 那次的 cold1/2/3 与 sw1-android 跑的是 0019 插件，不算这套的数）。

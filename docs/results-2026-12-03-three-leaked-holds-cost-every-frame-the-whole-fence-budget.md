@@ -76,3 +76,23 @@ tickets==ends、内核 handler 0-1 µs），而在 vsync 之后渲染服务器�
 抖 ±4 ms 就整帧滑一格，这正是慢态里每四帧一个双倍间隔的来源。
 下一步该量的是 link 回调 → commit 这一段花在哪（`waitUntilScheduled` 等的是上一帧的 scheduling handler，
 在 hold 开着的时候它就是节拍的来源），而不是再换地方问 hold。
+
+## 23:3x 同一次开机连着量五次：0021 就是 120 Hz，之前的 78 是上一次开机的事
+
+插件换成 0021（CDHash `acbc2022…`）之后那一次开机（22:47 那次，走的是完整 ESP 写入 + 首次登录）量到 77.7-78.6 Hz；
+23:14 只推插件重启的这一次开机，连着五次 60 s 探针：
+
+| 次序 | target cadence | p50 / p99 | missed vsync | link 回调 |
+|---|---|---|---|---|
+| 1-4 | 120.00 Hz | 8.33 / 8.33 ms | 0 | 7201 / 7200 / 7200 / 7200 |
+| 5 | 119.98 Hz | 8.33 / 8.33 ms | 1 | 7199 |
+
+`machdep.piano_gpu_hold` 在这一万多次提交之后仍是 `tickets == ends`（38972/38972、`0 with nothing held`）；
+中途读到过一次 `1 outstanding` 不是漏票 —— 0021 在 commit 与 didSchedule 之间本来就会有一张活着的票，
+`outstanding` 在这版里不能当漏票探针（0020 那种"永远 3 张"才是漏）。
+
+于是 78 / 95 / 120 三个数不是三个版本的差别，而是**同版本在不同开机下的两态**：目前两次好态都出现在
+「只推插件、重启后安静几分钟」之后，两次坏态（78、95）都出现在「ESP 整盘写入 + 首次登录 + 桌面里还留着
+TextEdit / VTDecoderXPCService / openAndSavePanelService 这些进程」之后（那几次的 `machdep.piano_gpu_tunnels`
+名册里都有它们，好态那次没有）。所以下一个要做的不是再改 hold，而是在同一块好态的板上开一个窗口再量一次，
+看每帧的合成面数是不是那把锁；这条要在机主不在跟前沿着做，改一版少一版不如先把这个开关找出来。
