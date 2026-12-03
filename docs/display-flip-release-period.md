@@ -42,6 +42,8 @@ would move it from hypothesis to fact:
    band outside the rows the pointer swept, is a frame the panel showed half-drawn. Pointer motion has to come
    from a finger (a CGEvent drag posted over ssh never reaches WindowServer: before/after stills diff to 0), or
    from `piano-touch-inject=1`.
+
+`tooling/native/flicker-catch.ps1` now plays that motion itself: it drives back-and-forth slides through `machdep.piano_touch_inject` on a boot that carries the argument, runs `panel-drag-shots.ps1 -NoDrag` over them in both stages, and prints the worst idle and drag-pair difference as a share of the panel. Steps 1 and 2 therefore need no eyes on the glass, only a diagnostic line with `piano-touch-inject=1`.
 2. Cross-check the copy path, which is immune for the reason above: `machdep.native_gop_flip_lossless=0` makes
    every frame a copy, live, no reflash. If the flicker is gone in that stage and back when it is restored to 1,
    the flip path owns it. This is stage S3 of `tooling/native/display-flip-ladder.ps1`.
