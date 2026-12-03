@@ -9,13 +9,13 @@ param([int]$WaitMinutes=480,[string]$Id='7ccdd855',[string]$Board='192.168.31.98
       [string]$ESP='ul77-hold.img',[string]$Expect='44fb40b879651bf541edb6864160625db76321d03e0c7b96ddab5cf953450600',
       [string]$Tag='ul77hold',[string]$Stage='out\metal-stage\ul76',
       [string]$PluginSha='0e15d59ae23fb5c0a2a27c4094f4c4a849693277c8fbc364b8b3eef4cd12f964',
-      [string]$PluginCD='0a382abcac9ab05df529130822a7c2f0e17f1f59',[switch]$NoChecks,[switch]$NoWrite)
+      [string]$PluginCD='0a382abcac9ab05df529130822a7c2f0e17f1f59',[string]$LogName='logs\ul77-resume.log',[switch]$NoChecks,[switch]$NoWrite)
 $ErrorActionPreference='Continue'
 $D=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $KEY=Join-Path $D 'retained\backups\usb-dev-key\dev2'
 $KH=Join-Path $env:TEMP 'piano-known-hosts'
 $F=Join-Path $D 'out\pt33\platform-tools\fastboot.exe'
-$LOG=Join-Path $D 'logs\ul77-resume.log'
+$LOG=Join-Path $D $LogName
 Set-Location $D
 function L([string]$m){$l=(Get-Date -Format 'HH:mm:ss')+' | '+$m; Add-Content -Path $LOG -Value $l; Write-Output $l}
 function Str($b){($b|ForEach-Object{"$_"}) -join ' '}
