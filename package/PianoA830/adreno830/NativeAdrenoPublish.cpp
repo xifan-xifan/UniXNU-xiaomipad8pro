@@ -2256,6 +2256,25 @@ extern "C" int native_adreno_hold_line(char *line,size_t size)
         (unsigned long long)__atomic_load_n(&holdEnds,__ATOMIC_RELAXED),
         __atomic_load_n(&holdLate,__ATOMIC_RELAXED),__atomic_load_n(&holdTarget,__ATOMIC_RELAXED))>0?0:-1;
 }
+
+/* Who opened this accelerator, with which type, oldest of the ring first. Whether a commit can ever return before its
+ * submission turns on the render server being among them, and a sandboxed render server writes none of the plugin's own
+ * notes, so this is the only place that can say so. The ring keeps eight (NativeAdrenoOpenRecord); the type shown is its low
+ * 16 bits: the plugin's own, the display hand-off 0x4148, the frontend's display hold and surface sync tunnel 0x4149. */
+extern "C" int native_adreno_open_line(char *line,size_t size)
+{
+    if(!line||!size)return -1;
+    const uint32_t total=__atomic_load_n(&native_adreno_open_log_count,__ATOMIC_RELAXED);
+    const uint32_t first=total>8?total-8:0;
+    size_t used=(size_t)snprintf(line,size,"opens %u",total>8?8u:total);
+    for(uint32_t i=first;i<total&&used+26<size;++i){
+        const NativeAdrenoOpenRecord&r=native_adreno_open_log[i&7];
+        char who[sizeof r.name+1];
+        memcpy(who,r.name,sizeof r.name);who[sizeof r.name]=0;
+        used+=(size_t)snprintf(line+used,size-used,",%s/%x",who,r.type&0xffff);
+    }
+    return used>0?0:-1;
+}
 /* UniXNU-piano (macOS 27): the hang verdict's snapshot (A830Recovery::capture plus the orchestrator's CP pipe and SMMU registers) as
  * three console lines, what a hang after login has to be read from: the cause, the fences, the ring pointers, where BR's IB1/IB2 stood,
  * the pipes' fault and protect status and the GPU bank's last fault. Once per recovery or loss (A830Recovery: two recoveries a minute). */

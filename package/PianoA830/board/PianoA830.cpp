@@ -1225,6 +1225,25 @@ void registerGpuHold()
   oid.oid_descr="display holds: outstanding tickets, ends and the fence the display must cover";
   oid.oid_version=SYSCTL_OID_VERSION;sysctl_register_oid(&oid);
 }
+
+// machdep.piano_gpu_opens (root, read only): the last eight opens of this accelerator with their type (NativeAdrenoPublish.cpp).
+// The display hold depends on the render server having opened the hold tunnel (0x4149), and the plugin cannot say so from inside a
+// sandbox that refuses its note file, so this answers the question the plugin's notes could not.
+int sysctlGpuOpens(struct sysctl_oid *oidp,void *,int,struct sysctl_req *req)
+{
+  char line[512]={};
+  if (native_adreno_open_line(line,sizeof line)) return EINVAL;
+  return SYSCTL_OUT(req,line,strlen(line));
+}
+void registerGpuOpens()
+{
+  static struct sysctl_oid oid;
+  oid.oid_parent=&sysctl__machdep_children;oid.oid_number=OID_AUTO;
+  oid.oid_kind=int(CTLTYPE_STRING|CTLFLAG_RD|CTLFLAG_LOCKED|CTLFLAG_OID2);
+  oid.oid_name="piano_gpu_opens";oid.oid_handler=sysctlGpuOpens;oid.oid_fmt="S";
+  oid.oid_descr="the last eight opens of the Adreno accelerator: the process and the open type";
+  oid.oid_version=SYSCTL_OID_VERSION;sysctl_register_oid(&oid);
+}
 // ---- the boost floor (piano-gpu-boost, machdep.piano_gpu_boost) ----------------------------------------------------------------
 volatile uint32_t gBoostEnabled;   // piano-gpu-boost=1 at start; machdep.piano_gpu_boost 0/1 at run time
 uint32_t gBoostArg;                // piano-gpu-boost=1 on the command line (never changes)
@@ -2111,6 +2130,7 @@ bool PianoA830::start(IOService *provider)
   if (bootArg("piano-gpu-hold", 0)) {
     native_adreno_hold_enable();
     registerGpuHold();
+    registerGpuOpens();
     piano_a830_note("display hold: piano-gpu-hold=1: a display thread's commit returns before its submission and the display covers the"
                     " swap with the work submitted by the hold's end (machdep.piano_gpu_hold)");
   }
