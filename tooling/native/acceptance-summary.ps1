@@ -110,6 +110,9 @@ if ($daily) { Add 'daily instruments' 'evidence' $daily } else { Add 'daily inst
 $flip = GrabFiles ('logs\' + $Stem + '*-daily.log') 'touch flip configured:'
 $cfgline = [string](@($flip | Select-Object -Last 1))
 $liveFlip = [regex]::Match($cfgline, 'piano-touch-flip=([0-9a-z]+)').Groups[1].Value
+# The boot the graded pass ran on, so a verdict taken days earlier cannot satisfy the axis row.
+$bline = [string](@(GrabFiles ('logs\' + $Stem + '*-daily.log') 'touch boot: [0-9]+') | Select-Object -Last 1)
+$liveBoot = [regex]::Match($bline, 'touch boot: (\d+)').Groups[1].Value
 $axis = GrabFiles ('logs\' + $Stem + '*-daily.log') 'touch axis (ud|lr) measured:|touch axis (ud|lr): (FAIL|PASS)'
 $astate = 'missing'; $av = @()
 foreach ($ax in 'ud', 'lr') {
@@ -125,6 +128,9 @@ foreach ($ax in 'ud', 'lr') {
   if ($minj -and $minj -ne 'off' -and $minj -ne '0') { $astate = 'FAIL'; $av += ($one + ' -> the driver was playing scripted frames (piano-touch-inject=' + $minj + '), which measures nothing on the glass'); continue }
   if (-not $mflip) { $astate = 'FAIL'; $av += ($one + ' -> no recorded configuration'); continue }
   if ($liveFlip -and $mflip -ne $liveFlip) { $astate = 'FAIL'; $av += ($one + ' -> measured under ' + $mflip + ', this set runs ' + $liveFlip); continue }
+  $jboot = [regex]::Match($txt, '"boot"\s*:\s*(\d+)').Groups[1].Value
+  if (-not $jboot) { $astate = 'FAIL'; $av += ($one + ' -> recorded before verdicts carried their boot'); continue }
+  if ($liveBoot -and $jboot -ne $liveBoot) { $astate = 'FAIL'; $av += ($one + ' -> measured on boot ' + $jboot + ', the graded boot is ' + $liveBoot); continue }
   $av += ($one + ' -> measured good under ' + $mflip + ' as configured')
   if ($astate -in @('missing', 'PASS')) { $astate = 'PASS' }
 }
@@ -157,6 +163,7 @@ if ($plast -match 'liveness: PASS') { $pstate = 'PASS' } elseif ($plast -match '
   $fv = ''
   foreach ($cand in (Get-ChildItem (Join-Path (Get-Location) 'logs\touch-axis-*.json') -EA SilentlyContinue | Sort-Object LastWriteTime -Desc)) {
     $j = $null; try { $j = Get-Content $cand.FullName -Raw | ConvertFrom-Json } catch { continue }
+    if ($liveBoot -and [string]$j.boot -ne $liveBoot) { continue }
     if ($j.state -eq 'normal' -and [int]$j.stage -ge 7 -and $j.method -and $j.method -ne 'cursor-report') { $fv = $cand.Name + ' (' + $j.method + ') at ' + $j.at; break }
   }
   if ($fv) { $pstate = 'PASS'; $plines = @($plines) + ('finger verdict: ' + $fv) }

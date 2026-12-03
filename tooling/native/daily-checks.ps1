@@ -138,6 +138,12 @@ else { L 'finger verdict: FAIL - no touch-axis-*.json here says state normal, so
 $liveFlip = if ($flip -match 'piano-touch-flip=([0-9a-z]+)') { $Matches[1] } else { 'absent' }
 $liveDpi = if ($flip -match 'piano-dpu-flip=([0-9]+)') { $Matches[1] } else { 'absent' }
 $liveInj = if ($flip -match 'piano-touch-inject=([0-9a-z]+)') { $Matches[1] } else { 'off' }
+# The same knobs have produced a reversed Y on one boot and a right one on the next, so a verdict only counts on the boot
+# it was taken on. That is the difference between 'measured good under 2' and 'this boot moves the pointer the wrong way'.
+$liveBoot = 0
+$bt = Board 'sysctl -n kern.boottime'
+if ($bt -match 'sec = (\d+)') { $liveBoot = [long]$Matches[1] }
+L ('touch boot: ' + $liveBoot + ' - an axis verdict counts only if it was taken on this boot')
 foreach ($ax in 'ud', 'lr') {
   $edge = if ($ax -eq 'ud') { 'top edge first, then the bottom edge' } else { 'left edge first, then the right edge' }
   $again = 'tooling/native/touch-axis-probe.ps1 -Judge -Axis ' + $ax + ' -Tag ' + $Tag + ' with ' + $edge
@@ -152,6 +158,8 @@ foreach ($ax in 'ud', 'lr') {
   L ('touch axis ' + $ax + ' measured: ' + $j.state + ' via ' + $(if ($j.method) { [string]$j.method } else { 'cursor-report' }) + ' (' + $j.why + ') at ' + $j.at + ', ' + $age + ' h ago, tag ' + $j.tag + ', under flip ' + $mflip + ' dpu ' + $mdpi + ', stage ' + $j.stage + ', inject ' + $j.inject)
   if ($liveInj -ne 'off' -and $liveInj -ne '0') { L ('touch axis ' + $ax + ': FAIL - this boot runs piano-touch-inject=' + $liveInj + ', so scripted frames are driving the pointer and nothing it does measures the glass; the TEST-ONLY injection voids the verdict') } elseif ($j.state -eq 'reversed') { L ('touch axis ' + $ax + ': FAIL - the glass and the picture disagree, and no acceptance leg counts while they do') }
   elseif ($j.state -ne 'normal') { L ('touch axis ' + $ax + ': FAIL - ' + $j.state + ' (' + $j.why + '): an unmeasured axis is not a pass; run ' + $again) }
+  elseif (-not $j.boot) { L ('touch axis ' + $ax + ': FAIL - the verdict predates the boot field, so nothing ties it to a boot; rerun ' + $again) }
+  elseif ([long]$j.boot -ne $liveBoot) { L ('touch axis ' + $ax + ': FAIL - measured on boot ' + $j.boot + ' while this boot is ' + $liveBoot + '; the same knobs have reversed between boots, so rerun ' + $again) }
   elseif ($mflip -eq 'unrecorded') { L ('touch axis ' + $ax + ': FAIL - measured before the probe saved the boot arguments it was taken under, so it says nothing about a boot that can move the knob; run ' + $again) }
   elseif ($mflip -ne $liveFlip) { L ('touch axis ' + $ax + ': FAIL - measured under piano-touch-flip=' + $mflip + ' while this boot runs ' + $liveFlip + ', so the finger never saw this configuration; run ' + $again) }
   elseif ($mdpi -ne 'unrecorded' -and $mdpi -ne $liveDpi) { L ('touch axis ' + $ax + ': FAIL - measured under piano-dpu-flip=' + $mdpi + ' while this boot runs ' + $liveDpi + '; run ' + $again) }

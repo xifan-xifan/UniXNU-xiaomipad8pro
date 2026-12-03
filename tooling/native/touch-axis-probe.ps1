@@ -73,9 +73,13 @@ if ($Judge) {
   $inj = if ($cfg -match 'piano-touch-inject=([0-9a-z]+)') { $Matches[1] } else { 'off' }
   $tst = [regex]::Match((Board 'ioreg -l -w 0 -c PianoTouch'), 'piano-touch-stage" = (\d+)')
   $stage = $(if ($tst.Success) { [long]$tst.Groups[1].Value } else { -1 })
+  # And which boot the verdict belongs to. The reversed-Y reports came and went between boots that ran identical
+  # knob values, so a verdict grades its own boot and nothing else.
+  $bt = Board 'sysctl -n kern.boottime'
+  $bsec = if ($bt -match 'sec = (\d+)') { [long]$Matches[1] } else { -1 }
   $rec = [ordered]@{ tag = $Tag; axis = $Axis; at = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'); board = $Board;
                      state = $state; why = $why; taps = $peaks; gestures = $gestures.Count;
-                     flip = $flp; dpu_flip = $dpi; stage = $stage; inject = $inj;
+                     flip = $flp; dpu_flip = $dpi; stage = $stage; inject = $inj; boot = $bsec;
                      samples = @($samples | ForEach-Object { $_.x.ToString() + ',' + $_.y }) }
   $json = $rec | ConvertTo-Json -Compress
   $dir = Join-Path (Get-Location) 'logs'
