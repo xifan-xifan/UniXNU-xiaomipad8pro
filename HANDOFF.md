@@ -1,3 +1,10 @@
+## 2026-12-04 01:45 USB 调试网：L2 通、L3 不通，缺一次 Windows 提权；`native_gop_fence_deadline=1` 不是节拍的那把锁
+
+- 板上 `n=1` 的接口是 en1（MAC `02:50:49:41:4e:02`，seed 的 NetworkInterfaces.plist 让它一开机就叫 en1）。开机时它自分配 `169.254.19.2/16`，和 Wi-Fi 的 en0 同属 `169.254/16`，`route -n get 169.254.142.124` 走的是 en0 —— 这就是验收链「169.254.80.2 不应答」的直接原因。
+- 已排掉两条：macOS 侧防火墙是关的（`socketfilterfw --getglobalstate` = disabled）；`route add -host ... -interface en1` 之后 Windows 能解析到板的 ARP（`02-50-49-41-4e-02`），但 ICMP/TCP 仍然 100 % 丢，板自己 `ping -S 169.254.80.2 169.254.142.124` 也是 100 % 丢，而且那条 route 会在板上留下一个把主机指到板自己 MAC 的 permanent ARP 项（已删）。所以链路上 ARP 双向可达，IP 层不通，还没定因。
+- 干净的做法是换掉 link-local：两端用 `10.55.0.0/24`（板 en1 `10.55.0.2`，Windows 那台 gadget 网卡 `10.55.0.1`），/24 比 en0 的 /16 clone 更具体，路由就不抢了。板侧我已经临时配好 `10.55.0.2/24`（重启即回自分配）；Windows 侧 `New-NetIPAddress -InterfaceIndex 8 ...` 报「拒绝访问」，需要一次提权，留给机主白天点一下：
+  `New-NetIPAddress -InterfaceIndex 8 -IPAddress 10.55.0.1 -PrefixLength 24`（适配器 = 「以太网 4」，480 Mbps，现在 APIPA `169.254.142.124`）。
+- 节拍那条顺手排掉一个嫌疑：`machdep.native_gop_fence_deadline=1`（fence 轮询要 1 ms 系统关键睡眠、零余量）下玻璃仍是 73.82 Hz，和装机档 73.86 Hz 一样，测完已写回 0。
 ## 2026-12-04 01:20 装上 cadence-ladder 并量到「flip 模式三个 vsync 只吃两个，拷贝模式再慢一半」
 
 - 新工具 `tooling/native/cadence-ladder.ps1`：逐档在线切 `native_gop_flip_lossless`，每档跑 `piano-frametime --fps 120 --seconds 60 --load 16`，同时数 DPU 的 `clean: shown` 与探针自己的 display-link 目标时间。日志 `logs/ul95cad-cadence-ladder.log`，逐档 json `logs/ft-ul95cad-S{1,2,3}.json`。
