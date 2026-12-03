@@ -10,7 +10,7 @@
   BOOL earlyEligible;   // made by the render server's thread: its completed handlers may run at submission (see fireEarly)
   std::vector<WatchedSource> watched;
   std::atomic<uint64_t> holdTicket;   // the display hold its commit took (displayhold), ended once the runtime has submitted it
-+ NBCommandBuffer *deferredPrevious=nil;   // the last commit that returned before its submission, waited for at waitUntilScheduled
++ NBCommandBuffer *deferredPrevious;   // the last commit that returned before its submission, waited for at waitUntilScheduled (nil ivars start clear)
   std::atomic<uint64_t> surfaceTicket;   // the kernel's record of the IOSurfaces it uses (surfacesync), ended at its completion
  }
  @property(nonatomic) NmbCommandBuffer *handle;
@@ -24,7 +24,7 @@
 + if(!done.compare_exchange_strong(expected,true))return;
 + char name[64]={};
 + pthread_getname_np(pthread_self(),name,sizeof name);
-+ NSLog(@"native-metal: first display-side commit on thread "%s" (display thread %d)",name,displayThread());
++ NSLog(@"native-metal: first display-side commit on thread %s (display thread %d)",name,displayThread());
 +}
  static uint64_t take() {return displayThread() && available()?call(0):0;}
  static void end(std::atomic<uint64_t> &ticket) {if(const uint64_t t=ticket.exchange(0))call(t);}
@@ -51,7 +51,7 @@
  }
  - (void)commit {
   if(self.committed){NBLOG(@"native-metal: commit twice");return;}
-+ if(!holdTicket && !onEncodeQueue() && displayThread() && (isRenderServer() || !strcmp(getprogname(),"WindowServer"))){
++ if(!holdTicket && !onEncodeQueue() && displayhold::displayThread() && (isRenderServer() || !strcmp(getprogname(),"WindowServer"))){
 +  displayhold::noteCommitThreadOnce();
 +  if(displayhold::available())holdTicket=displayhold::take();
 + }
