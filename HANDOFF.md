@@ -1,3 +1,12 @@
+## 2026-12-04 00:2x 闪烁是「状态」不是「这一版」；我们没法自己造出拖鼠标
+
+- 机主 23:32 在 0021 上报拖鼠标一直闪；00:0x 在同一套、经过三次重启之后说「现在就不闪了」，中间没重刷任何东西，23:35 那轮开关阶梯也把三个旋钮都回读成装机值。所以这是会自己进出的状态（和 `docs/results-2026-12-03-three-leaked-holds-cost-every-frame-the-whole-fence-budget.md` 的好坏态同一族），开关阶梯的逐段判决要等到它真的在闪时再取。前一份文档里那三条排除（38953 直接翻页 / 1 次拷贝、damage 空转、无 `flip refused`）仍然成立。
+- **自己造不出指针动作**：`piano-pointer` 加了 `drag`（`cbd09848`），`gop-shot` 在 `mac-lan:~/Codex/upstream-tip/out/gop-shot/` 重编并放到板上 `/Users/Shared/gop-shot`。`launchctl asuser 501` 和普通 root 两种身份发 20 步拖拽，前后两帧扫描面 `diff=0` —— ssh 会话里 `CGEventPost` 到不了 WindowServer。顺带钉死：面板是 1600x1068 **点**（`display-scale`=2），`piano-pointer` 报的 `cursor 10.0 10.0` 是真的停在左上角（00:03 扫描面截图 `logs/panelcheck-textboot.png` 里箭头就在那）。第一次跑 `panel-drag-shots` 用像素坐标 900..2400 越界，22 张逐字节相同 —— 默认值已改成点，并加了 `-NoDrag`（指针交给手指或 `piano-touch-inject`，只有截图和逐像素差是自动的）。
+- 新的自动判据：`tooling/native/panel-shot-diff.ps1`（带差值包围盒）。静止桌面下两张扫描面截图出现整屏差 = 抓到一帧瞬时画面，不需要人眼。
+- 验收链 `ul95fixacc`：cold1（shutdown）标记 `76cd00a5…` 写读都对；cold2（console `reset`）标记 `2ecf9630…` 我手工读回对了（Desktop 91 个标记），但 ssh 八分钟才可达、`PianoWifiEthernet` 明明在收发帧、boot guard `healthy`、WindowServer/loginwindow 都在跑 → 是关联/租约等待而不是起不来。23:51 为了趁机主在场取触摸判决把链停在那里；机主没到玻璃前，`logs/ul95-axis-live.txt` 二十分钟全是 `10.0 10.0`，控制台静止平面 `delta -11..+17`，**上下判决仍挂 ul92 那份**。
+- 值得单独查一件：`piano-usb-net=1` 在启动词里、Windows 侧也枚举出「UniXNU piano network」（480 Mbps，自分配 169.254.142.124），但 `169.254.80.2` 不应答。这条debug地址一旦稳，验收链任何一腿都不用再等 Wi-Fi。下次开机在板上 `ifconfig -a` 看一眼。
+- 机主那张满屏启动日志的照片是 console reset 那发 GUI 起来之前的瞬间；00:03 的扫描面截图是正常桌面（菜单栏、Dock、`ul53-store1.txt`..`ul54h-hard1.txt`、Safari 停在探测页）。
+
 ## 2026-12-03 23:5x 拖鼠标闪烁：本次开机每一次 swap 都是 plane 0 直接翻页，拷贝合成与 damage 两条先排掉
 
 - 机主 23:32 在 ul95-holdend（frontend 0021）上报「拖动鼠标的时候屏幕一直闪烁」。0019 那套「hold 问在自己的 swap 之后」的解释不再成立：0021 已经把顺序补上、票也不漏（`0 outstanding, 38983 tickets / 38983 ends`），闪还在。
