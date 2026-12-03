@@ -216,3 +216,14 @@ console line is `piano-restart-word: the restart begun at <ms> (<who>) carries n
 The same word answers where the board goes when power comes back. Left at bootloader by an armed boot, a power-off returned to
 ABL; k27 0078 takes it to normal for the power-off PEHaltRestart(kPEHaltCPU) begins, so a powered-off tablet comes back to the
 installed system.
+## Who feeds the watchdog, and who stops it (k27 0080)
+
+The guard''s status line names the watchdog''s holders, and through 0079 there were three: `piano-reset-after'' (0056), the guard
+itself (0063), and the post-wake window (0062). Each of them pets every 10 s and keeps doing it while a restart sits in
+`system_shutdown'', which is why 0079''s deadline could end a parked boot only if its `piano_psci_reset()'' was honoured: with a
+keeper still petting, nothing else was going to end that boot. k27 0080 adds a fourth holder and makes it the one that matters at
+the deadline: `PIANO_WDT_RESTART'' takes the watchdog (30 s bark / 32 s bite) and `piano_watchdog_freeze_pings'' stops every
+keeper from petting, so the bite ends the boot whether or not the reset is honoured, and `machdep.piano_boot_guard'' prints
+holders ... restart while it does. It prints that it froze them, because a watchdog nobody is feeding looks like a bug otherwise.
+The guard''s own decisions are unchanged: the same host test (tooling/k27/test-piano-guard.sh, now a 0063+0080 byte-for-byte
+series) covers the new holder''s name in that line.
