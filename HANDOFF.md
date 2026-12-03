@@ -278,3 +278,12 @@ failures=0（三次冷启动、两轮往返、写盘中硬复位、槽位重新�
 
 - `normal-restart-round.ps1 -Witness`：某一次回来落在 0079 的 deadline 之后（FAIL-4）就当场跑 `console-witness.ps1 -FromMacos`，趁 console ring 还没被新开机覆掉把 `last stage completed: X` 取回来，取完等板子回 macOS 再进下一轮； witnesses 的引文在 `logs\<Tag>w<N>-witness.log`。
 - `resume-and-accept.ps1` 现在固定给重启腿加 `-Witness`。05:20:30 起重启后的唯一一条链路 PID **126900**（`logs\ul97failover-resume.log`，等待上限 7 h）；重启动作只发生在 `Get-CimInstance ... -match '-File .*resume-and-accept'` 挑出来的旧 PID 上，别再用不含 `-File` 的过滤，否则会把自己的 shell 一起杀掉（05:19 就这么自杀过一次，导致同一时刻起了两条链，已留一条）。
+
+## 2026-12-04 05:4x 卡住的那次开机是量出来的，不是猜的（判决见 `docs/results-2026-12-04-the-parked-restart-keeps-printing-on-the-console-and-loses-only-the-consoles-command-path.md`）
+
+- 内核活着：`PianoThermal [4346s]`、`PianoPower [4350s]`、`PianoA830` 5 s 一条、`PianoTouch: frames at 4587 s`，25 s 收了 220 KB；用户态一条没有（最后一条进程消息是 03:38 的 `sleep[7549]`）；`find-tablet.py --all`（Wi-Fi:2222，走的是那条脚本自己注释里的 Wi-Fi 路线）空，fastboot/adb 空。
+- 口与口不对称，不是方向问题：COM7（PianoDwc3 port 2，HID 输入口）host→device 还通（`R`->ok 1、`P 0 1 0`->ok 2、`?`->`status keyboard 1 pointer 1 commands 2 errors 7`），COM5（port 0，内核 console）一次会话收 622,185 字节，可对 `uptime`、`live off`、`?` 一个字节都不回、连 echo 都没有。`reset` 就在 port 0（`package/PianoDwc3/PianoDwc3.cpp:850`），所以这个状态下软件救不回来 —— 0079 的到点复位是这个状态唯一的无人值守出路，值得单独再改一条「console 的命令通道在停机时也别断」。
+- 停机序列已经按行号钉死在文档表格里（构建用的 xnu `bsd/kern/kern_shutdown.c`：246 通知、266 proc_shutdown、271 audit、275 unmountroot_pre_hook、281 sync、286 shutdown.trace、289 通知、310 vfs_unmountall、313 通知、317 proc_shutdown、325 vfs_unmountall、333 busy-buffer 轮、355 if_down_all）。`sync()` 和三个 `IOSystemShutdownNotification` 没插桩，所以 witness 读到 `proc_shutdown` 时能圈出的范围还是三处。下一个内核候选就在 246/275/281/289/313/355 补 `piano-halt: begin <name>`，但**只在 ul97 的 witness 回来之后再编**，别让装机集在验证中途换版本。`package/` 里只有 `PianoWifi.cpp` 和 `PianoPowerContract.h` 认这条关机消息，NativeUfs 完全不认。
+- 面板的闪烁在 05:40 前后自己停了，板子仍旧谁也够不着、也没人碰它 —— 再给「闪烁是状态」记一个点。
+- 主机侧坑（重要）：`capture-com.ps1 -Resident` 两个常驻（PID 130448、125552）从 03:38 到 05:30 写了 0 字节，同期我新开 COM5 12 s 就收 327 KB；05:33 已把这两个进程停了，**链在跑的时候 COM 口留给 `console-witness.ps1`，别再并排挂常驻**。
+- 机主只需要做一件事：长按电源键（15-20 s）强制断电，再按一下开机。之后的写装机集、四趟重启轮（带 witness）、三冷启动、两趟往返、写盘中硬复位、验收表都由 PID 133000 的 `resume-and-accept.ps1 -Tag ul97failover` 自己跑，日志 `logs\ul97failover-resume.log`。
