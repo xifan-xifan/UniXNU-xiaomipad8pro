@@ -105,3 +105,20 @@ mask 不含 word0 → 时间永远不会送到客户端。
 （落后 HEAD 67 个提交），只有四个 package 文件是 HEAD 版本，所以每一发 kc 都是"ul84 的构建树 + 明确列出的改动"，别再往那棵树上同步整树。
 定稿前把 `frontend/0012-frontend-census-log-file.patch` 移进 `frontend/not-on-this-frontend/`（构建的 glob 会跳过），
 插件用 `tooling/k273/recipes/metal-bundle-update.sh` + `metal-bundle-swap.ps1` 换，信任缓存里两个 CDHash 都留着。
+
+## 2026-12-03 24:3x 装机集换成 ul87-nocensus，验收链在跑
+
+板上现在是 ESP `ul87-nocensus.img` `eeadc5c5…` 加插件 CDHash `11b97fe9…`（0012 census 已退役进
+`frontend/not-on-this-frontend/`，所以插件不再写那份日志；信任缓存 `01ea41e1…` 同时含新旧两枚 CDHash，`7fdff98d` 仍是退路）。
+链：ul84-nocontract `c5d688bd` → ul85-kctime `b6affdc7`（只换 kc）→ ul86-swapblob `7d04b958`（kc 再换 42c4e907）→ ul87-nocensus `eeadc5c5`（只换 trust）+ 插件 11b97fe9。
+seed b2583ea517732505 / store linux_data LBA 117735999 全程未动。
+
+swap-info 的判决已落地（docs/results-2026-12-03-no-client-asks-for-swap-info-so-the-presentation-time-has-nowhere-to-go.md）：
+calls 4767、dropped 0、time 非零、notifies 0、mask 0。家族每完成一次 swap 都叫我们一次，我们填了时间也派发了，
+但 do_swap_info_notify_gated 一次都没跑，也就是没有任何客户端登记 swap info。所以"合成器在等呈现时间"这条解释被排除，
+120 Hz 的门槛在 CoreAnimation 自己的 8.75 ms 提交间隔上（大于 8.33 ms 周期），不是这个驱动能补的。
+cadence 这一条仍然 FAIL，但从"不知道为什么"变成"知道为什么"。
+
+验收链 `tooling/native/overnight-suite.ps1 -Prefix ul87acc -Legs all` 从 16:23:39 起在跑（pid 100712，日志 logs/ul87acc-suite.log）：
+三次冷启动、两轮 macOS↔HyperOS 往返并写读标记、一次写盘途中的 PMIC 硬复位。跑完接 acceptance-summary.ps1 与 slot-rearm.ps1。
+白天 09:00 以后还欠：daily-checks -Tag ul87acc -Audio（音量/连续播放）、触摸上下左右的手感复测（装机集换了，ul81 的手指判决按规矩要重新取）。
