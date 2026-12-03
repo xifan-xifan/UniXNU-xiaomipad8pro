@@ -1,0 +1,61 @@
+# The hold opened on ws_main_thread and the glass moved from 60 to 76 Hz, but 75 of 89 samples of that thread sat in
+# commit -> displayhold::take() -> IOConnectCallStructMethod -> mach_msg2_trap while the kernel answered the same ask in
+# 0-1 us (machdep.piano_gpu_hold: held n=10876 avg=1us max=25us), and a third-party process measures 4.2 us for the same
+# message. So the frame period is the wait for the reply on the one thread that also has to build the next frame, not the
+# handler. Take the hold where the work is submitted anyway: the encode queue asks, commit returns without a syscall, and
+# the deferred-previous bookkeeping keys off whether this frame asked rather than off a ticket that may still be in flight.
+--- a/frontend.mm
++++ b/frontend.mm
+@@ -2759,6 +2759,7 @@
+  BOOL earlyEligible;   // made by the render server's thread: its completed handlers may run at submission (see fireEarly)
+  std::vector<WatchedSource> watched;
+  std::atomic<uint64_t> holdTicket;   // the display hold its commit took (displayhold), ended once the runtime has submitted it
++ BOOL holdWanted;   // this frame's commit will hold the display; the ticket itself arrives on the encode queue, so the thread that builds the next frame never waits for the round trip (0019)
+  NBCommandBuffer *deferredPrevious;   // the last commit that returned before its submission, waited for at waitUntilScheduled (nil ivars start clear)
+  std::atomic<uint64_t> surfaceTicket;   // the kernel's record of the IOSurfaces it uses (surfacesync), ended at its completion
+ }
+@@ -3168,6 +3169,9 @@
+ }
+ static uint64_t take() {return displayThread() && available()?call(0):0;}
+ static void end(std::atomic<uint64_t> &ticket) {if(const uint64_t t=ticket.exchange(0))call(t);}
++// Take a hold from a thread that is not the display thread (0019). take() asks who is calling because a commit from a
++// worker must not hold the display; here the caller has already decided, on the queue that submits the frame anyway.
++static uint64_t askOffThread() {return available()?call(0):0;}
+ // The last commit that returned before its submission. The next one waits for it to be submitted: a frame's runtime work overlaps
+ // the next frame's CoreAnimation work, and no more (without it the display thread went on a frame each refresh while the encoding
+ // thread fell further behind).
+@@ -4360,8 +4364,8 @@
+  if(displayhold::commitProbe())displayhold::holdNote("commit",nullptr,(unsigned long long)(onEncodeQueue()+2*displayhold::displayThread()+4*(isRenderServer()?1:0)));
+  if(!holdTicket && !onEncodeQueue() && displayhold::displayThread() && (isRenderServer() || !strcmp(getprogname(),"WindowServer"))){
+   displayhold::noteCommitThreadOnce();
+-  if(displayhold::available())holdTicket=displayhold::take();
+-  displayhold::holdNote("commit hook",nullptr,holdTicket?1:0);
++  if(displayhold::available())holdWanted=true;
++  displayhold::holdNote("commit hook",nullptr,holdWanted?1:0);
+  }
+  self.committed=YES;
+  self.committedUs=nowUs();
+@@ -4381,10 +4386,14 @@
+  surfaceTicket=surfacesync::begin(_surfaces,_writtenSurfaces);   // before the commit returns: the caller may lock a surface next
+  ENCODE([self submit]);
+  encodeFlush();
+- if(holdTicket){std::lock_guard<std::mutex> lock(displayhold::gDeferredLock);deferredPrevious=displayhold::gDeferred;displayhold::gDeferred=self;}
++ if(holdWanted){std::lock_guard<std::mutex> lock(displayhold::gDeferredLock);deferredPrevious=displayhold::gDeferred;displayhold::gDeferred=self;}
+ }
+ // The runtime's half of a commit, on the encoding thread after the command buffer's encoders.
+ - (void)submit {
++ if(holdWanted && !holdTicket) {   // 0019: the hold's round trip, moved off the thread that has to build the next frame
++  const uint64_t began=nowUs();holdTicket=displayhold::askOffThread();
++  static unsigned asks=0; if((++asks%120)==1)displayhold::holdNote("ask wall",nullptr,(unsigned long long)(nowUs()-began));
++ }
+  if(!self.encodeFailure) {
+   flushSurfaces(_surfaces);
+   if(getenv("METAL2VULKAN_YCBCR_PLANES_ONLY"))for(NBTexture *texture in _surfaces)
+@@ -4440,6 +4450,6 @@
+ - (void)waitUntilScheduled {
+  if(!self.committed)return;
+- if(holdTicket){
++ if(holdWanted){   // 0019: the ticket may still be on the encode queue, and waiting for it here is the stall this patch removes
+   NBCommandBuffer *previous=deferredPrevious;deferredPrevious=nil;
+   if(previous)dispatch_group_wait(previous->_schedulingHandlers,DISPATCH_TIME_FOREVER);
+   return;
