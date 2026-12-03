@@ -1033,3 +1033,13 @@ ul50 与 ul47 逐字节比对：boot args 全集一致（各自 entry 行 + 自�
   Built with `PIANO_UNIT_PROFILE=out/unit-profile/piano-7ccdd855-shim.json python3 tooling/k273/build-k273-esp.py --base out/persistent/ul72-censuslog.json --entry macos --name ul73-cadence --out out/persistent --root-part linux_rootfs --expect-seed b2583ea517732505 --expect-store-part linux_data --expect-store-lba 117735999 --arg piano-dpu-cadence=10`. The first attempt (`out/recipe-ul73.log`) failed for a missing `PIANO_UNIT_PROFILE`: without this unit's profile the store window is computed from the default `DATA_LAST` and the binding check refuses the other place.
   Written 04:21 by `esp-write-round -Tag ul73` (`logs/ul73-flash.log`): pre marker `37006fcd044324d24d399c4fe8531e08` read back after the first boot, `slot-retry-count:a` 5 and `slot-successful:a` yes unchanged before and after, no FAIL line.
   Why: `piano-dpu-cadence=10` prints the driver's own `cadence N:` lines (`package/PianoDpu/DpuFlip.h:870`, `:879`) - latched-flip interval, clean, latch wait, work, arrive - and they reach the unified log, so `log show --predicate 'eventMessage CONTAINS "PianoDpu: cadence "'` reads them without a serial capture. This is the set that produced `docs/results-2026-12-03-the-display-thread-waits-in-our-own-commit-and-nothing-on-the-dpu-side-is-late.md`.
+
+## 2026-12-03 08:30 ul76-hold: a trust cache that carries both plugins, and the hold's render-server fix
+
+| artifact | size | sha256 / CDHash | note |
+|---|---|---|---|
+| `out/persistent/ul76-hold.img` | 1073741824 | `cc193c467efb54c776afd2e1bbd0475e73964ec8098b658f7d881f42220f9335` | base `ul75-hold.img`, only `kernel.macho.trustcache` replaced; boot line byte for byte the base's |
+| `out/turnip-a830/update2/kernel.macho.trustcache` | 451856 | `3fa5ded9de01ee7c…` (first 16) | `merge-trust.py` over the cache read out of `ul75-hold.img`: adds `0a382abc…`, keeps `d9d2f97d…` and dylib `abf4a177…` |
+| `out/metal-stage/ul76/NativeAdrenoMetal` | 23337584 | sha256 `0e15d59ae23fb5c0a2a27c4094f4c4a849693277c8fbc364b8b3eef4cd12f964`, CDHash `0a382abcac9ab05df529130822a7c2f0e17f1f59` | frontend 0001..0014; 0014 accepts `WindowServer` as the render server in `displayhold::available()` |
+| `/tmp/ul75-installed.trustcache` (Mac) | 451804 | `22dfc4e4a40016fa…` | the cache the installed ESP really carries, read with `common.fat32_read`; `out/installed/kernel.macho.trustcache` is stale (no plugin module) and must not be the base |
+

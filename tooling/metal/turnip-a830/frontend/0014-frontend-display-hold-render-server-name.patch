@@ -1,0 +1,16 @@
+# The frontend asks for the display hold only of a process it recognises as the render server, and it recognises one name:
+# backboardd, the name the DroidVM guest uses. This board's render server is SkyLight's own WindowServer, so the very first
+# gate in displayhold::available() closed and the tunnel was never opened: machdep.piano_gpu_hold counted 0 tickets on a boot
+# whose accelerator, tunnel open and admitted selector all tested good (/Users/Shared/opentest2). Accept the name this board
+# uses, as gEncodeThread above already does.
+--- a/frontend.mm
++++ b/frontend.mm
+@@ -3100,7 +3100,7 @@
+ }
+ static bool available() {
+  static const bool ok=[]{
+-  if(!gEncodeThread || !isRenderServer() || access("/private/var/ngpu/debug/no-display-hold",F_OK)==0)return false;
++  if(!gEncodeThread || !(isRenderServer() || !strcmp(getprogname(),"WindowServer")) || access("/private/var/ngpu/debug/no-display-hold",F_OK)==0)return false;
+   void *iokit=dlopen("/System/Library/Frameworks/IOKit.framework/IOKit",RTLD_NOW|RTLD_LOCAL);if(!iokit)return false;
+   auto matching=(CFMutableDictionaryRef (*)(const char *))dlsym(iokit,"IOServiceMatching");
+   auto service=(unsigned (*)(unsigned,CFDictionaryRef))dlsym(iokit,"IOServiceGetMatchingService");
