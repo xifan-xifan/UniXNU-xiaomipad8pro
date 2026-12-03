@@ -147,3 +147,17 @@ DPU `clean: shown` 7590 帧 / 65.8 s = **玻璃上 115.31 Hz**，WindowServer CP
 `docs/results-2026-12-03-the-hold-ask-moved-to-the-encode-queue-and-the-glass-reached-115-hz.md`。
 还欠：ul93 上的手指判决（旋钮未动，现挂 ul92 那份）、`overnight-suite -Prefix ul93acc -Legs all`（21:10:30 起在跑）、
 白天的 `daily-checks -Tag ul93acc -Audio`、以及设备内菜单那条要机主按一次电源+音量下的腿。
+
+## 2026-12-03 23:0x 一晚三次改动：76 → 115/95 → 3.17 → 78，最后落回 0019
+
+三个装机集都是「只换 trust cache + 推插件」出来的，seed `b2583ea517732505`、store `linux_data` LBA 117735999 全程未动，
+`boot_a` `df6d5a18…` 一字未改：`ul93-holdasync` `42a3c488…` + CDHash `9ee79781…`（frontend 0019）、
+`ul94-holdask` `2054676a…` + `07cf1c5f…`（0020）、`ul95-holdend` `ecf61390…` + `acbc2022…`（0021）。
+读数：ul93 在 21:08 那一次开机 119.97 Hz / 玻璃 115.31 Hz、`daily-checks -Tag ul93` 0 条 FAIL，同一套在 21:44 之后
+95.0 Hz；ul94 漏三张票把玻璃打到 3.17 Hz（p50 316.6 ms，正好顶满 250 ms 的 fence 预算）；ul95 票不漏了
+（15986/15986、0 outstanding）但 p50 回到 13.8 ms、77.7-78.6 Hz。全部数与机制写在
+`docs/results-2026-12-03-three-leaked-holds-cost-every-frame-the-whole-fence-budget.md`。
+今晚最终跑验收链的一套是 **ESP `ul95-holdend` + 插件 0019 `9ee79781`**（`metal-bundle-swap -Tag ul95back` 22:52 起），
+`overnight-suite -Prefix ul95acc -Legs all` 接在它后面跑。已经绿过的：`-Prefix ul93acc -Legs all` 在 ul93 上
+failures=0（三次冷启动、两轮往返、写盘中硬复位、槽位重新武装，21:10:30-21:45:23）。
+还欠：白天的 `daily-checks -Audio`、ul93/ul95 上的手指判决（旋钮未动，现挂 ul92 那份）、设备内菜单那条要机主按键的腿。

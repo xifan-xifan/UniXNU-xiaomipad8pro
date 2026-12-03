@@ -37,3 +37,25 @@ ul93 在同一份镜像上出现 95 / 120 两态，与 probe 负载无关（0/16
 `ecf61390452576a0…` + CDHash `acbc2022a955cc1b…`）不改变「在 commit 里问」这一点，只把「end 先到」改成交接：
 环槽多一个 `ENDPENDING` 标记，`askRun` 拿到票后如果发现票已被要求结束就立刻 `call(t)` 结束它。
 数还没量（22:35:18 起在写 ul95），量完补在这份文档末尾。
+## 22:5x ul95-holdend（0021）补上：票不漏了，但 14 ms 的帧周期回来了
+
+装机集 `out/persistent/ul95-holdend.img`（`ecf61390452576a0…`）+ 插件 CDHash `acbc2022a955cc1b…`，
+22:35:19-22:47:11 两轮无人值守 PASS（`esp-write-round -Tag ul95holdend`、`metal-bundle-swap -Tag ul95metal`）。
+
+| 探针负载 | target cadence | p50 | p99 | missed vsync | 回调数 |
+|---|---|---|---|---|---|
+| 0 | 77.74 Hz | 13.86 ms | 19.73 ms | 2535 | 4666 |
+| 16 | 78.60 Hz | 13.80 ms | 19.70 ms | 2483 | 4716 |
+| 32 | 77.80 Hz | 13.87 ms | 23.22 ms | 2531 | 4668 |
+
+`machdep.piano_gpu_hold` 从开机到三轮探针结束都是 `tickets == ends`（1147/1147 → 15986/15986）、`0 outstanding`、
+`0 with nothing held`：交接那一招把 0020 的漏票修好了，3 Hz 那种惩罚没有再出现。
+代价是 p50 从 ul93 的精确 8.33 ms 回到 13.8 ms —— 换句话说，只要 hold 是在 commit 那一刻问的（哪怕主线程不等它），
+帧周期就回到 ~14 ms；把问挪到 encode 队列（0019）才让 p50 落到 8.33 ms 的格子上，代价是每四帧插一个双倍间隔。
+两种形态都不稳定地满足 ≥110 Hz，而 ul93 那份镜像自己就在 95 与 120 之间跳过两次（同一镜像、同一 probe、与负载无关）。
+
+所以今晚不再动这块代码：把插件退回 0019（CDHash `9ee79781`，ul95 的信任缓存本来就含它，`metal-bundle-swap` 两分钟回滚，
+22:52:37 起在推），验收链跑在这套「ul95 ESP + 0019 插件」上。下一个要回答的问题不是第四版补丁，而是
+**同一份镜像为什么会落在两种帧周期上**：在同一次开机里每隔几分钟重复一次 60 s 探针，同时记
+`machdep.piano_gpu_state`（skinband 的 lvl/mhz）与 `machdep.piano_dpu_snapshot` 的 late/fallback 计数，
+看它是随时间退化、随温度退化，还是随开机后桌面上的窗口数退化；这决定下一步该往内核 fence、DPU 时序还是前端流水线里找。
