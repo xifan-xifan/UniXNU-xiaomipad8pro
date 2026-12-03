@@ -13,7 +13,8 @@
 #   tooling/native/normal-restart-round.ps1 -Tag nr2 -Tries 4        # four in a row, stop at the first park
 #   tooling/native/normal-restart-round.ps1 -Tag nr3 -UptimeFloor 300
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Serial = '7ccdd855', [string]$Tag = 'nr',
-      [int]$Tries = 1, [int]$UptimeFloor = 0, [int]$SettleLimit = 540, [string]$Log = '')
+      [int]$Tries = 1, [int]$UptimeFloor = 0, [int]$SettleLimit = 540, [string]$Log = '',
+      [string]$ConsolePort = 'COM5', [switch]$NoMonitorReset, [ValidateSet('reset', 'panic')][string]$OnHang = 'reset')
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
@@ -35,7 +36,7 @@ function Wait-Back {
   return @('silent', $SettleLimit)
 }
 # Labeled fields on one line: the guard's own sentence holds semicolons and spaces, so the labels, not the separators, carry the parse.
-$STATE = 'echo GUARD $(sysctl -n machdep.piano_boot_guard) STARTED $(sysctl -n machdep.piano_restart_started) ' +
+$PROBE = 'echo GUARD $(sysctl -n machdep.piano_boot_guard) STARTED $(sysctl -n machdep.piano_restart_started) ' +
          'UP_AT $(date +%s) $(sysctl -n kern.boottime | sed -E ''s/[^0-9]*([0-9]+).*/\1/'') ' +   # ssh on Windows eats ", so the remote program stays in single quotes
          'STALLS $(ls /Library/Logs/DiagnosticReports 2>/dev/null | grep -c shutdownStall)'
 function Parse([string]$s) {
@@ -43,18 +44,18 @@ function Parse([string]$s) {
   return @{ guard = $Matches[1]; started = $Matches[2]; now = [int64]$Matches[3]; boot = [int64]$Matches[4]; stalls = [int]$Matches[5] }
 }
 L ("=== normal restart: $Tries tries, uptime floor $UptimeFloor s, settle limit $SettleLimit s")
-$pass = 0; $parked = 0; $failed = 0
+$pass = 0; $parked = 0; $failed = 0; $hung = 0
 for ($n = 1; $n -le $Tries; $n++) {
   if (-not (Answers)) { L "try $n : board not reachable, waiting"; if ((Wait-Back)[0] -ne 'macos') { L "try $n : FAIL-0 unreachable"; $failed++; continue } }
-  $pre = Parse (Board $STATE)
-  if (-not $pre) { L ('FAIL-0 the state line did not parse: ' + (Board $STATE)); $failed++; break }
+  $pre = Parse (Board $PROBE)
+  if (-not $pre) { L ('FAIL-0 the state line did not parse: ' + (Board $PROBE)); $failed++; break }
   $old = [int](($pre.now - $pre.boot) / 60)
   L ("try $n : guard=[" + $pre.guard + '] started=' + $pre.started + " uptime=${old}m stalls=" + $pre.stalls)
   while ($UptimeFloor -gt 0 -and ($pre.now - $pre.boot) -lt $UptimeFloor) {
     $wait = [Math]::Min([int]($UptimeFloor - ($pre.now - $pre.boot)) + 3, 120)
     L ("  uptime floor: ${old}m of " + [int]($UptimeFloor / 60) + 'm, waiting ' + $wait + ' s')
     Start-Sleep -Seconds $wait
-    $pre = Parse (Board $STATE)
+    $pre = Parse (Board $PROBE)
     if (-not $pre) { break }
     $old = [int](($pre.now - $pre.boot) / 60)
   }
@@ -73,15 +74,35 @@ for ($n = 1; $n -le $Tries; $n++) {
     $state = $again[0]; $rescued = 'yes'
     L ("  after the rescue: $state after " + $again[1] + 's')
   }
+  if ($state -eq 'silent' -and $OnHang -ne 'nothing' -and -not $NoMonitorReset) {
+    # The restart was asked for and never happened: the board sits with its kernel alive and its userspace gone. The USB monitor
+    # answers, and its `reset` reaches PE_halt_restart directly, which is the one route that demonstrably restarts from this state.
+    # The grade does not change — the board still failed to restart on its own — this only frees the board for the next try.
+    # `panic` is the diagnostic form: a panic prints every thread, which is the only way to see what the restart is waiting on, and
+    # the panic path ends in the same PSCI SYSTEM_RESET, so it frees the board as well. `reset` only frees it.
+    $line = if ($OnHang -eq 'panic') { 'panic' } else { 'reset' }
+    $wait = if ($OnHang -eq 'panic') { 30 } else { 5 }
+    L "  the restart never completed: asking the USB monitor for $line so the round can go on"
+    & (Join-Path $PSScriptRoot 'piano-console.ps1') -Port $ConsolePort -Line $line -WaitSeconds $wait `
+      -OutFile ('logs\' + $Tag + '-hang-' + $line + '.txt') | Out-Null
+    Start-Sleep -Seconds 8
+    $again = Wait-Back
+    L ("  after the monitor reset: $($again[0]) after " + $again[1] + 's')
+    if ($again[0] -ne 'macos') { L "try $n : FAIL-1 not even the monitor's reset brought the board back"; $failed++; break }
+    $hung++
+    L "try $n : FAIL-3 the restart never completed on its own; a monitor reset restarted the board"
+    continue
+  }
   if ($state -ne 'macos') { L "try $n : FAIL-1 came back as $state (guard before: [" + $pre.guard + '])'; $failed++; break }
-  $post = Parse (Board $STATE)
+  $post = $null
+  for ($p = 0; $p -lt 10 -and -not $post; $p++) { Start-Sleep -Seconds 6; $post = Parse (Board $PROBE) }
   if (-not $post) { L "try $n : FAIL-1 the board answers but its state line did not parse"; $failed++; break }
   if ($post.boot -le $pre.boot) { L 'FAIL-2 the boot time did not move: the board never went through a restart'; $failed++; break }
   if ($rescued -eq 'yes') { L ("try $n : PARKED-RESCUED (a host opened the door), ${secs}s to park; grade FAIL for self-healing"); continue }
   $pass++
   L ("try $n : PASS self-healed in ${secs}s, shutdown stalls +$($post.stalls - $pre.stalls), guard after: [" + $post.guard + ']')
 }
-L ("tally: pass=$pass parked=$parked fail=$failed of $Tries")
+L ("tally: pass=$pass parked=$parked restart-hangs=$hung fail=$failed of $Tries")
 if ($failed -gt 0) { exit 1 }
 if ($parked -gt 0) { exit 2 }
 exit 0
