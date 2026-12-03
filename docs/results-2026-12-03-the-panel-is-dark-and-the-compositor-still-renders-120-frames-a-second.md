@@ -44,3 +44,24 @@ leg that latched nothing can be told from a leg that ran at 60 Hz. Note for the 
 carries the macOS 27.2 SDK, so `make MACOS_SDK=$(xcrun --sdk macosx --show-sdk-path)` overrides the Makefile's pinned
 `macosx27.3`; `maximumFramesPerSecond` does not exist on macOS and `CGDisplayModeGetMinimum/MaximumRefreshRate` do
 not exist either, so those facts are read as `duration` plus the per-mode `reported_hz`.
+
+## After a reboot, the lit baseline, and what the tick counter says
+
+`shutdown -r now` over ssh brings this boot set back into macOS in about 100 s, and the panel comes up lit. The same
+leg on the fresh boot (`logs/ft-ul85lit.json`): link target 59.95 Hz (3598 callbacks in 60.0 s, p50 18.77 ms,
+3602 missed vsyncs), glass 3812 latches in 66 s = 57.8 Hz, mode 12 still `reported_hz 120`. The driver's own 10 s
+report over the same period says `8386 swaps submitted, 8382 shown, 0 dropped, 0 ticks stalled`, `0 copies`,
+`at most 61 frames in a second`, and while the desktop is idle `period 42501 ms: 230 VBL ticks, 243 times the tick
+stopped while nothing moved`.
+
+So there is no free-running metronome to miss: with `piano-dpu-flip=4` the tick stops whenever the queue is empty
+(`swap_begin_gated` passes `fFlipMode || fVblIdleStop`, which is why `native-gop-display-vbl=0` cannot hold it, as
+[2026-12-01](results-2026-12-01-the-30-second-budget-made-real-time-playback-read-as-7-slow-and-the-vbl-tick-turns-out-to-follow-the-client.md)
+already found), and the tick count equals the swap count. A frame's period is therefore one round trip - submit,
+program, completion, swap-info notification, the next compose - and 16.6 ms of round trip is exactly the 60 Hz that
+both the link and the glass report. Nothing in the DPU, the publication, or CoreAnimation's willingness is at 60: the
+loop is serialised, and the dark-panel control above is the same loop with the round trip removed.
+
+That puts the next change where `docs/display-hold-on-piano.md` already points - let a second frame be composed while
+the first is still owned - and the open problem is the one the hold patch hit: getting WindowServer to run the plugin's
+hold code at all.
