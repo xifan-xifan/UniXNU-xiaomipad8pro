@@ -1,3 +1,11 @@
+## 2026-12-04 04:2x ul96-restartword 上板：0078 的重启词到位，但「正常重启」走到杀掉进程就停住，收尾要靠 USB monitor
+
+- 装机集 `out/persistent/ul96-restartword.img` `9b3b55b70a8d1af514a996e70af93c6c64efaab3fc9f2522179bf5efceb3781c`（`--base ul95-holdend.json`，只换 kc/adt，boot_a 仍是 `df6d5a18`），`esp-write-round -Tag ul96restart` 无人值守跑完，maint-exit=0，起板后面板 `mode: live 120 Hz`。
+- 「正常重启自愈」这条腿三次都没自愈，也没 park：`shutdown -r now` 打到 `syncing disks... Killing all processes` 之后就没有重启相关的事，串口上从头到尾没有 `piano-psci-halt: PE_halt_restart(...)`，也就是说根本没走到 PE_halt_restart。板子内核还活着（PianoPower/PianoTouch 的秒级打印继续涨、COM5 的 monitor 答话并报同样的 uptime），用户态没了（2222 不答、也不在 ABL fastboot），panic 报告和 shutdownStall 一份都没写出来（写报告的进程也在被杀之列）。
+- 0078 该做的事是做到了：两次 healthy 的重启前 guard 都读 `restart reason normal`，三次都没 park（0078 之前同一时间点的 03:10 那次是 park）；monitor 的 `reset` 之后 ABL 自己装系统起来，72/73 s 回 macOS，不再需要 `--set-active=a`。
+- `normal-restart-round.ps1` 现在把这种卡死判成 FAIL-3，并自己让 monitor 复位把板子放回来（`-OnHang reset|panic`，panic 那版顺手把每个线程的栈打到 `logs/<tag>-hang-panic.txt`，panic 收尾就是 PSCI SYSTEM_RESET，板子自己回来）；顺带修了 `$state` 把 `$STATE` 覆盖掉这个名字不敏感的事故（nr4 那句「state line did not parse」就是它）。
+- 读数：ul96 这次开机后 `slot-retry-count:a: 6`、`slot-successful:a: no`。槽位成功位的算术已入库并主机测绿（`package/NativeUfs/SlotGptMath.h` + `tests/SlotGptMath.cpp`，run-tests 里 SlotGptMath plain/san 全过），写它的那半个驱动还没写。
+- 下一步顺序：① nr6 `-OnHang panic` 抓卡死时的全线程栈，点名进程清扫与 halt_all_cpus 之间在等什么；② k27 0079 重启看门狗（重启一开始就挂表，60 s 还没走就打栈并自己接管复位）；③ NativeUfs 里 `SlotGpt.h` 写 bit 54。判决 `docs/results-2026-12-04-a-restart-asked-for-from-macos-stops-after-the-processes-are-killed-and-the-usb-monitor-finishes-it.md`。
 ## 2026-12-04 02:00 「正常重启」不诚实：立即重启有时卡在 ABL fastboot，验收链的自愈把这件事藏起来了
 
 - 新工具 `tooling/native/reboot-mode-probe.ps1`（按「先应答的是 fastboot 还是 ssh」判 PARKED/回 macOS）与 `tooling/native/park-hunt.ps1`（反复重启直到抓到一次 park，同时在板上跑 `log stream`）。
