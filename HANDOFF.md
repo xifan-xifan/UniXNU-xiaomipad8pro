@@ -126,3 +126,5 @@ cadence 这一条仍然 FAIL，但从"不知道为什么"变成"知道为什么"
 
 禁刷样本：`out/persistent/ul85-swaptime.img` 带 `data-store-lba=117998394`（装机种子是 117735999），是带 `--seed` 构建出来的产物，任何情况下都不刷；留在原地只作对照，判据见 `tooling/k273/check-daily-args.py` 的 data-store-lba 一条。
 清场：仓库根的串口件已挪到 `logs/usb-console/ul84-probe-com.log`，一次性 IOKit 探针挪到 `retained/scratch/opentest.c`。
+
+验收链跑完（16:23:39-17:00:55，failures=0）：三次冷启动、两轮往返、写盘中硬复位、槽位重新武装全 PASS；`daily-checks -Tag ul87acc -Audio` 两轮除 cadence 全绿，表在 `logs/ul87acc-acceptance.md`。轴向判决已改挂这套装机集（`logs/touch-axis-ul87-finger*.json` + 两份 `-live.json`，无 BOM 才读得进）。判决文档 `docs/results-2026-12-03-the-acceptance-chain-ran-green-on-the-set-that-ships-except-the-cadence-row.md`。
