@@ -266,3 +266,10 @@ failures=0（三次冷启动、两轮往返、写盘中硬复位、槽位重新�
 
 - 装机集候选：`out/persistent/ul97-failover.img` `8a398af62f94ee6eddc70a685f85ec78ffcd3dee472fb8c1c3195be27ba71501`（1 GiB，Windows 侧 `Get-FileHash` 与 Mac 构建记录一致，`ul97-failover.json` 同目录）。base `ul96-restartword`，只换 kernel collection（`06c53a30…` 的 0079）、ADT、trustcache，启动词尾巴多 `piano-restart-failover=120`（k27 0066 的分词尾巴里，已核对记录）；`piano-touch-flip=2` 与 12-03 那次手指判决一致，esp-write-round 的方向闸门不会拦。
 - 恢复入口：`pwsh -NoProfile -File tooling/native/resume-and-accept.ps1 -Tag ul97failover -ESP ul97-failover.img -Expect 8a398af62f94ee6eddc70a685f85ec78ffcd3dee472fb8c1c3195be27ba71501 -Legs all`。它先探状态（fastboot / 日装集 SSH / HyperOS adb），必要时自己把板子送回 macOS（`fastboot reboot`、`adb reboot bootloader` + `fastboot reboot`，都不碰分区），再依次跑 esp-write-round → normal-restart-round(-Tries 4) → overnight-suite → acceptance-summary，任一步没自证就停下，日志 `logs\ul97failover-resume.log`。05:13 用 `-SkipFlash -Legs none` 演过探测：板子仍被卡住的重启攥着，exit 5。
+
+## 2026-12-04 05:2x 停机时的串口证言：用自家 UEFI 从 RAM 里读上一次的 console ring
+
+- 卡死那一次开机现在证明了两件事：内核线程照打（PianoA830/PianoPower 5 s 一条，at-us 与主机钟对得上），USB monitor 却不再收命令（`help`、`uptime` 全无回应），ssh 无、fastboot 无。monitor 收不到命令这一点本身也是线索：它的读线程和被清扫的用户态一起被什么东西攥住了。
+- 0079 的 `last stage completed: X` 会打进 console，但 shutdown 起头 2 s 后 PianoDwc3 的 CDC-ACM 就随关机拆掉，常驻抓不到；能留下的只有 retained console ring（pstore-console=，k27 0055）。读它的现成路子在 maint-session 的 ram_test 里：`fastboot boot` 自家 RAM/UEFI 镜像 → `fastboot -s piano-uefi oem dump 9cb00000 700000` → `get_staged` → `tooling/native/xnu-log.py decode`。
+- 新腿 `tooling/native/console-witness.ps1` 把这条单独拿出来（只 RAM boot，`data-persist=0` 的 ram-dump 构建，不写盘、不动装机集）：`-Tag wit1 -FromMacos` 会先 `reset fastboot` 进 ABL，RAM boot 后取 dump、解码、按 `-Grep`（默认 `piano-restart-failover|restarting|panic|PSCI`）把命中行原样引到 `logs\<Tag>-witness.log`，再 `reboot` 回装机集。05:18 空跑：板子不在 ABL 时 exit 7，什么都不 boot。
+- 取证用镜像已从 Mac 取到本机：`out\ram-dump\boot-piano-macos-ram-A-bundled.img`（205,824,000，0079 载荷）、`boot-piano-uefi-ram-A-bundled.img`（11,837,440，sha256 `c9126f692171b53d…`）。上游 `lenzhang/UniXNU-xiaomipad8pro` 05:16 fetch：tip `5ba8df86`，`HEAD..FETCH_HEAD` 为 0，没有新东西要合。
