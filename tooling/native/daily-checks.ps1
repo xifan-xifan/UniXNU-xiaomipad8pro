@@ -266,6 +266,10 @@ if ($probe -match 'PROBE_PRESENT') {
   L ('busiest: ' + $hogs)
   if ($hogs -match '([0-9.]+)\s+.*(WebKit\.GPU|WebKit\.WebContent)' -and [double]$Matches[1] -gt 150) { L ('WARN cadence leg graded with a web process at ' + $Matches[1] + ' %: quit the browser before reading a rate') }
   $gpu0 = (Board 'sysctl -n machdep.piano_gpu_state') -replace '^(.{0,64}).*','$1'
+  # A cadence number only means something with a hold on it if a hold was actually taken: ul75 read 0 tickets for a whole
+  # boot because the frontend's gate wanted a process called backboardd, and the leg would have graded the serial commit
+  # path as if the hold had been measured (docs/results-2026-12-03-the-frontend-asked-for-the-hold-only-of-a-process-called-backboardd.md).
+  $hold0 = (Board 'sysctl -n machdep.piano_gpu_hold 2>/dev/null')
   # The probe counts its own display-link callbacks, which keep ticking at the compositor's rate even when nothing reaches the
   # glass, so the leg also counts what the DPU actually latched over the same window: that is the frame rate the owner sees.
   $lat0 = 0; $dpu0 = Board 'sysctl -n machdep.piano_dpu_snapshot'
@@ -276,6 +280,9 @@ if ($probe -match 'PROBE_PRESENT') {
   $dpu1 = Board 'sysctl -n machdep.piano_dpu_snapshot'
   # `clean: shown` is flips plus reshows - every presentation the display driver accepted. The snapshot's
   L ('gpu after the leg: ' + ((Board 'sysctl -n machdep.piano_gpu_state') -replace '^(.{0,64}).*','$1') + ' (before: ' + $gpu0 + ')')
+  $hold1 = (Board 'sysctl -n machdep.piano_gpu_hold 2>/dev/null')
+  L ('hold after the leg: ' + $hold1 + ' (before: ' + $hold0 + ')')
+  if ($hold1 -match 'display hold on' -and $hold1 -notmatch '[1-9][0-9]* tickets') { L 'WARN this line enables display holds and none was taken during the leg, so the rate below is the serial commit path, not the hold' }
   # `m2 ... latched` field is cleanFull under that label and counts cleans, not presentations.
   if ($dpu1 -match 'clean: shown (\d+)') { L ('glass shown ' + ([int64] $Matches[1] - $lat0) + ' presentations in ' + [math]::Round($latS, 1) + ' s = ' + [math]::Round(([int64] $Matches[1] - $lat0) / $latS, 2) + ' Hz at the glass') }
   L ('presented cadence: ' + $(if ($ft.Trim()) { $ft } else { 'none reported by the probe' }))
