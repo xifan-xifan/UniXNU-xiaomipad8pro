@@ -46,3 +46,19 @@ Mac 的 `~/Codex/upstream-tip` 是 detached 在 `aae94663`（落后 fork tip 60 
 4. 白天补 `daily-checks.ps1 -Tag X -Audio`。
 5. 板上临时诊断件用完删：`/Library/LaunchDaemons/com.unixnu.piano-holdcapture.plist`、`/Users/Shared/hold-capture.sh`、`/private/tmp/hold-*.txt`、`/Users/Shared/WindowServer`、`holdtest-WindowServer`。
 6. 一次性脚本与上游 tarball 在 `E:\project\piano-scratch\2026-12-03\`（含 5.6 GB `.tmp-bridge`），确认无用后删。
+
+## ul85-kctime 轮（12-03 22:5x，ESP 只换 kc，fba90903 的 swap-time 第一次上板）
+ESP 只换 kc 的绑定已解开：build-k273-esp.py 要带 `--entry macos --root-part linux_rootfs` 加
+`PIANO_UNIT_PROFILE=out/unit-profile/piano-7ccdd855.json`。本机 linux_data 的 last LBA 是 124289791，
+所以 k273_store_first 正好给出装机那行的 117735999；common.py 默认的 124552186 是参考机的，不带 profile 就会算成 117998394。
+不要带 `--seed`（它会把 data-store-lba 改写掉）。
+产物 `out/persistent/ul85-kctime.img` sha256 `b6affdc7c2c16c9a0651b3b321c51d8d22315c96f00c377e314bff5fa8010c98`；
+相对装机那发 ul84-nocontract.img `c5d688bd…` 只有 kernel.macho（70e4ea69→7990bc4b）与 unixnu.toml 的头注释不同，
+ADT、seed、trust、启动行逐字节相同，store 仍是 linux_data LBA 117735999 bound、seed b2583ea517732505。
+Mac 树核对：`NativeGopDisplay.cpp`=469734cb=fba90903 的 blob，`.pre-swaptime-1203`=7a6a348a=fba90903~1 的 blob，
+`GopCompose.h`/`PianoA830.cpp`/`NativeAdrenoPublish.cpp` 也都是 fba90903 的 blob，所以这发 kc = ul84 的构建树 + 仅这一改动。
+误产物 `out/persistent/ul85-swaptime.img`（data-store-lba=117998394）禁止刷写。
+刷写 `tooling/native/esp-write-round.ps1 -ESP ul85-kctime.img -Expect b6affdc7… -Tag ul85kctime`，日志 `logs/ul85kctime-flash.log`（UTF-16，读它要 `-Encoding Unicode`）。
+上板判据：`/Users/Shared/piano-frametime --fps 120 --seconds 60 --load 16` 的 `zero_presented_time` 归零、`display_link_target` 与玻璃 ≥110 Hz；
+再看 `piano-dpu-cadence` 的 arrive/latch 是否从 8750/8000 降到一个 8.33 ms 周期。
+n结果（23:09，daily-checks -Tag ul85）：这发 kc 什么都没改变。piano-frametime 在 --load 0 与 --load 16 下都是 3596 次 display-link 回调、zero_presented_time 3595/3596、target cadence 59.92 到 59.98 Hz；PianoDpu 的 latched 计数在同一窗口 4514 到 8334（约 58/s）；面板仍 119.97 Hz。daily-checks 除 cadence 这一条 FAIL 外全绿（触摸、Data store、单帧解码、Wi-Fi、boot guard、class A、GPU DVFS 222 到 525 MHz）。详见 docs/results-2026-12-03-a-positive-presentation-time-did-not-move-the-glass-and-never-reached-the-client.md。nn## ul86-swapblob（进行中，23:2x）nMac 树已同步驱动改动（工作树 blob 98f42b27）。build-native-gop-display.sh = ok: 2501 checks, 0 failures 加 NativeGopDisplay: 2 object(s)；K273_ROOT=k27 tooling/k273/build-k273-image.sh 在跑，日志是 Mac 上的 logs/build-ul86-swapblob.log。改动三件事：把家族传进来的 SwapInfoBlob 也填上（开关 native-gop-display-swap-blob=1，默认开）；notify 因 kSwapDropReasons 早退时计数并记下那些位；每秒把 piano-si-calls、dropped、drop-bits、notifies、mask、time 发布成 ioreg 属性，读 ioreg -l 里 grep piano-si。n判据：calls 大于 0 而 notifies 等于 0 说明客户端根本没登记 swap-info 请求；dropped 大于 0 说明 swap 带着 drop reason；mask 里没有 word0 说明时间永远不会送到客户端。n另记：Mac 构建树 detached 在 aae94663，落后本机 HEAD 67 个提交，只有 NativeGopDisplay.cpp、GopCompose.h、PianoA830.cpp、NativeAdrenoPublish.cpp 是 HEAD 版本；本机 HEAD 与 upstream/main、origin/main 都已持平（0/0），上游没有可抄的新东西。n
