@@ -1,28 +1,31 @@
 --- a/frontend.mm
 +++ b/frontend.mm
-@@ -3092,6 +3092,31 @@
+@@ -3092,6 +3092,34 @@
  using CallFn=int (*)(unsigned,uint32_t,const void *,size_t,void *,size_t *);
  static CallFn gCall;
  static unsigned gConnection,gSelector=256;
 +// Why the hold never engaged, where a reader can actually find it. NSLog's destination on this board carries no
-+// native-metal line for a whole session, and a launchd job's stderr goes nowhere, so a gate that closed left the boot
-+// silent; the census of 0012 already reaches a file this way. Every process that loads the plugin appends its own
-+// verdicts to /private/tmp/hold-<progname>.txt, 400 lines each.
++// native-metal line for a whole session and a launchd job's stderr goes nowhere, so a gate that closed left the boot
++// silent. Notes go to /private/tmp/hold-<progname>.txt, and the open is retried: the render server loads this image
++// long before the desktop processes that proved the sink works, and ul81 remembered a failed open forever, which made
++// "WindowServer wrote nothing" indistinguishable from "WindowServer never got here".
 +static void holdNote(const char *what,const char *detail,unsigned long long code) {
-+ static FILE *log=nullptr; static bool tried=false; static unsigned lines=0;
-+ if(!tried){ tried=true;
-+ 
-+   char path[160]; snprintf(path,sizeof path,"/private/tmp/hold-%s.txt",getprogname()); if(!(log=fopen(path,"ae"))){ int why=errno; char bad[180]; snprintf(bad,sizeof bad,"/private/tmp/hold-open-fail-%s.txt",getprogname()); if(FILE*f=fopen(bad,"ae")){ fprintf(f,"open %s failed errno %d pid %d\n",path,why,getpid()); fclose(f); } } }
++ static FILE *log=nullptr; static unsigned attempts=0,lines=0;
++ char path[160]; snprintf(path,sizeof path,"/private/tmp/hold-%s.txt",getprogname());
++ if(!log && attempts<60){ ++attempts;
++  if((log=fopen(path,"ae"))){ fprintf(log,"%llu open attempts=%u pid=%d prog=%s\n",(unsigned long long)nowUs(),attempts,getpid(),getprogname()); fflush(log); }
++  else if(attempts==1 || attempts==60){ int why=errno; char bad[170]; snprintf(bad,sizeof bad,"/Users/Shared/hold-open-fail-%s.txt",getprogname());
++   FILE*f=fopen(bad,"ae"); if(f){ fprintf(f,"open %s failed errno %d after %u attempts pid %d prog %s\n",path,why,attempts,getpid(),getprogname()); fclose(f); } } }
 + if(!log || lines>=400) return; ++lines;
 + char name[64]={}; pthread_getname_np(pthread_self(),name,sizeof name);
 + fprintf(log,"%llu %s %s code=%llu pid=%d thread=%s\n",(unsigned long long)nowUs(),what,detail?detail:"-",code,getpid(),name);
 + fflush(log);
 +}
++// The canary: a process that loads the plugin and still writes nothing here is a process this file cannot reach, which
++// is the difference between the hold having been refused and this diagnostic being blind.
++__attribute__((constructor)) static void holdLoaded() { holdNote("loaded",nullptr,(unsigned long long)getpid()); }
 +// The first commits worth a line: the display-named ones (40) and a handful of the others, so a commit that arrives on
 +// the encode queue or on the wrong thread is visible instead of silently skipped.
-+// The canary: a process that loads the plugin but never writes a line here is a process this file cannot reach,
-+ // which is the difference between the hold having been refused and this diagnostic being blind.
-+ __attribute__((constructor)) static void holdLoaded() { holdNote("loaded",nullptr,(unsigned long long)getpid()); }
 +static bool commitProbe() {
 + static unsigned display=0, other=0;
 + char name[64]={}; pthread_getname_np(pthread_self(),name,sizeof name);
@@ -32,7 +35,7 @@
  // 0: take a hold, answering its ticket (0 when refused); else end that ticket.
  static uint64_t call(uint64_t ticket) {
   uint32_t in[4]={0x4e544e4cu,0x7200+10};   // the tunnel's magic and the method (DROIDVM_VIRTGPU_METHOD + the hold op)
-@@ -3101,7 +3126,7 @@
+@@ -3101,7 +3129,7 @@
  }
  static bool available() {
   static const bool ok=[]{
@@ -41,7 +44,7 @@
    if(!gEncodeThread)return gate("no encode thread",0);
    if(!(isRenderServer() || !strcmp(getprogname(),"WindowServer")))return gate("not the render server",0);
    if(access("/private/var/ngpu/debug/no-display-hold",F_OK)==0)return gate("the debug file",0);
-@@ -3122,6 +3147,7 @@
+@@ -3122,6 +3150,7 @@
    const uint64_t ticket=call(0);   // a kernel without holds refuses the op
    if(!ticket)return gate("the kernel refused the first ticket",0);
    call(ticket);
@@ -49,7 +52,7 @@
    NSLog(@"native-metal: commits return before submission (display holds)");
    return true;
   }();
-@@ -3140,6 +3166,7 @@
+@@ -3140,6 +3169,7 @@
   if(!done.compare_exchange_strong(expected,true))return;
   char name[64]={};
   pthread_getname_np(pthread_self(),name,sizeof name);
@@ -57,7 +60,7 @@
   NSLog(@"native-metal: first display-side commit on thread %s (display thread %d)",name,displayThread());
  }
  static uint64_t take() {return displayThread() && available()?call(0):0;}
-@@ -4334,9 +4361,11 @@
+@@ -4334,9 +4364,11 @@
  }
  - (void)commit {
   if(self.committed){NBLOG(@"native-metal: commit twice");return;}
