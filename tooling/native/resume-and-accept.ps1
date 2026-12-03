@@ -6,7 +6,7 @@
 param([Parameter(Mandatory=$true)][string]$Tag,[string]$ESP = '',[string]$Expect = '',
       [string]$Serial = '7ccdd855',[string]$Key = 'retained\backups\usb-dev-key\dev2',[int]$SshPort = 2222,
       [int]$WaitMinutes = 360,[ValidateSet('all','colds','switches','hard','none')][string]$Legs = 'all',
-      [switch]$SkipFlash,[string]$RestartTag = '')
+      [switch]$SkipFlash,[switch]$SkipReArm,[string]$RestartTag = '')
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $D
@@ -60,6 +60,16 @@ if (-not $SkipFlash) {
   $rc = One 'tooling\native\esp-write-round.ps1' @('-ESP', $ESP, '-Expect', $Expect, '-Tag', $Tag, '-Board', $addr)
   L ('esp-write-round exit=' + $rc)
   if ($rc -ne 0) { L 'the write round did not prove itself, stopping before any grading'; exit 8 }
+  $addr = Board-Address
+}
+# A macOS boot spends one A/B retry and only Android marks the slot successful, so the budget is armed before the legs start
+# spending it: six were left on 2026-12-04 and the restart round plus three cold boots need more than that
+# (docs/results-2026-12-03-the-a-b-retry-budget-ran-out-mid-chain-and-only-a-host-refresh-opens-the-door.md).
+if (-not $SkipReArm) {
+  if (-not $addr) { $addr = Board-Address }
+  $rc = One 'tooling\native\slot-rearm.ps1' @('-Board', $addr, '-SshPort', "$SshPort", '-Key', $Key)
+  L ('slot re-arm before the legs exit=' + $rc)
+  if ($rc -ne 0) { L 'the slot did not come back armed, stopping before the legs spend a budget that would run out mid-chain'; exit 9 }
   $addr = Board-Address
 }
 if (-not $RestartTag) { $RestartTag = 'nr' + (($Tag -replace '[^0-9]', '') + 'x') }
