@@ -133,3 +133,17 @@ cadence 这一条仍然 FAIL，但从"不知道为什么"变成"知道为什么"
 
 装机集现在是 `ul91-holdthread.img`（`e14aca94…`，只换 trust cache `0831d182…`，`kc/adt/seed unchanged: True`）+ 插件 `b08007ff…`（frontend 0018 把 `ws_main_thread` 认作 display 线程）：19:22:35-19:33:59 由 `esp-write-round -Tag ul91holdthread` 与 `metal-bundle-swap -Tag ul91metal` 无人值守跑完，PASS swap，live CDHash 已证。判决：`machdep.piano_gpu_hold` 从整轮 0 tickets 变成 798 tickets / 798 ends，`asks` 全是 `WindowServer/720a=0`；`/private/tmp/hold-WindowServer.txt` 出现，说明上一轮「沙箱挡住 note」的判断是错的，真正原因是钩子没跑。`daily-checks -Tag ul91hold -Audio`：除 cadence 全绿（touch ud/lr 用 ul89 判决 PASS、class A PASS、data single-gate、30 s 播放 stalls=0 rate 0.9x），cadence 这条从 59.98 抬到 **76.43 Hz**（p50 14.12 ms、missed vsync 2613/4584、WindowServer 1.3→3.1 % CPU）仍 FAIL，判决文档 `docs/results-2026-12-03-counting-the-render-server-s-main-thread-as-a-display-thread-opens-the-hold.md`。
 新的瓶颈已经量到：`sample 158` 在探针运行中抓到 `ws_main_thread` 89 次采样里 75 次停在 `-[NBCommandBuffer commit] → displayhold::take() → IOConnectCallStructMethod → io_connect_method → mach_msg2_trap`，也就是每帧那一次 hold 询问要等 ~11 ms 才回；内核里的 hold 全是原子操作（`native_adreno_hold_call` 无锁），所以怀疑是同一 driver 的 user-client 调用被编码线程的重提交排住。正在用 `--load 0/4/32` 三档对照区分固定开销与负载排队。装机集已换，`overnight-suite` 与机主的手指判决都要在新集上重取（触摸这条按规矩等人到平板跟前）。
+
+## 2026-12-03 21:1x 装机集 ul93-holdasync：玻璃 115 Hz，cadence 这条第一次绿
+
+装机集现在是 `out/persistent/ul93-holdasync.img`（`42a3c488d7ddf9ef…`，只换 trust cache `9ada5c82…`，kc/adt/seed 与 ul92 相同）
++ 插件 CDHash `9ee79781e07159f8…`（frontend 0019：`commit` 只置 `holdWanted`，hold 的 `call(0)` 挪到 `submit` 开头，
+`gDeferred` 与 `waitUntilScheduled` 按「这一帧问没问过」分支）。`esp-write-round -Tag ul93holdasync` 与
+`metal-bundle-swap -Tag ul93metal` 20:50:25-21:01:54 无人值守两轮 PASS，marker 写读一致，面板 `mode: live 120 Hz`。
+读回来的数：`display-link target cadence` 119.97 Hz（p50/p99 都是 8.33 ms、0 个离格、missed vsync 2、重复 0），
+DPU `clean: shown` 7590 帧 / 65.8 s = **玻璃上 115.31 Hz**，WindowServer CPU 0.6 %→2.8 %，
+`machdep.piano_gpu_hold` 仍 tickets==ends（12085/12085）、`held avg=0us max=8us`。
+`daily-checks -Tag ul93` 0 条 FAIL（`logs/ul93-daily.log`）。判决文档
+`docs/results-2026-12-03-the-hold-ask-moved-to-the-encode-queue-and-the-glass-reached-115-hz.md`。
+还欠：ul93 上的手指判决（旋钮未动，现挂 ul92 那份）、`overnight-suite -Prefix ul93acc -Legs all`（21:10:30 起在跑）、
+白天的 `daily-checks -Tag ul93acc -Audio`、以及设备内菜单那条要机主按一次电源+音量下的腿。
