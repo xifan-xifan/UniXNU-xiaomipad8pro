@@ -320,3 +320,8 @@ failures=0（三次冷启动、两轮往返、写盘中硬复位、槽位重新�
 - 离线把 `esp-write-round'' 头三道关卡都验过：`ul97-failover.img'' 本机 SHA `8a398af62f94ee6e...'' 与 `-Expect'' 一致；`check-daily-args.py'' 对 `ul97-failover.json''、`ul98-haltwatch.json'' 都判 PASS（只剩 `piano-touch-mt'' 的 opt-in note）；touch-flip 闸门取 `logs\touch-axis-*.json'' 里最新的 `state:normal''（`touch-axis-ul92-lr/ud.json''、12-03 20:38、flip=2），与两套 ESP 的 `piano-touch-flip=2'' 相同，不会 FAIL-0c。链不会在第一腿就死。
 - 上游又拉了一次（`git fetch lenzhang main''，06:5x）：tip 还是 `5ba8df86''，`HEAD..lenzhang/main'' = 0，没有可合的东西。
 - 触摸两轴这一行注定要人在场：`acceptance-summary.ps1'' 要求 `logs\touch-axis-<轴>-live.json'' 的 `boot'' 与被评那趟开机的 `touch boot: N'' 相同，injector 出来的判决直接判 FAIL（它绕开矩阵，测不到 flip）。所以 ul97 装完之后、机主还在板子跟前那几分钟，跑一次 `tooling/native/touch-axis-probe.ps1 -Judge''（ud、lr 各两下）才算这行。
+## 2026-12-04 07:0x 把 0080 的 panic 模式沿着停机出口走了一遍代码：回溯能出去，bite 也不会把它切掉（`73ad2755'' 补了 `docs/boot-guard.md'' 的第四号持有者）
+
+- `piano_panic_hold_ms'' 默认 0（`machine_routines.c:1428''），`piano_pe_halt_restart''（`:1444''）只在 panic 类型且 hold>0 时关中断、把 panic 文字画到面板、最多 hold 20 s（`:1487'' 封顶），然后 `piano_halt_psci_function'' 给出 PSCI SYSTEM_RESET 并调用。所以诊断镜像里 `piano-restart-failover-panic=1'' 的次序是：panic 自己把全线程回溯打进 console（0055/0058 是实时镜像进 pstore RAM 邮箱，立刻复位也不丢）→ `PE_halt_restart'' → PSCI 复位；就算固件不理这次复位，pings 已被冻住，bite 在 32 s 到，而 hold 上限 20 s 排在 bite 前面，不会被咬断。hold 保持默认 0 就行：面板上没人看字，pstore 才是取证的地方。
+- panic 期间 `piano_pe_halt_restart'' 会先调 `piano_restart_begin''，而 0078 把「没人认领的重启」的 PMIC 重启原因带回 normal，所以诊断 RAM 镜像 panic 完仍会由 ABL 启动装机系统，不会被自己停在 ABL fastboot。
+- 板子状态不变（07:0x 复测 COM5 4 s 0 字节）。watch PID 120164 / 子链 PID 122440 还在等机主长按电源；`logs\ul97failover-watch.log'' 最后一条是 06:55:37 的 attempt 1。
