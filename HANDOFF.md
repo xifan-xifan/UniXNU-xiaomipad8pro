@@ -226,3 +226,12 @@ failures=0（三次冷启动、两轮往返、写盘中硬复位、槽位重新�
 现在装机集定为 **ESP `ul95-holdend` `ecf61390…` + 插件 0021 `acbc2022…`**（顺序正确：hold 在 swap 之前问，主线程不等回执，不漏票），
 `23:3x` 起在它上面跑 `overnight-suite.ps1 -Prefix ul95fixacc -Legs all`（三次冷启动 + 两轮往返 + 写盘中硬复位 + 槽位重新武装；
 之前 `-Prefix ul95acc` 那次的 cold1/2/3 与 sw1-android 跑的是 0019 插件，不算这套的数）。
+
+## 2026-12-04 03:1x 抓停机的两条通道都在关机头两秒就断了，park 有两条路（判决见 `docs/results-2026-12-04-both-witness-channels-close-at-shutdown-start-and-the-park-has-two-routes.md`）
+
+- 停机状态机在 `BOOTOUT_SERVICES` 之后不再前进；旧文档里“launchd 等满 60 s 才杀尾巴”读错了：那几行 `ran for 61227ms` 是进程寿命，不是等待，四个服务是在发起关机的同一秒被 SIGKILL 的。stall 报告在 +14 s 写出，里面只有一次 1 s 采样，活着的进程全在 NSRunLoop/sigsuspend，没有我们的不可中断等待。
+- 板上 LaunchDaemon 看不到停机：launchd 在 BOOTOUT_SERVICES 一起 bootout，`com.unixnu.shutdown-witness` 三轮都没写出一个字节；串口也看不到：`shutdown -r now` 之后 2 s，常驻抓取记到 `CLOSED COM5/COM7`，PianoDwc3 的 CDC-ACM 随关机一起拆。能留下的只有持久 unified log、下一次开机的串口头几行、以及 retained reset record。
+- park 的两条路：(1) 重启前 SDAM 还是 `bootloader`（守卫 180 s 才写回 normal，实读 `health at 180 s (now 96 s)`，02:41 那次 park 的开机只有 122 s）；(2) 额度，macOS 每开一次机吃一个 `slot-retry-count:a`，只有安卓会标成功（cold-boot-round.ps1:28-31）。反例也记下了：01:58 那次 park 的开头条是 `SDAM restart reason 0x00 -> 0x04`，进来时已经是 normal，retained record 是 `previous boot invalid (unknown reset cause)`，那一次的嫌疑只剩复位类型（守卫牵着的 Gunyah 看门狗 32 s 咬，唯一不留记录的复位）。所以修在启动集/守卫：macOS 自己标槽成功，以及用户请求的重启不管有没有到 180 s 都带 normal。
+- 新仪器：`daily-checks` 的 `shutdown stalls:` 行（现在 18 份报告）、`acceptance-summary` 会读每一轮自己的段落，凡是靠 `slot: refreshing because` 自救过的冷启动一律 FAIL（ul36 cold1 从 PASS 变 FAIL，引用 `pre slot-retry-count:a: 4`；ul95fixacc2 无误报）、`cadence-ladder` 把 `--Seconds` 钳到 60（`piano-frametime` 拒绝小于 60，只打 usage，之前三轮都是“0 presentations”）。装机集在当前状态：直翻 114.3 Hz、拷贝路径 0 张干净呈现、恢复 114.61 Hz。
+- 噪声：`com.apple.softwareupdated` 不存在，Safari 与 SoftwareUpdateNotificationManager 以 10 Hz 重试，约 200 行/秒；PianoA830 的 `qualLog` 约 1 Hz（受 `config.qualification607` 控制，不是单纯的日志开关）；PianoTouch 与 NativeGopDisplay 的 printf 格式串对不上，打出来是 `decode: mismatch for [%02x]`。
+- 下一步（按能独立验收排）：1) 白天 09:00 后 `daily-checks -Tag ul95fixacc3 -Audio` 补音频与连续播放；2) 机主在平板跟前补 ud/lr 触摸判决、指针活性、设备内 ABL 菜单；3) 做“macOS 自己标槽成功 + 请求重启带 normal”的守卫/启动集改动，再做一次 `-UptimeFloor 300` 的立即重启对照（脚本已有 park/return 判定，缺一个等待开机时长下限的开关）；4) 白板上的 GPU 日用问题（全屏进出动画、透明控件、拖鼠标闪烁）需要在场复现，`panel-drag-shots.ps1 -NoDrag` 已备好。
