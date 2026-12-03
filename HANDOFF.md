@@ -1,3 +1,13 @@
+## 2026-12-03 23:5x 拖鼠标闪烁：本次开机每一次 swap 都是 plane 0 直接翻页，拷贝合成与 damage 两条先排掉
+
+- 机主 23:32 在 ul95-holdend（frontend 0021）上报「拖动鼠标的时候屏幕一直闪烁」。0019 那套「hold 问在自己的 swap 之后」的解释不再成立：0021 已经把顺序补上、票也不漏（`0 outstanding, 38983 tickets / 38983 ends`），闪还在。
+- 反证是板子自己的累计计数（`logs/usb-console/drag-com.log`，23:38-23:39 抓 55 s）：`38961 swaps submitted, 38955 shown, 0 dropped, 0 ticks stalled`；`flip mode: 38953 swaps flipped ... 1 copied`；`damage: none of WindowServer's first 100 frames named a dirty region: every frame is composed whole`。也就是光标在屏上根本没把我们推上拷贝路径，damage 矩形压根没参与，而且没有一行 `flip refused`——「GPU 没退休就翻页」被 `producerComplete = frameCovered` 这道门挡住了（`NativeGopDisplay.cpp:2276`、`:2044`）。
+- 剩下的唯一嫌疑是 swap 的完成时机：`jobDoneAction` 的注释写着 flip 模式「the swap's own frame is on the panel」，即 latch 就算完成；可 latch 之后那块 surface 还要被扫描一整周期，WindowServer 若据此回收，快速拖动下正是机主早前形容的「一段画面不断循环 + 闪烁」。
+- 分离手段已固化成工具：`tooling/native/display-flip-ladder.ps1`（三段在线开关 + 每段回读 + 时间戳，用来对齐机主的眼睛）。23:35:27-23:37:29 手工跑过一轮（`logs/flicker-ladder-2.log`），结束时三个开关都回读成装机值。**逐段判决还没取到，取到之前 S2/S3 只是候选，不是结论。**
+- 判决与下一步写在 `docs/results-2026-12-03-dragging-the-pointer-flickers-and-every-swap-of-this-boot-was-a-direct-flip.md`；若 S3 是安静的那一段，修法是把 flip 的 swap 完成推到「这块 surface 离开面板」，而不是停在 latch。
+- 验收链照跑，不等判决：`overnight-suite.ps1 -Prefix ul95fixacc -Legs all`（pid 26020，23:41:52 起，`logs/ul95fixacc-suite.log`）。上一发 23:24 那串是**启动参数写错**没跑起来（`-Note` 带空格被 `Start-Process -File` 拆开，`SshPort` 收到 "plus"），这发去掉了带空格的参数。
+- 抓取教训：`capture-com.ps1 -Resident` 这一发起来了却 0 字节（`logs/usb-console/resident/com-1203-2336.log` 空，22:06 那份同样空），前台分片抓取正常（25 s 收到 80 KB，`logs/usb-console/probe-com.log`）。夜里要串口日志就用前台分片，别指望 resident。
+
 ## 2026-12-03 09:05 ul76 ?? trust cache ? module ???? +4?ul77 ????????????? ABL fastboot ????
 
 - ?????`tooling/k27/merge-trust.py` ??? module ?? `4 + 4 * (count + 1)`???? `4 + 4 * count`??? `ul76-hold.img` ??????? module ?? 4 ???`count 7 offsets (36, 84, 156)`?`module 0 version 3547932607 n 3156883466`??module ?????????????????????????????????????????????? `out/turnip-a830/update2/kernel.macho.trustcache`?451,856 B?`3fa5ded9?`??ESP `cc193c46?` ??????
