@@ -8,6 +8,7 @@
 - (IOSurfaceRef)iosurface;   // the plugin's texture keeps the surface it wraps
 @end
 #import <QuartzCore/QuartzCore.h>
+#import <objc/message.h>
 
 #include <errno.h>
 #include <math.h>
@@ -108,6 +109,8 @@ static NSDictionary *display_identity(CGDirectDisplayID display)
     const PixelSize pixels = display_pixels(display);
     return @{@"vendor": @(CGDisplayVendorNumber(display)), @"product": @(CGDisplayModelNumber(display)),
              @"builtin": @(CGDisplayIsBuiltin(display)), @"main": @(display == CGMainDisplayID()),
+             @"asleep": @(CGDisplayIsAsleep(display)), @"active": @(CGDisplayIsActive(display)),
+             @"online": @(CGDisplayIsOnline(display)),
              @"pixel_width": @(pixels.width), @"pixel_height": @(pixels.height)};
 }
 
@@ -132,6 +135,42 @@ static NSDictionary *active_mode(CGDirectDisplayID display)
         @"pixel_height": @(CGDisplayModeGetPixelHeight(mode))
     };
     CGDisplayModeRelease(mode);
+    return result;
+}
+
+// The rate facts the window server publishes for one display link.
+
+static NSDictionary *link_facts(CADisplayLink *link)
+{
+    if (!link)
+        return @{@"status": @"no_link"};
+    const CAFrameRateRange range = link.preferredFrameRateRange;
+    const double duration = link.duration;
+    return @{
+        @"preferred_range_min_hz": @(range.minimum), @"preferred_range_max_hz": @(range.maximum),
+        @"preferred_range_preferred_hz": @(range.preferred),
+        @"duration_ms": duration > 0 ? number(1000 * duration) : (id)NSNull.null,
+        @"duration_hz": duration > 0 ? number(1 / duration) : (id)NSNull.null
+    };
+}
+
+// Every mode the display advertises, with the refresh range each one claims.
+static NSArray *mode_list(CGDirectDisplayID display)
+{
+    NSMutableArray *result = [NSMutableArray array];
+    CFArrayRef modes = CGDisplayCopyAllDisplayModes(display, NULL);
+    if (!modes)
+        return result;
+    for (CFIndex i = 0; i < CFArrayGetCount(modes); ++i) {
+        CGDisplayModeRef mode = (CGDisplayModeRef)CFArrayGetValueAtIndex(modes, i);
+        [result addObject:@{
+            @"mode_id": @(CGDisplayModeGetIODisplayModeID(mode)),
+            @"reported_hz": number(CGDisplayModeGetRefreshRate(mode)),
+            @"pixel_width": @(CGDisplayModeGetPixelWidth(mode)),
+            @"pixel_height": @(CGDisplayModeGetPixelHeight(mode))
+        }];
+    }
+    CFRelease(modes);
     return result;
 }
 
@@ -173,7 +212,8 @@ static NSDictionary *stats_json(const FtStats *stats, double start, double end)
     id<MTLTexture> _depth;
     id _activity;
     CGDirectDisplayID _display;
-    NSDictionary *_modeBefore, *_gopBefore, *_snapshotBefore;
+    NSDictionary *_modeBefore, *_gopBefore, *_snapshotBefore, *_linkBefore;
+    NSArray *_modesBefore;
     double _animationStart, _start, _end, _stopped, _startUnix, _stoppedUnix;
     Frame *_frames;
     size_t _count, _capacity;
@@ -291,6 +331,8 @@ static NSDictionary *stats_json(const FtStats *stats, double start, double end)
     _modeBefore = active_mode(_display);
     _gopBefore = _options.mainDisplay ? @{} : ft_gop_properties();
     _snapshotBefore = _options.mainDisplay ? @{@"status": @"not_requested"} : ft_read_snapshot();
+    _linkBefore = link_facts(_link);
+    _modesBefore = mode_list(_display);
     _visibilityLost = !(_window.occlusionState & NSWindowOcclusionStateVisible);
     _modeChanged = screen_id(_window.screen) != _display;
     _start = CACurrentMediaTime();
@@ -431,6 +473,9 @@ static NSDictionary *stats_json(const FtStats *stats, double start, double end)
     NSDictionary *snapshotAfter = _options.mainDisplay ? @{@"status": @"not_requested"} : ft_read_snapshot();
     NSDictionary *gopAfter = _options.mainDisplay ? @{} : ft_gop_properties();
     NSDictionary *modeAfter = active_mode(_display);
+    NSDictionary *linkAfter = link_facts(_link);
+    id linkHz = linkAfter[@"duration_hz"];
+    const double linkRate = [linkHz isKindOfClass:NSNumber.class] ? [linkHz doubleValue] : 0;
     _modeChanged |= ![_modeBefore isEqual:modeAfter] || screen_id(_window.screen) != _display;
     _visibilityLost |= !(_window.occlusionState & NSWindowOcclusionStateVisible);
     [_window orderOut:nil];
@@ -484,6 +529,8 @@ static NSDictionary *stats_json(const FtStats *stats, double start, double end)
         @"mode": @{@"before": _modeBefore, @"after": modeAfter, @"changed": @(_modeChanged),
                    @"matches_preferred_fps": @(matchingMode),
                    @"presented_percent_of_reported_hz": modeRate ? number(100 * presented.cadence_hz / modeRate) : NSNull.null},
+        @"link": @{@"before": _linkBefore, @"after": linkAfter},
+        @"available_modes": _modesBefore,
         @"drawable": @{@"width": @(_depth.width), @"height": @(_depth.height)},
         @"counts": @{@"display_link_callbacks": @(_count), @"submitted": @(submitted),
                      @"ticks_without_submit": @(_count - submitted), @"gpu_completed": @(completed),
@@ -503,6 +550,11 @@ static NSDictionary *stats_json(const FtStats *stats, double start, double end)
     fprintf(stderr, "piano-frametime: %s, %.3f s, preferred %u fps, CoreGraphics %.3f Hz (%s)\n",
             valid && wrote ? "capture complete" : "capture invalid", end - _start, _options.fps, modeRate,
             matchingMode ? "matches" : modeRate ? "differs" : "unknown");
+    NSDictionary *linkFacts = _linkBefore.count ? _linkBefore : linkAfter;
+    fprintf(stderr, "piano-frametime: link duration %.3f Hz, preferred range %.1f..%.1f Hz, %lu advertised mode(s) at 90 Hz, display asleep %d\n",
+            linkRate, [linkFacts[@"preferred_range_min_hz"] doubleValue],
+            [linkFacts[@"preferred_range_max_hz"] doubleValue], (unsigned long)_modesBefore.count,
+            (int)CGDisplayIsAsleep(_display));
     if (presented.intervals) {
         fprintf(stderr, "presented %.3f Hz (%.3f Hz over full window), %zu distinct, %llu missed vsyncs, "
                 "p50/p95/p99/max %.3f/%.3f/%.3f/%.3f ms, %zu off-grid intervals\n",

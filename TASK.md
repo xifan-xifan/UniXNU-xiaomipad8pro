@@ -8,6 +8,13 @@ piano（SM8750，序列 7ccdd855）原生 macOS 27.3（26C5035r）装到日用�
 ESP 只能在 mac 组装：`mac-lan:~/Codex/upstream-tip`（1 GiB 镜像 + trustcache merge 都在那边），Windows 只跑 fastboot 与验收脚本。
 ul81 三轮 `daily-checks` 全 exit=0，唯一 FAIL 是 `cadence: FAIL - 59.99 Hz with WindowServer at 1.9 % CPU`。
 
+## 60 Hz 闸的新边界（13:5x）
+面板被 powerd 空转熄屏后不再亮（CG 仍说 active/asleep=0，DPU `clean: shown` 冻结）；熄屏态下 `piano-frametime --fps 120`
+量到 display_link_target 119.92 Hz、submitted 7194、gpu_completed 7194、玻璃 0 次 latch。
+即「不需要真 latch」时合成器就是 120 fps。详见 docs/results-2026-12-03-the-panel-is-dark-and-the-compositor-still-renders-120-frames-a-second.md。
+已 `pmset -a displaysleep 0`、`pmset -a sleep 0`，别再让板子熄屏；熄屏只能重启恢复（无唤醒源）。
+Mac 上 Xcode 现在只有 macOS 27.2 SDK：构建立件一律 `make MACOS_SDK=$(xcrun --sdk macosx --show-sdk-path)`。
+
 ## 正在跑（12:21 起）
 ul82-hold.img `111e4d82…`（插件 `7fdff98d…`，CDHash `134946df…`）＝ 0017 v5：hold 自己的判定写 `/private/tmp/hold-<prog>.txt`，open 失败最多重试 60 次并把样本投到 `/Users/Shared/hold-open-fail-<prog>.txt`。
 目的：区分「WindowServer 根本没走到 commit」与「它走到了但打不开文件」。读回用 `tooling/native/hold-notes.ps1`。
