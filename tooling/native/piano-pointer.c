@@ -10,8 +10,12 @@
 //   piano-pointer windows         the on-screen windows, top-most first, with layer, alpha and bounds
 //   piano-pointer release         post the left (and right) button-up that macOS never got, which is what a stuck
 //                                 "button held" state needs: the pointer is frozen because WindowServer is mid-drag.
+//   piano-pointer drag [X1 Y1 X2 Y2] [STEPS] [MS]
+//                                 post a repeatable drag: button-down at the first pair, STEPS dragged events (default 90)
+//                                 MS apart (default 16) to the second pair, button-up. The pointer-drag flicker report is
+//                                 then something the panel counters can be read while, with no finger on the glass.
 //
-// once, watch and windows are read only. release is the one mode that posts, and it posts only button-ups.
+// once, watch and windows are read only. release posts button-ups, drag posts a drag; nothing else posts.
 //
 // Built on the Mac and copied over, because the tablet has no compiler:
 //   scp piano-pointer.c mac-lan:Codex/piano-tools/
@@ -78,6 +82,36 @@ static void release(void) {
   printOnce();
 }
 
+// One drag, exactly the shape the owner makes by hand: a horizontal pull across the desktop, 16 ms a step so that
+// every step is its own frame at 120 Hz. The coordinates are the panel's own points, and the pointer is left where
+// the drag ended, so a follow-up read says whether WindowServer took the button-up.
+static void drag(int argc, char **argv) {
+  int nums[6] = {900, 1200, 2300, 1200, 90, 16};
+  int got = 0;
+  for (int i = 2; i < argc && got < 6; i++) {
+    char *end = NULL;
+    long v = strtol(argv[i], &end, 10);
+    if (end && *end == '\0') nums[got++] = (int)v;
+  }
+  if (got == 1 || got == 2 || got == 3) { printf("drag wants coordinates in fours, or nothing for the default pull\n"); return; }
+  const int steps = nums[4] > 0 ? nums[4] : 90;
+  printf("dragging: ");
+  printOnce();
+  CGPoint a = CGPointMake(nums[0], nums[1]), b = CGPointMake(nums[2], nums[3]);
+  CGEventRef down = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseDown, a, kCGMouseButtonLeft);
+  if (down) { CGEventPost(kCGHIDEventTap, down); CFRelease(down); }
+  for (int i = 1; i <= steps; i++) {
+    CGPoint p = CGPointMake(a.x + (b.x - a.x) * i / steps, a.y + (b.y - a.y) * i / steps);
+    CGEventRef d = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseDragged, p, kCGMouseButtonLeft);
+    if (d) { CGEventPost(kCGHIDEventTap, d); CFRelease(d); }
+    if (nums[5] > 0) usleep(nums[5] * 1000);
+  }
+  CGEventRef up = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseUp, b, kCGMouseButtonLeft);
+  if (up) { CGEventPost(kCGHIDEventTap, up); CFRelease(up); }
+  printf("posted %d dragged events over %d ms: ", steps, steps * nums[5]);
+  printOnce();
+}
+
 static void windows(void) {
   CFArrayRef list = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
   if (!list) { printf("CGWindowListCopyWindowInfo failed\n"); return; }
@@ -113,6 +147,8 @@ int main(int argc, char **argv) {
     watch(argc > 2 ? atoi(argv[2]) : 20);
   } else if (!strcmp(mode, "release")) {
     release();
+  } else if (!strcmp(mode, "drag")) {
+    drag(argc, argv);
   } else if (!strcmp(mode, "windows")) {
     windows();
   } else {
