@@ -1,26 +1,35 @@
 --- a/frontend.mm
 +++ b/frontend.mm
-@@ -3093,6 +3093,19 @@
+@@ -3092,6 +3092,28 @@
+ using CallFn=int (*)(unsigned,uint32_t,const void *,size_t,void *,size_t *);
  static CallFn gCall;
  static unsigned gConnection,gSelector=256;
- // 0: take a hold, answering its ticket (0 when refused); else end that ticket.
-+// Why the hold never engaged, where a reader can actually find it: with /private/var/ngpu/debug/hold-log present, every
-+// process that loads the plugin appends its own verdicts to /private/var/ngpu/debug/hold-<progname>.txt. NSLog's destination on
-+// this board carries none of the plugin's lines, and a launchd job's stderr goes nowhere, so a gate that closed left the boot
-+// silent. 400 lines per process, then silence; without the file this costs one access() per note.
++// Why the hold never engaged, where a reader can actually find it. NSLog's destination on this board carries no
++// native-metal line for a whole session, and a launchd job's stderr goes nowhere, so a gate that closed left the boot
++// silent; the census of 0012 already reaches a file this way. Every process that loads the plugin appends its own
++// verdicts to /private/var/ngpu/debug/hold-<progname>.txt, 400 lines each.
 +static void holdNote(const char *what,const char *detail,unsigned long long code) {
 + static FILE *log=nullptr; static bool tried=false; static unsigned lines=0;
-+ if(!tried){ tried=true; if(access("/private/var/ngpu/debug/hold-log",F_OK)==0){
-+   char path[160]; snprintf(path,sizeof path,"/private/var/ngpu/debug/hold-%s.txt",getprogname()); log=fopen(path,"ae"); } }
++ if(!tried){ tried=true;
++   mkdir("/private/var/ngpu",0777); mkdir("/private/var/ngpu/debug",0777);
++   char path[160]; snprintf(path,sizeof path,"/private/var/ngpu/debug/hold-%s.txt",getprogname()); log=fopen(path,"ae"); }
 + if(!log || lines>=400) return; ++lines;
 + char name[64]={}; pthread_getname_np(pthread_self(),name,sizeof name);
 + fprintf(log,"%llu %s %s code=%llu pid=%d thread=%s\n",(unsigned long long)nowUs(),what,detail?detail:"-",code,getpid(),name);
 + fflush(log);
 +}
++// The first commits worth a line: the display-named ones (40) and a handful of the others, so a commit that arrives on
++// the encode queue or on the wrong thread is visible instead of silently skipped.
++static bool commitProbe() {
++ static unsigned display=0, other=0;
++ char name[64]={}; pthread_getname_np(pthread_self(),name,sizeof name);
++ if(!strncmp(name,"com.apple.coreanimation.display.",32)){ if(display>=40)return false; ++display; return true; }
++ if(other>=8) return false; ++other; return true;
++}
+ // 0: take a hold, answering its ticket (0 when refused); else end that ticket.
  static uint64_t call(uint64_t ticket) {
   uint32_t in[4]={0x4e544e4cu,0x7200+10};   // the tunnel's magic and the method (DROIDVM_VIRTGPU_METHOD + the hold op)
-  memcpy(in+2,&ticket,sizeof ticket);
-@@ -3101,7 +3114,7 @@
+@@ -3101,7 +3123,7 @@
  }
  static bool available() {
   static const bool ok=[]{
@@ -29,7 +38,7 @@
    if(!gEncodeThread)return gate("no encode thread",0);
    if(!(isRenderServer() || !strcmp(getprogname(),"WindowServer")))return gate("not the render server",0);
    if(access("/private/var/ngpu/debug/no-display-hold",F_OK)==0)return gate("the debug file",0);
-@@ -3122,6 +3135,7 @@
+@@ -3122,6 +3144,7 @@
    const uint64_t ticket=call(0);   // a kernel without holds refuses the op
    if(!ticket)return gate("the kernel refused the first ticket",0);
    call(ticket);
@@ -37,7 +46,7 @@
    NSLog(@"native-metal: commits return before submission (display holds)");
    return true;
   }();
-@@ -3140,6 +3154,7 @@
+@@ -3140,6 +3163,7 @@
   if(!done.compare_exchange_strong(expected,true))return;
   char name[64]={};
   pthread_getname_np(pthread_self(),name,sizeof name);
@@ -45,11 +54,15 @@
   NSLog(@"native-metal: first display-side commit on thread %s (display thread %d)",name,displayThread());
  }
  static uint64_t take() {return displayThread() && available()?call(0):0;}
-@@ -4337,6 +4352,7 @@
+@@ -4334,9 +4358,11 @@
+ }
+ - (void)commit {
+  if(self.committed){NBLOG(@"native-metal: commit twice");return;}
++ if(displayhold::commitProbe())displayhold::holdNote("commit",nullptr,(unsigned long long)(onEncodeQueue()+2*displayhold::displayThread()+4*(isRenderServer()?1:0)));
   if(!holdTicket && !onEncodeQueue() && displayhold::displayThread() && (isRenderServer() || !strcmp(getprogname(),"WindowServer"))){
    displayhold::noteCommitThreadOnce();
    if(displayhold::available())holdTicket=displayhold::take();
-+  displayhold::holdNote("commit",nullptr,holdTicket?1:0);
++  displayhold::holdNote("commit hook",nullptr,holdTicket?1:0);
   }
   self.committed=YES;
   self.committedUs=nowUs();
