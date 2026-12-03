@@ -1,0 +1,256 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: UniXNU-piano
+Date: Fri, 4 Dec 2026 04:55:00 +0800
+Subject: [PATCH] k27: piano-restart-failover: a restart that will not finish resets the tablet on its own
+
+A restart asked for from macOS reaches the platform's restart entry about as often as it stops inside kern_shutdown.c: six asks on 2026-12-04, two of which came back by themselves and four stopped after the process sweep with the kext timers still printing (docs/results-2026-12-04-a-restart-asked-for-from-macos-stops-after-the-processes-are-killed-and-the-usb-monitor-finishes-it.md). Nothing resets the tablet, because the restart never arrives at PE_halt_restart, and nothing gets written down about it, because the daemons that write the reports were among the processes the sweep killed. The host can still read the console; once it has asked for a panic it can no longer make itself heard, since the monitor thread stops answering while the kernel's own threads keep printing. The only way back was a hand on the power key, which is exactly what an unattended tablet cannot use.
+
+- piano-restart-failover=SECONDS (0: off) starts a clock where a restart comes into existence: reboot_kernel's entry for a restart asked for by the running system, and piano_restart_begin for the platform's own entries, which is also the USB console's `reset''. A halt is not a restart, so reboot_kernel does not arm for one: a halt that stalls stays halted rather than being turned into a reset nobody asked for. The first caller wins, because a restart is terminal.
+- A kernel thread holds the tablet to that deadline. It prints who asked, when the restart began, how long it has been sitting there and the last halt-log stage that completed, records the wait in the retained reset record (PRR_REQUESTED) and then calls piano_psci_reset() - the same native PSCI SYSTEM_RESET the console's `reset'' has always used, and the only call proven to bring this tablet back from the stalled state: 72 s and 73 s back to a login prompt, twice on 2026-12-04.
+- kern_shutdown.c's halt_log_enter calls now go through piano_halt_log, which hands each completed stage's name to machine_routines.c as it is entered. That is what lets the deadline print last stage completed: proc_shutdown instead of saying nothing about where the restart stopped.
+- The deadline is deliberately longer than a slow restart: launchd waits its 60 s on services that will not quit, and a restart that finishes on its own flushes the disks, which the failover does not. The 27.3 line boots with 120 s, against a restart that measures 25-30 s when it completes at all.
+
+Kernel kernel-k273-0079-s0001-native.macho (docs/halt.md, docs/boot-guard.md)
+
+---
+diff --git a/bsd/kern/kern_shutdown.c b/bsd/kern/kern_shutdown.c
+index 433e88a..cff6574 100644
+--- a/bsd/kern/kern_shutdown.c
++++ b/bsd/kern/kern_shutdown.c
+@@ -88,6 +88,23 @@ static void proc_shutdown(int only_non_dext);
+ static void zprint_panic_info(void);
+ extern void halt_log_enter(const char * what, const void * pc, uint64_t time);
+ 
++/*
++ * k27 0079: piano-restart-failover. The stage names recorded by halt_log_enter are also handed to machine_routines.c here, because a
++ * restart that stops in this sequence stops with nothing written down: the daemons that would report it have been killed by then, and
++ * the restart never reaches the platform's restart entry, so nothing resets the tablet (docs/results-2026-12-04-a-restart-asked-for-
++ * from-macos-stops-after-the-processes-are-killed-and-the-usb-monitor-finishes-it.md). The name of the last completed stage is what
++ * the failover prints when it takes the reset over.
++ */
++extern void piano_reboot_stage(const char *stage);
++extern void piano_restart_failover_arm(const char *who);
++
++static void
++piano_halt_log(const char *what, const void *pc, uint64_t time)
++{
++	halt_log_enter(what, pc, time);
++	piano_reboot_stage(what);
++}
++
+ #if DEVELOPMENT || DEBUG
+ extern boolean_t kdp_has_polled_corefile(void);
+ #endif /* DEVELOPMENT || DEBUG */
+@@ -188,6 +205,12 @@ reboot_kernel(int howto, char *message)
+ 	int hostboot_option = 0;
+ 	uint64_t startTime;
+ 
++	/* k27 0079: the failover clock starts with the request, because this is the point a restart exists. A halt is
++	 * not a restart: a halt that stalls stays halted, because resetting it would be a reset nobody asked for. */
++	if ((howto & RB_HALT) == 0) {
++		piano_restart_failover_arm("reboot_kernel");
++	}
++
+ 	if ((howto & (RB_PANIC | RB_QUICK)) == (RB_PANIC | RB_QUICK)) {
+ 		panic_kernel(howto, message);
+ 	}
+@@ -240,12 +263,12 @@ reboot_kernel(int howto, char *message)
+ 
+ 		startTime = mach_absolute_time();
+ 		proc_shutdown(TRUE);
+-		halt_log_enter("proc_shutdown", 0, mach_absolute_time() - startTime);
++		piano_halt_log("proc_shutdown", 0, mach_absolute_time() - startTime);
+ 
+ #if CONFIG_AUDIT
+ 		startTime = mach_absolute_time();
+ 		audit_shutdown();
+-		halt_log_enter("audit_shutdown", 0, mach_absolute_time() - startTime);
++		piano_halt_log("audit_shutdown", 0, mach_absolute_time() - startTime);
+ #endif
+ 
+ #if XNU_TARGET_OS_OSX
+@@ -260,7 +283,7 @@ reboot_kernel(int howto, char *message)
+ 		if (kdebug_enable) {
+ 			startTime = mach_absolute_time();
+ 			kdbg_dump_trace_to_file("/var/log/shutdown/shutdown.trace", true);
+-			halt_log_enter("shutdown.trace", 0, mach_absolute_time() - startTime);
++			piano_halt_log("shutdown.trace", 0, mach_absolute_time() - startTime);
+ 		}
+ 
+ 		IOSystemShutdownNotification(howto, kIOSystemShutdownNotificationStageRootUnmount);
+@@ -284,14 +307,14 @@ reboot_kernel(int howto, char *message)
+ #endif /* COREDUMP || CONFIG_UCOREDUMP */
+ 			startTime = mach_absolute_time();
+ 			vfs_unmountall(TRUE);
+-			halt_log_enter("vfs_unmountall", 0, mach_absolute_time() - startTime);
++			piano_halt_log("vfs_unmountall", 0, mach_absolute_time() - startTime);
+ 		}
+ 
+ 		IOSystemShutdownNotification(howto, kIOSystemShutdownNotificationTerminateDEXTs);
+ 
+ 		startTime = mach_absolute_time();
+ 		proc_shutdown(FALSE);
+-		halt_log_enter("proc_shutdown", 0, mach_absolute_time() - startTime);
++		piano_halt_log("proc_shutdown", 0, mach_absolute_time() - startTime);
+ 
+ #if DEVELOPMENT || DEBUG
+ 		if (!(howto & RB_PANIC) || !kdp_has_polled_corefile())
+@@ -299,7 +322,7 @@ reboot_kernel(int howto, char *message)
+ 		{
+ 			startTime = mach_absolute_time();
+ 			vfs_unmountall(FALSE);
+-			halt_log_enter("vfs_unmountall", 0, mach_absolute_time() - startTime);
++			piano_halt_log("vfs_unmountall", 0, mach_absolute_time() - startTime);
+ 		}
+ 
+ 
+@@ -319,7 +342,7 @@ reboot_kernel(int howto, char *message)
+ 		} else {
+ 			printf("done\n");
+ 		}
+-		halt_log_enter("bufferclean", 0, mach_absolute_time() - startTime);
++		piano_halt_log("bufferclean", 0, mach_absolute_time() - startTime);
+ 	}
+ #if NETWORKING
+ 	/*
+@@ -329,7 +352,7 @@ reboot_kernel(int howto, char *message)
+ 	 */
+ 	startTime = mach_absolute_time();
+ 	if_down_all();
+-	halt_log_enter("if_down_all", 0, mach_absolute_time() - startTime);
++	piano_halt_log("if_down_all", 0, mach_absolute_time() - startTime);
+ #endif /* NETWORKING */
+ 
+ force_reboot:
+diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
+index 8cfdb33..6e39b12 100644
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -1091,6 +1091,89 @@ piano_reset_tick(thread_call_param_t p0 __unused, thread_call_param_t p1 __unuse
+ 	thread_call_enter_delayed(piano_reset_call, deadline);
+ }
+ 
++/*
++ * k27 0079: piano-restart-failover=<seconds>. A restart asked for from macOS stops partway through kern_shutdown.c about as often as
++ * it finishes (four of six asks on 2026-12-04): the processes are killed, the kext timers keep printing, and the restart never reaches
++ * PE_halt_restart, so nothing resets the tablet and no report is written because the daemons that write reports were killed too. The
++ * host can hear the tablet but, once a panic has been attempted, can no longer make itself heard: the only way back was a hand on the
++ * power key, which is exactly what an unattended device cannot use.
++ *
++ * So the clock starts with the request and a thread holds the tablet to it. The stage names of halt_log_enter arrive here as they are
++ * entered, so the print says which stage the restart is sitting on, and the reset is the same native PSCI SYSTEM_RESET the USB
++ * console's `reset` has always used - the one call that is proven to work from this state (72 s and 73 s back to a macOS prompt,
++ * twice on 2026-12-04). The deadline is generous on purpose: a restart that is merely slow (launchd waits its 60 s on services that
++ * will not quit) must be allowed to finish its own way, because its own way flushes the disks.
++ */
++static uint32_t piano_restart_failover_secs;
++static uint64_t piano_restart_failover_at;                 /* nanoseconds since boot; 0: no restart asked for */
++static uint64_t piano_restart_failover_begun;
++static const char *piano_restart_failover_who = "";
++static const char *piano_reboot_last_stage = "none";
++static SIMPLE_LOCK_DECLARE(piano_failover_lock, 0);
++static uint64_t piano_guard_uptime_ns(void);        /* defined below with the boot guard, which measures this clock */
++
++/* The stage kern_shutdown.c has just completed (its halt_log names). NULL keeps the previous one. */
++void
++piano_reboot_stage(const char *stage)
++{
++	if (stage != NULL) {
++		piano_reboot_last_stage = stage;
++	}
++}
++
++static void
++piano_restart_failover_thread(void *arg, wait_result_t wait)
++{
++	const uint64_t at = (uint64_t)(uintptr_t)arg;
++	uint64_t now = piano_guard_uptime_ns();
++
++	while (now < at) {
++		delay(250000);                                     /* 250 ms: during a restart nothing else wants this CPU */
++		now = piano_guard_uptime_ns();
++	}
++	printf("piano-restart-failover: the %s restart begun at %llu ms is still here %llu ms later, last stage completed: %s\n",
++	    piano_restart_failover_who, piano_restart_failover_begun / NSEC_PER_MSEC,
++	    (now - piano_restart_failover_begun) / NSEC_PER_MSEC, piano_reboot_last_stage);
++	printf("piano-restart-failover: PSCI SYSTEM_RESET, because the restart itself will not finish\n");
++	piano_reset_reason_record(PRR_REQUESTED, "piano-restart-failover deadline");
++	delay(200000);
++	piano_psci_reset();
++	piano_reset_reason_record(PRR_WATCHDOG, "piano-restart-failover PSCI reset returned");
++	printf("piano-restart-failover: still running after the reset: leaving the stage at %s\n", piano_reboot_last_stage);
++}
++
++/*
++ * A restart has been asked for: start the clock, once per boot. Called from reboot_kernel (a userspace restart or power-off) and from
++ * piano_restart_begin (the platform entry, which is also the USB console's reset); the first caller wins, since a restart is terminal.
++ */
++void
++piano_restart_failover_arm(const char *who)
++{
++	if (piano_restart_failover_secs == 0 || ml_psci_conduit != ML_PSCI_CONDUIT_SMC) {
++		return;
++	}
++	simple_lock(&piano_failover_lock, LCK_GRP_NULL);
++	if (piano_restart_failover_at != 0) {
++		simple_unlock(&piano_failover_lock);
++		return;
++	}
++	const uint64_t now = piano_guard_uptime_ns();
++	piano_restart_failover_begun = now;
++	piano_restart_failover_who = (who != NULL) ? who : "unknown";
++	piano_restart_failover_at = now + (uint64_t)piano_restart_failover_secs * NSEC_PER_SEC;
++	thread_t thread;
++	const kern_return_t kr = kernel_thread_start(piano_restart_failover_thread,
++	    (void *)(uintptr_t)piano_restart_failover_at, &thread);
++	simple_unlock(&piano_failover_lock);
++	if (kr == KERN_SUCCESS) {
++		printf("piano-restart-failover: armed for the %s restart: the tablet resets on its own if it is still here at %llu s\n",
++		    piano_restart_failover_who, piano_restart_failover_at / NSEC_PER_SEC);
++	} else {
++		piano_restart_failover_at = 0;
++		printf("piano-restart-failover: no thread (%d): the restart is on its own\n", kr);
++	}
++}
++
+ /*
+  * k27 0057: piano-reset-to=bootloader. ABL boots the installed OS after a reset unless the PMIC restart reason says
+  * otherwise; that reason is byte 0x48 of the SID 0 SDAM peripheral (PPID 0x071), bits 1-7 (2 = bootloader), bit 0 kept.
+@@ -1282,6 +1365,7 @@ piano_restart_begin(const char *who, int wait)
+ 		printf("piano-restart-word: the restart begun at %llu ms (%s) carries %s (%d)\n",
+ 		    piano_guard_uptime_ns() / NSEC_PER_MSEC, who, err == 0 ? "normal" : "the reason as it is", err);
+ 	}
++	piano_restart_failover_arm(who);
+ }
+ 
+ int
+@@ -1351,6 +1435,12 @@ piano_pe_halt_restart(unsigned int type)
+ static void
+ piano_psci_halt_init(void)
+ {
++	/* k27 0079: the failover clock is worth arming only where a native PSCI reset is available, which is this function's subject. */
++	(void)PE_parse_boot_argn("piano-restart-failover", &piano_restart_failover_secs, sizeof(piano_restart_failover_secs));
++	if (piano_restart_failover_secs != 0) {
++		printf("piano-restart-failover: a restart that is still here %u s later resets on its own (0: off)\n",
++		    piano_restart_failover_secs);
++	}
+ 	piano_panic_hold_ms = MIN(piano_panic_hold_ms, 20000);
+ 	if (ml_psci_conduit != ML_PSCI_CONDUIT_SMC) {
+ 		return;   /* a VM: halt_all_cpus' hvc ends it, as before */
+diff --git a/osfmk/arm64/piano_pm.h b/osfmk/arm64/piano_pm.h
+index 66c6c8a..d50790a 100644
+--- a/osfmk/arm64/piano_pm.h
++++ b/osfmk/arm64/piano_pm.h
+@@ -79,6 +79,12 @@ size_t piano_boot_guard_format(char *buf, size_t len);
+  * machdep.piano_restart_started=1 (PianoDwc3's console reset) call it; piano_restart_started() answers whether one has.
+  */
+ void piano_restart_begin(const char *who, int wait);
++
++/* k27 0079: piano-restart-failover=SECONDS. A restart that has been asked for starts a clock, and the stage names of
++ * kern_shutdown.c's halt log arrive here as they complete, so the deadline print can say where the restart stopped before
++ * piano_psci_reset() takes the tablet over. SECONDS 0 (the default) leaves the restart entirely on its own. */
++void piano_reboot_stage(const char *stage);
++void piano_restart_failover_arm(const char *who);
+ int piano_restart_started(void);
+ /* k27 0069: piano-psci-halt, PE_halt_restart through PSCI; machdep.piano_psci_halt (get 0/1; set 0 done, -1/-2/-3 refused). */
+ int piano_psci_halt_get(void);
