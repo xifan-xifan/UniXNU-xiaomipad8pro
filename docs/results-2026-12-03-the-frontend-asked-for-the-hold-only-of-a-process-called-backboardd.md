@@ -48,3 +48,10 @@ ends in (`logs/ul75reports/WindowServer-2026-12-02-152712.ips`): `EXC_CRASH (SIG
 load and `NativeAdrenoMetal.prev` stays a way back. `ul76-hold.img`
 (`cc193c467efb54c776afd2e1bbd0475e73964ec8098b658f7d881f42220f9335`, built `--base ul75-hold.json --trust …` with the boot
 line byte for byte the base's) carries `d9d2f97d…`, `0a382abc…` and the dylib together.
+## The frontend's other gate was already satisfied on this board
+
+`displayThread()` (the second gate in `take()`) wants the calling thread named `com.apple.coreanimation.display.` and this
+board's WindowServer has exactly that: `com.apple.coreanimation.display.external-0`, in every `sample` of WindowServer
+taken on this machine (`logs/ws-samples/ws-wsh5.txt`, `ws-ul71wsh.txt`). So with the name gate fixed, a ticket is the only
+thing left between the display thread and an overlapping frame; the tunnel itself was proven reachable above.
+
