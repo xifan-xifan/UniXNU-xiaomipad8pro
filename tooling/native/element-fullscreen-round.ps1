@@ -109,6 +109,7 @@ for ($k = 1; $k -le $Toggles; $k++) {
     if ($stopMs -gt $startMs) {
       L ('the sound died on press ' + $k + ' (stream started at ' + $startMs + ' ms and stopped at ' + $stopMs + ' ms, both this round): ' + $Url)
       L ('amps at the stop: ' + ((Board 'sysctl -n machdep.piano_audio_spk_state machdep.piano_audio_spk_live machdep.piano_audio_age 2>&1 | head -3') -replace '\s+', ' '))
+      L ('the driver at the stop: ' + ((Board 'ioreg -n PianoAudio -c PianoAudio -o plane 2>&1 | grep -a piano-audio- | head -4') -replace '\s+', ' '))
       L ('coreaudiod around the stop: ' + ((Board 'log show --last 2m --style compact --predicate ''process == "coreaudiod"'' 2>&1 | tail -20') -replace '\s+', ' '))
       $verdict = 'FAIL'; break
     }
