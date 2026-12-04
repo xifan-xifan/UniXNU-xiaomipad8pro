@@ -46,7 +46,8 @@ video{width:900px;display:block;background:#000}
 //                                turns that into a panel reading (tooling/native/pulse-controls.py) instead of an opinion.
 // The three bars are read off the panel by tooling/native/overlay-pixels.py: the red bar over the top of the clip, the
 // green bar with backdrop-filter over its bottom, the magenta status line. Each answers a different question.
-const q=new URLSearchParams(location.search), v=document.querySelector("video"), st=document.getElementById("state");
+// Parameters may follow the ? or a #, because an & that survives ssh is not guaranteed: the leg hands #pause=... to avoid one.
+const q=new URLSearchParams(location.search.slice(1)+"&"+location.hash.replace(/^#/,"")), v=document.querySelector("video"), st=document.getElementById("state");
 let n=0; const say=t=>{st.textContent=t+" step="+n+" t="+Math.round(performance.now())};
 if(q.get("sound")==="1"){v.muted=false;v.volume=1}
 if(q.get("fullscreen")==="1"){setTimeout(()=>{const p=v.requestFullscreen?v.requestFullscreen():document.documentElement.requestFullscreen();p.then(()=>say("fullscreen held")).catch(e=>say("fullscreen refused "+e.name))},1200)}

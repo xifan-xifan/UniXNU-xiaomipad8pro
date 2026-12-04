@@ -78,6 +78,8 @@ static CVReturn linkCallback(CVDisplayLinkRef link, const CVTimeStamp *now, cons
 @property(strong) NSTimer *beater;
 @property long issued, entered, exited;
 @property bool full;
+@property bool exitingFull;
+@property bool hold;   // -H: enter fullscreen once and stay there, so the shots land inside that state
 @end
 
 @implementation FsLoop
@@ -92,6 +94,15 @@ static CVReturn linkCallback(CVDisplayLinkRef link, const CVTimeStamp *now, cons
   say(@"fs: exited fullscreen at %.0f %.0fx%.0f", nowMs(), f.size.width, f.size.height);
 }
 - (void)toggle:(NSTimer *)t {
+  if (self.hold) {
+    // -H: enter fullscreen once and stay there. The round that asks whether the page keeps its own bars over the clip
+    // in fullscreen has to survive the transition it just made, so the timer retires itself instead of counting down.
+    [self.toggler invalidate]; self.toggler = nil;
+    self.issued++;
+    say(@"fs: hold %ld: entering fullscreen at %.0f and staying", self.issued, nowMs());
+    [self.window toggleFullScreen:nil];
+    return;
+  }
   if (self.issued >= (long)[[t userInfo] integerValue]) { [self stop:nil]; return; }
   self.issued++;
   say(@"fs: toggle %ld issued at %.0f%s", self.issued, nowMs(), self.full ? @" (leaving)" : @" (entering)");
@@ -115,6 +126,14 @@ static CVReturn linkCallback(CVDisplayLinkRef link, const CVTimeStamp *now, cons
 - (void)stop:(id)sender {
   [self.toggler invalidate]; self.toggler = nil;
   [self.beater invalidate]; self.beater = nil;
+  if (self.full && !self.exitingFull) {
+    // The round that holds fullscreen must not leave the unit sitting on a fullscreen Space: the next leg expects a desktop.
+    self.exitingFull = true;
+    say(@"fs: leaving fullscreen before the window closes at %.0f", nowMs());
+    [self.window toggleFullScreen:nil];
+    [NSTimer scheduledTimerWithTimeInterval:2.0 target:self selector:@selector(stop:) userInfo:nil repeats:NO];
+    return;
+  }
   say(@"fs: done toggles=%ld entered=%ld exited=%ld", self.issued, self.entered, self.exited);
   [NSApp terminate:nil];
 }
@@ -128,6 +147,7 @@ int main(int argc, const char *argv[]) {
     long toggles = 6;
     double periodMs = 4000.0;
     bool sound = false;
+    bool hold = false;
     double deadline = 0.0;
     for (int i = 1; i < argc; ++i) {
       if (!strcmp(argv[i], "-f") && i + 1 < argc) clip = [NSString stringWithUTF8String:argv[++i]];
@@ -137,13 +157,15 @@ int main(int argc, const char *argv[]) {
       else if (!strcmp(argv[i], "-d") && i + 1 < argc) deadline = atof(argv[++i]);
       else if (!strcmp(argv[i], "-o") && i + 1 < argc) { runLog = fopen(argv[++i], "a"); if (!runLog) printf("fs: cannot write %s\n", argv[i]); }
       else if (!strcmp(argv[i], "-s")) sound = true;
-      else { printf("usage: piano-fs-loop [-f clip] [-w page-url] [-n toggles] [-p period-ms] [-o log] [-d seconds] [-s]\n"); return 2; }
+      else if (!strcmp(argv[i], "-H")) hold = true;
+      else { printf("usage: piano-fs-loop [-f clip] [-w page-url] [-n toggles] [-p period-ms] [-o log] [-d seconds] [-H] [-s]\n"); return 2; }
     }
     @autoreleasepool {
       [NSApplication sharedApplication];
       [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
     }
     FsLoop *loop = [FsLoop new];
+    loop.hold = hold;
     NSRect rect = NSMakeRect(200, 160, 1100, 700);
     NSWindow *w = [[NSWindow alloc] initWithContentRect:rect
                                               styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |

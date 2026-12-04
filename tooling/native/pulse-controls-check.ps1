@@ -10,8 +10,8 @@
 # (tooling/native/piano-fs-loop.m) owns that window, so the transition needs no finger. -GlassOff repeats the burst with
 # Reduce Transparency on and puts the old value back, which is the owner's suggested control.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'pulse', [int]$PulseMs = 2200,
-       [int]$Shots = 12, [int]$ShotGapMs = 600, [int]$SettleS = 12, [switch]$Fullscreen, [switch]$GlassOff,
-       [string]$HarnessSha = '6ca2fe787a60e2ec65045b86b60046beca3fc549a3e24c4006ff01c92e295443',
+       [int]$Shots = 12, [int]$ShotGapMs = 600, [int]$PauseMs = 0, [int]$Tries = 25, [int]$SettleS = 12, [switch]$Fullscreen, [switch]$GlassOff,
+       [string]$HarnessSha = '61a86d4ddd7f790b938093b7910cdbdc246b8f66523bfe5f75389186b4a03f7f',
        [string]$OutDir = 'out\shots')
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
@@ -26,20 +26,27 @@ function PullDir([string]$src, [string]$dst) { (& scp -P $SshPort -i $KEY -o Str
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Remove-Item $log -ErrorAction SilentlyContinue
 $dir = "/Users/Shared/$Tag-pulse"
-L "=== pulse leg $Tag on ${Board}: period ${PulseMs} ms, $Shots shots every ${ShotGapMs} ms, fullscreen: $Fullscreen, glass off: $GlassOff ==="
+L "=== pulse leg $Tag on ${Board}: period ${PulseMs} ms, $Shots shots every ${ShotGapMs} ms ($Tries tries each), clip pause: ${PauseMs} ms, fullscreen: $Fullscreen, glass off: $GlassOff ==="
 
 $haveNow = ((Board '/usr/bin/shasum -a 256 /Users/Shared/piano-fs-loop 2>/dev/null || echo missing') -split ' ')[0]
 if ($haveNow -ne $HarnessSha) { L ('deploying the harness (the unit has ' + $haveNow + '): ' + (BoardFile 'out\fs-loop\piano-fs-loop' '/Users/Shared/piano-fs-loop') + '; ' + (Board 'chmod 755 /Users/Shared/piano-fs-loop')) }
 L ('staged page: ' + (BoardFile 'tooling\native\assets\video-overlay-repro.html' '/Users/Shared/video-overlay-repro.html') + '; ' + (Board 'ls -l /Users/Shared/piano-1080p30.mp4 2>&1 | tail -1'))
-L ('clearing stray players: ' + (Board ('pkill -f piano-fs-loop 2>/dev/null; pkill -f afplay 2>/dev/null; sleep 4; rm -rf ' + $dir + '; mkdir -p ' + $dir + '; echo cleared')))
+# The bracket in the pattern keeps pkill from matching the very command line that carries it, which would kill the
+# cleanup half-way through and leave no shot directory behind (seen on ul102pl6).
+L ('clearing stray players: ' + (Board ('mkdir -p ' + $dir + '; pkill -f ''[p]iano-fs-loop'' 2>/dev/null; pkill -f afplay 2>/dev/null; sleep 4; echo cleared')))
 
 # One window, one page, pulsed. With -Fullscreen the harness enters fullscreen once and stays there, which is the shape
 # bilibili is in when its bar is invisible; without it the same page is graded in an ordinary window.
-$deadline = [int]($SettleS + ($Shots * ($ShotGapMs + 250) / 1000.0) + 40)
-$toggles = 0; $period = 120000
-if ($Fullscreen) { $toggles = 1; $period = 2500 }
+# The window has to outlive the burst, and the burst is only as fast as gop-shot; the margin is for ssh, not for luck.
+$deadline = [int]($SettleS + ($Shots * ($ShotGapMs + 1000 + $Tries * 110) / 1000.0) + 90)
+$toggles = 0; $period = 120000; $hold = ''
+if ($Fullscreen) { $toggles = 1; $period = 2500; $hold = '-H' }
 $url = 'file:///Users/Shared/video-overlay-repro.html?pulse=' + $PulseMs
-L ('starting: ' + (Board ("rm -f /Users/Shared/$Tag-pulse.txt; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-pulse.txt -w ""$url"" -n $toggles -p $period -d $deadline > /Users/Shared/$Tag-pulse.txt 2>&1 &' ; echo started") + ' (as the console user, so the window belongs to WindowServer)'))
+# -PauseMs parks the clip: the shot is a 27 MB copy and needs the scanout to hold still for ~35 ms, which it never does while
+# a video flips every 8 ms. A parked clip still puts the video layer on the panel, so the box still sits over video content;
+# the round without -PauseMs is the one that asks about a moving scanout, and it reports how many tries each shot cost.
+if ($PauseMs -gt 0) { $url += '#pause=' + $PauseMs }
+L ('starting: ' + (Board ("cd /tmp; rm -f /Users/Shared/$Tag-pulse.txt; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-pulse.txt -w ""$url"" $hold -n $toggles -p $period -d $deadline > /Users/Shared/$Tag-pulse.txt 2>&1 &)'; echo launched") + ' (as the console user, so the window belongs to WindowServer; the ( ... &) form lets the launch return at once)'))
 $started = Get-Date
 if ($Fullscreen) {
   while (((Get-Date) - $started).TotalSeconds -lt 40) {
@@ -59,7 +66,7 @@ if ($GlassOff) {
 # The burst goes over the wire once: the board takes every shot itself, so the phase coverage does not depend on ssh
 # latency, and the whole set comes back in a single transfer.
 $gap = [Math]::Round($ShotGapMs / 1000.0, 2)
-$burst = Board ("caffeinate -u -t " + [int]($Shots * $gap + 20) + " >/dev/null 2>&1 & for k in `$(seq 1 $Shots); do /usr/local/bin/gop-shot $dir/$Tag-$k.png >/dev/null 2>&1; sleep $gap; done; ls $dir | tr '\n' ' '")
+$burst = Board ("(caffeinate -u -t " + [int]($Shots * ($gap + 3) + 20) + " >/dev/null 2>&1 &); for k in `$(seq 1 $Shots); do t=1; while [ `$t -le $Tries ]; do /usr/local/bin/gop-shot $dir/$Tag-`$k.png >/dev/null 2>&1 && break; t=`$((t+1)); sleep 0.1; done; echo shot-`$k-tries-`$t >> $dir/attempts.txt; sleep $gap; done; cat $dir/attempts.txt | tr '\n' ' '; echo | tr '\n' ' '; ls $dir | tr '\n' ' '")
 L ('burst: ' + ($burst -replace '\s+', ' '))
 L ('harness at the end of the burst: ' + ((Board "tail -3 /Users/Shared/$Tag-pulse.txt 2>/dev/null") -replace '\s+', ' '))
 L ('pulled: ' + (PullDir ("root@${Board}:$dir/*.png") $OutDir))
@@ -73,5 +80,5 @@ if ($GlassOff) {
   if ($glassBefore -match '^[01]$') { L ('glass: restored to ' + (Board ('launchctl asuser 501 sudo -u piano defaults write com.apple.universalaccess reduceTransparency -int ' + $glassBefore)).Trim()) }
   else { L 'glass: left as set, the session had no prior value to put back' }
 }
-Board 'pkill -f piano-fs-loop 2>/dev/null; echo stopped' | Out-Null
+Board 'pkill -f ''[p]iano-fs-loop'' 2>/dev/null; echo stopped' | Out-Null
 L '=== pulse leg done ==='
