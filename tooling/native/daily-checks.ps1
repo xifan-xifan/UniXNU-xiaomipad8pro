@@ -217,6 +217,35 @@ if ($Audio) {
   }
   else { L "audio: SKIPPED outside 09:00-22:00 (hour $h); -NowAudio is the owner's override" }
 } else { L 'audio: not asked for (-Audio)' }
+# 7c. The sound that has to survive a video window. The owner's report on 2026-12-04: after a few bilibili fullscreen toggles
+# the audio stops while the picture keeps moving. The kernel's ledger (machdep.piano_audio_ledger) is the instrument: event 2 is
+# a start, event 3 a stop, and a stop that lands while a producer is still playing is exactly the moment the ear hears silence.
+# The records in between are AlRefill, which only fires when a returned period came up short, so the distance between two of them
+# is not a heartbeat and must not be graded as one. The fullscreen part has its own round,
+# tooling/native/fullscreen-audio-round.ps1; this leg keeps the cheaper sample-plus-video-window pair.
+if ($Audio) {
+  $h3 = (Get-Date).Hour
+  if ($NowAudio -or ($h3 -ge 9 -and $h3 -lt 22)) {
+    $seq0 = 0
+    $first = (((Board 'sysctl -n machdep.piano_audio_ledger 2>&1 | tail -1') -split '\s+') | Where-Object { $_ -match '^[0-9]+,[0-9]+,' } | Select-Object -Last 1)
+    if ($first -match '^(?<n>[0-9]+),') { $seq0 = [int] $Matches['n'] }
+    L ('churn: ledger last record before the run is ' + ($first -replace '\s+', ' '))
+    L ('churn: ' + (Board 'test -s /tmp/aleg.aiff || say -o /tmp/aleg.aiff audio-leg-probe; rm -f /tmp/achurn.log; (for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do afplay -v 0.9 /tmp/aleg.aiff; done) >/tmp/achurn.log 2>&1 & echo started'))
+    $began = Get-Date
+    L ('churn window: ' + ((Board "launchctl asuser 501 sudo -u piano /Users/Shared/piano-play-probe -f /Users/Shared/piano-1080p30.mp4 -t 25 2>&1 | grep -E 'end played|stalled|error' | tail -2") -join ' '))
+    $rows = @(((Board 'sysctl -n machdep.piano_audio_ledger 2>&1 | tail -80') -split '\s+') | Where-Object { $_ -match '^[0-9]+,[0-9]+,' })   # Board joins remote lines with spaces
+    $new = @($rows | Where-Object { [int] ($_ -split ',')[0] -gt $seq0 })
+    $st = @($new | Where-Object { ($_ -split ',')[1] -eq '2' })
+    $sp = @($new | Where-Object { ($_ -split ',')[1] -eq '3' })
+    $alive = ((Board 'pgrep -f "afplay -v 0.9" | head -1') -join '').Trim()
+    L ('churn: ' + $new.Count + ' ledger records above ' + $seq0 + ' (' + $st.Count + ' starts, ' + $sp.Count + ' stops), sample loop still running: ' + $(if ($alive) { 'yes pid ' + $alive } else { 'no' }) + ' after ' + [int] ((Get-Date) - $began).TotalSeconds + ' s')
+    if ($st.Count -eq 0) { L 'churn: FAIL - no start record at all, so neither the sample nor the video window reached the DSP' }
+    elseif ($sp.Count -gt 0 -and $alive) { L ('churn: FAIL - the stream was taken down while the sample was still playing: ' + (($sp | Select-Object -First 2) -join ' ; ')) }
+    elseif ($sp.Count -gt 0) { L ('churn: PASS with a note - the stream came down after the sample ended, which is the idle timeout, not the reported failure: ' + (($sp | Select-Object -Last 1) -replace '\s+', ' ')) }
+    else { L ('churn: PASS - the stream was still running when the video window closed; last record ' + (($new | Select-Object -Last 1) -replace '\s+', ' ')) }
+    L ('churn: speaker after the run: ' + ((Board 'sysctl -n machdep.piano_audio_spk_state 2>&1 | tail -1') -join ''))
+  } else { L "audio churn: SKIPPED outside 09:00-22:00 (hour $h3), the window plays sound; -NowAudio is the owner's override" }
+} else { L 'audio churn: not asked for (-Audio)' }
 # 8. Class A (docs/policy.md 4.1): the nine labels this unit deliberately keeps off. The qualification v2 asks for is
 # Safari with passd deliberately disabled: passd must be disabled in the GUI domain, the policy that did it must be in
 # place, and none of the nine may be generating crash reports.
