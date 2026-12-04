@@ -7,6 +7,7 @@
 - 校验清单补齐：`overnight-suite.ps1` 现在在收尾跑一趟 `daily-checks -Audio -Pulse -Fullscreen -Ramp`（音频腿自己守 09:00-22:00），`acceptance-summary.ps1` 多三行：动画不空屏、玻璃两臂、控件 alpha 覆盖率；`daily-checks -Ramp` 是独立一趟（阶梯会替换那三种处理，不能当成 modifier）。掉声那一刻还会读 `machdep.piano_audio_spk_state/_spk_live/_age`，把「页面放掉了流」和「我们这侧把功放卡住」分开。
 - 诊断集与真页面腿已就位：`ul106-touchinject.img` `4024e907…`（与 ul105 只差 ADT 尾巴一条参数，逐字段核过，Windows 侧哈希一致）、`tooling/native/hid-tap.ps1`（`-Probe` 离板验过映射：0.5,0.93→1600,1986，翻转后 1600,149）、`tooling/native/element-fullscreen-round.ps1`（逐秒读 DPU `shown`，掉声即读功放，`-GlassAB` 两臂），`acceptance-summary.ps1` 多一行「the real page survives its own fullscreen presses」。三条都未在板上跑。
 - 无人值守链已挂上：`tooling/native/chain-ul106.ps1`（见 `logs/ul106-chain.log`）等 `logs/ul105wdt-acceptance.md` 出来之后自己刷 ul106、跑 `element-fullscreen-round`（守 09:00-22:00）、再把 ul105 写回去，板子最后停在日常集。别再起第二个 watcher，两个会抢 fastboot。
+- 验收表的新行用合成日志验过：`zzgood`/《zzbad》两套 fixture 分别让四行（动画不空屏、玻璃两臂、控件 alpha、真页面全屏轮）给出 PASS 与 FAIL 并引用证据；两条注入腿现在先确认 ssh 会话再用「写一条解析器必拒的脚本」证明 OID 存在（OID 只写不读，缺失时才是 unknown oid），对不存在的主机实测 `REFUSE ... exit=4`。
 - 主机侧：`test_pulse_controls` 7 条 OK；`tooling/native/tests` 里 `test_offline_graders`/bash 那一类在 Windows 上本来就红（分隔符与 launchd），与本轮无关。
 
 

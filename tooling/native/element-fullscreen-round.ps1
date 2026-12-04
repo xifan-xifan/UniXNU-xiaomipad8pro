@@ -48,9 +48,11 @@ if ($GlassAB) {
 }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Remove-Item "logs\$Tag-efsround.log" -ErrorAction SilentlyContinue
-$oid = (Board 'sysctl -n machdep.piano_touch_inject 2>&1 | head -1')
+$ping = (Board 'echo PING_OK')
+if ($ping -notmatch 'PING_OK') { Write-Output ('no ssh on ' + $Board); exit 4 }
+$oid = (Board 'sysctl -w machdep.piano_touch_inject= 2>&1 | head -1')
 L "=== element-fullscreen round $Tag on ${Board}: $Toggles presses at fraction $Fx,$Fy (period $PeriodMs ms, $SampleS s of presentations each) ==="
-if ($oid -match 'unknown oid|does not exist|cannot allocate') {
+if ($oid -match 'unknown oid|does not exist|not supported') {
   L ('REFUSE: no machdep.piano_touch_inject on this boot (' + $oid + '). This round needs the diagnostic set piano-touch-inject=1 (out/persistent/ul106-touchinject.img); everywhere else a page cannot take the Space from a scripted client at all.')
   exit 3
 }

@@ -39,12 +39,17 @@ if ($Probe) {
   exit 0
 }
 Remove-Item "logs\$Tag-hidtap.log" -ErrorAction SilentlyContinue
-$oid = (Board 'sysctl -n machdep.piano_touch_inject 2>&1 | head -1')
+$ping = (Board 'echo PING_OK')
+if ($ping -notmatch 'PING_OK') { L ('REFUSE: no ssh session on ' + $Board + ' (' + ($ping -replace '\s+', ' ') + ')'); exit 4 }
+# The OID is write-only, so presence is proved by writing something the parser must reject: absent answers "unknown oid",
+# present answers EINVAL with "script refused" on the console (PianoTouch::injectWrite). Anything else is not this driver.
+$oid = (Board 'sysctl -w machdep.piano_touch_inject= 2>&1 | head -1')
 L "=== hid-tap $Tag on ${Board}: $HoldMs ms at panel ($X,$Y) ==="
-if ($oid -match 'unknown oid|cannot allocate memory|does not exist') {
-  L ('REFUSE: no machdep.piano_touch_inject on this boot (' + $oid + '). The driver registers it only under the TEST-ONLY piano-touch-inject=1, i.e. out/persistent/ul106-touchinject.img; and a set carrying it is a diagnostic set - daily-checks voids a touch verdict while injection is live.')
+if ($oid -match 'unknown oid|does not exist|not supported') {
+  L ('REFUSE: no machdep.piano_touch_inject on this boot (' + ($oid -replace '\s+', ' ') + '). The driver registers it only under the TEST-ONLY piano-touch-inject=1, i.e. out/persistent/ul106-touchinject.img; and a set carrying it is a diagnostic set - daily-checks voids a touch verdict while injection is live.')
   exit 3
 }
+L ('the injection OID answers: ' + ($oid -replace '\s+', ' '))
 # Where the flip puts the picture: the driver says so once per boot on the console, and the tap has to agree with it.
 $cons = Get-ChildItem logs\usb-console -Filter '*.log' -Recurse -EA SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 $flipLine = ''
