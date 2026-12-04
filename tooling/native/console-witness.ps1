@@ -7,6 +7,7 @@
 param([string]$Tag = 'wit', [string]$Dump = 'out\ram-dump\boot-piano-macos-ram-A-bundled.img',
       [string]$Serial = '7ccdd855', [string]$Port = 'COM5', [switch]$FromMacos,
       [string]$Grep = 'piano-restart-failover|restarting|panic|PSCI', [string]$Board = '', [int]$SshPort = 2222)
+. (Join-Path $PSScriptRoot 'board-up.ps1')
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $D
@@ -53,7 +54,7 @@ function Answers {
   if (-not $seen) { return $false }
   $addr = (($seen -split "`r?`n")[0]).Trim()
   $SSH = @('-n', '-p', "$SshPort", '-i', $KEY, '-o', 'StrictHostKeyChecking=no', $UKH, '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR', '-o', 'ConnectTimeout=6')
-  return ((((ssh @SSH ('root@' + $addr) 'echo UP' 2>&1) | Out-String) -match 'UP'))
+  return ((((ssh @SSH ('root@' + $addr) $script:UpMarkerAsk 2>&1) | Out-String) -match $script:UpPattern))
 }
 $ok = $false
 for ($i = 0; $i -lt 20 -and -not $ok; $i++) { $ok = Answers; if (-not $ok) { Start-Sleep -Seconds 15 } }

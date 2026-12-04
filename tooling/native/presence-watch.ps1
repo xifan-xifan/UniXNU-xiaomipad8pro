@@ -2,6 +2,7 @@
 #   tooling/native/presence-watch.ps1 [-Minutes 20] [-Out logs\ul39-presence.log]
 param([int]$Minutes = 20, [string]$Out = 'logs\ul39-presence.log', [string]$Board = '192.168.31.98',
       [int]$SshPort = 2222, [string]$Key = 'retained\backups\usb-dev-key\dev2')
+. (Join-Path $PSScriptRoot 'board-up.ps1')
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $D
 $PT = Join-Path $D 'out\pt33\platform-tools'
@@ -21,8 +22,8 @@ while ((Get-Date) -lt $end) {
   $up = ''
   if ($lan -and $lan -ne $lanWas) {
     $r = ((& ssh -n -p $SshPort -i $Key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes `
-          -o LogLevel=ERROR -o ConnectTimeout=6 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 "root@$Board" 'echo up; uptime' 2>&1) | Out-String)
-    if ($r -match 'up') { $up = 'ssh: ' + (($r -replace '\s+', ' ').Trim()) } else { $up = 'ssh refused: ' + (($r -replace '\s+', ' ').Substring(0, [Math]::Min(120, $r.Length))).Trim() }
+          -o LogLevel=ERROR -o ConnectTimeout=6 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 "root@$Board" ($script:UpMarkerAsk + '; uptime') 2>&1) | Out-String)
+    if ($r -match $script:UpPattern) { $up = 'ssh: ' + (($r -replace '\s+', ' ').Trim()) } else { $up = 'ssh refused: ' + (($r -replace '\s+', ' ').Substring(0, [Math]::Min(120, $r.Length))).Trim() }
     $lanWas = $lan
   }
   $key = "fastboot=$fb adb=$ab comports=$com lan=$lan"

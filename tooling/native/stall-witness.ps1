@@ -5,6 +5,7 @@
 # store, which survives the reset. A new shutdown_stall report after a try is the signal that this reboot stalled.
 #   tooling/native/stall-witness.ps1 [-Tries 4]
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Serial = '7ccdd855', [int]$Tries = 4, [int]$SettleLimit = 540)
+. (Join-Path $PSScriptRoot 'board-up.ps1')
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
@@ -13,7 +14,7 @@ $SSH = @('-n','-p',"$SshPort",'-i',$KEY,'-o','StrictHostKeyChecking=no',('-oUser
 $log = 'logs\stall-witness-' + (Get-Date -Format 'MMdd-HHmmss') + '.log'
 function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $log -Value $line; $line }
 function Board([string]$c) { ((& ssh @SSH ('root@' + $Board) $c 2>&1) | ForEach-Object { "$_" }) -join ' ' }
-function Answers { return ((Board 'echo UP') -match 'UP') }
+function Answers { return ((Board $script:UpMarkerAsk) -match $script:UpPattern) }
 function Parked { return (((& $FB devices 2>&1) | Out-String) -match [regex]::Escape($Serial)) }
 function Stalls { return (Board 'ls /Library/Logs/DiagnosticReports | grep -c shutdownStall').Trim() }
 function Wait-Back([string]$what) {

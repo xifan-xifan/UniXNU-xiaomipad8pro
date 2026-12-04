@@ -8,6 +8,7 @@ param([Parameter(Mandatory=$true)][string]$BootImage,[Parameter(Mandatory=$true)
       [Parameter(Mandatory=$true)][string]$ESP,[Parameter(Mandatory=$true)][string]$EspExpect,
       [string]$Tag='ul', [string]$Board='192.168.31.98', [string]$Port='COM5', [switch]$FromAbl,
       [string]$R1Boot='', [string]$R1Esp='')
+. (Join-Path $PSScriptRoot 'board-up.ps1')
 Set-Location (Join-Path $PSScriptRoot '..\..')
 . (Join-Path $PSScriptRoot 'sha256.ps1')
 $LOG = "logs\$Tag-flash.log"
@@ -16,7 +17,7 @@ $F = "out\pt33\platform-tools\fastboot.exe"; $ID = '7ccdd855'; $KEY = 'retained\
 function Str($b) { ($b | ForEach-Object { "$_" }) -join ' ' }
 function Board($c) { Str (& ssh -n -p 2222 -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=12 root@$Board $c 2>&1) }
 function Fb() { (Str (& $F devices 2>&1)) -match $ID }
-function Wait-Board([int]$lim) { $e = (Get-Date).AddSeconds($lim); while ((Get-Date) -lt $e) { if ((Board 'echo up') -match 'up') { return $true }; Start-Sleep 4 } ; return $false }
+function Wait-Board([int]$lim) { $e = (Get-Date).AddSeconds($lim); while ((Get-Date) -lt $e) { if ((Board $script:UpMarkerAsk) -match $script:UpPattern) { return $true }; Start-Sleep 4 } ; return $false }
 function InAbl([int]$lim) { $e = (Get-Date).AddSeconds($lim); while ((Get-Date) -lt $e) { if (Fb) { return $true }; Start-Sleep 3 } ; return $false }
 function Slots([string]$when) { foreach ($v in 'current-slot', 'slot-retry-count:a', 'slot-successful:a', 'slot-unbootable:a') { L ($when + ' ' + $v + ' = ' + ((Str (& $F -s $ID getvar $v 2>&1)) -replace ' Finished.*','')) } }
 

@@ -11,6 +11,7 @@
 # It only reboots macOS and watches for the fastboot device; it writes nothing itself. Stop conditions: the board answers in
 # fastboot (exit 0), the budget is spent but the board is not on the wire (exit 2), or the cycles ran out (exit 3).
 param([string]$Board = '192.168.31.98', [int]$MaxCycles = 9, [int]$WaitBootS = 600, [string]$ConsolePort = 'COM5')
+. (Join-Path $PSScriptRoot 'board-up.ps1')
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
@@ -20,7 +21,7 @@ $log = 'logs\burn-retries.log'
 function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $log -Value $line; $line }
 function Str($b) { ($b | ForEach-Object { "$_" }) -join ' ' }
 function Board([string]$c) { (Str (& ssh -n -p 2222 -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=12 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "root@$Board" $c 2>&1)) }
-function MacUp([int]$lim) { $e = (Get-Date).AddSeconds($lim); while ((Get-Date) -lt $e) { if ((Board 'echo up') -match 'up') { return $true }; if (InAbl) { return $false }; Start-Sleep 5 }; return $false }
+function MacUp([int]$lim) { $e = (Get-Date).AddSeconds($lim); while ((Get-Date) -lt $e) { if ((Board $script:UpMarkerAsk) -match $script:UpPattern) { return $true }; if (InAbl) { return $false }; Start-Sleep 5 }; return $false }
 function InAbl { (((& $F devices 2>&1) | Out-String) -match $ID) }
 if (-not (Test-Path $F)) { Write-Output 'no fastboot.exe where the rounds expect it (out\pt33\platform-tools)'; exit 4 }
 Remove-Item $log -ErrorAction SilentlyContinue
@@ -53,7 +54,7 @@ for ($i = 1; $i -le $MaxCycles; $i++) {
   $back = $false
   while ((Get-Date) -lt $e) {
     if (InAbl) { L "cycle ${i}: the board is in ABL fastboot - the budget is spent, and this is the door"; exit 0 }
-    if ((Board 'echo up') -match 'up') { $back = $true; break }
+    if ((Board $script:UpMarkerAsk) -match $script:UpPattern) { $back = $true; break }
     # A restart asked of the installed set (k27 0078, no piano-restart-failover on its line) stops after the processes are
     # killed: the network stack still answers, sshd does not, and only the monitor's reset - PEHaltRestart(kPERestartCPU),
     # 0069's native PSCI SYSTEM_RESET - finishes it (docs/results-2026-12-04-a-restart-asked-for-from-macos-stops-after-the-processes-are-killed-and-the-usb-monitor-finishes-it.md).

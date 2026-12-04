@@ -4,6 +4,7 @@
 # device (parked) or ssh (back in macOS). Recovery after a park is the documented one, and every attempt is timed.
 #   tooling/native/reboot-mode-probe.ps1 [-Mode immediate|graceful] [-Attempts 3]
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Serial = '7ccdd855', [ValidateSet('immediate','graceful')][string]$Mode = 'immediate', [int]$Attempts = 3, [int]$BootSeconds = 540, [int]$WaitUpSeconds = 0)
+. (Join-Path $PSScriptRoot 'board-up.ps1')
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
@@ -14,7 +15,7 @@ function Board([string]$c) {
   ((& ssh -n -p $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR `
         -o ConnectTimeout=6 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 "root@$Board" $c 2>&1) | ForEach-Object { "$_" }) -join ' '
 }
-function Answers { return ((Board 'echo UP') -match 'UP') }
+function Answers { return ((Board $script:UpMarkerAsk) -match $script:UpPattern) }
 function Parked { return (((& $FB devices 2>&1) | Out-String) -match [regex]::Escape($Serial)) }
 function Settle([int]$limit) {          # ssh answering is not enough: the Aqua session needs a moment more
   $end = (Get-Date).AddSeconds($limit)

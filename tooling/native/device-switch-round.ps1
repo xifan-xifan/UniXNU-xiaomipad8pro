@@ -7,6 +7,7 @@
 param([Parameter(Mandatory=$true)][ValidateSet('android','macos')][string]$Direction,
       [string]$WriteMarker='', [string]$ReadMarker='', [string]$ExpectMd5='', [string]$AndReadMarker='', [string]$MacReadMarker='',
       [string]$Tag='dv', [string]$Board='192.168.31.98', [int]$WaitAndroid=420, [int]$WaitMacos=700, [int]$WaitGuard=300)
+. (Join-Path $PSScriptRoot 'board-up.ps1')
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $LOG = "logs\device-switch-$Tag-$Direction-$(Get-Date -Format 'HHmmss').log"
 function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $LOG -Value $line; $line }
@@ -14,7 +15,7 @@ $ID = '7ccdd855'; $KEY = 'retained\backups\usb-dev-key\dev2'
 $A = "out\pt33\platform-tools\adb.exe"; $F = "out\pt33\platform-tools\fastboot.exe"
 function Str($b) { ($b | ForEach-Object { "$_" }) -join ' ' }
 function Board($c) { Str (& ssh -n -p 2222 -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=12 root@$Board $c 2>&1) }
-function MacUp([int]$lim) { $e = (Get-Date).AddSeconds($lim); while ((Get-Date) -lt $e) { if ((Board 'echo up') -match 'up') { return $true }; Start-Sleep 5 } ; return $false }
+function MacUp([int]$lim) { $e = (Get-Date).AddSeconds($lim); while ((Get-Date) -lt $e) { if ((Board $script:UpMarkerAsk) -match $script:UpPattern) { return $true }; Start-Sleep 5 } ; return $false }
 # Out-String, not Str: Str joins the lines with spaces, which erases the line starts that the (?m)^ anchor below needs,
 # and the wait then never notices HyperOS coming up. Every other round in this tree pipes the listing through Out-String.
 function AdbText { ((& $A devices 2>&1) | Out-String) }

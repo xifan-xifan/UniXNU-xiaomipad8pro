@@ -14,6 +14,7 @@
 param([string]$Id = '7ccdd855', [string]$Port = 'COM5', [string]$Board = '192.168.31.98', [int]$SshPort = 2222,
       [string]$Key = 'retained\backups\usb-dev-key\dev2', [string]$Fastboot = 'out\pt33\platform-tools\fastboot.exe',
       [int]$BootSeconds = 420, [string]$Log = '', [switch]$Force, [switch]$CheckOnly)
+. (Join-Path $PSScriptRoot 'board-up.ps1')
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $D
@@ -28,7 +29,7 @@ function Board($cmd) {
 function Wait-Board([int]$Limit) {
   $end = (Get-Date).AddSeconds($Limit)
   while ((Get-Date) -lt $end) {
-    if ((Board 'echo up') -match 'up') { return (Board 'sysctl -n kern.boottime; uptime') }   # uptime is a program here, not a sysctl oid
+    if ((Board $script:UpMarkerAsk) -match $script:UpPattern) { return (Board 'sysctl -n kern.boottime; uptime') }   # uptime is a program here, not a sysctl oid
     Start-Sleep -Seconds 10
   }
   return ''

@@ -5,6 +5,7 @@
 # because after `fastboot reboot` the link-local 169.254.80.2 stops answering for minutes (logs/../../docs/results-2026-11-29-the-install-set-is-ul25-quiet-*.md).
 param([Parameter(Mandatory=$true)][string]$ESP,[Parameter(Mandatory=$true)][string]$Expect,[string]$Tag='ul',
       [string]$Board='192.168.31.98',[string[]]$Diag=@('dpu-snapshot','shot'),[switch]$FromAbl,[switch]$AllowTouchFlip,[switch]$AllowCarrier)
+. (Join-Path $PSScriptRoot 'board-up.ps1')
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $LOG = "logs\$Tag-flash.log"
 function L([string]$m) { Add-Content -Path $LOG -Value ((Get-Date -Format 'HH:mm:ss') + ' | ' + $m) }
@@ -15,8 +16,8 @@ function Fb() { (Str (& $F devices 2>&1)) -match $ID }
 function Wait-Board([int]$lim) { $e = (Get-Date).AddSeconds($lim); $n = 0; while ((Get-Date) -lt $e) {
   # A silent ssh failure used to look exactly like a slow board: the round sat here for the whole budget and then said
   # only FAIL-1 board not reachable. Say what the board actually answered, every minute.
-  $r = Board 'echo up'
-  if ($r -match 'up') { return $true }
+  $r = Board $script:UpMarkerAsk
+  if ($r -match $script:UpPattern) { return $true }
   if (($n % 6) -eq 0) { L ('wait-board: ' + $n + ' tries, the board said: ' + (($r -join ' ') -replace '[ ]+', ' ')) }
   $n++; Start-Sleep 10
  }; return $false }

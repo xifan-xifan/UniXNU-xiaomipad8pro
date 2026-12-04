@@ -5,6 +5,7 @@
 # The stream runs on the board, because a host-side `log stream` over ssh delivers nothing when the board dies mid-write.
 #   tooling/native/park-hunt.ps1 [-Tries 5]
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Serial = '7ccdd855', [int]$Tries = 5, [int]$SettleLimit = 540)
+. (Join-Path $PSScriptRoot 'board-up.ps1')
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
@@ -15,7 +16,7 @@ function Board([string]$c) {
   ((& ssh -n -p $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR `
         -o ConnectTimeout=6 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 "root@$Board" $c 2>&1) | ForEach-Object { "$_" }) -join ' '
 }
-function Answers { return ((Board 'echo UP') -match 'UP') }
+function Answers { return ((Board $script:UpMarkerAsk) -match $script:UpPattern) }
 function Parked { return (((& $FB devices 2>&1) | Out-String) -match [regex]::Escape($Serial)) }
 $stream = 'nohup log stream --style compact --predicate ''process == "launchd" OR eventMessage CONTAINS[c] "shutdown" OR eventMessage CONTAINS[c] "unmount" OR eventMessage CONTAINS[c] "syncing"'' >>/Users/Shared/park-hunt.log 2>&1 & echo STARTED'
 L "=== park hunt: up to $Tries immediate reboots, stream on the board, stop at the first park"

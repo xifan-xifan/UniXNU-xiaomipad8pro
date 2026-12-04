@@ -5,6 +5,7 @@
 # catches the boot log and none of the report (tried 2026-12-04 01:26, logs/usb-console/ul95hop-boot0-com.log).
 #   tooling/native/hop-report.ps1 [-Tag hop1] [-ProbeSeconds 120]
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'hop', [int]$ProbeSeconds = 90, [int]$BootSeconds = 600)
+. (Join-Path $PSScriptRoot 'board-up.ps1')
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
@@ -16,7 +17,7 @@ function Board([string]$c) {
 }
 function Wait-Board([int]$limit) {
   $end = (Get-Date).AddSeconds($limit)
-  while ((Get-Date) -lt $end) { if ((Board 'echo UP') -match 'UP') { return $true }; Start-Sleep -Seconds 15 }
+  while ((Get-Date) -lt $end) { if ((Board $script:UpMarkerAsk) -match $script:UpPattern) { return $true }; Start-Sleep -Seconds 15 }
   return $false
 }
 $GUI = 'launchctl asuser 501 sudo -u piano '

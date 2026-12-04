@@ -7,6 +7,7 @@ param([Parameter(Mandatory=$true)][string]$Tag,[string]$ESP = '',[string]$Expect
       [string]$Serial = '7ccdd855',[string]$Key = 'retained\backups\usb-dev-key\dev2',[int]$SshPort = 2222,
       [int]$WaitMinutes = 360,[ValidateSet('all','colds','switches','hard','none')][string]$Legs = 'all',
       [string]$MonitorPort = 'COM5',[switch]$SkipFlash,[switch]$SkipReArm,[string]$RestartTag = '')
+. (Join-Path $PSScriptRoot 'board-up.ps1')
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $D
@@ -47,7 +48,7 @@ function State {
   $addr = Board-Address
   if ($addr) {
     $SSH = @('-n', '-p', "$SshPort", '-i', $Key, '-o', 'StrictHostKeyChecking=no', $UKH, '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR', '-o', 'ConnectTimeout=6')
-    if ((((ssh @SSH ('root@' + $addr) 'echo UP' 2>&1) | Out-String) -match 'UP')) { return 'macos' }
+    if ((((ssh @SSH ('root@' + $addr) $script:UpMarkerAsk 2>&1) | Out-String) -match $script:UpPattern)) { return 'macos' }
   }
   if (((& $ADB devices 2>&1) | Out-String) -match [regex]::Escape($Serial)) { return 'android' }
   return 'off'

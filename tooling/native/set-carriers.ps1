@@ -14,6 +14,7 @@
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222,
       [string]$Key = 'retained\backups\usb-dev-key\dev2',
       [string]$Tag = 'carriers', [string]$ConsoleLog = '', [switch]$SelfTest)
+. (Join-Path $PSScriptRoot 'board-up.ps1')
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 # Each ssh option is spelled out rather than splatted from an array: with a redirected stdin the joined
@@ -169,7 +170,7 @@ if ($ConsoleLog) {
   if (-not (Test-Path $ConsoleLog)) { L ('no capture at ' + $ConsoleLog + ': the boot-log carriers will be asked of the board instead'); }
   else { $ConsoleFile = [IO.File]::ReadAllText($ConsoleLog) -replace "`r", '' ; L ('console capture ' + $ConsoleLog + ' read: ' + $ConsoleFile.Length + ' characters') }
 }
-$up = ((Board 'echo UP') -match 'UP')
+$up = ((Board $script:UpMarkerAsk) -match $script:UpPattern)
 $argsLine = ''
 if ($up) {
   # kern.bootargs is the legacy 1024-byte clip and drops the ADT tail (docs/boot-args-length.md), so an argument armed in the

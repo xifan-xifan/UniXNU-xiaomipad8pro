@@ -1,3 +1,25 @@
+## 2026-12-05 01:4x 「板子回答了」是 PowerShell 自己念出来的：18 个脚本的上机等待与 carriers 的 UNREACHABLE 从来没有生效过
+
+- 判决与证据：`docs/results-2026-12-05-a-board-that-timed-out-read-as-answering-because-powershell-quotes-the-line-that-failed.md`。
+  `((Board 'echo UP') -match 'UP')` 一直是真：ssh 失败时 PowerShell 的 ErrorRecord 会把出错那行原文印出来，而那行里就有 `echo UP`，
+  `-match` 又不分大小写。本机原样复现贴在文档里（板子 2222 端口超时，match=True）。
+- 影响面：`esp-write-round.ps1` 的 `Wait-Board`（FAIL-4 永远不可能触发）、`set-carriers.ps1` 的 `$up`（UNREACHABLE 永远不可能触发，
+  空读全靠 proof/control 两道防线兜住）、以及 daytime-audio-legs / chain-damage-ab / resume-and-accept / console-witness /
+  stall-witness / park-hunt / hop-report / reboot-mode-probe / slot-rearm / slot-hold-check / presence-watch / device-switch-round /
+  selector-install-round / burn-retries-to-abl / ul76-ul77-resume。
+- 修法：`tooling/native/board-up.ps1`（新增）只留一个问法与一个判据，标记由板子自己的 shell 拼出来
+  （`printf "PO%s
+" NG`），所以 `PONG` 永远不会出现在我们发出去的字串里 —— 对齐 maint-session 的 `__PIANO_DONE_<n>__` 收据。
+  `ws-crash-probe.ps1` 的 `^up$` 是锚定的，不会被回显命中，保留并写明例外。
+- 测试：`tooling/native/tests/test-board-up.ps1` 用真实的失败原文判分，拒散文/带前缀的标记，并且钉住漂移：
+  任何脚本都不许拿「自己错误信息里会出现的词」问板子；用了共享问法就必须 dot-source 它。第一次跑就把新文档自己的注释抓出来了。
+- 新增 `tooling/native/chain-after-write.ps1`：flash-on-arrival 写完就只有 carriers，没人跑验收。它等 `logs\<Tag>-flash.log`
+  出现**本轮**的 `done`（旧日志不算，日志会说为什么还在等），再等 ssh 真回答，然后 overnight-suite → acceptance-summary →
+  把出声的腿交给 daytime-audio-legs。两条等待都拿 fixture 跑过；修完之后它会正确写 `board not answering yet`，
+  而这一支以前是虚构的。
+- 新门顺手抓到的下一条：`ul106-touchinject.img` 两枚 audio guard needle 都 MISSING（它是 ul105 payload）。
+  所以 `chain-ul106.ps1` 上板做注入轮之前，必须先在当前 payload 上重建带 `piano-touch-inject=1` 的 ADT，否则那一轮读的是没有 guard 的驱动。
+
 ## 2026-12-05 01:2x 掉声那条：不是回归，是镜像从来没有带它 —— 于是镜像本身要在上线前被读一遍
 
 - 证据与判决：`docs/results-2026-12-05-the-image-is-what-carries-a-fix-so-the-bytes-are-now-checked-before-the-cable-is.md`。

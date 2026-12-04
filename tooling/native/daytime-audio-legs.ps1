@@ -14,6 +14,7 @@
 param([Parameter(Mandatory=$true)][string]$Prefix,
       [string]$Record = '', [string]$Board = '192.168.31.98', [int]$SshPort = 2222,
       [string]$Key = 'retained\backups\usb-dev-key\dev2', [int]$MaxHours = 60, [switch]$NoRun)
+. (Join-Path $PSScriptRoot 'board-up.ps1')
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $started = Get-Date
@@ -23,7 +24,7 @@ $SSH = @('-n', '-p', "$SshPort", '-i', $Key, '-o', 'StrictHostKeyChecking=no', $
 if (-not $Record) { $Record = 'logs\' + $Prefix + '-acceptance.md' }
 $log = 'logs\' + $Prefix + '-audiolegs.log'
 function L([string]$m) { $line = (Get-Date -Format 'MM-dd HH:mm:ss') + ' | ' + $m; Add-Content -Path $log -Value $line; $line }
-function Up { (((ssh @SSH ('root@' + $Board) 'echo UP' 2>&1) | Out-String) -match 'UP') }
+function Up { (((ssh @SSH ('root@' + $Board) $script:UpMarkerAsk 2>&1) | Out-String) -match $script:UpPattern) }
 function Busy {
   @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -EA SilentlyContinue |
     Where-Object { $_.CommandLine -match 'chain-ul106\.ps1|chain-damage-ab\.ps1|resume-and-accept\.ps1|watch-and-resume\.ps1|element-fullscreen-round\.ps1|fullscreen-leg\.ps1|daily-checks\.ps1|esp-write-round\.ps1|control-on-panel-check\.ps1|pulse-controls-check\.ps1|cold-boot-round\.ps1|hard-reset-round\.ps1|device-switch-round\.ps1|normal-restart-round\.ps1|overnight-suite\.ps1' })

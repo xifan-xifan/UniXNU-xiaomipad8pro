@@ -21,6 +21,7 @@ param([string]$Esp = 'out/persistent/ul109-damage0.img',
       [string]$BackEsp = 'out/persistent/ul105-restartwdt.img',
       [string]$BackExpect = '1536c2cce9ba4d98d2fceb4bf7504fc5d85e5cea05d19a09bcd84362418a079f',
       [int]$MaxHours = 34, [switch]$NoWrite)
+. (Join-Path $PSScriptRoot 'board-up.ps1')
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $started = Get-Date
@@ -33,7 +34,7 @@ $SSH = @('-n', '-p', "$SshPort", '-i', $Key, '-o', 'StrictHostKeyChecking=no', (
 $log = 'logs\ul109-chain.log'
 function L([string]$m) { $line = (Get-Date -Format 'MM-dd HH:mm:ss') + ' | ' + $m; Add-Content -Path $log -Value $line; $line }
 function Board([string]$c) { (((ssh @SSH ('root@' + $Board) $c 2>&1) | Out-String) -replace "`r", '') }
-function Up { ((Board 'echo UP') -match 'UP') }
+function Up { ((Board $script:UpMarkerAsk) -match $script:UpPattern) }
 
 # The predicate carries double quotes; as one ssh argument they arrive doubled-escaped and the predicate then matches nothing,
 # which this leg would read as "the arm did not land". A quoted script goes through stdin, with -n off so the pipe stays open.

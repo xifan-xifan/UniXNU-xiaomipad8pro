@@ -10,6 +10,7 @@ param([int]$WaitMinutes=480,[string]$Id='7ccdd855',[string]$Board='192.168.31.98
       [string]$Tag='ul77hold',[string]$Stage='out\metal-stage\ul76',
       [string]$PluginSha='0e15d59ae23fb5c0a2a27c4094f4c4a849693277c8fbc364b8b3eef4cd12f964',
       [string]$PluginCD='0a382abcac9ab05df529130822a7c2f0e17f1f59',[string]$LogName='logs\ul77-resume.log',[switch]$NoChecks,[switch]$NoWrite)
+. (Join-Path $PSScriptRoot 'board-up.ps1')
 $ErrorActionPreference='Continue'
 $D=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $KEY=Join-Path $D 'retained\backups\usb-dev-key\dev2'
@@ -29,7 +30,7 @@ L ('resume: watching for ' + $Id + ' / ' + $Board + ' for ' + $WaitMinutes + ' m
 $deadline=(Get-Date).AddMinutes($WaitMinutes); $mode=''
 while((Get-Date) -lt $deadline){
   if(Fb){ $mode='fastboot'; break }
-  if((SH 'echo up') -match 'up'){ $mode='macos'; break }
+  if((SH $script:UpMarkerAsk) -match $script:UpPattern){ $mode='macos'; break }
   Start-Sleep 20
 }
 if(-not $mode){ L 'STOP: the tablet never came back on USB or Wi-Fi'; exit 1 }
@@ -65,7 +66,7 @@ else{
   if($LASTEXITCODE -ne 0){ L 'STOP: the swap refused or the board did not come back on the new bundle'; exit 3 }
 }
 $e=(Get-Date).AddSeconds(900); $up=$false
-while((Get-Date) -lt $e){ if((SH 'echo up') -match 'up'){ $up=$true; break }; Start-Sleep 10 }
+while((Get-Date) -lt $e){ if((SH $script:UpMarkerAsk) -match $script:UpPattern){ $up=$true; break }; Start-Sleep 10 }
 if(-not $up){ L 'STOP: no ssh after the bundle boot'; exit 4 }
 L ('boot after the bundle: ' + (SH 'sysctl -n kern.boottime'))
 for($i=1;$i -le 6;$i++){

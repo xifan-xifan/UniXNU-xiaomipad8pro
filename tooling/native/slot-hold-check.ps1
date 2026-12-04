@@ -4,6 +4,7 @@
 param([int]$Rounds = 2, [string]$Id = '7ccdd855', [string]$Port = 'COM5', [string]$Log = '',
       [string]$Key = 'retained\backups\usb-dev-key\dev2', [string]$Board = '169.254.80.2',
       [string]$Fastboot = 'out\pt33\platform-tools\fastboot.exe', [int]$BootSeconds = 420)
+. (Join-Path $PSScriptRoot 'board-up.ps1')
 $ErrorActionPreference = 'Continue'
 Set-Location $PSScriptRoot\..\..
 if (-not $Log) { $Log = "logs\slot-hold-$(Get-Date -Format yyyyMMdd-HHmmss).log" }
@@ -16,8 +17,8 @@ function Board($cmd) {
 function Wait-Board([int]$Limit) {
   $end = (Get-Date).AddSeconds($Limit)
   while ((Get-Date) -lt $end) {
-    $r = Board 'echo up; sysctl -n kern.boottime'
-    if ($r -match 'up') { return $r }
+    $r = Board ($script:UpMarkerAsk + '; sysctl -n kern.boottime')
+    if ($r -match $script:UpPattern) { return $r }
     Start-Sleep -Seconds 10
   }
   return 'BOARD UNREACHABLE'

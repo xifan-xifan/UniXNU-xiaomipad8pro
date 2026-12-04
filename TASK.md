@@ -188,3 +188,18 @@ ul102 两枚 needle 全缺，ul103/105/106/109 也缺 charger-hold，ul110/112/1
 白天窗口（09:00-22:00）四臂照旧：`-GlassAB`（玻璃那条现在有 `glass-arm.ps1` 的落地判决，两帧全同记 missing 而不是记结论）、
 `-FenceAB`、damage=0 臂（就在 ul113 的 payload 里）、触摸轴；掉声那条腿读 `machdep.piano_audio_ledger` 与 `; guard ` 尾巴。
 不要做：不要把「镜像里没有这条代码」再当成代码回归来查；不要在 esp-write-round 上随手加 `-AllowCarrier`。
+
+## 2026-12-05 01:5x 快照（压缩后先读这段）
+板子仍不在线（ssh 2222 超时、fastboot 空、console resident 0 端口）。`flash-on-arrival -Tag ul113 -Minutes 720` 在跑（PID 见 logs\ul113-arrival.log），
+`chain-after-write -Tag ul113 -Prefix ul113acc` 排在它后面：写完 → overnight-suite(legs all) → acceptance-summary → daytime-audio-legs。
+本轮新增（主机侧，已 push）：`tooling/native/board-up.ps1` 修掉 18 个脚本共用的「板子回答了」假判据（PowerShell 的 ErrorRecord 会回显出错那行，
+里面就有 `echo UP`，`-match` 不分大小写 → 超时=有回答；esp-write-round 的 FAIL-4 与 set-carriers 的 UNREACHABLE 因此从来没有生效）；
+`tooling/native/tests/test-board-up.ps1` 用真实失败原文判分并钉住漂移；`tooling/native/chain-after-write.ps1` 补上「写完之后没人跑验收」这一段。
+证据：`docs/results-2026-12-05-a-board-that-timed-out-read-as-answering-because-powershell-quotes-the-line-that-failed.md`。
+新发现的顺序问题：`ul106-touchinject.img` 缺 audio guard（ul105 payload），所以注入轮 `chain-ul106.ps1` 现在不许跑；
+要先在 ul113 的 payload 上重建带 `piano-touch-inject=1` 的 ADT（Mac：PIANO_UNIT_PROFILE=out/unit-profile/piano-7ccdd855-shim.json、
+--root-part linux_rootfs，ADT 尾巴那条参数看 ul106 的 ARTIFACTS 记录）。
+下一步：1) 盯 ul113 的 fastboot 窗口，写完成败看 logs\ul113-flash.log（新的 FAIL-0b/FAIL-0d 门 ul113 都过）；
+2) 白天窗口看 -GlassAB 是否 `glass arm landed`、damage=0 臂的白控件、`fs: transition` 的空桶、`sound:` 那一行；
+3) Mac 上把注入 ADT 做出来（只在注入轮用），再谈 chain-ul106。
+不要做：不要给 chain-ul106 直接传 ul113（它要的是带注入 OID 的 ADT）；不要把 `-AllowCarrier` 当默认值。
