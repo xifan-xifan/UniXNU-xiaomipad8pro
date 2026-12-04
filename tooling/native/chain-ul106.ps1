@@ -66,12 +66,23 @@ while ($true) {
   if ((Get-Date) -gt $deadline) { L 'give up waiting for the audio window'; exit 4 }
   L ('quiet hours: hour ' + $h + ', the element round makes sound through the page'); Start-Sleep -Seconds 600
 }
+# The console is the only witness for three things this pass is graded on: the four hops inside a slow fullscreen animation,
+# the line a latched audio mute prints (sleep-contract1: owner fail-safe mute) and PianoTouch's own orientation line. A
+# per-round capture cannot see a spontaneous reboot, so one resident capture covers the whole pass; it hands the ports to any
+# round that touches logs\usb-console\.busy, so it never fights a leg (tooling/native/capture-com.ps1 -Resident).
+foreach ($old in @(& Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -EA SilentlyContinue | Where-Object { $_.CommandLine -match 'capture-com\.ps1' -and $_.CommandLine -match '-Resident' })) { Stop-Process -Id $old.ProcessId -Force -EA SilentlyContinue }
+$null = Start-Process $PS -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','tooling\native\capture-com.ps1','-Resident') -WindowStyle Hidden
+Start-Sleep -Seconds 6
+$comPid = @(& Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -EA SilentlyContinue | Where-Object { $_.CommandLine -match 'capture-com\.ps1' -and $_.CommandLine -match '-Resident' } | ForEach-Object { $_.ProcessId })
+L ('resident console capture ' + $(if ($comPid) { 'PID ' + ($comPid -join ',') } else { 'did not start' }) + ' (segments in logs\usb-console\resident\)')
 $a = @('-Tag', 'ul106efs', '-Url', $Url, '-Toggles', 6, '-PeriodMs', 6000)
 # (no -FlipY: see the note above - panel-pixel contacts already arrive where the pointer goes)
 L ('running: element-fullscreen-round ' + ($a -join ' '))
 & $PS -NoProfile -ExecutionPolicy Bypass -File tooling\native\element-fullscreen-round.ps1 @a 2>&1 |
   ForEach-Object { Add-Content -Path $log -Value ('    ' + ($_ -replace '\s+', ' ')) }
 L ('element round exit=' + $LASTEXITCODE + ' -> logs\ul106efs-efsround.log')
+foreach ($p in @(& Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -EA SilentlyContinue | Where-Object { $_.CommandLine -match 'capture-com\.ps1' -and $_.CommandLine -match '-Resident' })) { Stop-Process -Id $p.ProcessId -Force -EA SilentlyContinue }
+L 'resident console capture stopped: the ports are free for the next round'
 L 'note: the touch axis legs are void on this set by design (daily-checks refuses a verdict while injection is live), so no acceptance record is built for the ul106inj prefix'
 if (-not $NoWrite) {
   # The machine has to end on the daily set: the injection argument is TEST-ONLY and it voids a touch verdict, so a unit left

@@ -54,6 +54,15 @@ if ($s -eq 'fastboot') { L 'in ABL fastboot: rebooting it, which touches no part
 if ($s -eq 'android') { L 'HyperOS is up: asking it for the bootloader, whose default entry is the installed set'; & $ADB -s $Serial reboot bootloader 2>&1 | Out-Null; Start-Sleep -Seconds 30; & $FB -s $Serial reboot 2>&1 | Out-Null; Start-Sleep -Seconds 25; $s = Wait-Any }
 if ($s -ne 'macos') { L "the board came up as $s and the chain needs macOS: stopping here rather than grading the wrong thing"; exit 6 }
 $addr = Board-Address
+# The console is the only witness for three things this pass is graded on: the four hops inside a slow fullscreen animation,
+# the line a latched audio mute prints (sleep-contract1: owner fail-safe mute) and PianoTouch's own orientation line. A
+# per-round capture cannot see a spontaneous reboot, so one resident capture covers the whole pass; it hands the ports to any
+# round that touches logs\usb-console\.busy, so it never fights a leg (tooling/native/capture-com.ps1 -Resident).
+foreach ($old in @(& Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -EA SilentlyContinue | Where-Object { $_.CommandLine -match 'capture-com\.ps1' -and $_.CommandLine -match '-Resident' })) { Stop-Process -Id $old.ProcessId -Force -EA SilentlyContinue }
+$null = Start-Process $PS -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','tooling\native\capture-com.ps1','-Resident') -WindowStyle Hidden
+Start-Sleep -Seconds 6
+$comPid = @(& Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -EA SilentlyContinue | Where-Object { $_.CommandLine -match 'capture-com\.ps1' -and $_.CommandLine -match '-Resident' } | ForEach-Object { $_.ProcessId })
+L ('resident console capture ' + $(if ($comPid) { 'PID ' + ($comPid -join ',') } else { 'did not start' }) + ' (segments in logs\usb-console\resident\)')
 L ('macOS at ' + $addr)
 if (-not $SkipFlash) {
   if (-not $ESP -or -not $Expect) { L 'a flash needs -ESP and -Expect: refusing to guess which set to write'; exit 7 }
@@ -80,6 +89,8 @@ if ($Legs -ne 'none') {
   $rc = One 'tooling\native\overnight-suite.ps1' @('-Prefix', $Tag, '-Note', ($Tag + ' resumed'), '-Board', $addr, '-SshPort', "$SshPort", '-Legs', $Legs)
   L ('overnight-suite exit=' + $rc)
 }
+foreach ($p in @(& Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -EA SilentlyContinue | Where-Object { $_.CommandLine -match 'capture-com\.ps1' -and $_.CommandLine -match '-Resident' })) { Stop-Process -Id $p.ProcessId -Force -EA SilentlyContinue }
+L 'resident console capture stopped: the ports are free for the next round'
 $rc = One 'tooling\native\acceptance-summary.ps1' @('-Prefix', $Tag)
 L ('acceptance-summary exit=' + $rc + ' -> logs\' + $Tag + '-acceptance.md')
 exit 0
