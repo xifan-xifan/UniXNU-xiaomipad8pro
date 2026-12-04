@@ -374,6 +374,15 @@ $hback = @($hl | Where-Object { $_ -match 'heal: healed in' })
 if ($hstill) { Add 'a silence after a fullscreen stop does not hold for the boot' 'FAIL' (@($hback) + $hstill) }
 elseif ($hback) { Add 'a silence after a fullscreen stop does not hold for the boot' 'PASS' ($hback | Select-Object -Last 2) }
 else { Add 'a silence after a fullscreen stop does not hold for the boot' 'missing' @('run tooling/native/fullscreen-audio-round.ps1 -Tag ' + $Prefixes[0] + ' (the owner' + [char]39 + 's 09:00-22:00 window)') }
+# Whether backdrop-filter does anything at all on this machine, read off the panel: the page's plain tint against its
+# blurred tint, each compared with the same rectangle of the unfiltered frame. The owner's bar leans on a frosted scrim; if
+# the filter is a no-op here, that is why the icons have nothing behind them, and that is a different fix from a dropped layer.
+$bd = @(GrabFiles ('logs\' + $Stem + '*-overlay.log') 'backdrop: ')
+$bdpass = @($bd | Where-Object { $_ -match 'backdrop: PASS' })
+$bdfail = @($bd | Where-Object { $_ -match 'backdrop: (FAIL|PARTIAL)' })
+if ($bdfail) { Add 'backdrop-filter changes the pixels behind what asks for it' 'FAIL' (@($bdpass) + $bdfail) }
+elseif ($bdpass) { Add 'backdrop-filter changes the pixels behind what asks for it' 'PASS' ($bdpass | Select-Object -Last 2) }
+else { Add 'backdrop-filter changes the pixels behind what asks for it' 'missing' @('run tooling/native/overlay-controls-check.ps1 -Tag ' + $Prefixes[0] + ' -Backdrop') }
 # The glass arm, because the owner suggested the effect and only a second arm can answer it: the same churn with Reduce
 # Transparency on and off, compared profile by profile.
 $gArm = @(GrabFiles ('logs\' + $Stem + '*-glass*-fsleg.log') 'animation buckets:|animation: ')

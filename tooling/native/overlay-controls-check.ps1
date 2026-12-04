@@ -6,10 +6,14 @@
 #   tooling/native/overlay-controls-check.ps1 [-Tag overlay01] [-PauseMs 9000] [-GlassOff] [-Board 192.168.31.98]
 # -GlassOff is the owner's suggested control: turn the system's translucency off (Reduce Transparency) for the piano
 # session, re-shoot, and put the old value back, so "is it the glass effect?" becomes a measured pair instead of a guess.
+# -Backdrop answers a narrower question the same way: does backdrop-filter change anything behind the element at all? It
+# shoots the page's thin tint pair (#t1 plain, #t2 with blur asked) and then the same paused frame with the fixture hidden,
+# and lets tooling/native/backdrop-pixels.py compare the detail each box kept against that reference. A tint keeps detail,
+# a blur that works does not, so "the filter did nothing here" stops being an interpretation of identical pixels.
 # The pair is only a pair if the setting actually reached the panel, so the round says that in its own line too
 # (tooling/native/glass-arm.ps1): two identical frames means the arm never landed, not that the glass is innocent.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'overlay', [int]$PauseMs = 9000,
-       [int]$SettleS = 14, [switch]$GlassOff, [switch]$Fullscreen, [string]$OutDir = 'out\shots')  # -PauseMs 0 leaves the clip playing, which is the case the owner reports
+       [int]$SettleS = 14, [switch]$GlassOff, [switch]$Fullscreen, [switch]$Backdrop, [string]$OutDir = 'out\shots')  # -PauseMs 0 leaves the clip playing, which is the case the owner reports
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 . (Join-Path $PSScriptRoot 'glass-arm.ps1')
@@ -69,6 +73,19 @@ if ($GlassOff) {
     L ('grade of the glass-off arm: ' + (Str (& python 'tooling\native\overlay-pixels.py' $shotB --marker 2>&1)))
   }
   GlassPrefRestore { param($c) Board $c } $glassBefore | ForEach-Object { L $_ }
+}
+if ($Backdrop) {
+  # The same paused instant twice: once with the two thin tints up, once with every fixture layer hidden so the clip is
+  # itself the reference. If the clip parks at a different frame the two shots are not comparable, and the tool says so.
+  foreach ($arm in @(@('thin', '?pause=' + $PauseMs + '&thin=1'), @('thinref', '?pause=' + $PauseMs + '&bars=0'))) {
+    $u = 'file:///Users/Shared/video-overlay-repro.html' + $arm[1]
+    L ($arm[0] + ' opening: ' + (Board ('launchctl asuser 501 sudo -u piano open -a Safari "' + $u + '"')))
+    Start-Sleep -Seconds ($PauseMs / 1000 + $SettleS)
+    $p = Take-Shot ($Tag + '-' + $arm[0]) ('/Users/Shared/' + $Tag + '-' + $arm[0] + '.png')
+    Set-Variable -Name ($arm[0] + 'Shot') -Value $p
+  }
+  if ($thinShot -and $thinrefShot) { L (Str (& python 'tooling/native/backdrop-pixels.py' $thinShot $thinrefShot 2>&1)) }
+  else { L 'backdrop: UNKNOWN - one of the two shots never came off the panel, so the pair was not taken' }
 }
 L ('panel after the round: ' + ((Board 'sysctl -n machdep.piano_dpu_snapshot 2>&1 | head -3') -join ' '))
 

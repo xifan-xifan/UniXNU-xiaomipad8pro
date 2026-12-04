@@ -19,6 +19,9 @@ if ($overlay -notmatch 'GlassLandingLine') { throw 'the controls round no longer
 if (([regex]::Matches([IO.File]::ReadAllText('tooling/native/pulse-controls-check.ps1'), 'GlassPrefRestore')).Count -lt 2) { throw 'the pulse leg has a FAIL exit between the write and the restore, so it can leave the session with the setting flipped' }
 if (([regex]::Matches([IO.File]::ReadAllText('tooling/native/element-fullscreen-round.ps1'), 'GlassPrefRestore')).Count -lt 1) { throw 'the element round no longer puts the value back' }
 if ($acc -notmatch 'glass arm did not land') { throw 'the table no longer treats a dud pair as an arm that never ran' }
+if ($overlay -notmatch '\[switch\]\$Backdrop') { throw 'the controls round no longer offers the backdrop pair the owner' + [char]39 + 's guess needs' }
+if ($acc -notmatch 'backdrop-filter changes the pixels behind what asks for it') { throw 'the backdrop row is gone from the table' }
+if (-not (Test-Path 'tooling/native/backdrop-pixels.py')) { throw 'the backdrop instrument itself is missing' }
 if ($acc -notmatch 'a silence after a fullscreen stop does not hold for the boot') { throw 'the heal row is gone' }
 . (Join-Path $PSScriptRoot '..\glass-arm.ps1')
 $dir = Join-Path $env:TEMP ('glass-arm-test-' + (Get-Random -Maximum 99999))

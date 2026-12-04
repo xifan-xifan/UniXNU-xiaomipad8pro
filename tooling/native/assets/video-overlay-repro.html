@@ -24,6 +24,14 @@ video{width:900px;display:block;background:#000}
    pulse-controls.py --ramp reads what the panel put up against what the page asked for. */
 #rampwrap{position:absolute;left:0;top:0;width:900px;height:600px;display:none}
 .rbox{position:absolute;top:528px;width:90px;height:40px;background:rgb(255,255,255);opacity:0}
+/* Backdrop-filter as a differential (?thin=1, with ?bars=0 to shoot the frame that sits underneath): two thin blue tints
+   over the clip, the lower one asking WebKit to blur the backdrop. A tint scales what is behind it by (1-alpha) and
+   leaves its detail alone; a blur that is really applied smooths that detail away. The green bar above answers a
+   different question (does a filtered layer reach the panel at all); this pair answers whether the filter did anything.
+   tooling/native/backdrop-pixels.py compares the edge energy each box kept with the same region of the untinted frame. */
+#t1,#t2{position:absolute;left:120px;width:660px;height:60px;display:none;background:rgba(0,120,255,.25)}
+#t1{top:200px}
+#t2{top:290px;-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px)}
 </style></head><body>
 <div class="wrap">
  <video src="piano-1080p30.mp4" autoplay loop playsinline muted></video>
@@ -34,6 +42,8 @@ video{width:900px;display:block;background:#000}
  <div class="pbox" id="w1"></div>
  <div class="pbox" id="w2"></div>
  <div class="pbox" id="w3"></div>
+ <div id="t1"></div>
+ <div id="t2"></div>
  <div id="rampwrap"><div class="rbox" id="r0" style="left:220px"></div><div class="rbox" id="r2" style="left:330px;opacity:.2"></div>
   <div class="rbox" id="r4" style="left:440px;opacity:.4"></div><div class="rbox" id="r6" style="left:550px;opacity:.6"></div>
   <div class="rbox" id="r8" style="left:660px;opacity:.8"></div><div class="rbox" id="rf" style="left:770px;opacity:1"></div></div>
@@ -53,6 +63,8 @@ video{width:900px;display:block;background:#000}
 //   ?audio=FILE                  a looping <audio> of FILE (same directory) that needs no gesture: the sound that the
 //                                owner heard die after a few bilibili fullscreen toggles, drawn as a status line the
 //                                panel can show and machdep.piano_audio_ledger can confirm.
+//   ?thin=1                      show the two thin blue tints (the lower one with backdrop-filter), for the backdrop reading
+//   ?bars=0                      hide the fixture bars, leaving the clip alone: the reference frame for ?thin=1
 //   ?ramp=1                      hold the six-box alpha ramp up over the flat strip and light the anchor (tooling/native/pulse-controls.py --ramp)
 //   ?pulse=<ms>                  show three controls over the clip for <ms>, hide them for <ms>, and light the cyan
 //                                anchor strip for as long as they are shown. The owner's report of 2026-12-04 is that
@@ -64,6 +76,8 @@ video{width:900px;display:block;background:#000}
 const q=new URLSearchParams(location.search.slice(1)+"&"+location.hash.replace(/^#/,"")), v=document.querySelector("video"), st=document.getElementById("state");
 let n=0; const say=t=>{st.textContent=t+" step="+n+" t="+Math.round(performance.now())};
 if(q.get("sound")==="1"){v.muted=false;v.volume=1}
+if(q.get("bars")==="0"){document.querySelectorAll(".bar,#glass").forEach(e=>{e.style.display="none"});say("fixture bars off")}
+if(q.get("thin")==="1"){document.getElementById("t1").style.display="block";document.getElementById("t2").style.display="block";say("thin pair on")}
 if(q.get("fullscreen")==="1"){setTimeout(()=>{const p=v.requestFullscreen?v.requestFullscreen():document.documentElement.requestFullscreen();p.then(()=>say("fullscreen held")).catch(e=>say("fullscreen refused "+e.name))},1200)}
 const fsBox=q.get("fsbox")==="1";
 if(fsBox){
