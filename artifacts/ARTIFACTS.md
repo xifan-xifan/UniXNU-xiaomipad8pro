@@ -1200,3 +1200,10 @@ k27 0066 ? ADT ????? boot-args?`PE_parse_boot_argn` ???????? `MERGED_MAX` 4095??
 | File | Size | SHA-256 | Notes |
 |---|---|---|---|
 | `out/native-tools/piano-1080p30.m4s` | 1,018,940 | `7327026b413bb4d2c383b7917031e554c8be7fb17c6074cbff73b26fa6562fcc` | 由 `out/native-tools/piano-1080p30.mp4`（1,019,562 B）在 `mac-lan:~/Codex/upstream-tip/out/native-tools` 上 `ffmpeg -v error -y -i piano-1080p30.mp4 -c copy -an -movflags frag_keyframe+empty_moov+default_base_moof -f mp4 piano-1080p30.m4s` 出，同帧同流（`h264 High@4.0`，无音轨），只换容器形状。用途：`tooling/native/assets/video-overlay-repro.html?mse=1` 用 MediaSource 喂同一段画面，`overlay-controls-check.ps1 -Mse` 把两条 bar 的像素和 `<video src>` 那一臂对比，判决“控件没上屏”是视频通路还是 alpha。构建产物，不进 git；板端落 `/Users/Shared/piano-1080p30.m4s`，由脚本一次 scp。`OFFLINE_BUILD_NOT_DEVICE_TESTED`。 |
+
+
+## 2026-12-05 04:4x 0084 内核链好了，集合没出：布局重排后指针检查先拦住
+
+| File | Size | SHA-256 | Notes |
+|---|---|---|---|
+| `out/k273/k27-tree/out/k27/kernel-k273-0084-s0001-native.macho`（在 `mac-lan:~/Codex/upstream-tip`） | 27,672,584 | `0af9ef4d0438950cef3ceed28c5c74c0c5672e58cae342e7c8afd79b7c002f7c` | 0084 的 park 诊断内核：`reboot_kernel` 入口打 `howto`、`arm()` 三条早退各打一行。构建机上的 `out/k273/k27-tree/out/k27/xnu` 就是装机的 0083 那棵树（`.piano-series`=0066 之后是工作区改动，`osfmk/arm64/machine_routines.c` 里有 0083 的 `armed for the`），0084 早在上一轮就 `git apply` 进去了，所以这次只是增量重链（`K27_VARIANT=native JOBS=8`）。链好的 macho 里 `reboot_kernel entered`、`armed for the`、`already started by` 各命中 1 次。比 0083 大 72 B，`k27/kc27-layout.py` 因此把 `__TEXT_EXEC` 从 `0x49d0000` 挪到 `0x49c0000`、`__KLDDATA`/`__DATA` 各挪一页；按新地址重链后 `PIANO_KC_ONLY=1 K273_KERNEL=... bash tooling/k273/build-k273-image.sh` 在 `pointer at 0xfffffff00c8a0018 is outside __DATA_CONST/__DATA` 处停下，`out/k27/kc-k27-native.bin`（Dec 5 00:37）与装机用的 `kc-ul113a.bin` 逐字节未动。**`segaddrs.sh` 已改回 `0x49d0000` 原值**，日常线的输入没被这次尝试污染。下一发要么用 0083 的地址直接链 0084（多出的 72 B 走 `ok` 余量），要么先查那条指针检查是不是本来就对重建的 kext 报。`NOT_PACKAGED_NOT_FOR_INSTALL`。 |

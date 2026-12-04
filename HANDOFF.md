@@ -1,3 +1,13 @@
+## 2026-12-05 04:5x 板子从 04:14 起没有任何 USB 功能面；0084 内核链好了但集合没出
+
+- 04:14 走无人值守的门重启（boot flag=161 once-android -> HyperOS -> `adb reboot bootloader` -> 从 ABL 写 ul114 注入集）。此后
+  Windows 上 fastboot、adb、ssh 三路全空，`Get-PnpDevice` 二十分钟内零到达，串口那条腿在 04:03 就哑了（三份 resident 抢
+  COM5/COM6/COM7，已只留一份 supervised resident，PID 39380）。`flash-on-arrival`（PID 70488，240 min）盯着 fastboot：一出现
+  就写 ul114 并跑完读回。若板子一直不吭，唯一没有软件门的动作是长按电源 15-20 s、松手后短按。
+- 0084 的 park 诊断内核已经在构建机上增量重链好并命名（`kernel-k273-0084-s0001-native.macho`，
+  sha256 `0af9ef4d0438950c...`，比 0083 大 72 B），但 `kc27-layout` 因此重排了一页段地址，`PIANO_KC_ONLY=1` 的集合构建停在
+  `pointer ... is outside __DATA_CONST/__DATA`。`out/k27/kc-k27-native.bin` 与装机的 `kc-ul113a.bin` 都没动，
+  `segaddrs.sh` 已改回原值（`0x49d0000`）。这一发 `NOT_PACKAGED_NOT_FOR_INSTALL`，细节进 `artifacts/ARTIFACTS.md` 末节。
 ## 2026-12-05 04:5x 玻璃那一臂压根没落到面板上，而报"没差别"的仪器把自己的返回值扔了
 
 - 装机集是从板子上读回来的（`ioreg -p IODeviceTree -n /`）：`native-gop-display-damage=0 piano-audio-guard-recover=3
