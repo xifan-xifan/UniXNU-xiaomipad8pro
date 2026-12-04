@@ -87,3 +87,17 @@ owner notices.
 - Verdict on this board: `silent` / probe `dead`. Chain state verified alive: watch-and-resume 71412, resume-and-accept
   118812, chain-ul106 91612, chain-damage-ab 131968, daytime-audio-legs 128140, resident capture 105256. ul105 SHA verified
   against ARTIFACTS (1536c2cc...). Board still needs one hand on the power key.
+
+## 2026-12-04 21:3x two runtime knobs checked for the choppiness, and what each one costs
+
+- `machdep.native_gop_fence_deadline` is the runtime half of the 120 Hz fence wait (`NativeGopDisplay.cpp:1162`, registered only
+  when `deadlineControlAvailable(fDpuModeHz, fRefreshHz, fFlipMode, fGpuFences && fGpuFenceSymbol)`), and `docs/drivers/m120-throughput.md:176`
+  already lists 0-vs-1 as a test arm. It cannot be run as a runtime A/B on the installed set: `out/adt/piano-k27-ul96identity.adt`
+  carries `native-gop-display-flip-lossless=1`, `native-gop-display-hz=120`, `native-gop-display-shot=1` and no
+  `native-gop-display-gpu-fence`, so fences are off and the OID is never registered. A fence arm therefore needs its own ESP
+  (`--arg native-gop-display-gpu-fence=1`), i.e. a set, not a sysctl - and it changes the whole fence path, not one sleep, so it
+  goes after the panel has read the 2-of-3 shape on the locked set, not before.
+- Nothing under `tooling/` reads that OID today, so no leg is quietly grading against a knob that does not exist.
+- The late-completion mechanism (`DpuFlip` `waitLatch()` blocking the swap thread, `package/PianoDpu/DpuFlip.cpp:382`) is a code
+  change, and `docs/results-2026-12-04-the-flip-path-latches-two-thirds-of-the-vsyncs-and-the-copy-path-halves-again.md` says so
+  itself: the flicker has to be caught while it is on the panel before a code change is worth a flash. Left as-is on purpose.
