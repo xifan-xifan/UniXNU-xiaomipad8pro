@@ -32,6 +32,11 @@ function L([string]$m) { $line = (Get-Date -Format 'MM-dd HH:mm:ss') + ' | ' + $
 function Board([string]$c) { (((ssh @SSH ('root@' + $Board) $c 2>&1) | Out-String) -replace "`r", '') }
 function Up { ((Board 'echo UP') -match 'UP') }
 
+# The predicate carries double quotes; as one ssh argument they arrive doubled-escaped and the predicate then matches nothing,
+# which this leg would read as "the arm did not land". A quoted script goes through stdin, with -n off so the pipe stays open.
+$SSHin = @($SSH | Where-Object { $_ -ne '-n' })
+function BoardIn([string]$script) { (((($script | ssh @SSHin ('root@' + $Board) 'sh -s' 2>&1)) | Out-String) -replace "`r", '') }
+
 if (-not (Test-Path $Esp)) { L ('the arm image is not here: ' + $Esp); exit 2 }
 # The digest is read through .NET on purpose: a powershell.exe started as a child of this one answers Get-FileHash with
 # 'not recognized as a cmdlet', and an empty digest must never be what stops (or lets) a write.
@@ -73,9 +78,9 @@ if (-not $NoWrite) {
   if (-not (Up)) { L 'the arm booted but nobody answers on the channel: leaving the set as it is for the watchers'; exit 6 }
 }
 
-$Landed = (Board ('log show --style compact --last boot --predicate ''eventMessage CONTAINS "damage copies off"'' 2>&1 | grep -a -m2 "damage copies off"'))
+$Landed = (BoardIn ('log show --style compact --last boot --predicate ''eventMessage CONTAINS "damage copies off"'' 2>&1 | grep -a -m2 "damage copies off"'))
 if ($Landed -notmatch 'damage copies off') {
-  L ('the argument did not reach the driver; this boot measures nothing. composition line: ' + (((Board ('log show --style compact --last boot --predicate ''eventMessage CONTAINS "composition: layer 0 the frame"'' 2>&1 | tail -2')) -replace '\s+', ' ')))
+  L ('the argument did not reach the driver; this boot measures nothing. composition line: ' + (((BoardIn ('log show --style compact --last boot --predicate ''eventMessage CONTAINS "composition: layer 0 the frame"'' 2>&1 | tail -2')) -replace '\s+', ' ')))
   if (-not $NoWrite) {
     & $PS -NoProfile -ExecutionPolicy Bypass -File tooling\native\esp-write-round.ps1 -ESP $BackEsp -Expect $BackExpect -Tag ul105back -FromAbl 2>&1 |
       ForEach-Object { Add-Content -Path $log -Value ('    ' + ($_ -replace '\s+', ' ')) }
