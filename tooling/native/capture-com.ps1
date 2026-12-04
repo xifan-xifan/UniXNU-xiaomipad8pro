@@ -96,7 +96,20 @@ function Test-ResidentStall($lastWrite, $now, $limitSeconds, $began) {
   return 'ok'
 }
 
-if ($Resident -and -not $Supervised) {
+# Who runs what. A resident invocation supervises until it says it is the supervised child, and that child must never reach
+# the supervisor branch: on 2026-12-05 07:12 a child that did spawned a child per second - 103 in four minutes - and each of
+# them held the CDC ports a round needed. The table is a function so tooling/native/tests/test-capture-watchdog.ps1 can grade
+# it without starting anything.
+function Resolve-ResidentBranch([bool]$IsResident, [bool]$IsSupervised) {
+  if (-not $IsResident) { return 'once' }
+  if ($IsSupervised) { return 'capture' }
+  return 'supervisor'
+}
+# No casts in argument position: [bool]$Resident there is read as a type literal plus an argument, which fails the binding, leaves
+# $branch empty and sends the supervisor down the one-shot branch - measured on this host on 2026-12-05 07:20.
+$branch = Resolve-ResidentBranch $Resident $Supervised
+
+if ($branch -eq 'supervisor') {
   # A resident capture can wedge inside the serial driver with the handle held: the segment stops beating, the next round's
   # piano-console.ps1 gets "Access to the path 'COM5' is denied", and the round that needed the console has no idea the
   # capture is gone. Measured on this host on 2026-12-05: the resident segment com-1205-0111.log held zero bytes from 01:11
@@ -111,11 +124,30 @@ if ($Resident -and -not $Supervised) {
   $silenceLimit = [math]::Max(90, 3 * $HeartbeatSeconds)
   SupLog ('supervisor start, child ' + $exe + ', stall after ' + $StallSeconds + ' s without a write, watching every ' + $WatchSeconds + ' s')
   $killed = 0
+  $quick = 0
   while ($true) {
     while (Pause-Wanted) { Start-Sleep -Seconds 2 }                      # a round owns the console; stay off it
     $began = Get-Date
-    $child = Start-Process $exe -ArgumentList @('-NoProfile', '-File', $PSCommandPath, '-OutFile', "$OutFile", '-Resident', '-Supervised', '-RotateMinutes', "$RotateMinutes", '-HeartbeatSeconds', "$HeartbeatSeconds") -WindowStyle Hidden -WorkingDirectory (Get-Location).Path -PassThru
+    # Start-Process -PassThru hands back nothing once -WindowStyle is used, so a supervisor that cannot see its child die
+    # starts another one forever. ProcessStartInfo with CreateNoWindow hands back a handle worth trusting, and a child that
+    # never started is counted the same way a child that died young is: ten of either and this supervisor stands down rather
+    # than fill the host with processes holding the ports.
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe
+    $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -OutFile "' + $OutFile + '" -Resident -Supervised -RotateMinutes ' + $RotateMinutes + ' -HeartbeatSeconds ' + $HeartbeatSeconds
+    $psi.WorkingDirectory = (Get-Location).Path
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $child = $null
+    try { $child = [Diagnostics.Process]::Start($psi) } catch { SupLog ('the child would not start: ' + $_.Exception.Message) }
+    if (-not $child) {
+      $quick++
+      SupLog ('no child to watch (' + $quick + ' in a row), waiting ' + [int][math]::Min(120, 15 * $quick) + ' s')
+      if ($quick -ge 10) { SupLog 'ten children in a row never started, so the supervisor is standing down'; exit 3 }
+      Start-Sleep -Seconds ([int][math]::Min(120, 15 * $quick)); continue
+    }
     SupLog ('child ' + $child.Id + ' started')
+    $childBegan = Get-Date
     $stop = $null
     while (-not $child.HasExited) {
       Start-Sleep -Seconds $WatchSeconds
@@ -136,10 +168,19 @@ if ($Resident -and -not $Supervised) {
         break
       }
     }
-    if (-not $stop -and $child.HasExited) { SupLog ('child ' + $child.Id + ' exited with ' + $child.ExitCode) }
-    Start-Sleep -Seconds 2
+    if (-not $stop -and $child.HasExited) {
+      $lived = [int]((Get-Date) - $childBegan).TotalSeconds
+      SupLog ('child ' + $child.Id + ' exited with ' + $child.ExitCode + ' after ' + $lived + ' s')
+      if ($lived -lt 60) {
+        $quick++
+        if ($quick -ge 10) { SupLog 'ten children died within a minute of each other, so the supervisor is standing down'; exit 4 }
+      } else { $quick = 0 }
+    }
+    $wait = 2
+    if ($quick -gt 0) { $wait = [int][math]::Min(120, 15 * $quick) }
+    Start-Sleep -Seconds $wait
   }
-} elseif ($Resident) {
+} elseif ($branch -eq 'capture') {
   $dir = Join-Path (Get-Location).Path 'logs\usb-console\resident'
   if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
   while ($true) {
