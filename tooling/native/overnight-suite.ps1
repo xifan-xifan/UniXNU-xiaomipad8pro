@@ -6,7 +6,7 @@
 #   tooling/native/overnight-suite.ps1 -Prefix ul34 -Note "ul34-wb 38c38b91 (120 Hz, clean-skip, touch 19200, write-back)"
 param([string]$ConsoleLog = '',[Parameter(Mandatory=$true)][string]$Prefix,[string]$Note = "",[string]$Board = "",[int]$SshPort = 2222,
       [ValidateSet('yes','no')][string]$HardReset = 'yes',
-      [ValidateSet('all','colds','switches','hard')][string]$Legs = 'all', [switch]$NoReArm)
+      [ValidateSet('all','colds','switches','hard')][string]$Legs = 'all', [switch]$NoReArm, [switch]$QuietColds)
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $D
@@ -27,7 +27,8 @@ $modes = @('shutdown', 'console', 'abl')
 for ($n = 1; $n -le 3 -and $Legs -in @('all','colds'); $n++) {
   $argv_ = @("-Marker", "$Prefix-cold$n", "-Name", "$Prefix-cold$n", "-Mode", $modes[$n - 1], "-SshPort", "$SshPort", "-HealthySeconds", "900")
   if ($Board) { $argv_ += @("-Board", $Board) }
-  L "cold$n ($($modes[$n - 1])) start"
+  if ($QuietColds) { $argv_ += @("-Quiet") }
+  L "cold$n ($($modes[$n - 1])) start" + $(if ($QuietColds) { " with the user session closed first" } else { "" })
   $rc = OneLeg (Join-Path $D "tooling\native\cold-boot-round.ps1") $argv_
   L ("cold$n exit=" + $rc); if ($rc) { $fail++ }
   if ($rc -eq 3) { L 'the board parked: userspace tore down and the forced reboot(2) was a sync, so every later leg would only read "board unreachable" - the suite stops here until the board is power-cycled'; $Legs = 'none' }

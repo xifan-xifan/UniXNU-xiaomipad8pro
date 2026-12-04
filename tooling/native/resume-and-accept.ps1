@@ -6,7 +6,7 @@
 param([Parameter(Mandatory=$true)][string]$Tag,[string]$ESP = '',[string]$Expect = '',
       [string]$Serial = '7ccdd855',[string]$Key = 'retained\backups\usb-dev-key\dev2',[int]$SshPort = 2222,
       [int]$WaitMinutes = 360,[ValidateSet('all','colds','switches','hard','none')][string]$Legs = 'all',
-      [string]$MonitorPort = 'COM5',[switch]$SkipFlash,[switch]$SkipReArm,[string]$RestartTag = '')
+      [string]$MonitorPort = 'COM5',[switch]$SkipFlash,[switch]$SkipReArm,[string]$RestartTag = '',[switch]$QuietColds)
 . (Join-Path $PSScriptRoot 'board-up.ps1')
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -121,7 +121,9 @@ if (-not $RestartTag) { $RestartTag = 'nr' + (($Tag -replace '[^0-9]', '') + 'x'
 $rc = One 'tooling\native\normal-restart-round.ps1' @('-Tag', $RestartTag, '-Tries', '4', '-Board', $addr, '-SshPort', "$SshPort", '-Witness')
 L ('normal-restart-round exit=' + $rc + ' (0 clean, 2 parked, 3 back only at the deadline, 1 hung or lost)')
 if ($Legs -ne 'none') {
-  $rc = One 'tooling\native\overnight-suite.ps1' @('-Prefix', $Tag, '-Note', ($Tag + ' resumed'), '-Board', $addr, '-SshPort', "$SshPort", '-Legs', $Legs)
+  $coldargv = @('-Prefix', $Tag, '-Note', ($Tag + ' resumed'), '-Board', $addr, '-SshPort', "$SshPort", '-Legs', $Legs)
+  if ($QuietColds) { $coldargv += '-QuietColds' }
+  $rc = One 'tooling\native\overnight-suite.ps1' $coldargv
   L ('overnight-suite exit=' + $rc)
 if ($Legs -ne 'none') {
   # Three times now the owner has found the glass decoded upside down, and the finger leg cannot run with nobody at the panel, so

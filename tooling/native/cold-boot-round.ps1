@@ -7,7 +7,7 @@
 # the Wi-Fi one keeps working. -SshPort is the root SSH port (2222 on the daily set, 22 on a plain macOS install).
 param([Parameter(Mandatory=$true)][string]$Marker,[Parameter(Mandatory=$true)][string]$Name,
       [ValidateSet('shutdown','console','abl')][string]$Mode='shutdown',[int]$CaptureSeconds=900,
-      [string]$Port='COM5',[string]$Serial='7ccdd855',[string]$Board='',[int]$SshPort=2222,[int]$HealthySeconds=900)
+      [string]$Port='COM5',[string]$Serial='7ccdd855',[string]$Board='',[int]$SshPort=2222,[int]$HealthySeconds=900,[switch]$Quiet)
 $ErrorActionPreference='Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent   # tooling/native -> repo root
 . (Join-Path $D 'tooling\native\restart-evidence.ps1')
@@ -80,6 +80,16 @@ if(-not $m.ok){ "MARKER FAILED: $($m.text.Trim())"; exit 1 }
 $want = [regex]::Match($m.text,'= ([0-9a-fA-F]{32})').Groups[1].Value
 $preEpoch = [int64]([regex]::Match($m.text,'(\d{10})\s*$').Groups[1].Value)
 "verdict inputs: want=$want pre-boot epoch=$preEpoch"
+# -Quiet is the stall fix attempt, not a convenience. ul113acc-cold1 (2026-12-05 02:15) timed its userspace teardown at
+# 71007 ms, launchd then forced reboot(2) with opts 0, and the board parked alive without userspace: the teardown is what
+# has to come back inside the stall window, so a quiet round asks the user session to leave before the restart is asked
+# of it. The apps die either way - shutdown would have taken them sixty seconds later - and what buying is the clean path
+# through launchd, which is the only path that ends in a real reset.
+if ($Quiet) {
+  $q = SshRemote 'pkill -TERM -u piano' 1 12
+  "quiet: the user session was asked to leave, answer was: $(($q.text -replace '\s+',' ').Trim())"
+  Start-Sleep -Seconds 12
+}
 switch($Mode){
   'console' { & (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line 'reset' -WaitSeconds 3 | Out-Null; "console reset sent $(Get-Date -Format HH:mm:ss)" }
   'abl'     { & (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line 'reset fastboot' -WaitSeconds 25 | Out-Null; "ABL requested $(Get-Date -Format HH:mm:ss)" }

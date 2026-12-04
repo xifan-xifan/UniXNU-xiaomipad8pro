@@ -62,3 +62,20 @@ there is no door left in software. The board needs a power cycle, and no tooling
    `systemWillShutdown` keeps its client from exiting, which is exactly what `WAITING_ON_COALITIONS` reports.
 3. Only after the teardown comes back under the 5 s window is `shutdown -r +1` usable as the unattended door; until then
    a cold-boot leg must be judged by `Grade-Restart`, not by its healthy line.
+
+
+## The next round can already be run quiet
+
+`cold-boot-round.ps1 -Quiet` asks the user session to leave (`pkill -TERM -u piano`) before the restart is asked of the
+board, so the teardown has nothing left to wait on; `overnight-suite.ps1 -QuietColds` forwards it to all three cold legs
+and `resume-and-accept.ps1 -QuietColds` forwards it again, so the morning run is one command:
+
+```
+tooling/native/resume-and-accept.ps1 -Tag ul115resume -Legs all -SkipFlash -QuietColds
+```
+
+It waits for the board, takes it to macOS, checks the command channel, then runs the legs and builds
+`logs/ul115resume-acceptance.md`. The comparison to judge the fix by is the `Userspace teardown took:` line against the
+71007 ms above: anything inside launchd's stall window ends in `piano-psci-halt: PE_halt_restart(1)`, and anything that
+still times out is a stalled driver rather than a busy desktop - the first candidate being the audio guard this image is
+the first to carry.

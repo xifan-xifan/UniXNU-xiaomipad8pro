@@ -40,5 +40,26 @@ if ($suite -notmatch 'rc -eq 3') { Write-Output '  FAIL the suite keeps running 
 else { Write-Output '  ok   the suite stops its legs on a park' }
 if ($cbr -notmatch 'Get-Content \$log -Tail 3000') { Write-Output '  FAIL the restart evidence is read out of the whole capture again'; $fail++ }
 else { Write-Output '  ok   the evidence is read from the capture tail' }
+# The stall is the thing to fix, so the round has to be able to ask for the restart with the user session already gone,
+# and the two chains above it have to be able to ask for that without editing the scripts.
+if ($cbr -notmatch '\[switch\]\$Quiet') { Write-Output '  FAIL a cold-boot round cannot close the user session before the restart'; $fail++ }
+else { Write-Output '  ok   a cold-boot round can go quiet first' }
+if ($cbr -notmatch 'pkill -TERM -u piano') { Write-Output '  FAIL the quiet round closes the session with something other than a signal the teardown can be judged by'; $fail++ }
+else { Write-Output '  ok   the quiet round asks the session to leave and still goes through shutdown' }
+if (-not ([regex]::Matches($cbr, [regex]::Escape('$Quiet'))).Count) { Write-Output '  FAIL -Quiet is bound but never used'; $fail++ }
+$quietline = ($cbr -split "`n" | Where-Object { $_ -match 'pkill -TERM -u piano' } | Select-Object -First 1)
+$switchline = ($cbr -split "`n" | Where-Object { $_ -match 'switch\(\$Mode\)' } | Select-Object -First 1)
+if (-not $quietline -or -not $switchline) { Write-Output '  FAIL the quiet step or the trigger is gone, so their order cannot be graded'; $fail++ }
+else {
+  $qi = $cbr.IndexOf('pkill -TERM -u piano'); $si = $cbr.IndexOf("switch(`$Mode)")
+  if ($qi -gt $si) { Write-Output '  FAIL the session is closed after the restart is asked for, which is after the stall already happened'; $fail++ }
+  else { Write-Output '  ok   the session is closed before the restart is asked for' }
+}
+$suiteQ = [IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot -Parent) 'overnight-suite.ps1'))
+if ($suiteQ -notmatch 'QuietColds' -or $suiteQ -notmatch '-Quiet') { Write-Output '  FAIL the suite cannot ask its cold legs to go quiet'; $fail++ }
+else { Write-Output '  ok   the suite can ask its cold legs to go quiet' }
+$resume = [IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot -Parent) 'resume-and-accept.ps1'))
+if ($resume -notmatch 'QuietColds') { Write-Output '  FAIL the resume chain drops the quiet switch, so the morning run would repeat the stalled teardown'; $fail++ }
+else { Write-Output '  ok   the resume chain forwards the quiet switch' }
 if ($fail) { throw ('restart evidence: ' + $fail + ' check(s) failed') }
 Write-Output 'restart evidence: all checks passed'

@@ -240,3 +240,19 @@ cold1）→ acceptance-summary → daytime-audio-legs（09:00-22:00 才出声，
 2) 之后再跑 chain-ul106（注入集 ul114，元素全屏那一轮才是报障页面本身），不要和日常轮并行；3) 若 glass 与 damage 两臂都不改变白控件，
 下一个候选是元素全屏的层序（569e4696），不是 alpha。
 不要做：不要再给有副作用的脚本传 -?；不要在链路跑的时候另开第二份 COM 抓取；不要把 -AllowCarrier 当默认值。
+
+## The next round can already be run quiet
+
+`cold-boot-round.ps1 -Quiet` asks the user session to leave (`pkill -TERM -u piano`) before the restart is asked of the
+board, so the teardown has nothing left to wait on; `overnight-suite.ps1 -QuietColds` forwards it to all three cold legs
+and `resume-and-accept.ps1 -QuietColds` forwards it again, so the morning run is one command:
+
+```
+tooling/native/resume-and-accept.ps1 -Tag ul115resume -Legs all -SkipFlash -QuietColds
+```
+
+It waits for the board, takes it to macOS, checks the command channel, then runs the legs and builds
+`logs/ul115resume-acceptance.md`. The comparison to judge the fix by is the `Userspace teardown took:` line against the
+71007 ms above: anything inside launchd's stall window ends in `piano-psci-halt: PE_halt_restart(1)`, and anything that
+still times out is a stalled driver rather than a busy desktop - the first candidate being the audio guard this image is
+the first to carry.
