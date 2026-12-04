@@ -315,6 +315,31 @@ $aus = 'missing'
 if ($alast -match 'sound: PASS') { $aus = 'PASS' } elseif ($alast -match 'sound: FAIL') { $aus = 'FAIL' }
 Add 'sound survives the real fullscreen churn' $aus @($arun | Select-Object -Last 2)
 
+# --- the guard verdict verdict ---
+# Which side a silence sits on, in the driver's own words. liveSummary appends the guard's state, adg_reason's text when the
+# guard is off, how many charger blips were held and the sleep-contract flag (package/PianoAudio/AudioDsp.cpp), and the rounds
+# print that line as `live text: `. The owner's report is a picture that keeps moving while the sound is gone, which on its own
+# proves only that the page stopped asking; this row is the other half - whether we muted the boot first.
+function GuardVerdict([string[]]$lines) {
+  $run = @($lines | Where-Object { $_ -match '; guard (run|wait)\b' })
+  $off = @($lines | Where-Object { $_ -match '; guard off: ' })
+  $none = @($lines | Where-Object { $_ -match '; guard none\b' })
+  $held = @($lines | Where-Object { $_ -match 'charger blips held [1-9]' })
+  if ($off) { return [pscustomobject]@{ State = 'FAIL'; Why = ('the driver muted this boot: ' + (($off | Select-Object -Last 1) -replace '^.*?guard off: ', '')) } }
+  if ($run) {
+    $n = ('the driver answered with its own guard state ' + $run.Count + ' time(s)')
+    if ($held) { $n += (', holding through ' + ([regex]::Match(($held | Select-Object -Last 1), 'charger blips held (\d+)').Groups[1].Value) + ' charger blip(s)') }
+    return [pscustomobject]@{ State = 'PASS'; Why = $n }
+  }
+  if ($none) { return [pscustomobject]@{ State = 'missing'; Why = 'the live path carries no guard at all (guard none): nothing on this line can name a side' } }
+  if ($lines) { return [pscustomobject]@{ State = 'missing'; Why = ($lines.Count.ToString() + ' line(s) read, none with a guard state: this PianoAudio predates the verdict line') } }
+  return [pscustomobject]@{ State = 'missing'; Why = 'the rounds never read the live summary: 0 line(s)' }
+}
+# --- end of the guard verdict verdict ---
+$gvlines = @(GrabFiles ('logs\' + $Stem + '*.log') 'live text: |the driver at the stop: ')
+$gv = GuardVerdict $gvlines
+Add 'the driver names the side a silence sits on' $gv.State (@($gv.Why) + @($gvlines | Select-Object -Last 2))
+
 foreach ($one in @(@('single-frame hardware decode', 'decode:'), @('continuous on-screen playback', 'playback:'), @('class A / passd policy', 'class A'), @('audio state', 'audio spk|audio after loop'), @('presented cadence while animating', 'presented cadence:|cadence: FAIL'))) {
   $hit = GrabFiles ('logs\' + $Stem + '*-daily.log') $one[1]
   # A line saying the leg was not asked for, or was skipped outside the audio window, proves the pass reached that point, not
