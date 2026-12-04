@@ -214,6 +214,12 @@ foreach ($shape in @('windowed','fullscreen')) {
   if ($last -match 'verdict: PASS') { $cs = 'PASS' } elseif ($last -match 'verdict: (PARTIAL|FAIL|UNKNOWN)') { $cs = 'FAIL' }
   Add ('the page keeps its own bars over the clip (' + $shape + ')') $cs @($cl | Select-Object -Last 2)
 }
+# Whether a control's alpha survives compositing, as a coverage ratio and an exponent rather than as a complaint about glass.
+$rc = @(GrabFiles ('logs\' + $Stem + '*-daily.log') 'control alpha coverage: ')
+$rlast = $rc | Select-Object -Last 1
+$rs = 'missing'
+if ($rlast -match 'verdict: PASS') { $rs = 'PASS' } elseif ($rlast -match 'verdict: (PARTIAL|FAIL)') { $rs = 'FAIL' }
+Add 'a control shows the alpha the page asked for' $rs @($rc | Select-Object -Last 2)
 $al = @(GrabFiles ('logs\' + $Stem + '*-daily.log') 'fullscreen leg: ')
 $arun = @($al | Where-Object { $_ -notmatch 'not asked for|SKIPPED' })
 $alast = $arun | Select-Object -Last 1

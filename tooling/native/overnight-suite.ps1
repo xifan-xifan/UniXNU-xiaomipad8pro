@@ -55,5 +55,17 @@ if ($Legs -in @('all','switches') -and -not $NoReArm) {
   $rc = OneLeg (Join-Path $D 'tooling\native\slot-rearm.ps1') $argv_
   L ("slot re-arm exit=" + $rc); if ($rc) { $fail++ }
 }
+if ($Legs -in @('all')) {
+  # The instruments that grade what the owner feels rather than measures: the refresh the panel really scans, whether a report
+  # from the glass moves the pointer and along which axis, the page's own controls over a clip (and their alpha coverage with
+  # -Ramp), the fullscreen animation's frames beside the audio ledger. Leaving them out of the suite is how a choppiness or a
+  # mute regression came to be something only the owner noticed. daily-checks keeps the 09:00-22:00 gate on the legs that
+  # make sound, so a suite that runs past ten simply logs them as skipped.
+  $argv_ = @('-Tag', ($Prefix + '-daily'), '-SshPort', "$SshPort", '-Audio', '-Pulse', '-Fullscreen', '-Ramp')
+  if ($Board) { $argv_ += @('-Board', $Board) }
+  L 'daily instruments start'
+  $rc = OneLeg (Join-Path $D 'tooling\native\daily-checks.ps1') $argv_
+  L ("daily instruments exit=" + $rc); if ($rc) { $fail++ }
+}
 L ("suite done, failures=" + $fail)
 exit $fail

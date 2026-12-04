@@ -5,7 +5,7 @@
 # -Audio picks the two legs that make sound; the owner's quiet hours still hold them. -NowAudio is the owner saying out loud
 # that sound is fine right now, and it is the only way to run them outside 09:00-22:00.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'daily', [switch]$Audio, [switch]$NowAudio,
-      [switch]$Fullscreen, [switch]$Pulse, [int]$Toggles = 6)
+      [switch]$Fullscreen, [switch]$Pulse, [switch]$Ramp, [int]$Toggles = 6)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
@@ -410,5 +410,20 @@ if ($Pulse) {
     L ('controls over the clip (' + $shape + '): ' + ($pv -replace '^\s*', '') + ' | ' + $per)
   }
 } else { L 'pulse leg: not asked for (-Pulse)' }
+
+# 13b. Whether the alpha a page asks for is the alpha the panel shows. Six boxes of white at 0, .2, .4, .6, .8 and 1 over the
+# page's own flat strip, read as levels beside the cyan anchor: coverage the panel put up against coverage the page asked for,
+# and the fitted exponent says in one number whether layer alpha is being applied twice. This is the owner's report of
+# 2026-12-04 (bilibili's ~0.6-white icons arriving as nothing) reduced to arithmetic, and it is a pass of its own because the
+# ramp replaces the three treatments rather than adding to them.
+if ($Ramp) {
+  $rTag = $Tag + '-plramp'
+  $rLog = 'logs' + $rTag + '-pulse.log'
+  Remove-Item $rLog -ErrorAction SilentlyContinue
+  & tooling\native\pulse-controls-check.ps1 -Board $Board -SshPort $SshPort -Tag $rTag -Ramp | Out-Null
+  $rv = ((Get-Content $rLog -ErrorAction SilentlyContinue | Select-String -Pattern 'verdict: ' | Select-Object -Last 1) -join '')
+  $rcov = ((Get-Content $rLog -ErrorAction SilentlyContinue | Select-String -Pattern 'coverage is read|exponent' | ForEach-Object { ($_.Line -replace '\s+', ' ') }) -join '; ')
+  L ('control alpha coverage: ' + ($rv -replace '^\s*', '') + ' | ' + $rcov)
+}
 
 L '=== daily checks done ==='
