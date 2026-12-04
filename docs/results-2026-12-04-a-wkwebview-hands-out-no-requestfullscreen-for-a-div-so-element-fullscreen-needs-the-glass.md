@@ -42,7 +42,7 @@ was reading the missing method as a refused gesture. Consequences, in order of p
 * A page's own element fullscreen has to be driven in Safari, the way the owner reaches it. The only unattended press this
   machine has is the panel's own frame injection - `machdep.piano_touch_inject`, a script like `80:<x>,<y> 60:` in panel pixels
   (`package/PianoTouch/TouchInject.h`) played by the frame thread so the tracker, the gestures and the multitouch path run as
-  for a finger - and that OID only exists on a set booted with the TEST-ONLY `piano-n=1`. `tooling/native/daily-checks.ps1`
+  for a finger - and that OID only exists on a set booted with the TEST-ONLY `piano-touch-inject=1`. `tooling/native/daily-checks.ps1`
   already voids a touch verdict when it sees injection live, so this belongs to a diagnostic set and not to the daily one.
 * Window fullscreen (`toggleFullScreen:`) stays fully automatable, which is what the jank and the sound legs actually churn.
 

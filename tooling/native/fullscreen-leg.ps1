@@ -93,7 +93,7 @@ if ($PageUrl) {
   # Measured on the build Mac (tooling/native/piano-fs-loop.m against the same WebKit): a WKWebView hands out no
   # requestFullscreen for a div at all, so our own window cannot stand in for a page's element fullscreen. A real page has
   # to be driven in Safari, and the only unattended way to press Safari's own button is the panel's own frame injection
-  # (machdep.piano_touch_inject, gated by the TEST-ONLY piano-n=1 boot argument) on a diagnostic set.
+  # (machdep.piano_touch_inject, gated by the TEST-ONLY piano-touch-inject=1 boot argument) on a diagnostic set.
   L ('element fullscreen: this leg can churn window fullscreen here; a page taking the Space needs the injection set (package/PianoTouch/TouchInject.h), see docs/host-checklist.md')
 }
 $started = Get-Date

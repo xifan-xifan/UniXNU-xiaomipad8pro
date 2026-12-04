@@ -122,7 +122,7 @@ with an Apple event timeout (-1712):
   fullscreen) cannot be reached from our own window, because this WebKit hands out no `requestFullscreen` for a `div` at all
   (`docs/results-2026-12-04-a-wkwebview-hands-out-no-requestfullscreen-for-a-div-so-element-fullscreen-needs-the-glass.md`).
   The unattended way is the panel's own frame injection (`machdep.piano_touch_inject`, `package/PianoTouch/TouchInject.h`) on
-  a diagnostic set carrying the TEST-ONLY `piano-n=1`, which presses Safari's own button as a finger; until that set is
+  a diagnostic set carrying the TEST-ONLY `piano-touch-inject=1`, which presses Safari's own button as a finger; until that set is
   installed, "the white controls inside bilibili's element fullscreen" is the one item here that still needs a person.
 
 ## Real fullscreen without a hand (the bilibili report of 2026-12-04)
