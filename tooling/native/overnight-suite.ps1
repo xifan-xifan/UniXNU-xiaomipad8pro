@@ -6,7 +6,8 @@
 #   tooling/native/overnight-suite.ps1 -Prefix ul34 -Note "ul34-wb 38c38b91 (120 Hz, clean-skip, touch 19200, write-back)"
 param([string]$ConsoleLog = '',[Parameter(Mandatory=$true)][string]$Prefix,[string]$Note = "",[string]$Board = "",[int]$SshPort = 2222,
       [ValidateSet('yes','no')][string]$HardReset = 'yes',
-      [ValidateSet('all','colds','switches','hard')][string]$Legs = 'all', [switch]$NoReArm, [switch]$QuietColds, [string]$ColdModes = 'shutdown,console,abl')
+      [ValidateSet('all','colds','switches','hard')][string]$Legs = 'all', [switch]$NoReArm, [switch]$QuietColds, [string]$ColdModes = 'shutdown,console,abl',
+      [string]$ImageLeaf = '')   # the staged ESP leaf (out\persistent\NAME.img): park-exit proves the console-reset door from its bytes
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $D
@@ -17,6 +18,19 @@ function OneLeg([string]$file, [string[]]$argv_) {
   & $PS -NoProfile -ExecutionPolicy Bypass -File $file @argv_ 2>&1 |
     ForEach-Object { Add-Content -Path $log -Encoding ascii -Value ("    " + (($_ -replace '\s+', ' '))) }
   return $LASTEXITCODE
+
+# A parked board answers to nothing the suite can send, so the later legs only mean something if the board came back.
+# park-exit.ps1 names the state from the four doors and asks the console for a reset only on a set whose staged image proves the
+# driver ends that reset with its own watchdog (package/PianoDwc3/ResetDoor.h); without that proof it stops, as this suite always did.
+function Try-ParkExit([string]$why) {
+  if (-not $ImageLeaf) { L ($why + ', and -ImageLeaf was not given, so the door cannot be proven from bytes: stopping'); return 1 }
+  $argv_ = @('-Send', '-ImageLeaf', $ImageLeaf)
+  if ($Board) { $argv_ += @('-Board', $Board) }
+  if ((OneLeg (Join-Path $D 'tooling\native\park-exit.ps1') $argv_) -eq 0) {
+    L ($why + ': the console reset, which the driver ends with its own watchdog, brought the board back, so the suite goes on'); return 0
+  }
+  L ($why + ': park-exit did not bring the board back (logs\park-exit.log has the state) - stopping'); return 1
+}
 }
 $fail = 0
 # -Note reaches switch-round.ps1 inside an argument array, where an empty string is dropped before binding and the leg
@@ -36,7 +50,7 @@ for ($n = 1; $n -le 3 -and $Legs -in @('all','colds'); $n++) {
   L "cold$n ($($modes[$n - 1])) start" + $(if ($QuietColds) { " with the user session closed first" } else { "" })
   $rc = OneLeg (Join-Path $D "tooling\native\cold-boot-round.ps1") $argv_
   L ("cold$n exit=" + $rc); if ($rc) { $fail++ }
-  if ($rc -eq 3) { L 'the board parked: userspace tore down and the forced reboot(2) was a sync, so every later leg would only read "board unreachable" - the suite stops here until the board is power-cycled'; $Legs = 'none' }
+  if ($rc -eq 3) { if (Try-ParkExit ('cold$n parked on the ' + $modes[$n - 1] + ' door')) { $Legs = 'none' } }
 }
 for ($r = 1; $r -le 2 -and $Legs -in @('all','switches'); $r++) {
   foreach ($to in 'android', 'macos') {

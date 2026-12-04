@@ -4,7 +4,8 @@
 # being held in ABL, so this says that and stops instead of poking a board that cannot answer. It touches nothing itself.
 #   tooling/native/suite-on-board.ps1 -Prefix ul120 [-WaitMinutes 180] [-Legs all] [-ColdModes detached,console,abl]
 param([Parameter(Mandatory=$true)][string]$Prefix, [string]$Board = '', [int]$SshPort = 2222, [int]$WaitMinutes = 180,
-      [string]$Legs = 'all', [string]$ColdModes = '', [string]$HardReset = 'yes')
+      [string]$Legs = 'all', [string]$ColdModes = '', [string]$HardReset = 'yes',
+      [string]$ImageLeaf = '')   # the staged ESP the board is running, forwarded so a park can be ended by the driver's own watchdog
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $D
@@ -42,6 +43,7 @@ if ($said -notmatch 'load averages|up [0-9 ]*\(up') { L 'no ssh answer inside th
 L ('the board answered from ' + $addr + ': ' + ($said -replace '\s+', ' '))
 $argv_ = @('-Prefix', $Prefix, '-Note', $Prefix, '-Legs', $Legs, '-HardReset', $HardReset, '-SshPort', "$SshPort", '-Board', $addr)
 if ($ColdModes) { $argv_ += @('-ColdModes', $ColdModes) }
+if ($ImageLeaf) { $argv_ += @('-ImageLeaf', $ImageLeaf) }
 L ('suite args: ' + ($argv_ -join ' '))
 & $PS -NoProfile -ExecutionPolicy Bypass -File (Join-Path $D 'tooling\native\overnight-suite.ps1') @argv_ 2>&1 |
   ForEach-Object { Add-Content -Path $log -Value ('    ' + (($_ -replace '\s+', ' '))) }

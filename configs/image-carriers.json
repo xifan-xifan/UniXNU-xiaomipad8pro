@@ -32,6 +32,13 @@
       "commit": "patches/k27/0084",
       "source": "bsd/kern/kern_shutdown.c reboot_kernel; the arm line next to it in osfmk/arm64/machine_routines.c",
       "answers": "a restart asked for from macOS that never reaches the kernel, and an arm() that returns without saying why"
+    },
+    {
+      "id": "console-reset-door",
+      "needle": "usb-console reset",
+      "commit": "322a3c95",
+      "source": "package/PianoDwc3/PianoDwc3.cpp monitorReset, which arms the kernel clock as this string and then takes the watchdog when the platform comes back; the wording beside it in package/PianoDwc3/ResetDoor.h",
+      "answers": "a boot parked alive without userspace: only a set whose console reset takes the watchdog can be ended from the host, so park-exit.ps1 refuses to ask a set that lacks it"
     }
   ]
 }
