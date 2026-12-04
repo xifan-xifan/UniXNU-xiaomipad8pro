@@ -28,3 +28,5 @@ parked：一次 shutdown 重启把内核留在「活着但没有用户态」的�
 7. `-GlassAB` 一轮（同一轮改动只有 reduceTransparency）：两臂的 `fs: profile` 分桶直接对比，把毛玻璃这条猜测关在数字里。
 
 8. 上游三条 open PR（FairPlay 0x899 / 软件 AppleKeyStore / 逗号分隔 NativeSandboxGrantProcess，后者要占 0078 槽，而我们 0078 是 restart-word，系列已到 0082）不并入装机集，ul105 验收出来以后再评。见 `docs/results-2026-12-04-upstream-main-is-ours-and-three-open-prs-are-not-for-this-set.md`。
+
+9. 卡顿归因量法已就位（`a02ffff5`）：NativeGopDisplay 每 10 s 打的 four hops（take / fence / flip latched / jobDoneAction 的均值与 max）以前没人读；leg 收尾会从 `logs/usb-console` 取最近几份、算出吃掉周期的是哪一跳并给出归属结论（fixture 直接照 GOPLOG 原格式写，措辞一改先在主机红）。前提是会话期间 `capture-com.ps1 -Resident` 在跑，否则那一行会直说没有 console。2026-12-02 的实测摆在那儿：latch p50 5.75-7.0 ms，一个周期才 8.33 ms，flip 队列只有一格深。
