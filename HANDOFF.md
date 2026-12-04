@@ -1,3 +1,11 @@
+## 2026-12-05 07:2x 那一发 parked-alive 出不来：console reset 被收下但没有结束这次启动；常驻抓取的监管进程会自我复制，已修并 push
+
+- 04:46 的 parked-alive 到 07:08 仍是"内核活、用户态没"。`park-exit.ps1 -Send` 在 07:08:51 把 reset 发到控制台，串口照旧每 500 ms 打 R3a/R3b，但 **uptime 一路涨**：06:57 是 11153 s，07:18 是 12231 s——这次启动根本没结束。原因清楚：机上这一发早于 door（door 正是为此而生），控制台那条 reset 走进来之后没法把重启交给看门狗，于是留在原地。ul122 带 door，之后再遇到 park 能自己咬；**这一次只剩长按电源 15–20 s 这一条路**，不重复发命令。
+- 顺带抓到真正的元凶：常驻抓取的 supervisor 用 `Start-Process -WindowStyle -PassThru` 拿不到子进程句柄，而子进程的参数又把它送回 supervisor 分支——07:12 四分钟内生出 103 个 powershell，每个都开串口，段文件却 0 字节。改成 `ProcessStartInfo` + `CreateNoWindow`（真句柄）、分支交给 `Resolve-ResidentBranch` 表、连生十个即自己收摊。`Resolve-ResidentBranch [bool]$Resident` 这种写法在参数位上是类型字面量+参数，绑定失败会让 supervisor 掉进一次性分支，所以调用只传裸变量，测试钉住。
+- 主机测试 `tests/test-capture-watchdog.ps1` 全绿（14 条 ok，含三条分支表判决与两条防风暴）；起来实测 supervisor + 一个 child，`com-1205-0723.log` 55 s 内 807 KB。提交 `b40b3f16`（tooling）、`4c1e3f40`（docs，补 0084 那行），已 push `8682ce32..4c1e3f40 main`。
+- 校验清单复核：机主这两条早有硬门——`sound survives the real fullscreen churn`（`element-fullscreen-round.ps1:113` 打 `the sound died on press N`，带本轮 stream 起止毫秒）、`a control shows the alpha the page asked for`（`control alpha coverage:` 覆盖率+指数）、`the same churn with the glass effect on and off`（玻璃 A/B 两臂）；ul122 上机后这三行都会出现在 `ul122-acceptance.md`。
+- 无人值守的三枚 watcher 重新上表，覆盖到 22:2x：`flash-on-arrival -Esp out\persistent\ul122-audiolarun.img -Expect c5a62359… -Tag ul122c -Minutes 900`（板子一进 fastboot 就写盘并回读校验）、`suite-on-board -Prefix ul122 -WaitMinutes 860`（ssh 一通就跑整套）、`daytime-audio-legs -Prefix ul122`（09:00–22:00 守音频腿）。长按之后不需要任何人工步骤。
+
 ## 2026-12-05 06:3x 掉声的真凶找到了：late stop 的计数是一整个启动的累计，不是连续次数；主机全绿，ul122 带这个改动与 door 一起上
 
 - 机主第二次报"切几次全屏就没声"。不是 `6c0536d0` 那个 charger blip 复发：那枚 needle 在 `ul112`/`ul113`/`ul114` 全 CARRIED，日常集也带着 `piano-audio-guard-recover=3`；反倒是 12-04 22:2x 装机的那发 `ul96-restartword` 代码与参数两样都没有（`audio-charger-hold: MISSING`、`check-daily-args` 直接 MISSING 该参数），所以那一轮看着像"修好又回退"。

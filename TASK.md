@@ -281,3 +281,4 @@ teardown ??? 71007 ms?5) ?? 09:00-22:00 ? daytime-audio-legs??????? chain-ul106?
 - 2026-12-05 05:5x: 控制台 reset 现在自带兜底（ResetDoor.h + host test 绿，322a3c95）；ul120 仍先上，door 是下一发 ul121。
 - 2026-12-05 06:0x: ul121-resetdoor.img `39984e1a…` 建好并回传（kc `8413ac8a…`，door 链接成功）；装机顺序改为 ul121 先上、ul120 回退；park-exit + carrier needle + suite 接线落地，两个 watcher 已重挂（到 ~11:15/~11:25）。
 - 2026-12-05 06:4x: 掉声真因写死=AudioLive 的 late-stop 一生计数（`e10d8197`，host 两轮 exit=0/17 PASS/`PASS live: 1030388 checks`）；开机自证声明 + `set-carriers` 第 4 枚机上 carrier `late-stop-run`（`-SelfTest` 四枚绿）；ul122-audiolarun.img 最终 `c5a62359…`（kc `1326043a…`，check-daily-args PASS、六枚 image carrier 全 CARRIED、Windows 回传同 sha）；arrival(`-Tag ul122b`, ~11:3x) 与 suite-on-board(`-Prefix ul122`, ~11:4x) 各一只在等；park-exit 证明这发带 door（下次停车可主机结束）。板子仍是 04:14 停车态，等的还是长按电源 15-20 s 后短按。
+- 2026-12-05 07:2x: parked-alive 出不来（uptime 11153→12231 s，机上那发早于 door），只剩长按电源；常驻抓取 supervisor 自我复制已修（`b40b3f16`+`4c1e3f40`，测试 14 ok），三枚 watcher 重新武装到 22:2x。
