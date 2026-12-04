@@ -89,7 +89,7 @@ launcher:
 | date | how the restart was asked for | result |
 |---|---|---|
 | 2026-11-28 05:42 | `/sbin/shutdown -r +1 unattended-reboot-test` typed at the **USB console root shell** | reset, back at 05:43 (`docs/results-2026-11-28-normal-reboot-and-data-readback.md`) |
-| 2026-11-28 earlier | `shutdown -r now` asked of the board over **ssh** | "no restart action within ~170 s, PianoPower's uptime did not move" - the same疑点 this night explains |
+| 2026-11-28 earlier | `shutdown -r now` asked of the board over **ssh** | "no restart action within ~170 s, PianoPower's uptime did not move" - the same open question this night explains |
 | 2026-12-05 02:15 | `/sbin/shutdown -r +1` asked of the board over **ssh** | 71 s stall, opts-0 `reboot(2)`, park |
 
 That is two ssh-launched stalls and one console-launched success, which makes the launcher the first suspect rather than the
