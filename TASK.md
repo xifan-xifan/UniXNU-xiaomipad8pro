@@ -4,6 +4,15 @@
 装机集现状：**已装 `out/persistent/ul96-restartword.img`（9b3b55b7…，k27 到 0078，启动词里没有 piano-restart-failover）**；待验收 `ul97-failover.img`（8a398af6…，0079）从未写过；候选 `ul98-haltwatch.img`（bf40bbb1…，0080，只差 kernel collection）。锁版见 `outputs/manifests/native-macos-27.3.json` 的 `locked_set_2026_12_04`。
 Data：seed b2583ea517732505、store LBA 117735999（linux_data）未动；userdata 出厂重置过，无需备份。
 
+## 12-04 10:1x the ABL door itself is broken (this is tonight's main line)
+`reset fastboot` no longer reaches ABL fastboot. Two defects, both repaired by `patches/k27/0081-*.patch`: the OID
+`machdep.piano_restart_started` lacks CTLFLAG_KERN, so PianoDwc3's mark returns EPERM, and the mark never claims the restart word, so
+PEHaltRestart carries the asked reason back to normal. Evidence and the measurements are in
+`docs/results-2026-12-04-the-console-reset-lost-its-reason-twice-over.md`; the kernel is built (`kernel-k273-0081-s0001-native.macho`
+`c81abfbde0b6eeda...`, built, to be run) and no ESP carries it yet. Getting it onto the medium needs one ABL entry, bought by spending
+the 7 remaining `slot-retry-count:a` (one per macOS boot) or by one press of the power key. After that, esp-write-round's phase 2,
+switch-round, slot-rearm and the cold-start legs need nobody.
+
 ## 板子状态与恢复入口（唯一的人工步骤）
 机主长按电源 15-20 s 再开机。`tooling/native/watch-and-resume.ps1`（watch PID 120164 → 子链 PID 122440，`logs\ul97failover-watch.log`）会自己写 ul97 并跑完整套腿；每趟等 300 min、歇 20 min、最多 12 趟，只有 exit 5（板子没答）才重试。
 

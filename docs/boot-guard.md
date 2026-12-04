@@ -208,7 +208,7 @@ checklist called for G1, G2, G4 and G5 before deploying the guard. The installed
 The guard's EARLY_BOOT reason (bootloader) exists to hand a broken installed boot to a host. A restart asked for by the running
 system is not that boot: since k27 0078 the restart takes the reason back to normal unless someone claimed it for that restart,
 so a shutdown -r now at 75 s of an armed boot boots macOS again instead of waiting in ABL fastboot, while PianoDwc3's
-`reset fastboot'' (mark, then write 2) still gets ABL fastboot. machdep.piano_boot_guard reads as before; the restart's own
+`reset fastboot'' (mark, then write 2) still gets ABL fastboot. 2026-12-04 measured that it did not: the mark was refused (the OID lacked CTLFLAG_KERN) and nothing claimed the word, so 0081 gives the mark both halves - see `docs/results-2026-12-04-the-console-reset-lost-its-reason-twice-over.md'. machdep.piano_boot_guard reads as before; the restart's own
 console line is `piano-restart-word: the restart begun at <ms> (<who>) carries normal (0)''.
 
 ## A power-off

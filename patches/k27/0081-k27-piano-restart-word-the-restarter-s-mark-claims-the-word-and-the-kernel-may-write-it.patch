@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: UniXNU-piano
+Date: Thu, 4 Dec 2026 10:20:00 +0800
+Subject: [PATCH] k27: piano-restart-word: the restarter's mark claims the word, and the kernel may write it
+
+Two measurements today say the reason a console `reset fastboot' asks for never reaches ABL, which is why every round needs a
+hand on the tablet: PianoDwc3's write of machdep.piano_restart_started returned 1, because kern_newsysctl.c refuses a
+kernel-context call on an OID without CTLFLAG_KERN (the rule PianoPolicy already notes for its read of machdep.piano_sleep),
+while the same OID written from a shell went through. With it marked from a shell and shutdown -r now asked a moment later, the
+board still came back as the installed system: the only claimer 0078 has is piano_set_restart_reason, and the kext writes the
+PMIC byte through SPMI by itself, so PEHaltRestart found the word STARTED and unclaimed, took the reason back to normal, and
+ABL booted the installed system.
+
+- machdep.piano_restart_started gains CTLFLAG_KERN, so the mark PianoDwc3 makes before its own reason lands.
+- piano_restart_begin_claimed marks and claims in one step, and that sysctl uses it: the mark's contract was already write 1
+  before a restart reason of your own, and the claim is the half that says this restart keeps that reason. The guard still
+  cannot claim, because its write needs the word at 0, and piano-reset-to still writes before any restart has begun, so an
+  ordinary restart takes the reason back to normal exactly as 0078 measures it.
+---
+diff --git a/bsd/dev/arm64/sysctl.c b/bsd/dev/arm64/sysctl.c
+--- a/bsd/dev/arm64/sysctl.c
++++ b/bsd/dev/arm64/sysctl.c
+@@ -219,6 +219,7 @@
+ 
+ /* piano (k27 0069): a restart has begun (the boot guard no longer writes the restart reason); PE_halt_restart through PSCI */
+ extern void piano_restart_begin(const char *who, int wait);
++extern void piano_restart_begin_claimed(const char *who);
+ extern int piano_restart_started(void);
+ extern int piano_psci_halt_get(void);
+ extern int piano_psci_halt_set(int on);
+@@ -233,15 +234,15 @@
+ 		if (new_value != 1) {
+ 			return EINVAL;
+ 		}
+-		piano_restart_begin("machdep.piano_restart_started", 1);
++		piano_restart_begin_claimed("machdep.piano_restart_started");
+ 	}
+ 	return error;
+ }
+ 
+ SYSCTL_PROC(_machdep, OID_AUTO, piano_restart_started,
+-    CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
++    CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_KERN | CTLFLAG_LOCKED,
+     0, 0, sysctl_piano_restart_started, "I",
+-    "piano: 1 once a restart or power-off has begun (write 1 before a restart reason of your own: the boot guard leaves it alone : the boot guard leaves it alone)");
++    "piano: 1 once a restart or power-off has begun (write 1 before a restart reason of your own: the boot guard leaves it alone and this restart keeps that reason)");
+ 
+ static int
+ sysctl_piano_psci_halt SYSCTL_HANDLER_ARGS
+diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -1412,7 +1412,24 @@
+ {
+ 	return piano_restart_is_started(&piano_restart_word) ? 1 : 0;
+ }
++
+ /*
++ * k27 0081: the mark a restarter makes when it is about to write a restart reason of its own (PianoDwc3's console `reset fastboot',
++ * through machdep.piano_restart_started) marks and claims in one step. The claim is what 0078's piano_restart_take_normal looks for,
++ * and without it the restart takes the reason back to normal: measured 2026-12-04, machdep.piano_restart_started=1 written from a
++ * shell and then shutdown -r now came back as the installed system. The other half of the same measurement: PianoDwc3's write of that
++ * OID returned 1 (EPERM), because kern_newsysctl.c refuses a kernel-context call on an OID without CTLFLAG_KERN, and the kext writes
++ * the PMIC byte through SPMI by itself, so nothing ever claimed the word and the asked reason was lost at every console reset. The
++ * guard never takes this path: its write needs the word at 0, and piano-reset-to writes before any restart has begun.
++ */
++void
++piano_restart_begin_claimed(const char *who)
++{
++	piano_restart_begin(who, 1);
++	piano_restart_claim(&piano_restart_word);
++}
++
++/*
+  * k27 0069: piano-psci-halt (default 1; 0: off, the course before). ArmDTPlatform, the platform expert here, has no haltRestart of
+  * its own and nothing sets PE_halt_restart (AppleARMPlatform's expert, which does, is not in the KC), so IOPlatformExpert::haltRestart
+  * answered -1 for every type: PianoDwc3's console reset (PEHaltRestart(kPERestartCPU) from its thread) returned and the 30 s halt

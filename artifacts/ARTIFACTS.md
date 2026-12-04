@@ -1093,3 +1093,9 @@ booted and were graded on the tablet, ul97 has not been flashed yet as of this e
 | `out/ram-dump/boot-piano-macos-ram-diag-bundled.img` | 160735232 | `4549232a8a6ea399251255abb46aee0daa9c9be5cb229b6f76fdfa66efe5b24e` | the diagnostic RAM boot for the two open questions, built from ul98's collection with `data-persist=0` (volatile seed `7e9bd39b`, so it cannot touch the installed store): `piano-restart-failover=120 piano-restart-failover-panic=1` hands a parked restart to a panic, which prints every thread into the pstore console the next boot's witness reads, and `piano-touch-inject=1` lets `tooling/native/flicker-catch.ps1` drive the pointer without a finger. Built on the Mac at `out/ram-diag/` and copied to this host under its own name, because `out/ram-dump/` holds the forensic image the witness legs use. |
 
 Neither is installed: ul97-failover (`8a398af6...`) is still the set whose acceptance is running, and an acceptance pass grades one locked set.
+
+## 2026-12-04 10:0x the kernel half that gives the console reset its reason back
+
+| Artifact | Size | SHA-256 | Note |
+|---|---|---|---|
+| `kernel-k273-0081-s0001-native.macho` | 27671936 | `c81abfbde0b6eeda4b36be7e5f4cc62ea117e64216e972f4b93759c31762c971` | k27 0081 on 0080's base (`machdep.piano_restart_started` writable from the kernel and claiming the restart word, so `reset fastboot` keeps ABL fastboot). Built on the Mac in `~/Codex/upstream-tip/out/k273/k27-tree` (`/tmp/k27-0081-build.log`, relink clean), copied by hand from `mach.development.bcm2837.unstripped` as 0078-0080 were. Host test `tooling/k27/piano-halt/test_piano_halt_policy.c` on the same host: all checks passed (PSCI mapping, restart word sequences, the reason taken and claimed, 20000 races). **Built, to be run**: no ESP carries it yet, and an ESP write needs ABL, which is the very thing this patch repairs. |

@@ -1,3 +1,31 @@
+## 2026-12-04 10:1x the console reset lost its restart reason twice over, and both halves are in the kernel (0081 built, to be run)
+
+- Symptom: `esp-write-round.ps1` phase 2 twice `FAIL-2 no fastboot after the console reset` (09:13 and 09:19:52), so ul97 has never been
+  written. The board was a healthy macOS at the time, not a parked boot.
+- Evidence 1 (`logs/usb-console/probe-resetfastboot-0924.log`): `reset: no machdep.piano_restart_started (1)` then
+  `SDAM restart reason 0000 -> 0x04`, `restarting`, and `PEHaltRestart: SDAM restart reason 0x04 -> 0x00`. The kext's mark was refused
+  (EPERM), its own SPMI write took, and the halt path carried the byte back to normal.
+- Evidence 2: `bsd/kern/kern_newsysctl.c:1862` refuses a kernel-context call on an OID without `CTLFLAG_KERN` (PianoPolicy already works
+  around that for its read of `machdep.piano_sleep`). From a shell `sysctl -w machdep.piano_restart_started=1` went through, and at 180 s
+  the guard read `healthy; restart reason bootloader` - so the guard was not the writer of the 0.
+- Evidence 3 (`logs/abl-entry-0929.log`): with the OID marked, `shutdown -r now` still came back as macOS at 09:30:14, which is 0078's
+  `piano_restart_take_normal` doing exactly what it was written to do: the word was STARTED and unclaimed, and the only claimer is the
+  kernel's `piano_set_restart_reason`, while PianoDwc3 writes the PMIC byte through SPMI itself.
+- Fix `patches/k27/0081-k27-piano-restart-word-the-restarter-s-mark-claims-the-word-and-the-kernel-may-write-it.patch`: `CTLFLAG_KERN` on
+  the OID, and `piano_restart_begin_claimed` (mark + claim in one step) behind that write. The guard still cannot claim (its write needs
+  the word at 0) and `piano-reset-to` still writes before any restart has begun, so a plain `shutdown -r now` keeps taking the reason back
+  to normal as 0078 measures it. Host test `tooling/k27/piano-halt/test_piano_halt_policy.c` on the Mac: all checks passed.
+- State: `kernel-k273-0081-s0001-native.macho` `c81abfbde0b6eeda...` (27671936 bytes) built on the Mac; no ESP carries it yet, and writing
+  an ESP needs ABL - the very entry this patch restores. The next write therefore needs one ABL entry bought either by spending the A/B
+  budget (7 macOS boots, each spending one `slot-retry-count:a`; it stands at 7 after `--set-active=a` at 09:13) or by one press of the
+  power key. Once it is installed, phase 2, `switch-round`, `slot-rearm` and the cold-start legs stop needing a person.
+- Side findings from the same hour, not yet acted on: the GPU governor sits at level 2-3 (222-342 MHz of a 967 MHz maximum) with
+  `why=demand` while video plays and `R3b WORK submitted=0` for the same sample, so compositing work is invisible to the DVFS demand
+  signal (`machdep.piano_gpu_state`); the speaker ledger shows a ~28 s producer gap and then a stop event with `speaker OFF for this
+  boot` after the owner toggled bilibili's fullscreen a few times; and a still page with `backdrop-filter: blur(20)` plus
+  white-on-translucent controls renders correctly (`out/shots/repro-0945.png`), so the invisible white controls over bilibili are
+  specific to the video path, not a general blend failure.
+
 ## 2026-12-04 04:2x ul96-restartword 上板：0078 的重启词到位，但「正常重启」走到杀掉进程就停住，收尾要靠 USB monitor
 
 - 装机集 `out/persistent/ul96-restartword.img` `9b3b55b70a8d1af514a996e70af93c6c64efaab3fc9f2522179bf5efceb3781c`（`--base ul95-holdend.json`，只换 kc/adt，boot_a 仍是 `df6d5a18`），`esp-write-round -Tag ul96restart` 无人值守跑完，maint-exit=0，起板后面板 `mode: live 120 Hz`。
