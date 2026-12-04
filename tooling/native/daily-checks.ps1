@@ -5,7 +5,7 @@
 # -Audio picks the two legs that make sound; the owner's quiet hours still hold them. -NowAudio is the owner saying out loud
 # that sound is fine right now, and it is the only way to run them outside 09:00-22:00.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'daily', [switch]$Audio, [switch]$NowAudio,
-      [switch]$Fullscreen, [switch]$Pulse, [switch]$Ramp, [switch]$Controls, [switch]$FlipAB, [int]$Toggles = 6)
+      [switch]$Fullscreen, [switch]$Pulse, [switch]$Ramp, [switch]$Controls, [switch]$FlipAB, [switch]$GlassAB, [switch]$Backdrop, [int]$Toggles = 6)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
@@ -390,6 +390,23 @@ if ($Fullscreen) {
     # And the sound on its own line, so a mute that comes back is in the daily record and not only in the leg file.
     $snd = ((Get-Content $fsLog -ErrorAction SilentlyContinue | Select-String -Pattern 'sound: ' | Select-Object -Last 1) -join '')
     L ('fullscreen leg sound: ' + (($snd -replace '^.*\| ', '') -replace '^\s*', ''))
+    # The owner twice suggested the glass effect as the reason the page's white bar stays invisible. Only a second arm can
+    # answer that, and the suite used to ask for the churn without ever asking for the pair, so the table's glass row could
+    # only read `missing` on a night nobody was at the panel. It makes sound, so it inherits the same quiet-hours gate.
+    if ($GlassAB) {
+      $gTag = $Tag + '-glass'
+      Remove-Item ('logs\' + $gTag + '-glass*-fsleg.log') -ErrorAction SilentlyContinue
+      & tooling\native\fullscreen-leg.ps1 -Board $Board -SshPort $SshPort -Tag $gTag -Toggles $Toggles -PeriodMs 6000 -GlassAB | Out-Null
+      foreach ($arm in @('glasson', 'glassoff')) {
+        $aLog = 'logs\' + $gTag + '-' + $arm + '-fsleg.log'
+        $aLine = ((Get-Content $aLog -ErrorAction SilentlyContinue | Select-String -Pattern 'done: ' | Select-Object -Last 1) -join '')
+        $aAnim = ((Get-Content $aLog -ErrorAction SilentlyContinue | Select-String -Pattern 'animation buckets: |animation: ' | Select-Object -Last 1) -join '')
+        $aSound = ((Get-Content $aLog -ErrorAction SilentlyContinue | Select-String -Pattern 'sound: ' | Select-Object -Last 1) -join '')
+        $aLand = ((Get-Content $aLog -ErrorAction SilentlyContinue | Select-String -Pattern 'glass arm landed|glass arm did not land' | Select-Object -Last 1) -join '')
+        L ('glass arm ' + $arm + ': ' + (($aLine -replace '^\s*', '') -replace '^.*\| ', '') + '; ' + (($aAnim -replace '^\s*', '') -replace '^.*\| ', '') +
+          '; sound ' + (($aSound -replace '^.*\| ', '') -replace '^\s*', '') + '; ' + (($aLand -replace '^\s*', '') -replace '^.*\| ', ''))
+      }
+    } else { L 'glass A/B: not asked for (-GlassAB)' }
   }
 } else { L 'fullscreen leg: not asked for (-Fullscreen)' }
 
@@ -449,6 +466,18 @@ if ($Controls) {
     L ('page bar on the panel (' + $arm[0] + '): ' + $cs + ' | ' + $cd)
   }
 } else { L 'real-page bar round: not asked for (-Controls)' }
+# 13c. Whether backdrop-filter moves anything behind the element at all on this panel. The page's bar leans on a frosted
+# scrim; if the filter is a no-op here then the icons have nothing behind them, which is a different fix from a dropped
+# layer or a doubled alpha. Silent (the clip is paused), so the quiet hours do not bind it.
+if ($Backdrop) {
+  $bdTag = $Tag + '-bd'
+  $bdLog = 'logs\' + $bdTag + '-overlay.log'
+  Remove-Item $bdLog -ErrorAction SilentlyContinue
+  & tooling\native\overlay-controls-check.ps1 -Board $Board -SshPort $SshPort -Tag $bdTag -Backdrop | Out-Null
+  $bdl = ((Get-Content $bdLog -ErrorAction SilentlyContinue | Select-String -Pattern 'backdrop: ' | Select-Object -Last 1) -join '')
+  if ($bdl) { L ('backdrop arm: ' + (($bdl -replace '^\s*', '') -replace '^.*\| ', '')) }
+  else { L 'backdrop arm: UNKNOWN - the round wrote no backdrop line, so the pair of shots was not graded' }
+} else { L 'backdrop arm: not asked for (-Backdrop)' }
 # 13d. The owner's bar is invisible until the pointer is on it, and flip mode turns every flip into a
 # copy for as long as a cursor is on the panel - the period line counts exactly that (fFlipCopies with
 # "a cursor was on the panel: %llu", NativeGopDisplay.cpp:1488-1490, counted at :2325). The two paths

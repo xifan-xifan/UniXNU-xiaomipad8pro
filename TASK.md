@@ -57,3 +57,21 @@ parked：一次 shutdown 重启把内核留在「活着但没有用户态」的�
 - ?????????????`?thin=1` ???????????????? blur(16px)?+ `?bars=0` ????`tooling/native/backdrop-pixels.py` ?"?????? / ????"?????????`overlay-controls-check.ps1 -Backdrop` ?????? `backdrop-filter changes the pixels behind what asks for it`?
 - ??? `tooling/native/tests/test-backdrop-pixels.py`???????? + ???????? `test-glass-arm`?`test-flip-arm`?`test-acceptance-verdict` ?????????
 
+
+## 2026-12-04 21:2x the checklist had rows nothing ran
+
+Owner report again: the fullscreen churn still loses the sound after a few toggles, and the white bar still needs the
+pointer to appear. Both had acceptance rows already, and both rows could only ever print `missing`: the table said
+`run overlay-controls-check.ps1 -Backdrop` and looked for `logs/*-glass*-fsleg.log`, while nothing in
+`overnight-suite` asked `daily-checks` for either leg. A row nobody runs is how a mute comes back as something only the
+owner notices.
+
+- `daily-checks.ps1` grows `-GlassAB` (runs `fullscreen-leg -GlassAB` inside the `-Fullscreen` block, so it inherits the
+  09:00-22:00 audio gate) and `-Backdrop` (runs `overlay-controls-check -Backdrop`; paused clip, silent, ungated).
+- `overnight-suite.ps1` now asks for both, beside `-Controls` and `-FlipAB`.
+- New host test `tooling/native/tests/test-checklist-wired.ps1`: every daily switch must be asked for by the suite
+  (`NowAudio` excluded by design - a suite that asked for it would make noise outside the window), each owner arm must be
+  reached by a real invocation, and the four rows must still be in the table. Mutation-checked: dropping `-GlassAB`
+  `-Backdrop` from the suite turns it red; restored after.
+- Host side: 118 tests `OK (skipped=28)`, `test-glass-arm`, `test-acceptance-verdict` green. Nothing on the panel this
+  round: the board is still parked and the resume pass (PID 118812) is waiting for it.
