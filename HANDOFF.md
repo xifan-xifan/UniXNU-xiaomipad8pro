@@ -1,3 +1,14 @@
+## 2026-12-04 10:4x 两项 GPU/音频报告的机器腿落地：窗口态两栏都上屏，一条长流扛过五个视频窗口
+- 判决见 `docs/results-2026-12-04-the-page-keeps-its-own-bars-over-the-clip-and-one-long-stream-survives-five-video-windows.md`；
+  新工具 `overlay-controls-check.ps1` + `overlay-pixels.py` + `fullscreen-audio-round.ps1`，`daily-checks.ps1` 的 7c 腿换成按 start/stop 判
+  （旧的按 AlRefill 间隔判是错的：AlRefill 只在补帧不足时才记，长间隔是安静不是卡死；而且 `Board` 把远端多行拼成一行，
+  按换行切分会把所有记录丢掉）。
+- 窗口态判据：红栏（无 backdrop-filter）848x38 面积 16112、绿栏（有 backdrop-filter）848x40 面积 16960，同在 x=808 ——
+  两栏都到了屏。音频：一条流 3847997→3880933 ms（32.9 s）不间断，stop 在样本播完之后；两轮重复同形状。
+- 全屏这条腿卡在手势上：WebKit 无手势拒绝 `requestFullscreen()`，`System Events` 的 AppleEvent 在这块板子上 -1712 超时，
+  装机集没有 touch 注入 OID。所以"切几次没声"与"控件不悬停不显示"只剩真人一轮，判据已进 `docs/host-checklist.md`。
+- 推送：`20542e55..b3dcf346`（`bef56ee2` 判具、`b3dcf346` 判据与结果文档）。现场：板子在 macOS，装机集仍 `ul96-restartword`，
+  ul97/ul99 那把 ABL 的门仍等机主按一次电源键或烧掉 7 次 `slot-retry-count:a`。
 ## 2026-12-04 10:1x the console reset lost its restart reason twice over, and both halves are in the kernel (0081 built, to be run)
 
 - Symptom: `esp-write-round.ps1` phase 2 twice `FAIL-2 no fastboot after the console reset` (09:13 and 09:19:52), so ul97 has never been

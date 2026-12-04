@@ -31,3 +31,15 @@ switch-round, slot-rearm and the cold-start legs need nobody.
 
 ## 阻塞
 板子停在停机半途（console 停打、命令口不回、2222 refused、只有网络栈回 ping），`reset` 动词在哑掉的那条口上，软件无解；解除条件＝机主长按电源。压缩后先读本文件。
+
+## 12-04 10:4x 机主的两项报告（全屏动画卡 / 切几次没声 / 白色控件不悬停不显示）：能机器判的都判了
+新增并已 push（`2026-12-04..b3dcf346` 见 `git log`）：`tooling/native/overlay-controls-check.ps1` 加 `overlay-pixels.py`
+（页面上三个色块就是判据：红=无 backdrop-filter 的栏、绿=有 backdrop-filter 的栏、品红=页面确实在屏），
+`tooling/native/fullscreen-audio-round.ps1`（一条长流 + N 个真 AVPlayer 视频窗口，按 `machdep.piano_audio_ledger` 的
+start/stop 判），`daily-checks.ps1` 的 7c 腿改成按 start/stop 判。判决与三次假 FAIL 的仪表 bug 记在
+`docs/results-2026-12-04-the-page-keeps-its-own-bars-over-the-clip-and-one-long-stream-survives-five-video-windows.md`。
+窗口态：两栏都在屏上（红 848x38/面积 16112、绿 848x40/面积 16960，同一 x），所以玻璃特效在能驱动的形态下不是原因，
+`-GlassOff` 留给真人那一轮。音频：一条流 32.9 s 不间断扛过五个视频窗口，stop 记录在样本播完之后。
+剩下的只差一件事：真·全屏切换。WebKit 无手势拒绝 `requestFullscreen()`，`System Events` 按键这条 -1712 超时，装机集的
+51 个 `machdep.piano*` 里没有 touch 注入 OID（注入只在诊断 RAM 镜像里）；所以这一轮必须机主用手做，判据在
+`docs/host-checklist.md` 最后一节。
