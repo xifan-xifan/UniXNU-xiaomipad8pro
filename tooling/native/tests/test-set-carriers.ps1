@@ -32,4 +32,26 @@ foreach ($leg in @('fullscreen-leg.ps1', 'element-fullscreen-round.ps1', 'fullsc
 if ($suite -notmatch "set-carriers\.ps1") { throw 'the nightly suite never asks the unit what it carries, so the three rows could only ever be missing' }
 if ($suite -notmatch "\$Prefix \+ '-carriers'") { throw 'the carriers leg writes to a log the table does not read' }
 if (-not $acc.Contains("'not asked for'")) { throw 'an arm nobody installed would be graded as a failed fix instead of as not asked for' }
+# 3. Two more reads that were quietly wrong: a boot-log predicate that travels as an ssh argument (the board's shell re-splits
+#    the double quotes and the grep reads nothing), and kern.bootargs as the boot-argument view (it is the legacy 1024-byte
+#    clip, so an argument in the ADT tail came back as NOT ARMED on a boot that had it). Both are pinned as commands too.
+if ($car -notmatch 'sh -s') { throw 'the quoted boot-log read is back on the argument path, where the board shell re-splits it' }
+if ($car -notmatch 'kern\.piano_bootargs') { throw 'the boot-argument view is the legacy clip alone, so a tail argument reads as NOT ARMED' }
+if ($car -notmatch 'CONTROL=\$') { throw 'the boot-log read carries no positive control, so an empty log can be graded as a missing fix' }
+foreach ($c in @('PianoAudio', 'NativeGopDisplay')) {
+  if ($car -notmatch ("control = '" + $c + "'")) { throw ('the boot-log ledger lost its ' + $c + ' control line') }
+}
+
+# 4. The damage A/B chain is the leg that grades the white-control arm, and it greps for the same quoted predicate: every
+#    `log show` it runs has to travel through stdin, or the predicate arrives broken and the arm can only read as not landed.
+$chain = [IO.File]::ReadAllText('tooling/native/chain-damage-ab.ps1')
+$lines = 0
+foreach ($line in ($chain -split "`n")) {
+  if ($line -notmatch 'log show') { continue }
+  if ($line.TrimStart().StartsWith('#')) { continue }
+  $lines++
+  if ($line -notmatch 'BoardIn') { throw ('a log read travels as an ssh argument again: ' + $line.Trim().Substring(0, 46)) }
+}
+if ($lines -lt 2) { throw ('the damage chain has ' + $lines + ' log reads, and it lost the composition line that explains a miss') }
+if ($chain -notmatch 'sh -s') { throw 'the damage chain has no stdin transport, so a quoted predicate cannot reach the board intact' }
 Write-Output 'set carriers: all checks passed'

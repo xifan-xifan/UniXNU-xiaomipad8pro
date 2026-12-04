@@ -19,6 +19,19 @@ Set-Location (Join-Path $PSScriptRoot '..\..')
 $UKH = '-oUserKnownHostsFile=' + (Join-Path $env:TEMP 'piano-known-hosts')
 $SSH = @('-p', "$SshPort", '-i', $Key, '-o', 'StrictHostKeyChecking=no', $UKH, '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR', '-o', 'ConnectTimeout=8')
 function Board([string]$c) { (((ssh @SSH ('root@' + $Board) $c 2>&1) | Out-String) -replace "`r", '') }
+
+# A remote command that carries double quotes does not survive the trip as an argument: the board's shell re-splits it and the
+# grep silently reads nothing, which is indistinguishable from a fix that is not on the unit. A script like that goes through
+# stdin instead (`sh -s`), where the quoting is the file's own.
+function BoardIn([string]$script) { (((($script | ssh @SSH ('root@' + $Board) 'sh -s' 2>&1)) | Out-String) -replace "`r", '') }
+
+# Did the log we just grepped exist at all? The count of a line the kext prints unconditionally at load is the control: zero or
+# missing means the read reached no log, and only a log that demonstrably held the driver can say a fix is absent from it.
+function Test-Control([string]$read, [string]$control) {
+  if (-not $control) { return $true }
+  $m = [regex]::Match($read, 'CONTROL=(\d+)')
+  return $m.Success -and ([int]$m.Groups[1].Value -gt 0)
+}
 $log = 'logs\' + $Tag + '-carriers.log'
 function L([string]$m) { $line = (Get-Date -Format 'MM-dd HH:mm:ss') + ' | ' + $m; Add-Content -Path $log -Value $line; $line }
 
@@ -32,13 +45,13 @@ $CARRIERS = @(
     present = 'piano-audio-live = "level 9, streams 1; guard run, quiet holds 0"';
     absent = 'piano-audio-live = "level 9, streams 1"' },
   [pscustomobject]@{ id = 'audio-charger-hold'; how = 'bootlog'; boot_arg = 'piano-audio-guard-recover=3';
-    find = 'charger blip with the channel still up holds the stream'; proof = '';
+    find = 'charger blip with the channel still up holds the stream'; proof = ''; control = 'PianoAudio';
     answers = 'sound dies after a few fullscreen transitions and only comes back at a restart';
     source = 'package/PianoAudio/AudioDsp.cpp piano_audio_dsp_link';
     present = 'PianoAudio: dsp: a charger blip with the channel still up holds the stream and settles again, 3 time(s) this boot (piano-audio-guard-recover=3)';
     absent = 'PianoAudio: dsp: GPR ports: set 1 (sheng: APM from 0x1)' },
   [pscustomobject]@{ id = 'damage-copies-off'; how = 'bootlog'; boot_arg = 'native-gop-display-damage=0';
-    find = 'damage copies off (native-gop-display-damage=0)'; proof = '';
+    find = 'damage copies off (native-gop-display-damage=0)'; proof = ''; control = 'NativeGopDisplay';
     answers = 'white page controls that only appear once the pointer is on them';
     source = 'package/NativeGopDisplay/NativeGopDisplay.cpp:1063';
     present = 'NativeGopDisplay: damage copies off (native-gop-display-damage=0): every refresh recomposes the frame';
@@ -66,6 +79,11 @@ function Grade-Carrier($entry, [string]$argsLine, [string]$read, [bool]$up) {
 
 if ($SelfTest) {
   $bad = 0
+  # The control is what tells an empty log from an absent fix, so the parser is graded with the rest: a counted control passes,
+  # a zero count and a missing count both refuse the verdict rather than let it call a fix absent.
+  $ctl = @((Test-Control ("CONTROL=7" + "`n" + 'PianoAudio: dsp up') 'PianoAudio'), (Test-Control 'CONTROL=0' 'PianoAudio'), (Test-Control 'log show: command not found' 'PianoAudio'))
+  Write-Output ('control read: counted=' + $ctl[0] + ' zero=' + $ctl[1] + ' missing=' + $ctl[2])
+  if (-not $ctl[0] -or $ctl[1] -or $ctl[2]) { $bad++ }
   foreach ($e in $CARRIERS) {
     $armedLine = 'smp=1 ' + [string]$e.boot_arg + ' piano-wifi=8'
     $real = ([string]$e.present); if ([string]$e.proof) { $real = 'x ' + [string]$e.proof + ' x ' + $real }
@@ -90,14 +108,27 @@ if ($SelfTest) {
 
 $up = ((Board 'echo UP') -match 'UP')
 $argsLine = ''
-if ($up) { $argsLine = ((Board 'sysctl -n kern.bootargs') -replace '\s+', ' ').Trim() }
+if ($up) {
+  # kern.bootargs is the legacy 1024-byte clip and drops the ADT tail (docs/boot-args-length.md), so an argument armed in the
+  # image but past the clip used to read back as NOT ARMED. 0076's kern.piano_bootargs holds the merged line; both views are kept.
+  $argsLine = ((Board 'sysctl -n kern.piano_bootargs 2>/dev/null; sysctl -n kern.bootargs 2>/dev/null') -replace '\s+', ' ').Trim()
+}
 L ('board ' + $Board + ' up=' + $up + '; bootargs ' + $argsLine.Length + ' characters')
 foreach ($e in $CARRIERS) {
   $read = ''
   if ($up) {
     $find = [string]$e.find
     if ($e.how -eq 'live') { $read = Board ('ioreg -l -n PianoAudio 2>&1 | grep -a -m1 piano-audio-live') }
-    else { $read = Board ("log show --style compact --last boot --predicate 'eventMessage CONTAINS `"$find`"' 2>&1 | grep -a -m2 `"$find`"") }
+    else {
+      $control = [string]$e.control
+      $ask = 'echo CONTROL=$(log show --style compact --last boot 2>&1 | grep -a -c ' + $control
+      $ask += "`n" + ('log show --style compact --last boot --predicate ''eventMessage CONTAINS "' + $find + '"'' 2>&1 | grep -a -m2 "' + $find + '"')
+      $read = BoardIn $ask
+      if ($control -and -not (Test-Control $read $control)) {
+        L ('carrier ' + $e.id + ': READ FAILED | the boot log held no ' + $control + ' line at all, so a grep that misses ' + $find + ' would be grading an empty log, not a missing fix')
+        continue
+      }
+    }
   }
   $v = Grade-Carrier $e $argsLine $read $up
   L ('carrier ' + $e.id + ': ' + $v.State + ' | ' + $v.Why)
