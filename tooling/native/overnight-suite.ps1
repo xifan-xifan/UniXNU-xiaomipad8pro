@@ -30,6 +30,7 @@ for ($n = 1; $n -le 3 -and $Legs -in @('all','colds'); $n++) {
   L "cold$n ($($modes[$n - 1])) start"
   $rc = OneLeg (Join-Path $D "tooling\native\cold-boot-round.ps1") $argv_
   L ("cold$n exit=" + $rc); if ($rc) { $fail++ }
+  if ($rc -eq 3) { L 'the board parked: userspace tore down and the forced reboot(2) was a sync, so every later leg would only read "board unreachable" - the suite stops here until the board is power-cycled'; $Legs = 'none' }
 }
 for ($r = 1; $r -le 2 -and $Legs -in @('all','switches'); $r++) {
   foreach ($to in 'android', 'macos') {

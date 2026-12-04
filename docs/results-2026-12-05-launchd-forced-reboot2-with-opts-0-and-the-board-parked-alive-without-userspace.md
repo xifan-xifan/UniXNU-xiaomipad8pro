@@ -1,0 +1,64 @@
+# 2026-12-05 02:15 - the restart this suite keeps waiting for never began: launchd forced `reboot(2)` with opts 0
+
+`ul113acc-cold1` (the first of the three cold boots on the installed `ul113-budget`, sha `9f0af413...`) asked for a normal
+restart over ssh at 02:15:02 and the board never came back. It is not a slow boot and not a lost console: the console wrote
+the whole story in the ninety seconds after the trigger, and every later leg of the suite (`sw2-*`, `dv1-*`) was reading a
+board that had already lost its userspace.
+
+## What the console said
+
+Quoted from `logs/usb-console/ul113acc-cold1-com.log`; board clock runs 8 h ahead of the host clock.
+
+| board time | line |
+|---|---|
+| 10:15:07.617 | `shutdown DOMAIN_DEACTIVATE -> WRITE_DISABLED`, then `WRITE_DISABLED -> WAITING_ON_COALITIONS`, then `-> WAITING_ON_SHUTDOWN_STALL_REPORT` |
+| 10:16:13.571 | `shutdown WAITING_ON_SHUTDOWN_STALL_REPORT -> TIMEOUT` and `Shutting the system down has taken too long. launchd is rebooting (or halting) the system now.` |
+| 10:16:13.571 | `(hard reboot) Could not cleanly tear down userspace. Will force a full hardware reboot. (userspace shutdown timed out: WAITING_ON_SHUTDOWN_STALL_REPORT)` |
+| 10:16:13.573 | `Userspace teardown took: 71007 ms` |
+| 10:16:13.573 | `Will be calling reboot(2) with flags: 0x0` |
+| later | `launchd quiesce complete`, then `reboot: pid 1 launchd opt 0 error 0` |
+| 02:16 onwards | `PianoPower: [963s] ...`, `[2220s] ...` - the kernel kept counting for the next twenty minutes |
+
+So three separate things, in order:
+
+1. **The teardown stalled.** Some coalition would not exit inside the 5 s window, launchd waited the full 60 s for its
+   stall report and then gave up. On 2026-11-28 the same `/sbin/shutdown -r +1` finished its teardown and reset within
+   25 s (`docs/results-2026-11-28-normal-reboot-and-data-readback.md`), so the stall is the new thing, not the trigger.
+2. **launchd's fallback asked for the wrong thing.** It printed `flags: 0x0` and called `reboot(2)` with `opt 0`, which
+   syncs and returns success. The syscall's `error 0` is the reason nothing looked wrong: there is no failed call to
+   report, and no restart to arm.
+3. **Nothing backstopped it, by design.** k27 0079-0083's failover and restart budget are armed by `reboot_kernel` and
+   `piano_restart_begin` (`docs/halt.md`), and neither was reached: an opts-0 `reboot(2)` never enters the restart path,
+   so 0082 keeps petting the watchdog and the 32 s bite never comes. This is the "alive but no userspace" park recorded
+   twice on ul110, now with the reason written down.
+
+Also worth recording: `reset` on the USB console did nothing at 02:32, and that is expected rather than mysterious -
+`pianousb-shell` is a userland root shell (installed `root:wheel`, `artifacts/ARTIFACTS.md`), so once userspace is gone
+there is no door left in software. The board needs a power cycle, and no tooling of ours can talk it out of that.
+
+## What changed in tooling
+
+* `tooling/native/restart-evidence.ps1` - `Grade-Restart` reads a capture tail and returns `RESET` (the k27 0069 handler
+  line `piano-psci-halt: PE_halt_restart(` is there), `PARK` (launchd's `reboot: pid 1 launchd opt 0` without it),
+  `STALL`, `TEARING-DOWN`, `NOT-STARTED` or `BLIND`, plus the `Userspace teardown took: N ms` measurement the fix will be
+  judged on.
+* `tooling/native/cold-boot-round.ps1` grades the restart it just triggered from the capture tail at the minute mark,
+  prints `restart: <state> - <why>`, and exits 3 on a park instead of sitting out nine more minutes for a healthy line
+  that cannot arrive.
+* `tooling/native/overnight-suite.ps1` stops its remaining legs on that 3, so the ledger says "the board parked" once
+  instead of fourteen later legs each saying "board unreachable".
+* `tooling/native/tests/test-restart-evidence.ps1` drives the grader with tonight's lines and the 0069 handler line,
+  pins the k27 boot banner as *not* a restart, and pins both wirings.
+* `tooling/native/set-carriers.ps1` no longer calls an argument `NOT ARMED` on the strength of a boot-argument view that
+  is at the 1024-byte clip (`NOT RECORDED` instead, and `weak` in the table); tonight's `piano-audio-guard-recover=3` and
+  `native-gop-display-damage=0` are in the ADT tail past that clip and were graded as absent fixes.
+
+## Next, on this board
+
+1. One power cycle by hand: nothing in software reaches a parked board.
+2. Re-measure the teardown with the desktop quiet, because the stall is the thing to fix: kill the user GUI session first
+   (`launchctl asuser 501 ...`) and compare `Userspace teardown took:` with the 71007 ms above. The candidate that has to
+   be A/B-ed is the new audio guard, which is only on this image: a `PianoAudio` that holds its stream through
+   `systemWillShutdown` keeps its client from exiting, which is exactly what `WAITING_ON_COALITIONS` reports.
+3. Only after the teardown comes back under the 5 s window is `shutdown -r +1` usable as the unattended door; until then
+   a cold-boot leg must be judged by `Grade-Restart`, not by its healthy line.

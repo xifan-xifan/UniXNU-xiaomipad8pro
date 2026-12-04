@@ -10,6 +10,7 @@ param([Parameter(Mandatory=$true)][string]$Marker,[Parameter(Mandatory=$true)][s
       [string]$Port='COM5',[string]$Serial='7ccdd855',[string]$Board='',[int]$SshPort=2222,[int]$HealthySeconds=900)
 $ErrorActionPreference='Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent   # tooling/native -> repo root
+. (Join-Path $D 'tooling\native\restart-evidence.ps1')
 $find = Join-Path $D 'tooling\native\find-tablet.py'
 $dev = $Board
 function FindBoard {
@@ -102,6 +103,17 @@ if($Mode -ne 'abl'){
   Start-Sleep -Seconds 60
   $silence = $true
   if(Test-Path $log){ $silence = @((Get-Content $log -Tail 400 -ErrorAction SilentlyContinue) | Where-Object { $_ -notmatch '^### ' }).Count -eq 0 }
+  # Grade the restart itself before anything else, because two of its states mean this round cannot end in a boot. The
+  # console carries the whole story (see restart-evidence.ps1), and a park written 75 s after the trigger would otherwise
+  # be read as a healthy window that simply expired.
+  $rtext = ''
+  if(Test-Path $log){ $rtext = ((Get-Content $log -Tail 3000 -ErrorAction SilentlyContinue) -join "`n") }
+  $rv = Grade-Restart $rtext
+  "restart: $($rv.State) - $($rv.Why)" + $(if($rv.TeardownMs){ "; userspace teardown took $($rv.TeardownMs) ms" } else { "" })
+  if($rv.State -eq 'PARK'){
+    "### round $Name PARK - $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss'); the board is alive without userspace and only a power cycle ends it"
+    exit 3
+  }
   $inbox0 = (((& $fastboot devices 2>&1) | Out-String) -match $Serial)
   if($inbox0 -and $silence){
     Refresh-Slot 'a minute after the reset the tablet answers in fastboot and the console has said nothing' | ForEach-Object { "early: $_" }

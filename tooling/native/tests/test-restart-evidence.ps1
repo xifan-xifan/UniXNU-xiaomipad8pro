@@ -1,0 +1,44 @@
+# Pin the park grader against the boot the console already recorded, and against the wiring that reads it. The point is
+# not the string matching: an unattended round that cannot tell a parked board from a slow boot sits out its whole healthy
+# window blind, and then reports every later leg as "board unreachable" for a reason nobody can act on.
+$ErrorActionPreference = 'Stop'
+. (Join-Path (Split-Path $PSScriptRoot -Parent) 'restart-evidence.ps1')
+$fail = 0
+function Check($name, $got, $want) {
+  if ($got -ne $want) { Write-Output ('  FAIL ' + $name + ': got ' + $got + ', want ' + $want); $script:fail++ }
+  else { Write-Output ('  ok   ' + $name + ' = ' + $got) }
+}
+function Lines([string[]]$a) { return [string]::Join([char]10, $a) }
+# ul113acc-cold1, 2026-12-05 02:15:07 to 02:16:13, quoted out of logs/usb-console/ul113acc-cold1-com.log. Each line is a
+# step launchd wrote, so a fixture that leaves one out says what the grader does without that step.
+$began  = 'com.apple.xpc.launchd|2026-12-04 10:15:07.617055 (shutdown) <Notice>: shutdown DOMAIN_DEACTIVATE -> WRITE_DISABLED'
+$stall  = 'com.apple.xpc.launchd|2026-12-04 10:16:13.571519 (shutdown) <Notice>: shutdown WAITING_ON_SHUTDOWN_STALL_REPORT -> TIMEOUT'
+$torn   = 'com.apple.xpc.launchd|2026-12-04 10:16:13.573959 (system) <Notice>: Userspace teardown took: 71007 ms'
+$flags  = 'com.apple.xpc.launchd|2026-12-04 10:16:13.573963 (system) <Notice>: Will be calling reboot(2) with flags: 0x0'
+$quiesce= 'launchd quiesce complete'
+$opt0   = 'reboot: pid 1 launchd opt 0 error 0'
+$idle   = 'PianoPower: [965s] ps: 94 %, on power, charging, 4382 mV, 219 mA'
+$handler = 'piano-psci-halt: PE_halt_restart(1) at 96512 ms: PSCI SYSTEM_RESET (0x84000009) through smc, the restart reason as it stands'
+$p = Grade-Restart (Lines @($began, $stall, $torn, $flags, $quiesce, $opt0, $idle))
+Check 'the parked boot' $p.State 'PARK'
+Check 'the teardown it measured' $p.TeardownMs '71007'
+Check 'the handler outranks the park' (Grade-Restart (Lines @($began, $stall, $torn, $flags, $opt0, $handler))).State 'RESET'
+Check 'the stall alone is not a park' (Grade-Restart (Lines @($began, $stall))).State 'STALL'
+Check 'a teardown in flight' (Grade-Restart $began).State 'TEARING-DOWN'
+Check 'a shutdown that never landed' (Grade-Restart $idle).State 'NOT-STARTED'
+Check 'a console that said nothing' (Grade-Restart '').State 'BLIND'
+# k27 0069 prints this line at boot: it says the handler exists, not that a restart began.
+Check 'the boot banner is not a restart' (Grade-Restart 'piano-psci-halt: on: a restart is PSCI SYSTEM_RESET, a power-off PSCI SYSTEM_OFF, through smc').State 'NOT-STARTED'
+
+$cbr = [IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot -Parent) 'cold-boot-round.ps1'))
+if ($cbr -notmatch 'restart-evidence\.ps1') { Write-Output '  FAIL the cold-boot round no longer reads the restart evidence'; $fail++ }
+else { Write-Output '  ok   the cold-boot round grades the restart it triggered' }
+if ($cbr -notmatch 'exit 3') { Write-Output '  FAIL a parked round still waits out its healthy window'; $fail++ }
+else { Write-Output '  ok   a parked round ends at once' }
+$suite = [IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot -Parent) 'overnight-suite.ps1'))
+if ($suite -notmatch 'rc -eq 3') { Write-Output '  FAIL the suite keeps running legs against a parked board'; $fail++ }
+else { Write-Output '  ok   the suite stops its legs on a park' }
+if ($cbr -notmatch 'Get-Content \$log -Tail 3000') { Write-Output '  FAIL the restart evidence is read out of the whole capture again'; $fail++ }
+else { Write-Output '  ok   the evidence is read from the capture tail' }
+if ($fail) { throw ('restart evidence: ' + $fail + ' check(s) failed') }
+Write-Output 'restart evidence: all checks passed'

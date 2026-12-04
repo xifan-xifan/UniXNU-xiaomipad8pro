@@ -1,0 +1,38 @@
+# Read what the boot console says about a restart that was asked for, so an unattended round can tell three different
+# silences apart. Written after ul113acc-cold1 (2026-12-05 02:15-02:16), where `/sbin/shutdown -r +1` tore userspace down,
+# stalled, and left the board alive with no userspace for the rest of the night: the console had the answer the whole time.
+#
+# The three silences, in the order the console writes them:
+#   shutdown DOMAIN_DEACTIVATE -> WRITE_DISABLED            launchd began the teardown
+#   WAITING_ON_SHUTDOWN_STALL_REPORT -> TIMEOUT             something in userspace would not exit (60 s stall report)
+#   Userspace teardown took: 71007 ms                       how long it took, which is the measurement the fix is judged by
+#   Will be calling reboot(2) with flags: 0x0               launchd's fallback asks for a reboot it did not name
+#   reboot: pid 1 launchd opt 0 error 0                     the call returned 0: a sync, not a restart -> the board parks
+#   piano-psci-halt: PE_halt_restart(1) ... PSCI SYSTEM_RESET   the restart reached the platform handler (k27 0069): this resets
+#
+# A round that sees the opt-0 line and no handler line cannot become a boot, so it should say PARK and stop rather than
+# sit out its healthy window and let every later leg read "board unreachable".
+function Grade-Restart([string]$text) {
+  $t = if ($text) { $text } else { '' }
+  $ms = [regex]::Match($t, 'Userspace teardown took: (\d+) ms').Groups[1].Value
+  $reset = ($t -match 'piano-psci-halt: PE_halt_restart\(')
+  $opt0 = ($t -match 'reboot: pid 1 launchd opt 0')
+  $stall = ($t -match 'WAITING_ON_SHUTDOWN_STALL_REPORT -> TIMEOUT')
+  $began = ($t -match 'shutdown DOMAIN_DEACTIVATE|System shutdown message')
+  $why = ''
+  $state = ''
+  if (-not $t.Trim()) {
+    $state = 'BLIND'; $why = 'the console said nothing at all, so no claim about this restart is possible'
+  } elseif ($reset) {
+    $state = 'RESET'; $why = 'the restart reached the platform handler, which is the line that precedes PSCI SYSTEM_RESET'
+  } elseif ($opt0) {
+    $state = 'PARK'; $why = 'launchd forced reboot(2) with opts 0 and it returned 0: a sync, not a restart, so the board stays alive without userspace until someone power-cycles it'
+  } elseif ($stall) {
+    $state = 'STALL'; $why = 'userspace would not tear down and launchd timed out, but neither the fallback reboot nor the handler has been seen yet'
+  } elseif ($began) {
+    $state = 'TEARING-DOWN'; $why = 'launchd began the teardown and has not reached the reboot step in the lines read'
+  } else {
+    $state = 'NOT-STARTED'; $why = 'the console has no shutdown line at all, so the restart was never asked of the board'
+  }
+  return [pscustomobject]@{ State = $state; Why = $why; TeardownMs = $ms }
+}
