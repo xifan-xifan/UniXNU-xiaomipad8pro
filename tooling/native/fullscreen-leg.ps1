@@ -103,7 +103,14 @@ function Rows([long]$after) { @(((LedgerText) -split '\s+') | Where-Object { $_ 
 # never reopened, or a guard that stopped answering. oslog is the only place those lines land.
 # Can a new stream still start? A fresh sample that earns a start record says this side is answering, so the silence belongs to
 # whoever let go of the old stream; a fresh sample with no start record says the path is latched off on this side.
-function DriverReason { (((Board 'log show --style compact --last 3m --predicate ''eventMessage CONTAINS \"live: speaker\"'' 2>&1 | grep -aEi \"OFF for this boot|late stop|stopped by|faded to silence|comes back with the next sound\" | tail -3') -join ' ') -replace '\s+', ' ').Trim() }
+function DriverReason {
+  # The speaker path's own state first: machdep.piano_audio_spk_state prints `OFF for this boot` when AudioLive latched the path
+  # (package/PianoAudio/AudioLive.c:453), which needs no oslog and survives a rolled-over log ring. The driver's own lines are the
+  # second half: they name which guard fired, and they are the only place a late stop is counted out loud.
+  $state = (((Board 'sysctl -n machdep.piano_audio_spk_state 2>&1 | tail -1') -join '') -replace '\s+', ' ').Trim()
+  $lines = (((Board 'log show --style compact --last 3m --predicate ''eventMessage CONTAINS \"live: speaker\"'' 2>&1 | grep -aEi \"OFF for this boot|late stop|stopped by|faded to silence|comes back with the next sound\" | tail -3') -join ' ') -replace '\s+', ' ').Trim()
+  return ('speaker state: ' + $(if ($state) { $state } else { 'unread' }) + '; driver lines: ' + $(if ($lines) { $lines } else { 'none with live: speaker in the last 3 min' }))
+}
 function Probe-FreshStream([long]$afterMs) {
   Board 'test -s /tmp/aleg.aiff || say -o /tmp/aleg.aiff audio-leg-probe; rm -f /tmp/afresh.log; afplay -v 0.9 /tmp/aleg.aiff >/tmp/afresh.log 2>&1 & echo started' | Out-Null
   $t0 = Get-Date
