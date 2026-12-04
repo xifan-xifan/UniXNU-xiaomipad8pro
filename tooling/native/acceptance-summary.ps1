@@ -180,6 +180,45 @@ foreach ($key in ($legs.Keys | Sort-Object)) {
   if ($fs.Count -gt 1) { $extra = @('newest of ' + $fs.Count + ' attempts, superseded: ' + (($fs | Select-Object -Skip 1 | ForEach-Object { $_.Name }) -join ', ')) }
   Add ($legs[$key][0] + ' (' + $key + ')') $state (@($verdict) + @($slot) + $extra)
 }
+# The objective names a shape (two PC-side round trips, and the same switch taken on the tablet itself), and a table built
+# only from files it found can drop that requirement without ever saying so. Both halves are asserted here: the PC-side shape
+# gets its row when no prefix supplied one, and the tablet-menu legs get rows graded from their own logs.
+foreach ($n in @('-sw1-android', '-sw1-macos', '-sw2-android', '-sw2-macos')) {
+  if ($legs.Keys | Where-Object { $_ -like ('*' + $n) }) { continue }
+  $to = if ($n -like '*android') { 'HyperOS' } else { 'macOS' }
+  Add ('switch to ' + $to + ' from the PC (' + $Prefixes[0] + $n + ')') 'missing' @('no logs\switch-rounds\*-' + $Prefixes[0] + $n + '-*.md; overnight-suite runs two round trips with switch-round.ps1')
+}
+foreach ($d in @(@('android', 'HyperOS'), @('macos', 'macOS'))) {
+  $dirn = $d[0]
+  # Not $row: that is the accumulator Add() appends to, and naming a loop variable after it wipes every row added so far.
+  $dvRow = 'switch to ' + $d[1] + ' on the tablet menu'
+  $dvs = @(Get-ChildItem ('logs\device-switch-*-' + $dirn + '-*.log') -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $Alt })
+  if (-not $dvs) { Add $dvRow 'missing' @('run tooling/native/device-switch-round.ps1 -Direction ' + $dirn + ' -Tag ' + $Prefixes[0] + 'dv1 (overnight-suite runs one round trip)'); continue }
+  $dvf = $dvs | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  $dvt2 = [IO.File]::ReadAllText($dvf.FullName)
+  $dvbad = ([regex]::Matches($dvt2, 'FAIL:')).Count
+  $dvdone = ($dvt2 -match '\| done')
+  $dvstate = if ($dvdone -and $dvbad -eq 0) { 'PASS' } elseif ($dvbad) { 'FAIL' } else { 'missing' }
+  $dvev = @($dvf.Name + ' (' + $dvs.Count + ' log(s) for this direction)')
+  foreach ($pat in @('marker written', 'read back', 'boot_completed=', 'prop ro.build.version.incremental')) {
+    $hit = @([regex]::Matches($dvt2, ('(?m)^.*' + [regex]::Escape($pat) + '.*$')) | ForEach-Object { $_.Value.Trim() })
+    if ($hit) { $dvev += ($hit[-1] -replace '^.*? \| ', '') }
+  }
+  if ($dirn -eq 'macos') {
+    # The round trip is only worth what the file it carried is worth: the marker written on macOS before the switch has to
+    # come back with the same digest after HyperOS has had the tablet.
+    $wsrc = @($dvs | Where-Object { $_.Name -match '-android-' } | Sort-Object LastWriteTime -Descending)
+    $wrote = @()
+    if ($wsrc) { $wrote = @([regex]::Matches([IO.File]::ReadAllText($wsrc[0].FullName), '(?m)^.*marker written: ([0-9a-f]{32}).*$') | ForEach-Object { $_.Groups[1].Value }) }
+    $back = @([regex]::Matches($dvt2, '(?m)^.*read back .*?: ([0-9a-f]{32}).*$') | ForEach-Object { $_.Groups[1].Value })
+    if ($wrote -and $back) {
+      $dvstate = if ($wrote[-1] -eq $back[-1]) { 'PASS' } else { 'FAIL' }
+      $dvev += ('marker digest ' + $wrote[-1].Substring(0, 8) + ' written, ' + $back[-1].Substring(0, 8) + ' read back')
+    } else { $dvev += 'no marker digest pair to compare, so this row grades the boot, not the write' }
+  }
+  Add $dvRow $dvstate $dvev
+}
+
 $and = GrabFiles ('logs\android-rounds\' + $Stem + '*.md') 'boot_completed|OS3\.0\.309\.0\.WPYCNXM|slot_suffix'
 if ($and) { Add 'HyperOS still boots and is the same build' 'evidence' $and } else { Add 'HyperOS still boots and is the same build' 'missing' $null }
 
@@ -314,6 +353,18 @@ $alast = $arun | Select-Object -Last 1
 $aus = 'missing'
 if ($alast -match 'sound: PASS') { $aus = 'PASS' } elseif ($alast -match 'sound: FAIL') { $aus = 'FAIL' }
 Add 'sound survives the real fullscreen churn' $aus @($arun | Select-Object -Last 2)
+
+# ... and which side of the wire a silence sits on, from the driver's own counters across the same churn. The owner's report is a
+# picture that keeps moving with the sound gone, and the two causes - the page let go of its stream, or our worker stopped being
+# fed - are not separable by ear. The leg brackets the churn with two reads of liveSummary
+# (package/PianoAudio/AudioDsp.cpp:299) and prints the periods-with-sound delta, so this row quotes that rather than a guess
+# about glass, and a round that never got the read is 'missing' instead of a silent pass.
+$fdb = @(GrabFiles ('logs\' + $Stem + '*-daily.log') 'fullscreen leg feed: ')
+$fdrun = @($fdb | Where-Object { $_ -notmatch 'not asked for|SKIPPED|never read' })
+$fdlast = $fdrun | Select-Object -Last 1
+$fds = 'missing'
+if ($fdlast -match 'audio feed: PASS') { $fds = 'PASS' } elseif ($fdlast -match 'audio feed: FAIL') { $fds = 'FAIL' }
+Add 'the driver keeps feeding the speaker through the churn' $fds @($fdrun | Select-Object -Last 2)
 
 # --- the guard verdict verdict ---
 # Which side a silence sits on, in the driver's own words. liveSummary appends the guard's state, adg_reason's text when the

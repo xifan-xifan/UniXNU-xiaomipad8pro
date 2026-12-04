@@ -38,6 +38,23 @@ for ($r = 1; $r -le 2 -and $Legs -in @('all','switches'); $r++) {
     L ("sw$r-$to exit=" + $rc); if ($rc) { $fail++ }
   }
 }
+if ($Legs -in @('all','switches')) {
+  # The owner's acceptance names the switch taken on the tablet itself, not only the one the PC drives through fastboot: the
+  # selector's SDAM boot flag, applied and read back by the kext (the installed entry has to carry piano-bootflag-write=1,
+  # and check-daily-args is what proves the image about to be written does). One round trip: write on macOS, come back to
+  # macOS through HyperOS, read the same file. It makes no sound, so the quiet hours do not hold it.
+  $dvt = $Prefix + 'dv1'
+  $dvargv = @('-Direction', 'android', '-Tag', $dvt, '-WriteMarker', ($Prefix + '-dv1-android'))
+  $dvmarv = @('-Direction', 'macos', '-Tag', $dvt, '-ReadMarker', ($Prefix + '-dv1-android'))
+  if ($Board) { $dvargv += @('-Board', $Board); $dvmarv += @('-Board', $Board) }
+  L 'dv1 -> android start (the tablet menu, not the PC)'
+  $rc = OneLeg (Join-Path $D "tooling\native\device-switch-round.ps1") $dvargv
+  L ("dv1-android exit=" + $rc); if ($rc) { $fail++ }
+  L 'dv1 -> macos start (back through the tablet menu)'
+  $rc = OneLeg (Join-Path $D "tooling\native\device-switch-round.ps1") $dvmarv
+  L ("dv1-macos exit=" + $rc); if ($rc) { $fail++ }
+}
+
 if ($HardReset -eq 'yes' -and $Legs -in @('all','hard')) {
   $argv_ = @("-Marker", "$Prefix-hard1", "-Dirty", "-SshPort", "$SshPort")
   if ($Board) { $argv_ += @("-Board", $Board) }
