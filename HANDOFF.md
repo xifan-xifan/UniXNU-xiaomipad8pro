@@ -1,3 +1,24 @@
+## 2026-12-05 05:0x 这次停车：内核压根没收到重启请求；ul120（注入 + park 痕迹）已备好待发
+
+- 04:14:25 从 ssh 发 `sync; shutdown -r now`（bootflag 已读 161 once-android）。之后两把时钟一致：ssh `uptime` 在 04:05 说
+  `up 13 mins`（03:52 起），串口 04:44 打 `at-us=3215924265`（3215 s，同一台）——**根本没重启**，只是用户态没了；内核线程照常
+  推进（`sent=1927 ack=1927`、`seq=31401`、`[3214s]`、`raw 1585`）。03:33→04:30 那 31,615 行捕获里
+  `Userspace teardown`、`reboot: pid 1`、`armed for the`、`piano-restart`、`reboot_kernel` **一条都没有**，比 03:36 那次连
+  teardown 都打了的状态更早一档：请求死在用户态，在 0084 能看见的东西之上。
+- 软件门全关：Wi-Fi ssh 无应答；USB 网络功能枚举在（`MI_06` = UniXNU piano network、Windows 侧 APIPA 已起）但
+  `169.254.80.2:2222` 超时；无 adb / fastboot；COM6 用户管道空（`pianousb-shell` 是用户态）、COM7 回 `err verb`（HID 注入解析器）、
+  COM5 是唯一有 `reset` 词的口，12 s 窗口收了 95,760 B 日志却对 `uptime` 一声不吭——和 12-04 那份
+  `…the-console-monitor-goes-silent-in-the-parked-restart…` 同一形态。唯一动作还是长按电源 15-20 s 再短按。
+- 结论写死：从运行中的 macOS 要重启**不是**无人值守的门；这种停车态在串口上看着是活的。验收里的重启应优先落到 ABL 的门
+  （Android 自己要 bootloader、或 fastboot reboot）。
+- 备好的下一发：`ul120-armtrace.img`（sha256 `3f1e2b7971c4a23c...`）= 日常线 + `piano-touch-inject=1` + 0084 痕迹，
+  `check-daily-args` PASS、三枚必需 needle 全 CARRIED，新增 needle `restart-arm-trace`（放在 `reported`，所以日常集照旧能刷）
+  在 ul120 CARRIED、在 ul113 MISSING。`flash-on-arrival -Tag ul120`（PID 79652，300 min）已改盯 ul120：长按电源后 ABL 一出现
+  就写它，ul114 不再单刷（ul120 是它的超集）。
+- 构建机两处脏东西已清：Mac 的 `tooling/adt/boot_args.py` 还带着本仓 `74434e7c` 已经回退的那两行 `LEGACY_READERS`，带着它
+  `build-k273-esp.py` 对任何集合都报 `macos-diag: piano-usbnet-address cannot read piano-usb-net`；`k27/segaddrs.sh` 被
+  `kc27-layout.py` 重排过一页，也已改回 `0x49d0000`。细节与教训在
+  `docs/results-2026-12-05-a-restart-asked-for-from-macos-left-no-trace-in-the-kernel-and-the-monitor-that-could-restart-it-is-deaf.md`。
 ## 2026-12-05 04:5x 板子从 04:14 起没有任何 USB 功能面；0084 内核链好了但集合没出
 
 - 04:14 走无人值守的门重启（boot flag=161 once-android -> HyperOS -> `adb reboot bootloader` -> 从 ABL 写 ul114 注入集）。此后

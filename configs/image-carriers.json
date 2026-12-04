@@ -25,6 +25,13 @@
       "commit": "0000",
       "source": "package/NativeGopDisplay/NativeGopDisplay.cpp",
       "answers": "white page controls that only appear once the pointer is on them, when native-gop-display-damage=0 arms it"
+    },
+    {
+      "id": "restart-arm-trace",
+      "needle": "reboot_kernel entered",
+      "commit": "patches/k27/0084",
+      "source": "bsd/kern/kern_shutdown.c reboot_kernel; the arm line next to it in osfmk/arm64/machine_routines.c",
+      "answers": "a restart asked for from macOS that never reaches the kernel, and an arm() that returns without saying why"
     }
   ]
 }
