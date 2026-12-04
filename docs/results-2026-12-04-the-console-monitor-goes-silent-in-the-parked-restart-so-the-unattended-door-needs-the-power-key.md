@@ -23,7 +23,16 @@ board did not restart before, during, or after that silence.
 
 At 19:36 a direct `SerialPort` session on COM5 (with the `.busy` handshake that the resident capture honours) opened
 cleanly, sent `help`, `live off` and `uptime`, and read back **zero bytes** in each 4 s window - no echo, no monitor reply.
-COM7 (the user pipe, PianoDwc3's port 1) answers `err verb` and has no `reset` verb. That is why the burn pass logged
+The three ports are not interchangeable, and only one of them could ever take `reset`:
+
+| port | Windows | what lives there | what it answered |
+|---|---|---|---|
+| 0 | COM5 | the kernel monitor (`PianoDwc3.cpp:779` `help`, `:850` `reset`) | nothing, zero bytes |
+| 1 | COM6 | the user pipe `/dev/pianousb`, which needs `piano-usb-shell=1` and a userspace reader (`PianoDwc3.cpp:1122`, `:1026`) | nothing |
+| 2 | COM7 | the HID injection port, whose parser answers `err <word>` for a word it cannot parse (`HidInput.h`, `hidReply` at `PianoDwc3.cpp:2607`) | `err verb`, to `help` and to `uptime` alike |
+
+`err verb` is therefore the injection parser refusing a word it has no verb for; it is not a monitor reply, and COM7 has no
+`reset`. That is why the burn pass logged
 `monitor: ` with nothing after it: the fallback is a silent no-op on this unit in this state, not a slow reply.
 
 ## 4. What follows
