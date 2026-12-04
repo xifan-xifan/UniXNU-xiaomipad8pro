@@ -52,7 +52,7 @@ while ($true) {
 if (-not (Up)) { L 'the board does not answer on ssh: an audio row taken on a blind channel is worse than a missing one, stopping'; exit 7 }
 if ($NoRun) { L '-NoRun: every wait is satisfied and nothing was run'; exit 0 }
 $tag = $Prefix + '-audio'
-$argv_ = @('-Tag', $tag, '-Board', $Board, '-SshPort', "$SshPort", '-Audio', '-Pulse', '-Fullscreen', '-Ramp', '-Controls', '-FlipAB')
+$argv_ = @('-Tag', $tag, '-Board', $Board, '-SshPort', "$SshPort", '-Audio', '-Pulse', '-Fullscreen', '-Ramp', '-Controls', '-FlipAB', '-GlassAB', '-Backdrop', '-FenceAB')
 L ('running: daily-checks ' + ($argv_ -join ' '))
 & $PS -NoProfile -ExecutionPolicy Bypass -File tooling\native\daily-checks.ps1 @argv_ 2>&1 |
   ForEach-Object { Add-Content -Path $log -Value ('    ' + ($_ -replace '\s+', ' ')) }

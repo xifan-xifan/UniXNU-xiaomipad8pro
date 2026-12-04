@@ -91,6 +91,10 @@ function LedgerText { (Board 'sysctl -n machdep.piano_audio_ledger 2>&1 | tail -
 # The pool the compositor allocates from, as the kernel counts it: a fullscreen transition that fills it is the same
 # shape as the 2026-11-30 loop, where the panel replayed three frames because BoAlloc returned NoMemory.
 function PoolText { ((Board 'sysctl -n machdep.piano_gpu_paged 2>&1 | head -2') -join ' ') -replace '\s+', ' ' }
+# The driver's live summary, republished every second while the mic path is registered (piano-audio-mic defaults to 1, so the
+# 1 Hz branch at AudioDsp.cpp:734 is the one this boot takes). It is the only place the periods-with-sound counter is readable
+# from userland, and it is what separates "the page stopped asking" from "our worker stopped being fed".
+function LiveText { (((Board 'ioreg -l -n PianoAudio 2>&1 | grep -a piano-audio-live') -join ' ') -replace '\s+', ' ') }
 function LastMs { $max = 0; foreach ($tok in ((LedgerText) -split '\s+')) { if ($tok -match '^[0-9]+,[0-9]+,(?<ms>[0-9]+),') { $v = [long] $Matches['ms']; if ($v -gt $max) { $max = $v } } }; return $max }
 function Rows([long]$after) { @(((LedgerText) -split '\s+') | Where-Object { $_ -match '^[0-9]+,[0-9]+,' } | Where-Object { [long] ($_ -split ',')[2] -gt $after }) }
 # --- the audio rule (host-tested: tooling/native/tests/test-fsleg-grader.ps1 feeds it fixtures) ---
@@ -120,6 +124,40 @@ function AudioGrade([string]$harnessText, [string[]]$rows) {
   return $out
 }
 # --- end of the audio rule ---
+# --- the feed rule (host-tested: tooling/native/tests/test-fsleg-feed.ps1 feeds it the driver's own words) ---
+# The owner's second report is a picture that keeps moving and a sound that stopped. Two causes wear the same face from the seat
+# of the chair: the page let go of its stream, or our own worker stopped being fed. The ledger alone cannot tell them apart,
+# because a page that stopped asking and a worker that stopped filling look identical there. The driver publishes the counters
+# that do (package/PianoAudio/AudioDsp.cpp:299 liveSummary):
+#
+#   level 9: speaker Up (1 starts, 51234 periods, 50900 with sound, 3 underruns, 5 slips), mic ... ; frames offered 4e6, taken 4e6, dropped 0; ...
+#
+# So the two reads that bracket the churn decide the question: the periods that carried sound have to keep growing while the
+# window is toggling. Underruns, slips and drops are quoted rather than judged, because nothing has measured what a fullscreen
+# animation is allowed to cost on this panel, and an invented threshold would only manufacture a FAIL.
+function AudioFeed([string]$text) {
+  $f = @{ Ok = $false; Periods = 0; Sound = 0; Underruns = 0; Slips = 0; Dropped = 0; Guard = 'none' }
+  if ($text -notmatch '(\d+) periods, (\d+) with sound, (\d+) underruns, (\d+) slips\)') { return $f }
+  $f.Periods = [long]$Matches[1]; $f.Sound = [long]$Matches[2]
+  $f.Underruns = [long]$Matches[3]; $f.Slips = [long]$Matches[4]
+  if ($text -match 'dropped (\d+)') { $f.Dropped = [long]$Matches[1] }
+  if ($text -match 'guard (run|wait|off)') { $f.Guard = $Matches[1] }
+  $f.Ok = $true
+  return $f
+}
+function FeedGrade($before, $after) {
+  if (-not $before -or -not $before.Ok -or -not $after -or -not $after.Ok) {
+    return [pscustomobject]@{ State = 'UNKNOWN'; Why = 'no piano-audio-live read on both sides of the churn, so nothing here says which side of the wire went quiet' }
+  }
+  $d = @{ Periods = $after.Periods - $before.Periods; Sound = $after.Sound - $before.Sound
+          Underruns = $after.Underruns - $before.Underruns; Slips = $after.Slips - $before.Slips
+          Dropped = $after.Dropped - $before.Dropped }
+  if ($d.Sound -le 0) {
+    return [pscustomobject]@{ State = 'FAIL'; Why = 'the driver fed ' + [string]$d.Sound + ' periods with sound across the churn (' + [string]$d.Periods + ' periods, guard ' + $after.Guard + '): our side stopped filling the speaker while the window was still moving' }
+  }
+  return [pscustomobject]@{ State = 'PASS'; Why = [string]$d.Sound + ' periods with sound across the churn, ' + [string]$d.Underruns + ' underruns and ' + [string]$d.Slips + ' slips added, guard ' + $after.Guard }
+}
+# --- end of the feed rule ---
 # --- the hop rule (host-tested: tooling/native/tests/test-fsleg-grader.ps1 feeds it the driver's own words) ---
 # Every ten seconds of activity the driver prints the four hops of its swaps: programmed to the copy thread taking the job, to
 # the GPU fence passing, to the flip latched, and to jobDoneAction running
@@ -245,6 +283,7 @@ for ($w = 1; $w -le 8 -and -not $sawStart; $w++) {
   if ($h0 -match 'fs: start') { $sawStart = $true }
 }
 L ('proof of life: ' + $(if ($sawStart) { 'fs: start in the file after ' + (2 * $w) + ' s' } else { 'no fs: start after 16 s, so the harness never started and nothing in the ledger belongs to this round' }))
+$feed0 = AudioFeed (LiveText)
 while (((Get-Date) - $started).TotalSeconds -lt ($deadline + 40)) {
   Start-Sleep -Seconds $PollS
   $h = (Board "tail -6 /Users/Shared/$Tag-fs.txt 2>/dev/null") -replace '\s+', ' '
@@ -287,6 +326,10 @@ if ($h -match 'fs: done') { $verdict = 'PASS'; break }
   if ($h -match 'fullscreen refused|display link refused') { L ("the harness could not do its job: " + ($h -replace '\s+',' ')) }
 }
 if ($verdict -eq 'PENDING') { $verdict = 'INCONCLUSIVE (no fs: done within the window)' }
+# Which side went quiet, in the driver's own counters rather than in the ear: read before the churn started and after it ended,
+# so the round that loses the sound also says whether our worker was still filling it.
+$feed = FeedGrade $feed0 (AudioFeed (LiveText))
+L ('audio feed: ' + $feed.State + ' (' + $feed.Why + ')')
 # The sound, stated once in the leg's own words, because the acceptance table reads this line and not the churn: a stop of
 # our own stream that lands while the window is still toggling is the owner's mute, and anything else is a teardown.
 $sound = if (-not $lastAg) { 'PENDING (the ledger was never read, so this round graded no stream at all)' }

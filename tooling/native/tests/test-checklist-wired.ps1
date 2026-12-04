@@ -25,8 +25,25 @@ foreach ($arm in @(@('GlassAB', 'fullscreen-leg.ps1'), @('Backdrop', 'overlay-co
   if (-not $hit) { throw ($arm[1] + ' is never invoked with -' + $arm[0] + ', so that arm has no producer in the daily round') }
   if (-not $daily.Contains('if ($' + $arm[0] + ')')) { throw ($arm[0] + ' is no longer behind its own switch, so it would run unasked') }
 }
+# The nightly suite asks for the arms, but a set written after the owner's quiet hours skips every leg that makes sound, and the
+# second shift is what owes them back. It used to re-run only six of the ten switches, so the glass effect - the owner's own
+# suggestion - and the fence arm were never measured on a set written at night, which is every set.
+$shift = [IO.File]::ReadAllText('tooling/native/daytime-audio-legs.ps1')
+$dropped = @($switches | Where-Object { ($byDesign -notcontains $_) -and ($shift -notmatch ("'-" + $_ + "'")) })
+if ($dropped) { throw ('the second shift never asks for: ' + ($dropped -join ', ') + ' - the arms the suite skipped at night are exactly the ones it owes in the morning') }
+
+# A table generator that does not parse produces no table at all, and every row in it silently disappears: on 2026-12-05 the
+# uncommitted device-switch rows left acceptance-summary.ps1 with one unmatched parenthesis, which the chain running behind it
+# would have met as "no record". Reading the file as text, as this test otherwise does, cannot see that.
+foreach ($src in @('tooling/native/acceptance-summary.ps1', 'tooling/native/overnight-suite.ps1', 'tooling/native/daytime-audio-legs.ps1',
+                   'tooling/native/daily-checks.ps1', 'tooling/native/fullscreen-leg.ps1', 'tooling/native/chain-after-write.ps1')) {
+  try { $null = [scriptblock]::Create([IO.File]::ReadAllText($src)) }
+  catch { throw ($src + ' no longer parses: ' + $_.Exception.Message.Split("`n")[0]) }
+}
+
 foreach ($row in @('the same churn with the glass effect on and off', 'backdrop-filter changes the pixels behind what asks for it',
-                   'sound survives the real fullscreen churn', 'a silence after a fullscreen stop does not hold for the boot')) {
+                   'sound survives the real fullscreen churn', 'a silence after a fullscreen stop does not hold for the boot',
+                   'the driver keeps feeding the speaker through the churn')) {
   if ($acc -notmatch [regex]::Escape($row)) { throw ('the acceptance table lost its row for: ' + $row) }
 }
-Write-Output ('checklist wired: ' + $switches.Count + ' daily switches asked for, both owner arms produced, four rows still in the table')
+Write-Output ('checklist wired: ' + $switches.Count + ' daily switches asked for by the suite and by the second shift, both owner arms produced, five rows still in the table')
