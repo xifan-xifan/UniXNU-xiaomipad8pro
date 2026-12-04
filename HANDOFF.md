@@ -372,3 +372,12 @@ failures=0（三次冷启动、两轮往返、写盘中硬复位、槽位重新�
 - `piano_panic_hold_ms'' 默认 0（`machine_routines.c:1428''），`piano_pe_halt_restart''（`:1444''）只在 panic 类型且 hold>0 时关中断、把 panic 文字画到面板、最多 hold 20 s（`:1487'' 封顶），然后 `piano_halt_psci_function'' 给出 PSCI SYSTEM_RESET 并调用。所以诊断镜像里 `piano-restart-failover-panic=1'' 的次序是：panic 自己把全线程回溯打进 console（0055/0058 是实时镜像进 pstore RAM 邮箱，立刻复位也不丢）→ `PE_halt_restart'' → PSCI 复位；就算固件不理这次复位，pings 已被冻住，bite 在 32 s 到，而 hold 上限 20 s 排在 bite 前面，不会被咬断。hold 保持默认 0 就行：面板上没人看字，pstore 才是取证的地方。
 - panic 期间 `piano_pe_halt_restart'' 会先调 `piano_restart_begin''，而 0078 把「没人认领的重启」的 PMIC 重启原因带回 normal，所以诊断 RAM 镜像 panic 完仍会由 ABL 启动装机系统，不会被自己停在 ABL fastboot。
 - 板子状态不变（07:0x 复测 COM5 4 s 0 字节）。watch PID 120164 / 子链 PID 122440 还在等机主长按电源；`logs\ul97failover-watch.log'' 最后一条是 06:55:37 的 attempt 1。
+
+## 2026-12-04 21:3x 全屏三症状各拿到一条读数：毛玻璃被排除、声音状态可进不可留、GPU 主频不是卡顿的那一刀（判决见 `docs/results-2026-12-04-in-real-fullscreen-the-pages-own-bars-reach-the-panel-and-gpu-clocks-are-not-the-jank.md`）
+
+- `piano-fs-loop` 加了 `-H`（进全屏后保持，退出前自己走出来），Mac 重编 `61a86d4d`，`pulse-controls-check -Fullscreen` 在 ul102 上跑通：6 张 on-phase 全部把不透明白、.55 alpha、.55+blur 三枚控件送上面板（`logs/ul102pl11-pulse.log`）。**白控件看不见不是混合、不是毛玻璃**；剩下没测的是 bilibili 自己那条 HTML5 元素全屏 + hover 显隐，要它只能上 `piano-touch-inject=1` 的诊断镜像（我们自己 post 的指针事件到不了 WindowServer）。
+- `fullscreen-leg` 的计时 bug 修了（launch 会阻塞 ~36 s，导致整轮在 churn 结束后才采样），detach 用 `( ... & )`。修完跑 B 站播放页 6 次切换：账本 1 start 1 stop，之后再起一条流照常出声（`logs/ul102bili1-fsleg.log`）——没进"没声"状态，也还没能按需复现。
+- GPU 池会涨不全会还：895 → 峰值 1067 → 静置 60 s 936M/1280M（`logs/gpu-leak-ratchet.log`），带 16 窗探针 + 10 次切换峰值 1048/1104M，`fails` 仍 0。11-30 那堵墙是被逼近而不是没在动。
+- **`machdep.piano_gpu_input_floor=967` 实测无用**：86.4 Hz → 84.6 Hz，p99 26.88 → 22.45 ms，每次提交 3.13 → 2.93 ms（`logs/gpu-floor-ab.log`）；`piano_gpu_state` 平时永远停在 `lvl=2 mhz=222 why=demand`（`skin_ok=1`、`cap_mhz=967`，不是热限）。`ul103-gpuboost.img` 因此继续不刷；动画的瓶颈在合成路径。
+- 验收表多了三行：窗口态/全屏态"页面把控件送上面板"、以及"真全屏来回之后声音还在"（`tooling/native/acceptance-summary.ps1`，读 daily 日志里两条腿自己的判决）。
+- 待办：元素全屏那条路（诊断镜像 + inject 点击）、池的归因（谁在 1280M 里住下）、`-Audio` 与触摸轴仍需人。

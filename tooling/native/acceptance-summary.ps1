@@ -203,6 +203,24 @@ if ($plast -match 'liveness: PASS') { $pstate = 'PASS' } elseif ($plast -match '
   if ($fv) { $pstate = 'PASS'; $plines = @($plines) + ('finger verdict: ' + $fv) }
 }
 Add 'a report from the glass moves the pointer' $pstate @($plines)
+# The owner's bilibili report of 2026-12-04 asks two things that only the panel and the wire can answer: whether the page's
+# own bars reach the panel while it holds them up (in a window and in real fullscreen), and whether the sound is still there
+# after a few real fullscreen transitions. Both legs run inside tooling/native/daily-checks.ps1 (-Pulse and -Fullscreen), so
+# the row reads the instrument's own verdict rather than a line that merely proves the pass got that far.
+foreach ($shape in @('windowed','fullscreen')) {
+  $cl = @(GrabFiles ('logs\' + $Stem + '*-daily.log') ('controls over the clip \' + $shape))
+  $last = $cl | Select-Object -Last 1
+  $cs = 'missing'
+  if ($last -match 'verdict: PASS') { $cs = 'PASS' } elseif ($last -match 'verdict: (PARTIAL|FAIL|UNKNOWN)') { $cs = 'FAIL' }
+  Add ('the page keeps its own bars over the clip (' + $shape + ')') $cs @($cl | Select-Object -Last 2)
+}
+$al = @(GrabFiles ('logs\' + $Stem + '*-daily.log') 'fullscreen leg: ')
+$arun = @($al | Where-Object { $_ -notmatch 'not asked for|SKIPPED' })
+$alast = $arun | Select-Object -Last 1
+$aus = 'missing'
+if ($alast -match 'done: PASS') { $aus = 'PASS' } elseif ($alast -match 'done: FAIL') { $aus = 'FAIL' }
+Add 'sound survives the real fullscreen churn' $aus @($arun | Select-Object -Last 2)
+
 foreach ($one in @(@('single-frame hardware decode', 'decode:'), @('continuous on-screen playback', 'playback:'), @('class A / passd policy', 'class A'), @('audio state', 'audio spk|audio after loop'), @('presented cadence while animating', 'presented cadence:|cadence: FAIL'))) {
   $hit = GrabFiles ('logs\' + $Stem + '*-daily.log') $one[1]
   # A line saying the leg was not asked for, or was skipped outside the audio window, proves the pass reached that point, not

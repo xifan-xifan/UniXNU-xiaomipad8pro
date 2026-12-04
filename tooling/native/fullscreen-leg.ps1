@@ -10,7 +10,7 @@
 # tooling/native/overlay-pixels.py: a red bar (no backdrop-filter), a green bar (with it), and magenta for the page being there.
 # -GlassOff repeats the run with Reduce Transparency on, which is the owner's suggested control for the invisible controls.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'fsleg', [int]$Toggles = 8, [int]$PeriodMs = 4000,
-       [int]$PollS = 4, [switch]$GlassOff, [string]$PageUrl = '', [string]$HarnessSha = '6ca2fe787a60e2ec65045b86b60046beca3fc549a3e24c4006ff01c92e295443',
+       [int]$PollS = 4, [switch]$GlassOff, [string]$PageUrl = '', [string]$HarnessSha = '61a86d4ddd7f790b938093b7910cdbdc246b8f66523bfe5f75389186b4a03f7f',
        [string]$OutDir = 'out\shots')
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
@@ -61,8 +61,8 @@ if ($PageUrl) {
   $url = $PageUrl
   L ('page: ' + $url + '; reachable: ' + ((Board ('curl -s -o /dev/null -m 12 -w "%{http_code} in %{time_total}s" "' + $url + '"')) -join ''))
 }
-L ('starting: ' + (Board ("rm -f /Users/Shared/$Tag-fs.txt; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-fs.txt -w ""$url"" -n $Toggles -p $PeriodMs -d $deadline > /Users/Shared/$Tag-fs.txt 2>&1 &' ; echo started") + ' (as the console user, so the window belongs to WindowServer)'))
 $started = Get-Date
+L ('starting: ' + (Board ("rm -f /Users/Shared/$Tag-fs.txt; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-fs.txt -w ""$url"" -n $Toggles -p $PeriodMs -d $deadline > /Users/Shared/$Tag-fs.txt 2>&1 &)' ; echo started") + ' (as the console user, so the window belongs to WindowServer)'))
 $shotTaken = $false; $shot = Join-Path $OutDir "$Tag-fs-fullscreen.png"; $verdict = 'PENDING'
 $stopsSeen = 0; $startsSeen = 0; $dl = @(); $marks = ''
 $named = $false
