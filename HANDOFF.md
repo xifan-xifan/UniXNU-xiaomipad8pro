@@ -1,3 +1,13 @@
+## 2026-12-04 17:3x 验收表那十三行 missing 是瞎了，不是失败：sshd 死了；四跳读数在加小时级的年龄
+
+- 判决与全部证据见 `docs/results-2026-12-04-the-acceptance-table-was-blind-and-the-four-hops-added-an-age-of-hours.md`。一句话：`piano-sshd` 的 `KeepAlive.SuccessfulExit=false` 碰上 `sshd -D` 被信号杀死时退出码 0，launchd 认为它"正常结束"就不再拉起；13:09 还能 ssh，16:44 起 `Connection refused`，而串口心跳、桌面、Safari 全都是好的，于是 15:57 那张表把十三条腿各报一次自己的失败。
+- 已修（`dd1b2556`）：包装脚本改成前台监督循环（每次退出记 rc，3 s 后重来）+ `KeepAlive` 用裸 boolean；主机测试 `tooling/native/tests/test_sshd_suphd_supervision.py` 6 条，Mac 上 `sh -n` 过。修法落在 Data 上，不换 seed：`tooling/native/refresh-sshd-job.ps1` 装完会 **把监听 SIGTERM 掉再要求它 66 s 内自己回来**（这才是验收），并且已经挂在 `resume-and-accept.ps1` 评分之前（失败退 11，不再产出误导性的全 missing 表）。
+- 四跳（`video`，`b76fd1c6`）：`fStampTake - fDeferStart` 在戳记来自上一趟时下溢，666 份里 15 份 `take 7753990783402 us`，`fHopMaxTake` 1.2e16 µs —— 之前所有"最大跳"都是从被污染的数字里挑的。驱动现在只统计有序的报告，其余计入 `fHopStale` 单独一行（原来那行逐字不变，解析器不受影响）；Mac 上 `NativeGopDisplay.o` `6a621bea…` 编过，host 套件 2501 项 0 失败。**未进装机集**：ul105 这一轮仍然锁定，修的是下一发候选集。
+- 读数侧同步（`b76fd1c6`）：`HopRule` 现在丢掉任何单跳 >120 ms 的报告并说明丢了几份；`test-fsleg-grader.ps1` 用今天真实的脏行喂它，要求丢掉之后 latch 归因不被搬走。丢掉 15 份之后今天的结论不变：fence p50 8.94 ms 才是大头（563/651），latch p50 4.56 ms 已是半周期下限。
+- 顺带把 `piano-shell.ps1` 接上了常驻抓取的 `.busy` 握手（`dd88c1dc`）：常驻抓取 `-Resident` 会把 COM5/6/7 全占住，任何一趟里再调 piano-shell 都是 `Access to the path 'COM5' is denied`；另加 `-SendQuiet`，不然串口每几百 ms 一行心跳，短命令永远读不到 sentinel。
+- 现场：板子停在 macOS，GUI 活着、`ping` 9-18 ms、监听死了 → 板侧腿一条都跑不了。链子三个进程仍在（103712 watch-and-resume、135624 resume-and-accept、91612 chain-ul106），一进 fastboot 就自己接手。机主这边只需要一次长按电源 15-20 s 再短按（预期 23:36 那次自复位若能发生就不用人碰）。
+- 未做：切全屏动画卡顿仍未修（方向=fence 那一跳的排队深度，不是完成规则，`ARTIFACTS.md:996` 那种 `native-gop-display-defer=0` 的 A/B 在 flip 模式下无意义）；掉声与白色控件两条都只有仪器、没有读数，等板子回来由 `-Audio -Pulse -Fullscreen -Ramp -Controls` 自己判。
+
 ## 2026-12-04 12:0x ul99 ??? root???? ADT ???????????ul96 ???????????????
 ## 2026-12-04 15:0x 全屏动画变成读数，以及一条把路线改掉的事实
 
