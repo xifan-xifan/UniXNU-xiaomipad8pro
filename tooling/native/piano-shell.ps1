@@ -40,14 +40,17 @@ foreach($name in $cands){
   }catch{ "open failed $name : " + $_.Exception.Message; continue }
   try{
     $sp.DiscardInBuffer()
-    $sp.Write("echo PIANO_$((6*8))`r")
-    $probe=ReadQuiet $sp 2500 700
-    if($probe -match 'PIANO_48'){
+    # The probe has to be something only a shell can answer. Every port of this tablet echoes what it is given, and the
+    # console monitor on port 0 answers an unknown word with its own line, so probing for a token that appears in the
+    # typed text matched COM5 every time and the user pipe was never asked. p$((3*3))q comes back as p9q only from sh.
+    $sp.Write("echo p`$((3*3))q`r")
+    $probe=ReadQuiet $sp 3000 700
+    if($probe -match 'p9q'){
       "shell: $name (probe: " + (($probe -replace '\s+',' ').Trim() -replace '^(.{0,60}).*','$1') + ')'
       $shell=$sp
       break
     }
-    "not the user pipe: $name (" + (($probe -replace '\s+',' ').Trim() -replace '^(.{0,60}).*','$1') + ')'
+    "no shell on $name (" + (($probe -replace '\s+',' ').Trim() -replace '^(.{0,60}).*','$1') + ')'
     $sp.Close()
   }catch{ $sp.Dispose() }
 }
