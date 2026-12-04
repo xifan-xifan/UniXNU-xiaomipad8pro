@@ -79,6 +79,12 @@ extern "C" int piano_audio_dsp_link(uint32_t wait_s, uint32_t settle_ms, int por
     if (charger_recover)
         piano_audio_log("dsp: a charger blip with the channel still up holds the stream and settles again, %u time(s) this boot "
                         "(piano-audio-guard-recover=%u)", charger_recover, charger_recover);
+    // The other latch the rounds blame a silence on, stated once per boot: whether this kernel counts late stops as a run
+    // or as a lifetime is the difference between "the sound comes back" and "it waits for a restart", and a boot log that
+    // says it beats arguing from the image's bytes afterwards.
+    piano_audio_log("dsp: the live path closes the speaker on %u late stops back to back, not on %u spread over the boot "
+                    "(AUDIO_LIVE_LATE_STOPS); a stream that reaches health ends the run", AUDIO_LIVE_LATE_STOPS,
+                    AUDIO_LIVE_LATE_STOPS);
     const AudioPorts *set = audio_ports(gLink.set);
     piano_audio_log("dsp: GPR ports: set %d (%s: %s): APM from %#x, PRM from %#x, data from %#x%s", gLink.set, set->name, set->source,
                     set->apm, set->prm, set->data, try_ports ? "; the others are tried while nobody answers" : "");

@@ -98,6 +98,12 @@ $CARRIERS = @(
     source = 'package/PianoAudio/AudioDsp.cpp piano_audio_dsp_link';
     present = 'PianoAudio: dsp: a charger blip with the channel still up holds the stream and settles again, 3 time(s) this boot (piano-audio-guard-recover=3)';
     absent = 'PianoAudio: dsp: GPR ports: set 1 (sheng: APM from 0x1)' },
+  [pscustomobject]@{ id = 'late-stop-run'; how = 'bootlog'; boot_arg = '';
+    find = 'late stops back to back'; proof = ''; control = 'PianoAudio';
+    answers = 'sound that dies after a few fullscreen transitions and only returns at a restart: which rule this boot actually runs';
+    source = 'package/PianoAudio/AudioDsp.cpp piano_audio_dsp_link';
+    present = 'PianoAudio: dsp: the live path closes the speaker on 3 late stops back to back, not on 3 spread over the boot (AUDIO_LIVE_LATE_STOPS); a stream that reaches health ends the run';
+    absent = 'PianoAudio: dsp: GPR ports: set 1 (sheng: APM from 0x1)' },
   [pscustomobject]@{ id = 'damage-copies-off'; how = 'bootlog'; boot_arg = 'native-gop-display-damage=0';
     find = 'damage copies off (native-gop-display-damage=0)'; proof = ''; control = 'NativeGopDisplay';
     answers = 'white page controls that only appear once the pointer is on them';
