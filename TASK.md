@@ -132,3 +132,22 @@ with `-Board 127.0.0.1 -SshPort 2`: each printed its own header (its own Tag, th
 leg names the control it grades as "volume" and the real page URL), then failed cleanly with exit 1 on the refused ssh. Before
 the splat fix these two could only have bound positionally, so their first real run would have been their first run ever; now
 the only thing they are waiting on is the panel.
+
+## 2026-12-04 22:2x 状态（压缩后先读这段）
+
+- 目标不变：piano 原生 macOS 27.3 日用可接受 + HyperOS 3.0.309 保留；验收一项都没盖章（三次冷启动、两轮往返、写盘中硬复位、
+  正常重启自愈、GPU/动画、触摸轴、音频、Data 读回全部仍缺面板证据）。
+- 板子现在活着：`192.168.31.98:2222` ssh 可读（`ioreg -l -n PianoAudio` 有整行）。之前"park、只能长按电源"的判断对这台机器
+  当前状态不成立。
+- 装机集 ul102 实测：`piano-audio-live` 停在 `0 live reads)`，没有 `; guard ` → 64ff6576/6c0536d0 都不在板上；
+  `piano-audio-guard-recover` 不在 `kern.bootargs`。掉声不是复发，是从来没刷进去。见
+  `docs/results-2026-12-04-the-sound-fix-was-never-on-the-unit-and-every-live-driver-read-was-reading-nothing.md`。
+- 别照抄我一句话：`sysctl kern.bootargs` 看不到 `piano-touch-flip=2 piano-dpu-flip=4 piano-touch-stage=7`，因为
+  `piano-long-boot-args=1` 把尾巴另放；镜像里在（`rg -a` 直接搜 .img 可证），`check-daily-args.py` 读构建记录也判 PASS。
+- 正在跑：`logs\ul110-flash.log`（esp-write-round，ul110-audioguard `d1532bc6838af196d30df33b24912d8b711b4ca03519372614832618fa50a51b`，
+  kc `c29500e6…`，主机 `PASS dsplink: 431 checks`，比 ul105 只差 kernel.macho/.adt/unixnu.toml 三个文件，preset `placed: true`）。
+  起来第一件事：`tooling/native/set-carriers.ps1 -Tag ul110` 要看到 `audio-charger-hold: PRESENT`；在此之前任何掉声都不算判据。
+- 被我杀掉的等待链（要重启请自己决定顺序，别和我的 ul110 撞车）：chain-ul106.ps1、chain-damage-ab.ps1（ul109 damage 臂）、
+  daytime-audio-legs.ps1。capture-com -Resident 还在跑。
+- 机主两件事仍未判：全屏切换动画卡 + 切几次掉声；白色控件不悬停不显示（ul109 的 `native-gop-display-damage=0` 才是能看见
+  "整块区域根本没重算"的那条臂）。音频实机只在 09:00-22:00。
