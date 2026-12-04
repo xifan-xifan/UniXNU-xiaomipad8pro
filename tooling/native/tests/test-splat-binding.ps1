@@ -2,7 +2,9 @@
 # script's second parameter and the call still exits 0. Two A/B arms were built that way (fullscreen-leg -GlassAB and
 # element-fullscreen-round -GlassAB), and both were destined to print two arms that were never the same round with one switch
 # moved. The repo's own switch-round already passes a hashtable to wifi-verify, and wifi-verify's comment records the earlier
-# version of this accident, where a round was called PASS because the marker never reached the verifier. This scans every leg
+# version of this accident, where a round was called PASS because the marker never reached the verifier. A callee named
+# through $PSCommandPath (how the element round re-enters itself) is just as in-process as one spelled with a path, so the
+# scan treats it as one. This scans every leg
 # for a call made in this process and refuses an array where the callee takes named parameters.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tooling/native/tests/test-splat-binding.ps1
 $ErrorActionPreference = 'Stop'
@@ -19,7 +21,8 @@ foreach ($file in (Get-ChildItem 'tooling/native' -Filter '*.ps1')) {
     if ($lines[$i] -match '-File\s') { continue }
     # A native command takes argv, so an array is the right shape there: `& D:\python3\python.exe @a` is how the android
     # half of a switch round is run, and its '--read' words are parsed by python, not by PowerShell.
-    if ($lines[$i] -notmatch '\.ps1[)\'']?\s*@') { continue }
+    $calleeScript = ($lines[$i] -match '\.ps1') -or ($lines[$i] -match [regex]::Escape('$PSCommandPath')) -or ($lines[$i] -match [regex]::Escape('$MyInvocation'))
+    if (-not $calleeScript) { continue }
     $def = @($lines[0..$i] | Where-Object { $_ -match ('(?m)^\s*\$' + [regex]::Escape($var) + '\s*=\s*@\(') })
     $hash = @($lines[0..$i] | Where-Object { $_ -match ('(?m)^\s*\$' + [regex]::Escape($var) + '\s*=\s*@\{') })
     if ($def.Count -and -not $hash.Count) {
