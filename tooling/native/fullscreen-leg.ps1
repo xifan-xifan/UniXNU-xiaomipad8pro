@@ -52,6 +52,33 @@ function LedgerText { (Board 'sysctl -n machdep.piano_audio_ledger 2>&1 | tail -
 function PoolText { ((Board 'sysctl -n machdep.piano_gpu_paged 2>&1 | head -2') -join ' ') -replace '\s+', ' ' }
 function LastMs { $max = 0; foreach ($tok in ((LedgerText) -split '\s+')) { if ($tok -match '^[0-9]+,[0-9]+,(?<ms>[0-9]+),') { $v = [long] $Matches['ms']; if ($v -gt $max) { $max = $v } } }; return $max }
 function Rows([long]$after) { @(((LedgerText) -split '\s+') | Where-Object { $_ -match '^[0-9]+,[0-9]+,' } | Where-Object { [long] ($_ -split ',')[2] -gt $after }) }
+# --- the audio rule (host-tested: tooling/native/tests/test-fsleg-grader.ps1 feeds it fixtures) ---
+# The ledger stamps 2 for a stream start and 3 for a stop, both on the kernel clock. A stop is the owner's bug only when
+# three things hold: it is later than this round's first start, this round really started, and the harness was still
+# churning when it landed. Without the third, the teardown of a finished round - or of a round that never started - reads
+# as a failure, which is what happened at t+4 s on ul96fsglass with the harness file still empty.
+function AudioGrade([string]$harnessText, [string[]]$rows) {
+  $st = @($rows | Where-Object { ($_ -split ',')[1] -eq '2' })
+  $sp = @($rows | Where-Object { ($_ -split ',')[1] -eq '3' })
+  $out = @{ Starts = $st.Count; Stops = $sp.Count; Verdict = 'PASS'; Reason = '' }
+  if ($sp.Count -eq 0) {
+    if ($st.Count -eq 0) { $out.Verdict = 'PENDING'; $out.Reason = 'no start record since the launch, so the sample has not reached the DSP' }
+    return $out
+  }
+  $stopMs = [long] (($sp | Select-Object -Last 1) -split ',')[2]
+  $startMs = 0
+  foreach ($x in $st) { $v = [long] (($x -split ',')[2]); if ($startMs -eq 0 -or $v -lt $startMs) { $startMs = $v } }
+  if ($startMs -eq 0 -or $stopMs -le $startMs) {
+    $out.Verdict = 'PREV'
+    $out.Reason = 'the stop at ' + $stopMs + ' ms predates ' + $(if ($startMs) { 'this round start at ' + $startMs + ' ms' } else { 'any start of ours' }) + ': another player teardown, not a regression'
+    return $out
+  }
+  if ($harnessText -notmatch 'fs: ') { $out.Verdict = 'PENDING'; $out.Reason = 'a stop at ' + $stopMs + ' ms with nothing from the harness yet, so it cannot be attributed to this round'; return $out }
+  if ($harnessText -match 'fs: done') { $out.Verdict = 'PASS'; $out.Reason = 'the round printed fs: done, so the stop at ' + $stopMs + ' ms is its own teardown'; return $out }
+  $out.Verdict = 'FAIL'; $out.Reason = 'stop at ' + $stopMs + ' ms after this round started it at ' + $startMs + ' ms'
+  return $out
+}
+# --- end of the audio rule ---
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Remove-Item $log -ErrorAction SilentlyContinue
 $deadline = [int](($Toggles * $PeriodMs / 1000.0) + 30)
@@ -97,10 +124,20 @@ if ($PageUrl) {
   L ('element fullscreen: this leg can churn window fullscreen here; a page taking the Space needs the injection set (package/PianoTouch/TouchInject.h), see docs/host-checklist.md')
 }
 $started = Get-Date
-L ('starting: ' + (Board ("rm -f /Users/Shared/$Tag-fs.txt; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-fs.txt -w ""$url"" $harnessArgs > /Users/Shared/$Tag-fs.txt 2>&1 &)' ; echo started") + ' (as the console user, so the window belongs to WindowServer)'))
+L ('starting: ' + (Board ("cd /tmp; rm -f /Users/Shared/$Tag-fs.txt; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-fs.txt -w ""$url"" $harnessArgs </dev/null > /Users/Shared/$Tag-fs.txt 2>&1 &)' ; echo started") + ' (as the console user, so the window belongs to WindowServer; cd /tmp first, so sudo does not inherit a home the console user cannot read)'))
 $shotTaken = $false; $shot = Join-Path $OutDir "$Tag-fs-fullscreen.png"; $verdict = 'PENDING'
 $stopsSeen = 0; $startsSeen = 0; $dl = @(); $marks = ''
 $named = $false
+$noted = $false
+# Proof of life before attribution: the ledger clock and the harness clock are different clocks, and the launch call can
+# block for the whole churn. Nothing in the ledger is graded until the harness file says fs: start.
+$sawStart = $false
+for ($w = 1; $w -le 8 -and -not $sawStart; $w++) {
+  Start-Sleep -Seconds 2
+  $h0 = (Board "tail -3 /Users/Shared/$Tag-fs.txt 2>/dev/null") -replace '\s+', ' '
+  if ($h0 -match 'fs: start') { $sawStart = $true }
+}
+L ('proof of life: ' + $(if ($sawStart) { 'fs: start in the file after ' + (2 * $w) + ' s' } else { 'no fs: start after 16 s, so the harness never started and nothing in the ledger belongs to this round' }))
 while (((Get-Date) - $started).TotalSeconds -lt ($deadline + 40)) {
   Start-Sleep -Seconds $PollS
   $h = (Board "tail -6 /Users/Shared/$Tag-fs.txt 2>/dev/null") -replace '\s+', ' '
@@ -120,25 +157,22 @@ while (((Get-Date) - $started).TotalSeconds -lt ($deadline + 40)) {
     Board 'rm -f /Users/Shared/q-fs.png; caffeinate -u -t 6 >/dev/null 2>&1; sleep 2; /usr/local/bin/gop-shot /Users/Shared/q-fs.png 2>&1 | tail -1' | Out-Null
     L ("shot in fullscreen: " + (PullFile '/Users/Shared/q-fs.png' $shot) + ' bytes=' + ((Board 'stat -f%z /Users/Shared/q-fs.png 2>/dev/null') -join ''))
   }
-  $running = ($done -notmatch 'fs: done') -and ($h -notmatch 'fs: done')
-  if ($stopsSeen -gt 0 -and $running) {
-    $stopMs = [long] ((($sp | Select-Object -Last 1) -split ',')[2])
-    $startMs = 0; foreach ($r in $st) { $v = [long] (($r -split ',')[2]); if ($startMs -eq 0 -or $v -lt $startMs) { $startMs = $v } }
-    if ($startMs -gt 0 -and $stopMs -gt $startMs) { L ("the audio stream died (stop at $stopMs ms, this round started it at $startMs ms) while the window was still churning at [$mark]: this is the reported bug"); $verdict = 'FAIL'; break }
-    L ("a stop record at $stopMs ms predates this round's start ($startMs ms): the previous round's teardown, not a regression")
-  }
-    if ($stopsSeen -gt 0 -and $running -and -not $named) {
+  $ag = AudioGrade $h $rows
+  $startsSeen = $ag.Starts; $stopsSeen = $ag.Stops
+  if ($ag.Verdict -eq 'FAIL' -and -not $named) {
     # Name whoever told the output to stop, from the same window the stop record covers, rather than leaving it as a
     # number in a ring buffer: coreaudiod's own lines and the media processes at that moment are the two that differ
-    # between "the page released its stream" and "the driver lost the graph".
+    # between "the page released its stream" and "our side lost the graph". It has to be taken before the break,
+    # because the moment the stop lands is the only moment any of it is readable.
     $named = $true
+    L ('the audio stream died (' + $ag.Reason + ') while the window was still churning at [' + $mark + ']: this is the reported bug')
     L ('at the stop: ' + ((Board 'sysctl -n machdep.piano_audio_ledger 2>&1 | tail -4') -replace '\s+', ' '))
     L ('coreaudiod around the stop: ' + ((Board 'log show --last 2m --style compact --predicate ''process == "coreaudiod"'' 2>&1 | tail -25') -replace '\s+', ' '))
-    # Whether the amplifiers were still being driven is the difference between "the page released its stream" and
-    # "our side lost the graph", and it is only readable at the moment the stop lands.
     L ('amps at the stop: ' + ((Board 'sysctl -n machdep.piano_audio_spk_state machdep.piano_audio_spk_live machdep.piano_audio_age 2>&1 | head -3') -replace '\s+', ' '))
     L ('media processes at the stop: ' + ((Board 'ps -Ao pid,rss,comm 2>/dev/null | grep -iE ''WebContent|com.apple.CoreMedia|piano-fs-loop|afplay'' | head -8') -replace '\s+', ' '))
+    $verdict = 'FAIL'; break
   }
+  if ($ag.Reason -and -not $noted) { $noted = $true; L ('audio ledger: ' + $ag.Reason) }
 if ($h -match 'fs: done') { $verdict = 'PASS'; break }
   if ($h -match 'fullscreen refused|display link refused') { L ("the harness could not do its job: " + ($h -replace '\s+',' ')) }
 }

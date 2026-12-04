@@ -36,4 +36,21 @@ if ($verdict -ne 'FAIL') { throw ('a transition in which the panel showed nothin
 if (-not (@($script:lines | Where-Object { $_ -match 'stall-buckets 2 of 20' }).Count)) { throw ('two buckets under half the median must be counted: ' + ($script:lines -join ' | ')) }
 if (-not (@($script:lines | Where-Object { $_ -match 'profile exit ' }).Count)) { throw ('every profile line must name the transition it belongs to: ' + ($script:lines -join ' | ')) }
 if (-not (@($script:lines | Where-Object { $_ -match 'exit 1180 ms 21/142 frames' }).Count)) { throw 'the frames the panel got must be read next to the frames it was owed' }
+# The sound rule, sliced the same way. A stop that lands before the harness has written anything, or after it has printed
+# fs: done, belongs to another player's teardown; only a stop in the middle of a live churn is the owner's bug. This is the
+# rule that called the ul96fsglass round a failure at t+4 s while its harness file was still empty.
+$ak = $leg.IndexOf('# --- the audio rule')
+$az = $leg.IndexOf('# --- end of the audio rule ---')
+if ($ak -lt 0 -or $az -le $ak) { throw 'the audio rule is no longer marked in fullscreen-leg.ps1' }
+. ([scriptblock]::Create($leg.Substring($ak, $az - $ak)))
+$dying = @('1,2,1000,0', '2,3,9000,0')
+if ((AudioGrade 'fs: toggle 2 issued at 8000' $dying).Verdict -ne 'FAIL') { throw 'a stop in the middle of a live churn is the reported bug and must fail' }
+if ((AudioGrade '' $dying).Verdict -ne 'PENDING') { throw 'a stop with no harness output at all must not be graded' }
+if ((AudioGrade 'fs: beat 30408 dl=120.0' $dying).Verdict -ne 'FAIL') { throw 'a page still beating is a page still churning' }
+$settled = AudioGrade 'fs: done toggles=6 entered=3 exited=3' $dying
+if ($settled.Verdict -ne 'PASS') { throw 'the teardown of a finished round is not a regression' }
+if (-not $settled.Reason) { throw 'a round that passes on that reasoning has to say so' }
+if ((AudioGrade 'fs: start clip=x' @('1,3,500,0', '2,2,1000,0')).Verdict -ne 'PREV') { throw 'a stop before this round start is another player teardown' }
+$quiet = AudioGrade 'fs: start clip=x' @()
+if ($quiet.Verdict -ne 'PENDING' -or -not $quiet.Reason) { throw 'a round with no start record has to say the sample has not reached the DSP' }
 Write-Output 'fsleg grader: all checks passed'
