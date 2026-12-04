@@ -70,4 +70,14 @@ $two = HopRule ($flipArm + $fenceArm)
 if ($two.Count -ne 2 -or $two.Swaps -ne 304) { throw ('two reports must average over their own swap counts: ' + $two.Text) }
 $none = HopRule @('period 10000 ms: 1200 VBL ticks')
 if ($none.Count -ne 0 -or $none.Text -notmatch 'capture-com') { throw 'a missing console has to name the capture that would have held it' }
+# A report whose own hop cannot be a frame waiting has to be left out rather than averaged in. 15 of the 666 reports of
+# 2026-12-04 printed take 7753990783402 us, because the four stamps could come from different passes; one such row buries
+# every real report in a mean, and the acceptance pass runs on a set that predates the driver's own fHopStale guard.
+$dirty = @($flipArm[0], 'and the four hops of those swaps (mean over 44, then max): programmed to the copy thread 7753990783402 us (12000000000000), to the GPU fence 7400 us (12000), to the flip latched 300 us (900), to jobDoneAction running 200 us (600)')
+$hd = HopRule $dirty
+if ($hd.Count -ne 1) { throw ('an impossible report must be left out, not averaged: ' + $hd.Text) }
+if ($hd.Text -notmatch '1 impossible report') { throw ('the round has to say it dropped a report: ' + $hd.Text) }
+if ($hd.Why -notmatch 'the wait for the latch owns the period') { throw ('dropping the impossible row must not move the attribution away from the latch: ' + $hd.Why) }
+$allBad = HopRule @('and the four hops of those swaps (mean over 3, then max): programmed to the copy thread 7753990783402 us (9), to the GPU fence 7753990783402 us (9), to the flip latched 7753990783402 us (9), to jobDoneAction running 7753990783402 us (9)')
+if ($allBad.Count -ne 0 -or $allBad.Text -notmatch 'fHopStale') { throw ('when every report is impossible the rule must say the driver predates the guard: ' + $allBad.Text) }
 Write-Output 'fsleg grader: all checks passed'

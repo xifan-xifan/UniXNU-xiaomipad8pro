@@ -64,6 +64,12 @@ Start-Sleep -Seconds 6
 $comPid = @(& Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -EA SilentlyContinue | Where-Object { $_.CommandLine -match 'capture-com\.ps1' -and $_.CommandLine -match '-Resident' } | ForEach-Object { $_.ProcessId })
 L ('resident console capture ' + $(if ($comPid) { 'PID ' + ($comPid -join ',') } else { 'did not start' }) + ' (segments in logs\usb-console\resident\)')
 L ('macOS at ' + $addr)
+# The listener every leg talks to used to be kept alive only for an unsuccessful exit, and sshd -D leaves 0 when it is
+# signalled, so one stray signal silenced the whole pass: the ul102 summary lists 13 legs missing with nothing to say why
+# (docs/results-2026-12-04-...-our-own-mute-latch-never-lets-go.md read it as audio, and the legs were already blind by then).
+$rc = One 'tooling\native\refresh-sshd-job.ps1' @('-Board', $addr, '-SshPort', "$SshPort", '-Key', $Key)
+L ('supervised ssh listener exit=' + $rc)
+if ($rc -ne 0) { L 'the command channel is not sound: stopping before the legs can produce a table full of misleading missings'; exit 11 }
 if (-not $SkipFlash) {
   if (-not $ESP -or -not $Expect) { L 'a flash needs -ESP and -Expect: refusing to guess which set to write'; exit 7 }
   $rc = One 'tooling\native\esp-write-round.ps1' @('-ESP', $ESP, '-Expect', $Expect, '-Tag', $Tag, '-Board', $addr)

@@ -500,6 +500,7 @@ private:
     // Counted only for a pass that answered a waiting swap (fHopJob), so a pass with no waiter says nothing about the wait.
     uint64_t fHopTake, fHopFence, fHopFlip, fHopRun;
     uint64_t fHopMaxTake, fHopMaxFence, fHopMaxFlip, fHopMaxRun, fHopN;
+    uint64_t fHopStale;   // reports whose stamps came from an earlier pass, left out of the four hops
     volatile uint64_t fStampTake, fStampFence, fStampFlip;
     volatile bool fHopJob;
     uint64_t fCursorJobs, fCursorNs, fCursorMaxNs, fCursorForced;
@@ -1499,6 +1500,9 @@ IOReturn NativeGopDisplay::swap_begin_gated()
                   "the GPU fence %llu us (%llu), to the flip latched %llu us (%llu), to jobDoneAction running %llu us (%llu)\n", fHopN,
                   fHopTake / fHopN / 1000, fHopMaxTake / 1000, fHopFence / fHopN / 1000, fHopMaxFence / 1000,
                   fHopFlip / fHopN / 1000, fHopMaxFlip / 1000, fHopRun / fHopN / 1000, fHopMaxRun / 1000);
+        if (fHopStale)
+            GOPLOG("%llu of those swaps answered with a stamp an earlier pass left behind and were left out of the four hops "
+                  "(their differences would have read as hours, not microseconds)\n", fHopStale);
         if (fRefreshSkipped)
             GOPLOG("%llu refresh copies not needed (their frame's fence wait saw the GPU done)\n", fRefreshSkipped);
         if (fUnfinishedJobs || fRetries || fRefreshAborts)
@@ -1551,7 +1555,7 @@ IOReturn NativeGopDisplay::swap_begin_gated()
         fFenceWaits = fFenceWaitNs = fFenceWaitMaxNs = 0;
         fPeakFps = 0;
         fWakeLate = fWakeMaxNs = fVBLLate = fVBLLateMaxNs = 0;
-        fHopTake = fHopFence = fHopFlip = fHopRun = fHopN = 0;
+        fHopTake = fHopFence = fHopFlip = fHopRun = fHopN = fHopStale = 0;
         fHopMaxTake = fHopMaxFence = fHopMaxFlip = fHopMaxRun = 0;
         fCopies = fCopyNs = fCopyMaxNs = fPrepareNs = fReadNs = fConvertNs = fWriteNs = 0;
     }
@@ -2080,16 +2084,26 @@ void NativeGopDisplay::jobDoneAction(OSObject *owner, IOInterruptEventSource *, 
         if (display->fHopJob) {   // the four stamps come from the pass that answered this swap
             const uint64_t now = mach_absolute_time();
             uint64_t take = 0, fence = 0, flip = 0, run = 0;
-            absolutetime_to_nanoseconds(display->fStampTake - display->fDeferStart, &take);
-            absolutetime_to_nanoseconds(display->fStampFence - display->fStampTake, &fence);
-            absolutetime_to_nanoseconds(display->fStampFlip - display->fStampFence, &flip);
-            absolutetime_to_nanoseconds(now - display->fStampFlip, &run);
-            display->fHopTake += take; display->fHopFence += fence; display->fHopFlip += flip; display->fHopRun += run;
-            if (take > display->fHopMaxTake) { display->fHopMaxTake = take; }
-            if (fence > display->fHopMaxFence) { display->fHopMaxFence = fence; }
-            if (flip > display->fHopMaxFlip) { display->fHopMaxFlip = flip; }
-            if (run > display->fHopMaxRun) { display->fHopMaxRun = run; }
-            display->fHopN++;
+            // The three stamps belong to whichever pass last ran a job, which need not be the one this swap waited for:
+            // a deferred swap answered by a job from the previous request reads fStampTake older than fDeferStart, and the
+            // unsigned difference is then an age in hours. 15 of the 666 reports of 2026-12-04 carried take
+            // 7753990783402 us, which is what made fHopMaxTake unusable. Grade the ordered reports and count the rest.
+            const bool ordered = display->fStampTake >= display->fDeferStart && display->fStampFence >= display->fStampTake &&
+                                 display->fStampFlip >= display->fStampFence && now >= display->fStampFlip;
+            if (ordered) {
+                absolutetime_to_nanoseconds(display->fStampTake - display->fDeferStart, &take);
+                absolutetime_to_nanoseconds(display->fStampFence - display->fStampTake, &fence);
+                absolutetime_to_nanoseconds(display->fStampFlip - display->fStampFence, &flip);
+                absolutetime_to_nanoseconds(now - display->fStampFlip, &run);
+                display->fHopTake += take; display->fHopFence += fence; display->fHopFlip += flip; display->fHopRun += run;
+                if (take > display->fHopMaxTake) { display->fHopMaxTake = take; }
+                if (fence > display->fHopMaxFence) { display->fHopMaxFence = fence; }
+                if (flip > display->fHopMaxFlip) { display->fHopMaxFlip = flip; }
+                if (run > display->fHopMaxRun) { display->fHopMaxRun = run; }
+                display->fHopN++;
+            } else {
+                display->fHopStale++;
+            }
             display->fHopJob = false;
         }
     display->fPipe.swapDone(__atomic_load_n(&display->fLastFlipped, __ATOMIC_ACQUIRE));

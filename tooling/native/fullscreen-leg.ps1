@@ -92,7 +92,17 @@ function HopRule([string[]]$lines) {
       $rows += [pscustomobject]@{ N = [long]$Matches[1]; Take = [long]$Matches[2]; Fence = [long]$Matches[4]; Flip = [long]$Matches[6]; Run = [long]$Matches[8] }
     }
   }
-  if ($rows.Count -eq 0) { return @{ Count = 0; Text = 'hops: nothing to attribute - no four-hops line in the captured console, so the ten-second report never reached logs/usb-console (tooling/native/capture-com.ps1 -Resident writes it)'; Why = '' } }
+  # One impossible row is enough to move a mean of means: with the four stamps taken from different passes the driver used
+  # to print take 7753990783402 us (15 of the 666 reports of 2026-12-04), and the attribution then named the wrong hop. The
+  # driver now refuses to add an unordered report (NativeGopDisplay.cpp's fHopStale), but the installed set predates that,
+  # so anything whose own hop cannot fit in 120 ms - fourteen periods of this panel - is dropped here and counted.
+  $dropped = @($rows | Where-Object { $_.Take -gt 120000 -or $_.Fence -gt 120000 -or $_.Flip -gt 120000 -or $_.Run -gt 120000 })
+  if ($dropped.Count) { $rows = @($rows | Where-Object { $dropped -notcontains $_ }) }
+  $droppedText = $(if ($dropped.Count) { '; ' + $dropped.Count + ' impossible report(s) left out (a hop over 120 ms is not a frame waiting)' } else { '' })
+  if ($rows.Count -eq 0) {
+    $why = $(if ($dropped.Count) { 'hops: every report this round printed was impossible, so nothing can be attributed and the driver is older than the fHopStale guard' } else { 'hops: nothing to attribute - no four-hops line in the captured console, so the ten-second report never reached logs/usb-console (tooling/native/capture-com.ps1 -Resident writes it)' })
+    return @{ Count = 0; Text = $why; Why = $why }
+  }
   $n = $rows.Count
   $take = [long](($rows | Measure-Object -Property Take -Average).Average)
   $fence = [long](($rows | Measure-Object -Property Fence -Average).Average)
@@ -107,7 +117,7 @@ function HopRule([string[]]$lines) {
   else { 'the swap is latched on time and only jobDoneAction runs late, so a completion is reported after the fact rather than a frame being held' }
   @{ Count = $n; Swaps = $swaps; Take = $take; Fence = $fence; Flip = $flip; Run = $run;
      Text = ('hops over ' + $n + ' reports, ' + $swaps + ' swaps (mean us): take ' + $take + ' fence ' + $fence + ' flip ' + $flip + ' run ' + $run +
-             '; the biggest is ' + $worst[0] + ' at ' + [math]::Round(100.0 * $worst[1] / $sum) + ' % of the four, against one period of 8333 us at 119.997 Hz')
+             '; the biggest is ' + $worst[0] + ' at ' + [math]::Round(100.0 * $worst[1] / $sum) + ' % of the four, against one period of 8333 us at 119.997 Hz' + $droppedText)
      Why = $why }
 }
 # --- end of the hop rule ---
