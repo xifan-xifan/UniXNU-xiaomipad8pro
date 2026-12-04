@@ -691,3 +691,5 @@ failures=0（三次冷启动、两轮往返、写盘中硬复位、槽位重新�
 - 见 `TASK.md` 末节「2026-12-04 16:2x 增补」与 `docs/results-2026-12-04-the-page-asks-for-0-8-white-with-no-backdrop-filter-and-our-own-mute-latch-never-lets-go.md`。要点三条：Windows 套件 `OK (skipped=28)`（`tooling/native/tests/hostgate.py`，`02d099a7`）；bilibili 白控件在真页面里是 `opacity:1` + `color rgba(255,255,255,.8)` + 不透明白 fill + `backdrop-filter:none`，所以玻璃那条在页面侧不成立，分叉只剩覆盖率指数（`-Ramp`）或元素全屏的层序（`569e4696`）；`sleep_failed` 一旦置位全树不清零，掉声可能是锁死的，两条 leg 现在在掉声那刻读 `piano-audio-*`。
 - 上游无可并（`HEAD..upstream/main` 空）。WSL 已删，唯一构建主机 `mac-lan`。板子仍 parked，看守 103712/135624 与链子 91612 在等，回来即自动跑完 ul105 验收与 ul106 元素轮。
 
+
+- 06:00 构建机状态：`PIANO_K27_TREE=~/Codex/upstream-tip/out/k273/k27-tree bash tooling/k27/build-native-piano-dwc3.sh` 绿，`out/native-kexts/PianoDwc3` 里那 3 个对象**已经带 door**（任何从现在起的 kc 都会带上它）；`package/PianoDwc3/tests/run.sh` 全绿（含 reset_door_host）。
