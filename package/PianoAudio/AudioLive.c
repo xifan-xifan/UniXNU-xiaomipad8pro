@@ -1209,6 +1209,11 @@ static void spk_stream_tick(AudioLive *l, uint32_t now)
             break;
         }
         audio_chain_restart(&l->chain);
+        /* Reaching health is the evidence that the timing works again, so it is what ends a run of late stops. Without
+         * this the counter is a lifetime-per-boot tally, and a page that stalls the pump during a window animation - a
+         * fullscreen transition, say - accumulates three of them over an evening and finds the speaker off for the rest
+         * of the boot even though every stream in between played. */
+        l->late_run = 0;
         l->unmuted = 1;
         l->gain_witness = 1;
         l->status_poll_active = 0;   /* discard a snapshot taken before this unmute */
@@ -1463,10 +1468,23 @@ static void spk_tick(AudioLive *l, uint32_t now)
             l->prot_fallbacks++;
             l->spk_state = LiveDown;
             store(&l->sh->sound, 0);
-        } else if (reason == AudioGuardLate && ++l->late_stops >= AUDIO_LIVE_LATE_STOPS) {
-            LOG(l, "live: speaker: %u late stops: the speaker path is OFF for this boot", l->late_stops);
-            l->spk_state = LiveOff;
-        } else if (reason && reason != AudioGuardLate && reason != AudioGuardQuiet) {
+        } else if (reason == AudioGuardLate) {
+            /* A late stop is the live thread not refilling a period in 250 ms, which is what a window animation that hogs the
+             * compositor does to it. Count the run, not the life: a stream that reaches health ends it (the unmute in the
+             * tick), so a page that stalls the pump once per fullscreen transition keeps its sound, and only three streams
+             * in a row that never play say the platform cannot sustain this. A late stop absorbed by a plan fallback is not
+             * counted at all - the graph changed, the stream did not fail. */
+            ++l->late_stops; ++l->late_run;
+            if (l->late_run >= AUDIO_LIVE_LATE_STOPS) {
+                LOG(l, "live: speaker: %u late stops in a row (%u this boot): the speaker path is OFF for this boot", l->late_run,
+                    l->late_stops);
+                l->spk_state = LiveOff;
+            } else {
+                LOG(l, "live: speaker: down (it comes back with the next sound)");
+                l->spk_state = LiveDown;
+                store(&l->sh->sound, 0);
+            }
+        } else if (reason && reason != AudioGuardQuiet) {
             LOG(l, "live: speaker: stopped by %s: the speaker path is OFF for this boot", audio_guard_reason(reason));
             l->spk_state = LiveOff;
         } else {
@@ -1797,8 +1815,11 @@ static void mic_tick(AudioLive *l, uint32_t now)
         l->mplan.active = 0;
         const int reason = l->mic_reason;
         if (!down) l->mic_state = LiveOff;
-        else if (reason == AudioGuardLate && ++l->mic_late_stops >= AUDIO_LIVE_LATE_STOPS) l->mic_state = LiveOff;
-        else if (reason && reason != AudioGuardLate && reason != AudioGuardQuiet) l->mic_state = LiveOff;
+        else if (reason == AudioGuardLate) {   /* the speaker's rule: a run of them, ended by periods that come back */
+            ++l->mic_late_stops; ++l->mic_late_run;
+            l->mic_state = l->mic_late_run >= AUDIO_LIVE_LATE_STOPS ? LiveOff : LiveDown;
+        }
+        else if (reason && reason != AudioGuardQuiet) l->mic_state = LiveOff;
         else l->mic_state = LiveDown;
         LOG(l, "live: mic: %s", l->mic_state == LiveOff ? "the mic path is OFF for this boot" : "down");
         LOG(l, "mic release: run %u down %d va %d retired-handle %#x undo-errors %u route %d gen %u", l->mic_starts, down, l->va_on,
@@ -2034,7 +2055,11 @@ void audio_live_receive(AudioLive *l, const uint8_t *packet, uint32_t length, ui
                 (unsigned long long)a.timestamp, a.flags, a.num_frames, a.md_status,
                 (unsigned long long)a.md_address, a.md_handle, a.md_bytes, r);
         }
-        if (r == 1) {capture_period(l, &a, now_ms); return;}
+        if (r == 1) {
+            if (l->cap.returned >= AUDIO_UNMUTE_PERIODS) l->mic_late_run = 0;   /* periods came back: the run is over */
+            capture_period(l, &a, now_ms);
+            return;
+        }
         if (r == -1) {
             LOG(l, "live: dsp: READ_DONE refused: status %#x for %#llx (token %#x, %u bytes at %u)", a.status, (unsigned long long)a.address,
                 a.token, a.data_bytes, a.offset);

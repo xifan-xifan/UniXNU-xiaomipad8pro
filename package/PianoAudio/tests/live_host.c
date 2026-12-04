@@ -14,7 +14,10 @@
 //   - the clocks: the device 200 ppm fast or slow against the DSP: single frames slip, no underrun, the ring never overflows;
 //   - the master volume ramps (no step above AUDIO_VOLUME_STEP a period); level 9's ceiling and gain;
 //   - a refused period, an amplifier whose status changes, a plan step refused or unanswered: that path off for the boot; late
-//     periods: down and back, the third time off; quiet: down and back; a fatal report: no command any more, everything held;
+//     periods: down and back, and off for the boot after three in a row - a stream that reaches health (the amplifiers
+//     unmuted) ends the run, because it proves the timing works and a page that stalls the pump during a window animation
+//     would otherwise kill the speaker for the boot three transitions into an evening; quiet: down and back; a fatal report:
+//     no command any more, everything held;
 //   - the Mic (level 10): the capture plan with the VA macro's DMIC path between the prepares and the starts (and undone after the
 //     stops), the two channels mixed to mono after the first 100 ms, both paths at once.
 //   cc -std=c11 -Wall -Wextra -Werror live_host.c ../AudioLive.c ../AudioSession.c ../AudioAmps.c ../Fs19xx.c ../AudioSha256.c \
@@ -1141,6 +1144,7 @@ static void testDrift(double ppm)
 // ---- faults
 static int g_kind;
 static uint32_t g_at;
+static int g_bursts, g_seen_starts;      /* kind 7: late bursts fired, and the stream count they were fired against */
 static void fault(uint32_t t)
 {
     steady(t);
@@ -1151,6 +1155,12 @@ static void fault(uint32_t t)
     if (t == 2500 && g_kind == 4) w.o.quiet = 0;
     if (t == 1500 && g_kind == 5) {w.o.fatal = 1; w.o.fatal_reports = 1; w.off = 1;}
     if (g_kind == 6 && (t == 1500 || t == 4000 || t == 6500)) {w.drop_writes_from = (int)w.writes + 1; w.drop_writes_until = w.drop_writes_from + 4;}
+    // Every stream this scenario starts goes late before it reaches health: three of those in a row is the platform saying it
+    // cannot sustain the stream at all, which is what the off-for-the-boot latch is for.
+    if (g_kind == 7 && g_bursts < 8 && (int)live.spk_starts > g_seen_starts) {
+        g_seen_starts = (int)live.spk_starts; ++g_bursts;
+        w.drop_writes_from = (int)w.writes + 1; w.drop_writes_until = w.drop_writes_from + 4;
+    }
     (void)g_at;
 }
 static void testFaults(void)
@@ -1177,11 +1187,22 @@ static void testFaults(void)
     g_kind = 5;
     run(&sc);
     CHECK(!w.violations && w.sends_after_off == 0 && logged("guard OFF"));
-    // three late stops: off
+    // three late stops, each with a healthy stream after it: the sound comes back and the path stays alive. This is the
+    // owner's bilibili churn (a fullscreen transition stalls the pump, playback resumes, another transition stalls it), and
+    // the lifetime counter this replaced put the speaker off for the boot three transitions into it.
     g_kind = 6;
+    g_bursts = g_seen_starts = 0;
     sc.end_ms = 12000;
     run(&sc);
-    CHECK(!w.violations && live.late_stops == 3 && live.spk_state == LiveOff && logged("3 late stops"));
+    CHECK(!w.violations && live.late_stops == 3 && live.late_run == 0 && live.spk_starts >= 4);
+    CHECK(!logged("late stops in a row") && !logged("3 late stops:"));   // the harness's own stop at the end is the owner's, not a latch
+    // three late stops with no healthy stream in between: off for the boot, as before
+    g_kind = 7;
+    g_bursts = g_seen_starts = 0;
+    sc.end_ms = 20000;
+    run(&sc);
+    CHECK(!w.violations && live.late_stops >= 3 && live.late_run >= AUDIO_LIVE_LATE_STOPS && live.spk_state == LiveOff);
+    CHECK(logged("late stops in a row"));
     g_kind = 0;
 }
 

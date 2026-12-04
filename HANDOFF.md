@@ -1,3 +1,12 @@
+## 2026-12-05 06:3x 掉声的真凶找到了：late stop 的计数是一整个启动的累计，不是连续次数；主机全绿，ul122 带这个改动与 door 一起上
+
+- 机主第二次报"切几次全屏就没声"。不是 `6c0536d0` 那个 charger blip 复发：那枚 needle 在 `ul112`/`ul113`/`ul114` 全 CARRIED，日常集也带着 `piano-audio-guard-recover=3`；反倒是 12-04 22:2x 装机的那发 `ul96-restartword` 代码与参数两样都没有（`audio-charger-hold: MISSING`、`check-daily-args` 直接 MISSING 该参数），所以那一轮看着像"修好又回退"。
+- 真凶是第二道闩：`AudioLive.c` 的 `reason == AudioGuardLate && ++l->late_stops >= 3` 一生只增不减，而 late 就是"live 线程 250 ms 内没把 period 交回去"（`docs/drivers/audio.md` §8）——全屏切换卡的就是这个线程。于是"一晚上三次、中间都正常播放"也把扬声器永久关到重启，和机主的描述逐字对得上。
+- 改法：到达健康（四个 period 回来、功放解除静音）就结束这一串；只有连着三条流一条都没播出来才闩 OFF。fallback 吸收掉的 late 不计数（沿用原行为，`live_host.c:1910` 就是守这条）。mic 同规则。升级行现在写 `%u late stops in a row (%u this boot)`，live 摘要带 `late stops N (M in a row)`。
+- 主机判决：`mac-lan` 上 `run-audio-host.sh` 全绿（`exit=0`，17 条 PASS，`PASS live: 1030388 checks`），含两条新场景（三次中间健康→不闩；每条流都 late→三连着闩）。carrier 新增 `late-stop-run`（放 `reported`，已建好的集合照旧能刷）；验收表新增行 `late stops are counted as a run, not a lifetime`，判据就是驱动自己那两句话。
+- **上机仍未验证**。板子还是 04:14 的停车态，唯一缺的还是长按电源 15-20 s 后短按。
+- 顺序改了：ul122 = ul121 同一棵树 + 这次 AudioLive 改动，只换 kc。door 只在 reset 动词上生效、AudioLive 只在音频通路上生效，两边各有自己的机上证据（串口 `piano-restart-failover:` / `sysctl machdep.piano_audio_spk_live`），所以并成一发，省一次长按；ul121 与 ul120 都留着当回退。
+
 ## 2026-12-05 06:0x ul121-resetdoor 建好并回传，装机顺序改成 ul121 先上；停车态的检测/结束与镜像字节证明一起落地
 
 - `PIANO_KC_ONLY=1` 的集合建好：`out/k27/kc-ul121-resetdoor.bin` `8413ac8a…`，与 ul120 同树同内核（0084），只多 PianoDwc3 的 reset 兜底；`usb-console reset` 在集合里命中 1 处 → `piano_watchdog_*` / `piano_restart_failover_arm` **KC 链接期解析成功**（这是 door 唯一的硬风险，已消）。ESP `out/persistent/ul121-resetdoor.img` `39984e1a…`（配方与 ul120 逐字相同、只换 kc；Windows 侧回传同 sha）。carrier：五枚全 CARRIED，同一检查在 ul120 上对 `console-reset-door` 如实 MISSING。

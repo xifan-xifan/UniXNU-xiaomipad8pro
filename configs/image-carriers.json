@@ -39,6 +39,13 @@
       "commit": "322a3c95",
       "source": "package/PianoDwc3/PianoDwc3.cpp monitorReset, which arms the kernel clock as this string and then takes the watchdog when the platform comes back; the wording beside it in package/PianoDwc3/ResetDoor.h",
       "answers": "a boot parked alive without userspace: only a set whose console reset takes the watchdog can be ended from the host, so park-exit.ps1 refuses to ask a set that lacks it"
+    },
+    {
+      "id": "late-stop-run",
+      "needle": "late stops in a row",
+      "commit": "4343a1ae",
+      "source": "package/PianoAudio/AudioLive.c speaker stop handler (and the mic's beside it)",
+      "answers": "sound that dies after a few fullscreen transitions and only returns at a restart, when the churn starves the live thread rather than the charger domain blipping"
     }
   ]
 }

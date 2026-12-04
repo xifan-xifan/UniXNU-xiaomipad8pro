@@ -498,6 +498,16 @@ $hback = @($hl | Where-Object { $_ -match 'heal: healed in' })
 if ($hstill) { Add 'a silence after a fullscreen stop does not hold for the boot' 'FAIL' (@($hback) + $hstill) }
 elseif ($hback) { Add 'a silence after a fullscreen stop does not hold for the boot' 'PASS' ($hback | Select-Object -Last 2) }
 else { Add 'a silence after a fullscreen stop does not hold for the boot' 'missing' @('run tooling/native/fullscreen-audio-round.ps1 -Tag ' + $Prefixes[0] + ' (the owner' + [char]39 + 's 09:00-22:00 window)') }
+# The owner's second report of the same symptom (sound dies after a few fullscreen transitions) was this latch: a late stop is
+# the live thread failing to refill a period within 250 ms, which is exactly what a compositor-hogging window animation does, and
+# the counter used to be a lifetime. The driver now prints both numbers, so the row reads the driver's own words: a latch during
+# the pass is the bug, a run that stays under three with the sound back is the rule working.
+$ls = @(GrabFiles ('logs\' + $Stem + '*.log') 'late stops')
+$latch = @($ls | Where-Object { $_ -match 'late stops in a row' })
+$runs = @($ls | Where-Object { $_ -match 'late stops \d+ \((\d) in a row\)' })
+if ($latch) { Add 'late stops are counted as a run, not a lifetime' 'FAIL' (@($runs) + $latch) }
+elseif ($runs) { Add 'late stops are counted as a run, not a lifetime' 'PASS' ($runs | Select-Object -Last 2) }
+else { Add 'late stops are counted as a run, not a lifetime' 'missing' @('no late stop recorded in this pass: run tooling/native/fullscreen-leg.ps1 (the owner' + [char]39 + 's 09:00-22:00 window) to churn the pump') }
 # Whether backdrop-filter does anything at all on this machine, read off the panel: the page's plain tint against its
 # blurred tint, each compared with the same rectangle of the unfiltered frame. The owner's bar leans on a frosted scrim; if
 # the filter is a no-op here, that is why the icons have nothing behind them, and that is a different fix from a dropped layer.

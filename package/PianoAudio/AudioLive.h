@@ -244,7 +244,8 @@ typedef struct {
     int unmuted, dsp_error, stream_unsent, hold_from_sound;
     int spk_primed;
     uint32_t prime_left;                 /* exclude the first four PCM periods from drift calibration */
-    unsigned amp_bad, late_stops;
+    unsigned amp_bad, late_stops;          /* late stops ever, and late stops since a stream last reached health */
+    unsigned late_run;
     uint32_t stream_at, next_status, quiet_at, stream_len, mute_after;
     int32_t gain_now;                    /* the master gain as ramped */
     AudioLiveDrift spk_drift;
@@ -297,6 +298,7 @@ typedef struct {
     ArMicPlan micplan;
     int mic_state, mic_reason, mic_ending, cap_unsent, cap_error;
     unsigned mic_late_stops;
+    unsigned mic_late_run;
     ArPump cap;
     uint8_t cpkt[GPR_MAX_PACKET];
     uint32_t cap_len, mic_at, mic_idle_at;
