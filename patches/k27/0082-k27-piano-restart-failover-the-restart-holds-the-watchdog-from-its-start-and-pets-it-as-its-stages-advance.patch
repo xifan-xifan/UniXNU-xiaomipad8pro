@@ -1,0 +1,159 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: UniXNU-piano
+Date: Fri, 4 Dec 2026 23:30:00 +0800
+Subject: [PATCH] k27: piano-restart-failover: the restart holds the watchdog from its start and pets it as its stages advance
+
+0080 arms the Gunyah watchdog at the failover deadline, but the deadline belongs to the failover thread, and a restart silences every CPU but the one running it: machine_lock_all has already stopped the others and the shutdown path does not return to the scheduler, so the thread that was supposed to bite is never scheduled again. The parked boot of 2026-12-04 23:0x is that shape with 0080 in the kernel: piano_restart_started set, the halt stages silent, the deadline never printed, and only a hand on the power key ending it.
+
+- The restart now takes the watchdog itself: piano_restart_failover_arm holds PIANO_WDT_RESTART and freezes the periodic keepers the moment the restart begins, so the backstop exists before the shutdown path can stop. piano-restart-wdt=0 keeps 0080's arrangement.
+- The restarting CPU is then the only petter: piano_watchdog_ping_stage pets regardless of the freeze and is called by piano_reboot_stage and piano_reboot_stage_begin, so a boot whose stages keep being entered is never bitten and one that stops inside a stage is bitten out of 32 s later. The two loops that legitimately outlast a bite pet from inside: proc_shutdown's SIGTERM and SIGKILL waits (3 s and 10 s a round) and bufferclean's retry, which waits nbusy seconds per round.
+- piano-restart-failover-panic=1 hands the watchdog back before panicking, so the diagnostic round can print every thread without the bite cutting it off.
+
+The restart reason is already normal for a restart asked for (0078), so a bite lands in the installed system rather than ABL fastboot. IOKit's halt phases measure 38 ms in total (docs/halt.md halt1), well inside one bite; the run records the per-stage numbers.
+
+Kernel kernel-k273-0082-s0001-native.macho (docs/halt.md, docs/boot-guard.md)
+---
+diff --git a/osfmk/arm64/piano_pm.h b/osfmk/arm64/piano_pm.h
+--- a/osfmk/arm64/piano_pm.h
++++ b/osfmk/arm64/piano_pm.h
+@@ -92,6 +92,14 @@
+  */
+ void piano_reboot_stage_begin(const char *stage);
+ void piano_watchdog_freeze_pings(bool freeze);
++/*
++ * k27 0082: the restart path's own ping, called by kern_shutdown.c on the CPU that is running the restart. The failover thread
++ * cannot keep the tablet alive through a restart, because the restart silences the CPUs that would run it - that is why 0080's
++ * deadline never fired on the parked boot of 2026-12-04. So the restarting CPU pets the watchdog itself: at every halt-log stage
++ * boundary, and inside the two loops that legitimately outlast the 32 s bite. It ignores the freeze, which keeps the periodic
++ * keepers off the watchdog and is not meant to stop the restart from reporting progress.
++ */
++void piano_watchdog_ping_stage(void);
+ void piano_restart_failover_arm(const char *who);
+ int piano_restart_started(void);
+ /* k27 0069: piano-psci-halt, PE_halt_restart through PSCI; machdep.piano_psci_halt (get 0/1; set 0 done, -1/-2/-3 refused). */
+diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -1052,6 +1052,21 @@
+ 	}
+ }
+ 
++/*
++ * k27 0082: the ping of a restart in progress. The restart's own CPU is the only thing still running once machine_lock_all has
++ * silenced the others, so the backstop cannot be a thread: it is the watchdog, armed when the restart begins and petted by this
++ * call each time kern_shutdown.c advances. A restart that keeps advancing is never bitten; one that stops inside a stage stops
++ * petting and the bite ends the boot 32 s later, into the installed system, since k27 0078 already took the restart reason to
++ * normal. Deliberately blind to the freeze: the frozen pings are the healthy boot's keepers, not this CPU's report of progress.
++ */
++void
++piano_watchdog_ping_stage(void)
++{
++	if (os_atomic_load(&piano_wdt_on, relaxed) != 0) {
++		(void)piano_smc(GH_WDT_PING, 0, 0);
++	}
++}
++
+ bool
+ piano_watchdog_enabled(void)
+ {
+@@ -1126,6 +1141,7 @@
+ static uint64_t piano_restart_failover_at;                 /* nanoseconds since boot; 0: no restart asked for */
+ static uint64_t piano_restart_failover_begun;
+ static bool piano_restart_failover_panic;               /* k27 0080: piano-restart-failover-panic=1 panics at the deadline */
++static bool piano_restart_wdt = true;              /* k27 0082: piano-restart-wdt=0 leaves the watchdog to 0080's deadline */
+ static const char *piano_restart_failover_who = "";
+ static const char *piano_reboot_last_stage = "none";
+ static SIMPLE_LOCK_DECLARE(piano_failover_lock, 0);
+@@ -1138,6 +1154,9 @@
+ 	if (stage != NULL) {
+ 		piano_reboot_last_stage = stage;
+ 	}
++	if (piano_restart_failover_at != 0) {
++		piano_watchdog_ping_stage();          /* k27 0082: a stage completed, so the restart is still advancing */
++	}
+ }
+ 
+ /* The stage kern_shutdown.c is entering. It prints only while a restart is under way, so a boot that never restarts loses nothing. */
+@@ -1148,6 +1167,7 @@
+ 		return;
+ 	}
+ 	printf("piano-halt: begin %s\n", stage);
++	piano_watchdog_ping_stage();            /* k27 0082: entering a stage is progress; the bite stays back while stages follow */
+ }
+ 
+ static void
+@@ -1171,6 +1191,10 @@
+ 	piano_watchdog_freeze_pings(true);
+ 	printf("piano-restart-failover: watchdog %s with a 32 s bite\n", piano_watchdog_enabled() ? "held" : "unavailable");
+ 	if (piano_restart_failover_panic) {
++		/* k27 0082: the diagnostic round wants the backtrace, and the watchdog is not its subject. Hand the watchdog back so the
++		 * print of every thread is not cut off at the bite; this branch is never the installed line. */
++		piano_watchdog_freeze_pings(false);
++		piano_watchdog_release(PIANO_WDT_RESTART);
+ 		piano_reset_reason_record(PRR_REQUESTED, "piano-restart-failover deadline panic");
+ 		panic("piano-restart-failover: the restart is still here at its deadline");
+ 	}
+@@ -1207,6 +1231,17 @@
+ 	if (kr == KERN_SUCCESS) {
+ 		printf("piano-restart-failover: armed for the %s restart: the tablet resets on its own if it is still here at %llu s\n",
+ 		    piano_restart_failover_who, piano_restart_failover_at / NSEC_PER_SEC);
++		/* k27 0082: take the watchdog with the restart instead of waiting for a deadline this CPU will not let anyone reach. From
++		 * here the only pings are the restart's own (piano_reboot_stage / piano_reboot_stage_begin, plus the two loops in
++		 * kern_shutdown.c that wait longer than the bite), and the healthy boot's keepers are frozen so that they cannot hide the
++		 * stall. piano-restart-wdt=0 keeps 0080's arrangement: the deadline, and nothing before it. */
++		if (piano_restart_wdt) {
++			(void)piano_watchdog_hold(PIANO_WDT_RESTART);
++			piano_watchdog_freeze_pings(true);
++			piano_watchdog_ping_stage();
++			printf("piano-restart-failover: watchdog %s from the restart's start, petted only as its stages advance\n",
++			    piano_watchdog_enabled() ? "held" : "unavailable");
++		}
+ 	} else {
+ 		piano_restart_failover_at = 0;
+ 		printf("piano-restart-failover: no thread (%d): the restart is on its own\n", kr);
+@@ -1496,6 +1531,10 @@
+ 	if (PE_parse_boot_argn("piano-restart-failover-panic", &panic_flag, sizeof(panic_flag))) {
+ 		piano_restart_failover_panic = panic_flag != 0;
+ 	}
++	uint32_t wdt_flag = 1;
++	if (PE_parse_boot_argn("piano-restart-wdt", &wdt_flag, sizeof(wdt_flag))) {
++		piano_restart_wdt = wdt_flag != 0;
++	}
+ 	if (piano_restart_failover_secs != 0) {
+ 		printf("piano-restart-failover: a restart that is still here %u s later resets on its own (0: off)\n",
+ 		    piano_restart_failover_secs);
+diff --git a/bsd/kern/kern_shutdown.c b/bsd/kern/kern_shutdown.c
+--- a/bsd/kern/kern_shutdown.c
++++ b/bsd/kern/kern_shutdown.c
+@@ -97,6 +97,7 @@
+  */
+ extern void piano_reboot_stage(const char *stage);
+ extern void piano_reboot_stage_begin(const char *stage);
++extern void piano_watchdog_ping_stage(void);        /* k27 0082: the restart pets the watchdog as it advances */
+ extern void piano_restart_failover_arm(const char *who);
+ 
+ static void
+@@ -348,6 +349,7 @@
+ 				break;
+ 			}
+ 			printf("%d ", nbusy);
++			piano_watchdog_ping_stage();      /* k27 0082: this round waits nbusy seconds, which the 32 s bite would not survive */
+ 			delay_for_interval( 1 * nbusy, 1000 * 1000);
+ 		}
+ 		if (nbusy) {
+@@ -676,6 +678,7 @@
+ 			 */
+ 			ts.tv_sec = 3;
+ 			ts.tv_nsec = 0;
++			piano_watchdog_ping_stage();      /* k27 0082: waiting on the SIGTERM catchers; the next round pets again */
+ 			error = msleep(&proc_shutdown_exitcount, &proc_list_mlock, PWAIT, "shutdownwait", &ts);
+ 			if (error != 0) {
+ 				for (p = allproc.lh_first; p; p = p->p_list.le_next) {
+@@ -735,6 +738,7 @@
+ 			 */
+ 			ts.tv_sec = 10;
+ 			ts.tv_nsec = 0;
++			piano_watchdog_ping_stage();      /* k27 0082: waiting on the SIGKILL catchers, longer than one bite */
+ 			error = msleep(&proc_shutdown_exitcount, &proc_list_mlock, PWAIT, "shutdownwait", &ts);
+ 			if (error != 0) {
+ 				for (p = allproc.lh_first; p; p = p->p_list.le_next) {
