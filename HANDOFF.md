@@ -415,3 +415,8 @@ failures=0（三次冷启动、两轮往返、写盘中硬复位、槽位重新�
 - 产物：`out/persistent/ul105-restartwdt.img` `1536c2cc...`（唯一变量 kernel.macho `935c0ea8...`；ADT/trust/启动行/store 逐字节同 ul102），细节见 `artifacts/ARTIFACTS.md` 末节与 `docs/results-2026-12-05-k27-0082-...md`。刷它一条命令：`esp-write-round.ps1 -ESP out/persistent/ul105-restartwdt.img -Expect 1536c2cc... -Tag ul105wdt -FromAbl`，但要等板子回来。
 - 白色控件的新量法（不靠猜）：`video-overlay-repro.html?ramp=1` 在页面自己那块平色底上画六格白色 alpha 0/.2/.4/.6/.8/1，`tooling/native/pulse-controls-check.ps1 -Ramp` 用 `pulse-controls.py --ramp` 读出「面板实际铺上去的覆盖率」对「页面要求的 alpha」；斜率≈2 就是 alpha 被乘两次，正好解释 0.6 白的图标看不见、hover 提到 1.0 才看得见。合成图自测三条进了 `tooling/native/tests/test_pulse_controls.py::RampTest`（正确混合 PASS / alpha 平方 FAIL / 没锚 UNKNOWN），7 条全过。毛玻璃那条之前已排除（`-GlassOff` 真全屏 6/6 上屏）。
 - 顺序：板子回来 → 刷 ul105 → `overnight-suite` 三次冷启动/两轮往返/写盘中硬复位（这次停住会自己复位）→ `-Ramp` 量 alpha → 全屏动画与掉声用 `fullscreen-leg`/`fullscreen-audio-round` 复现，判决留在验收表。
+
+## 2026-12-04 16:2x 主机套件重新能判、白色控件的页面侧数字、掉声的第三种读法
+
+- 见 `TASK.md` 末节「2026-12-04 16:2x 增补」与 `docs/results-2026-12-04-the-page-asks-for-0-8-white-with-no-backdrop-filter-and-our-own-mute-latch-never-lets-go.md`。要点三条：Windows 套件 `OK (skipped=28)`（`tooling/native/tests/hostgate.py`，`02d099a7`）；bilibili 白控件在真页面里是 `opacity:1` + `color rgba(255,255,255,.8)` + 不透明白 fill + `backdrop-filter:none`，所以玻璃那条在页面侧不成立，分叉只剩覆盖率指数（`-Ramp`）或元素全屏的层序（`569e4696`）；`sleep_failed` 一旦置位全树不清零，掉声可能是锁死的，两条 leg 现在在掉声那刻读 `piano-audio-*`。
+- 上游无可并（`HEAD..upstream/main` 空）。WSL 已删，唯一构建主机 `mac-lan`。板子仍 parked，看守 103712/135624 与链子 91612 在等，回来即自动跑完 ul105 验收与 ul106 元素轮。

@@ -32,3 +32,12 @@ parked：一次 shutdown 重启把内核留在「活着但没有用户态」的�
 9. 卡顿归因量法已就位（`a02ffff5`）：NativeGopDisplay 每 10 s 打的 four hops（take / fence / flip latched / jobDoneAction 的均值与 max）以前没人读；leg 收尾会从 `logs/usb-console` 取最近几份、算出吃掉周期的是哪一跳并给出归属结论（fixture 直接照 GOPLOG 原格式写，措辞一改先在主机红）。前提是会话期间 `capture-com.ps1 -Resident` 在跑，否则那一行会直说没有 console。2026-12-02 的实测摆在那儿：latch p50 5.75-7.0 ms，一个周期才 8.33 ms，flip 队列只有一格深。
 
 10. 验收表自己下结论了（本轮）：`acceptance-summary.ps1` 生成一行 `ACCEPTANCE: PASS` 或 `ACCEPTANCE: OPEN (k/N 行没绿：点名前 8 条)`，写进 .md 表头也打到 stdout；状态列才算数（旧扫描看整行，PASS 行的证据里带个 missing 字样的会被误报成未绿）；`-RequireGreen` 时不绿就 exit 4，默认仍退 0 免得打断链子；`tooling/native/tests/test-acceptance-verdict.ps1` 钉住这些语义。ul102acc 现在的真实读数：32 行里 31 行未绿（cold boot 1 FAIL、hard reset FAIL、触摸轴 FAIL，其余 missing），ul105 那趟就是去补这些。
+
+## 2026-12-04 16:2x 增补：主机套件重新有判据力，白色控件拿到页面侧的数字，掉声多一条读法
+
+- Windows 主机测试从 `FAILED (failures=12, errors=32)` 变成 `OK (skipped=28)`：新增 `tooling/native/tests/hostgate.py`，把「这台机器没有 /bin/sh、/bin/bash、xcrun/c++ 或 fcntl」写成带名字的 skip，而不是整片红。判据力恢复了——本轮动的正是显示/音频代码，红要能看出是红。提交 `02d099a7`。
+- 白色控件在**真页面**里的要求已经量出来（build Mac，同一 WebKit、合成器无争议；探针 `tooling/native/assets/toolbar-style-probe.js` 走 `piano-fs-loop -w <bilibili> -E <js>`）：`bpx-player-ctrl-btn` 全是 `opacity:1`、`color: rgba(255,255,255,0.8)`、SVG `fill: rgb(255,255,255)`、`backdrop-filter: none`、无 mask、`mix-blend-mode: normal`，11 s 与 25 s 两次一致。所以 reduceTransparency 改不了页面自己那层（页面里根本没有玻璃），剩下两个分叉：覆盖率（`-Ramp` 的指数）或层序（元素全屏里视频那层盖住 bar）。0.8 被乘成 0.64 还看得见，要接近立方才「看不见」，所以指数说了算。见 `docs/results-2026-12-04-the-page-asks-for-0-8-white-with-no-backdrop-filter-and-our-own-mute-latch-never-lets-go.md`。
+- 掉声还有第三种读法（源码里读出来的，不是猜）：`audio_live_sleep_fail`（package/PianoAudio/AudioLive.c:2152）置位后全树没有一处清 `sleep_failed`，worker 的 wake 分支（AudioDsp.cpp:681）和 `piano_audio_power_request`（AudioDsp.cpp:750）从此都拒绝再 arm，静音锁到重启，顺带 macOS 再也睡不成（readiness gate 常举、每次睡眠都被取消）。两条 leg 在掉声那一刻现在多打一行 `the driver at the stop:`（ioreg 的 `piano-audio-*`）。如果这一轮的掉声能在同一个 boot 内自己恢复，那就不是这把锁，而是瞬时的页面/CoreAudio 侧或渲染饿死。提交 `569e4696`。
+- 上游 `upstream/main` 到 `5ba8df86`，`HEAD..upstream/main` 为空——没有需要并入的新东西（最后两条是 README 收款码，`751a0a12` 是作者自己那条 v13.1y12u 的文档）。
+- WSL 没了（`wsl -l -v` 无发行版）。REPRODUCIBILITY 里指向 `UbuntuPiano` 的旧构建与旧 k27 worktree 随之消失，但那些 worktree 当时就判定不匹配锁定 pin（`REPRODUCIBILITY.md:73`），所以现在唯一构建主机是 `mac-lan`；`/Users/zhangqi/Codex/UniXNU-xiaomipad8pro` 是 2438556c 的旧检出，`/Users/zhangqi/Codex/upstream-tip` 才是当前源。
+- 板子仍 parked（16:07 当场核实：fastboot 空、192.0.2.1 无 ICMP）。看守 103712/135624 与链子 91612 活着，回来即自动刷 ul105 → `overnight-suite`（含 `-Audio -Pulse -Fullscreen -Ramp`）→ ul106 元素轮 → 刷回 ul105，不需要人再碰。
