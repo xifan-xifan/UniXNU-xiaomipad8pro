@@ -1,3 +1,10 @@
+## 2026-12-04 19:1x 掉声排除了驱动锁存：本机启动词里没有 `piano-audio-sleep`，那条路根本进不去；剩下两条各有读数
+
+- 证据：构建机上 `grep -a -o "piano-[a-z0-9-]*=[0-9a-zA-Zx]*" out/adt/piano-k27-ul96identity.adt` 只有 `piano-audio=9`，**没有 `piano-audio-sleep`**；`gArgs.sleep` 默认 0（`AudioDsp.cpp:81`），唯一的 PM join 在 `gArgs.sleep == 1 && level >= 8` 里（`PianoAudio.cpp:357`），`fJoined` 为假 → `setPowerState` 在 `:396` 直接 `kIOPMAckImplied` → `audio_live_sleep`/`parked`/`sleep_fail` 全程不调用，`sleep_failed` 无从置位。`piano-audio-sleep-ready` 同理只在 `:382-391` 发布，本机**这个键压根不存在**——上一份结果文件让读者找的那个"= false"信号在这里只会以 missing 出现，别把它读成锁存。
+- 还能成立的是 **guard quiet**：`l->held = (g == AdgWait)`（`AudioLive.c:1970`）来自 PianoPower 要求安静，held 期间起喇叭路径直接被拒（`:1370`，原因文字在 `:1338`）——这条路不需要睡眠、来源是电源/ADSP 一侧，症状与机主描述一致（画面在动、声音到重启为止）。判据分两半：停之后**有没有** start 记录（有 start 而驱动仍拒绝 = 我们的；没有 start = 页面/CoreAudio 没重开）。
+- 两条音频腿现在都带这两个读数：`live text:`（`piano-audio-live`：level、喇叭状态、starts、有声周期、underrun、mic、frames offered/taken/dropped）与 `guard:`（本次开机的 `live: dsp: PianoPower asks for quiet` / `quiet over`，`AudioLive.c:1972`）；音频轮把 guard 读数放进**失败分支内部**，抓到掉声那一轮顺手点名是哪一侧。驱动未改一行。
+- 白控件那条已经换成一次开机就能测的 flip A/B（见 19:0x 一节与 `dfba4613`、`cf899d89`）：`sysctl machdep.native_gop_flip_lossless=0/1`，不用多发镜像。掉声这条也同理不需要新镜像——读数全在现装的 ul105 上读得出来。
+- 现场复查（19:1x）：`ping` 通、2222 关、`adb`/`fastboot` 空、COM7 monitor 对探针只回 `err verb`（用户管道无人应答）；控制台 18:33 起断流后又来字节，但只剩两个计时线程在打，`A830 COUNTERS` 的 vote/sent/ack 与 `buck-contract seq` 数值冻住——内核里有线程卡死。唯一人工动作仍是长按电源 15-20 s 再短按。
 ## 2026-12-04 19:0x 白控件与拖动闪烁有了同一个解释：flip 模式下**光标在屏上时改用拷贝**，而这条 A/B 一次开机就能测完
 
 - 机主两条新观察把解释收窄到一条：白色控件只有光标压上去才出现；**拖动鼠标时屏幕闪烁、停手就不闪**。驱动自己在 flip 模式下就是这么干的——`NativeGopDisplay.cpp:14` 写"光标在屏上就拷贝"，`:2325` 数 `fFlipCopies`，周期行里那句 `a cursor was on the panel: %llu`（`:1488-1490`）就是这条规则的计数器。flip 把 surface 直接交给 DPU、这里什么都不合成；拷贝是**我们这个驱动自己合成面板**。两条路径对面板内容的责任不同，而选哪条只看光标在哪——"指上去才看得见"与"拖动时来回闪"就是这么读出来的。

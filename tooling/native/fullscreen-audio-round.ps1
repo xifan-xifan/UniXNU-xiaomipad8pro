@@ -70,6 +70,7 @@ for ($k = 1; $k -le $Windows; $k++) {
   if ($gpu -match '(lvl=[0-9]+ mhz=[0-9]+)') { $gpu = $Matches[1] }
   $note = 'window ' + $k + ' (t+' + [int] ((Get-Date) - $started).TotalSeconds + 's): probe [' + ($out -replace '\s+', ' ') + '] ledger ' + $rows.Count + ' (starts ' + $st.Count + ' stops ' + $sp.Count + ') stream process ' + $(if ($alive) { 'alive ' + $alive } else { 'gone' }) + ' age ' + $age + ' gpu ' + $gpu
   L ($note -replace '\s+', ' ')
+  if ($sp.Count -gt 0 -and $alive) { L ('live text: ' + ((Board 'ioreg -n PianoAudio -c PianoAudio -o plane 2>&1 | grep -a piano-audio-live') -replace '\s+', ' ')); L ('guard: ' + (((Board 'log show --style compact --last boot --predicate ''eventMessage CONTAINS \"quiet\"'' 2>&1 | grep -aE \"asks for quiet|quiet over\" | tail -3') -join ' ') -replace '\s+', ' ')) }
   if ($sp.Count -gt 0 -and $alive) { L ('the stream was taken down at ' + ((($sp | Select-Object -Last 1) -split ',')[2]) + ' ms while the sample still had ' + [int] ($expectS - ((Get-Date) - $started).TotalSeconds) + ' s to play: ' + (($sp | Select-Object -Last 1) -replace '\s+', ' ')); $verdict = 'FAIL'; break }
   if ($st.Count -eq 0 -and $k -ge 2) { L 'no start record after two windows, so the sample never reached the DSP'; $verdict = 'FAIL'; break }
   if (-not $alive -and ((Get-Date) - $started).TotalSeconds -lt $SampleS) { L ('the stream ended ' + [int] ($SampleS - ((Get-Date) - $started).TotalSeconds) + ' s early with no stop record to explain it: ' + ((Board 'tail -2 /tmp/along.log 2>&1') -join ' ')); $verdict = 'FAIL'; break }
@@ -79,6 +80,8 @@ $alive = ((Board 'pgrep -f "afplay -v 0.9" | head -1') -join '').Trim()
 L ('after ' + [int] ((Get-Date) - $started).TotalSeconds + 's: ledger ' + $rows.Count + ' records newer than ' + $base + ' ms (' + $starts + ' starts, ' + $stops + ' stops); sample still running: ' + $(if ($alive) { 'yes pid ' + $alive } else { 'no' }))
 L ('last four records (seq/event/ms): ' + ((($rows | Select-Object -Last 4) | ForEach-Object { (($_ -split ',')[0] + '/' + ($_ -split ',')[1] + '/' + ($_ -split ',')[2]) }) -join ' '))
 L ('speaker text at the end: ' + (((Board 'sysctl -n machdep.piano_audio_spk_state 2>&1 | tail -1') -join '') -replace '\s+', ' '))
+L ('live text: ' + ((Board 'ioreg -n PianoAudio -c PianoAudio -o plane 2>&1 | grep -a piano-audio-live') -replace '\s+', ' '))
+L ('guard: ' + (((Board 'log show --style compact --last boot --predicate ''eventMessage CONTAINS \"quiet\"'' 2>&1 | grep -aE \"asks for quiet|quiet over\" | tail -3') -join ' ') -replace '\s+', ' '))
 if ($stops -gt 0 -and $alive) { L 'verdict: FAIL - the output stream was stopped mid-sample while video windows came and going: this is the reported silence with a moving picture'; exit 1 }
 if ($starts -eq 0) { L 'verdict: FAIL - the sample never got a stream at all'; exit 1 }
 if ($stops -gt 0) { L 'verdict: PASS with a note - the stream came down only after the sample had played its full length'; exit 0 }
