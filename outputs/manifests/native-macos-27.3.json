@@ -1944,7 +1944,7 @@
     "installed_now": {
       "esp": "out/persistent/ul96-restartword.img",
       "sha256": "9b3b55b70a8d1af514a996e70af93c6c64efaab3fc9f2522179bf5efceb3781c",
-      "written": "2026-12-04 03:52:44",
+      "written": "2026-12-04 03:52:44, and again at 11:35:43 after ul99 could not mount a root (logs/ul96back-flash.log)",
       "kernel_collection": "3c9eb28ba80f3908",
       "adt": "7fb282efd8272580",
       "trust": "688a1a9b35b521de",
@@ -2000,18 +2000,23 @@
       "ul98-haltwatch.img": "bf40bbb14de3e38ac3ad699a42aa4f890e31a7f8cc213d956f74cf0d4ca71abc (k27 0080, built 06:4x, never flashed for the same reason)"
     },
     "set_to_install": {
-      "esp": "out/persistent/ul99-ablentry.img",
-      "sha256": "0096b4dfe6bf73412291a43796e1245809323e05ce4b4591f1bddb179d227eb8",
-      "base": "ul97-failover.img (the macos line byte for byte, so the boot arguments did not move)",
-      "kernel": "kernel-k273-0081-s0001-native.macho c81abfbde0b6eeda4b36be7e5f4cc62ea117e64216e972f4b93759c31762c971 (k27 0081: the restarter mark claims the restart word and the kernel may write it)",
-      "kernel_collection": "a7bd4f5b74ff5e3a605eed77",
-      "adt": "1ccd87ec54e96af34bece868",
-      "trust": "688a1a9b35b521de (the base's, byte for byte: the same kext set)",
+      "esp": "out/persistent/ul102-rootuuid.img",
+      "sha256": "fbd8683f353d893fef8f855ce79929a5ca69ffd600e89326ed4b070228324b9e",
+      "base": "ul99-ablentry.img: the 700-byte macos line, the kernel collection and the store binding are ul99s",
+      "kernel": "kernel-k273-0081-s0001-native.macho c81abfbde0b6eeda (k27 0081: the restarter mark claims the restart word and the kernel may write it)",
+      "kernel_collection": "a7bd4f5b74ff5e3a605eed77 (unchanged from ul99)",
+      "adt": "out/adt/piano-k27-ul96identity.adt 7fb282efd8272580, tail re-split from ul99s line: root-matching 84581E99-85BE-4957-AC53-2947E887B3E4 and owner-systemos-uuid A8D7C405-7BF1-4ACA-94D0-5DE65E3A7D2B, the two identifiers this tablet answers to",
+      "trust": "688a1a9b35b521de (the base, byte for byte: the same kext set)",
       "seed": "b2583ea517732505 (unchanged; the store stays on linux_data at LBA 117735999-124027647)",
       "k27_series_through": "0081",
-      "built": "2026-12-04 10:4x on the Mac, logs/esp-ul99-ablentry.log, and the Windows copy hashes the same",
-      "written": "not yet - this is the set the burnt retry budget is buying an ABL door for"
+      "built": "2026-12-04 11:3x on the Mac, logs/esp-ul102-rootuuid.log",
+      "written": "not yet",
+      "why": "docs/results-2026-12-04-the-adt-generated-from-the-stock-config-asked-for-another-machines-volumes.md: ul99s regenerated ADT asked for another units volumes, so it never mounted a root and the boot guard reset it at 180 s",
+      "void_for_booting": {
+        "ul99-ablentry.img": "0096b4dfe6bf - written 11:19, booted once: rootvnode never set, the boot guard reset into ABL at 180 s; its 0081 kernel is what ul102 carries with the ADT this tablet needs",
+        "ul100-gpuboost.img": "0d8de003f6bb - built on ul99, so the same wrong ADT: rebuild the boost on ul102 before any round asks it about the fullscreen animation"
+      }
     },
-    "door": "tooling/native/burn-retries-to-abl.ps1 spends slot-retry-count:a (successful:a is no on this unit, so a native macOS boot spends one) until ABL gives up on the slot and waits for a host; that visit writes ul99, and 0081 is what makes the next reset fastboot reach ABL without anyone."
+    "door": "Two ways in, both without a finger: burn-retries-to-abl.ps1 spends slot-retry-count:a until ABL gives up on the slot and waits for a host; once ABL refuses a RAM image with Load Error (retry 0, unbootable yes) one fastboot --set-active=a clears unbootable and refills the retries to 7, and the maintenance image boots again. wait-abl-and-write.ps1 hands the door to esp-write-round -FromAbl."
   }
 }

@@ -37,6 +37,18 @@ for ($i = 1; $i -le $MaxCycles; $i++) {
   $asked = Get-Date
   $askedForReset = $asked.AddDays(-1)
   Board 'nohup sh -c "sleep 1; reboot" >/dev/null 2>&1 &' | Out-Null
+  # A cycle only counts if the shell actually went away: the restart takes a few seconds to tear macOS down, and a wait that
+  # starts asking "are you up?" immediately gets a yes from the boot that is still alive. That is how cycles 1 and 4 of the
+  # first pass came back in 2 and 3 seconds without spending anything.
+  $gone = $false
+  $ge = $asked.AddSeconds(120)
+  while ((Get-Date) -lt $ge) {
+    if (InAbl) { $gone = $true; break }
+    if ((Board 'echo gone') -notmatch 'gone') { $gone = $true; break }
+    Start-Sleep 2
+  }
+  if (-not $gone) { L ("cycle ${i}: the shell never went away after 120 s, so no restart began; not counting this cycle") }
+  else { L ("cycle ${i}: the shell went away after " + [int] (((Get-Date) - $asked).TotalSeconds) + " s") }
   $e = (Get-Date).AddSeconds($WaitBootS)
   $back = $false
   while ((Get-Date) -lt $e) {
@@ -54,6 +66,8 @@ for ($i = 1; $i -le $MaxCycles; $i++) {
   }
   if (-not $back) {
     if (InAbl) { L "cycle ${i}: in ABL fastboot after the wait"; exit 0 }
+    if (-not $gone) { L "cycle ${i}: still no shell and no fastboot device, and this cycle never began; asking the monitor once more"; L ('monitor: ' + ((& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'piano-console.ps1') -Port $ConsolePort -Line 'reset' -WaitSeconds 20 2>&1 | Select-Object -Last 1) -replace '\s+', ' ')); if (MacUp 300) { $back = $true } else { L 'and still nothing'; exit 2 } }
+    if ($back) { L ('macOS came back after the extra monitor reset: ' + ((Board 'sysctl -n machdep.piano_boot_guard 2>&1 | tr -s "\n" " "') -replace '\s+', ' ')); continue }
     L "cycle ${i}: no macOS and no fastboot device after ${WaitBootS}s; the board is parked somewhere else - stopping, not rebooting blind"
     exit 2
   }

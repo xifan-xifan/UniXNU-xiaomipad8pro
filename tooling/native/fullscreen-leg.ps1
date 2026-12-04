@@ -28,7 +28,7 @@ function Rows([long]$after) { @(((LedgerText) -split '\s+') | Where-Object { $_ 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Remove-Item $log -ErrorAction SilentlyContinue
 $deadline = [int](($Toggles * $PeriodMs / 1000.0) + 30)
-L "=== fullscreen leg $Tag on $Board: $Toggles toggles every $PeriodMs ms, deadline ${deadline}s, glass off: $GlassOff ==="
+L "=== fullscreen leg $Tag on ${Board}: $Toggles toggles every $PeriodMs ms, deadline ${deadline}s, glass off: $GlassOff ==="
 if ((Board 'test -x /Users/Shared/piano-fs-loop') -notmatch 'piano-fs-loop') { L ('deployed harness: ' + (BoardFile 'out\fs-loop\piano-fs-loop' '/Users/Shared/piano-fs-loop') + '; ' + (Board 'chmod 755 /Users/Shared/piano-fs-loop; shasum -a 256 /Users/Shared/piano-fs-loop 2>/dev/null || /usr/bin/shasum -a 256 /Users/Shared/piano-fs-loop 2>/dev/null || true')) }
 $haveSha = ((Board '/usr/bin/shasum -a 256 /Users/Shared/piano-fs-loop 2>/dev/null || true') -split ' ')[0]
 L ('harness on the board: ' + $haveSha + $(if ($haveSha -eq $HarnessSha) { ' (the recorded build)' } else { ' (NOT the recorded build ' + $HarnessSha.Substring(0,12) + ')' }))
@@ -43,7 +43,7 @@ if ($GlassOff) {
   L ('glass: ' + (Board 'launchctl asuser 501 sudo -u piano defaults write com.apple.universalaccess reduceTransparency -bool true'))
 }
 $fh = $false
-$url = 'file:///Users/Shared/video-overlay-repro.html?audio=piano-long.m4a'
+$url = 'file:///Users/Shared/video-overlay-repro.html?audio=piano-long.m4a&pause=' + [Math]::Min(9000, [int]($PeriodMs / 2))   # the clip parks so gop-shot takes a frame; the looping audio element keeps playing
 L ('starting: ' + (Board ("rm -f /Users/Shared/$Tag-fs.txt; launchctl asuser 501 sudo -u piano sh -c 'nohup /Users/Shared/piano-fs-loop -w ""$url"" -n $Toggles -p $PeriodMs -d $deadline > /Users/Shared/$Tag-fs.txt 2>&1 &' ; echo started") + ' (as the console user, so the window belongs to WindowServer)'))
 $started = Get-Date
 $shotTaken = $false; $shot = Join-Path $OutDir "$Tag-fs-fullscreen.png"; $verdict = 'PENDING'
@@ -55,14 +55,16 @@ while (((Get-Date) - $started).TotalSeconds -lt ($deadline + 40)) {
   $st = @($rows | Where-Object { ($_ -split ',')[1] -eq '2' }); $sp = @($rows | Where-Object { ($_ -split ',')[1] -eq '3' })
   $startsSeen = $st.Count; $stopsSeen = $sp.Count
   if ($h -match 'dl=([0-9.]+)') { $dl += [double] $Matches[1] }
-  $lines = @(((Board "grep -e '^fs: ' /Users/Shared/-fs.txt 2>/dev/null | tail -1") -split '(?<=\r?\n)') | Where-Object { $_.Trim() })
-  $mark = if ($lines.Count) { ($lines[-1] -replace '\s+', ' ').Trim() } else { 'no output yet' }
+  $mark = if ($h -match 'fs: (done[^|]*|toggle \d+ issued \S+|entered fullscreen \S+|exited fullscreen \S+|beat [^ ]+ [^|]*)') { $Matches[1] -replace '\s+', ' ' } else { 'no output yet' }
   $marks = $mark
   $age = [int] ((Get-Date) - $started).TotalSeconds
   L ("t+${age}s: [$mark] ledger starts=$startsSeen stops=$stopsSeen dl=" + (($dl | Select-Object -Last 3) -join '/'))
+  $gpuNow = ((Board 'sysctl -n machdep.piano_gpu_state 2>&1 | head -1') -join '')
+  if ($gpuNow -match '(lvl=\d+ mhz=\d+ \S* why=\w+)') { $gpuNow = $Matches[1] }
   if (-not $shotTaken -and $h -match 'entered fullscreen' -and $age -gt 6) {
     $shotTaken = $true
-    Board 'rm -f /Users/Shared/q-fs.png; caffeinate -u -t 6 >/dev/null 2>&1; sleep 1; /usr/local/bin/gop-shot /Users/Shared/q-fs.png 2>&1 | tail -1' | Out-Null
+    L ('gpu during the churn: ' + ($gpuNow -replace '\s+', ' '))
+    Board 'rm -f /Users/Shared/q-fs.png; caffeinate -u -t 6 >/dev/null 2>&1; sleep 2; /usr/local/bin/gop-shot /Users/Shared/q-fs.png 2>&1 | tail -1' | Out-Null
     L ("shot in fullscreen: " + (PullFile '/Users/Shared/q-fs.png' $shot) + ' bytes=' + ((Board 'stat -f%z /Users/Shared/q-fs.png 2>/dev/null') -join ''))
   }
   if ($stopsSeen -gt 0 -and $h -notmatch 'fs: done') { L ("the audio stream was taken down (stop record $(($sp | Select-Object -Last 1))) while the window was still churning at [$mark]: this is the reported bug"); $verdict = 'FAIL'; break }
