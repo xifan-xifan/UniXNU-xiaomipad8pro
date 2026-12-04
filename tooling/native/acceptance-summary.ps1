@@ -214,6 +214,15 @@ foreach ($shape in @('windowed','fullscreen')) {
   if ($last -match 'verdict: PASS') { $cs = 'PASS' } elseif ($last -match 'verdict: (PARTIAL|FAIL|UNKNOWN)') { $cs = 'FAIL' }
   Add ('the page keeps its own bars over the clip (' + $shape + ')') $cs @($cl | Select-Object -Last 2)
 }
+# The page's own element fullscreen, pressed on the glass in Safari: the round is what the owner reported, and it reads the
+# DPU's presentation counter per second through every transition, so the choppiness and the mute are both quoted, not remembered.
+$ef = @(GrabFiles ('logs\' + $Stem + '*-efsround.log') 'done: |round: |the sound died on press')
+$eef = @($ef | Where-Object { $_ -notmatch 'SKIPPED' })
+$elast = $eef | Select-Object -Last 1
+$es = 'missing'
+if ($elast -match 'done: PASS') { $es = 'PASS' } elseif ($elast -match 'done: FAIL') { $es = 'FAIL' }
+Add 'the real page survives its own fullscreen presses' $es @($eef | Select-Object -Last 3)
+
 # Whether a control's alpha survives compositing, as a coverage ratio and an exponent rather than as a complaint about glass.
 $rc = @(GrabFiles ('logs\' + $Stem + '*-daily.log') 'control alpha coverage: ')
 $rlast = $rc | Select-Object -Last 1
