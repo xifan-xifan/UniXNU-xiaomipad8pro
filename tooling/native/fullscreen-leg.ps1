@@ -151,6 +151,24 @@ if ($pool0 -match 'fails=(\d+)') { $f0 = [long] $Matches[1] }
 if ($pool1 -match 'fails=(\d+)') { $f1 = [long] $Matches[1] }
 if ($f0 -ge 0 -and $f1 -gt $f0) { L ('the churn cost ' + ($f1 - $f0) + ' refused GPU allocations (fails ' + $f0 + ' to ' + $f1 + '): the pool is the limit, as in docs/results-2026-11-30-fullscreen-video-loops-three-frames-because-the-gpu-pool-is-full.md') }
 elseif ($f0 -ge 0 -and $f1 -eq $f0) { L ('no new refused GPU allocations across the churn (fails held at ' + $f0 + ')') }
+# Who is holding the pool, and what the round leaves behind once the client has had a minute to release it. The ratchet the
+# 2026-11-30 loop came from is a floor that climbs round after round, so the floor - not the peak - is the number to watch,
+# and a floor that climbs without a named holder is a guess. machdep.piano_gpu_opens is that name (per-open residency),
+# read in the same breath as the settled pool so the two lines can be compared without a second round.
+function OpenText { ((Board 'sysctl -n machdep.piano_gpu_opens 2>&1 | head -8') -join ' ') -replace '\s+', ' ' }
+$held0 = OpenText
+L ('holders at the start: ' + $held0)
+Start-Sleep -Seconds 60
+$pool2 = PoolText
+L ('gpu pool 60 s after the churn: ' + $pool2)
+L ('holders after the settle: ' + (OpenText))
+function PoolMiB([string]$t) { if ($t -match 'pool=(\d+)/(\d+)M') { return [long]$Matches[1] } return -1 }
+$a0 = PoolMiB $pool0; $a2 = PoolMiB $pool2
+if ($a0 -ge 0 -and $a2 -ge 0) {
+  $kept = $a2 - $a0
+  if ($kept -gt 64) { L ('the round kept ' + $kept + ' MiB of pool after a minute of quiet (start ' + $a0 + 'M, now ' + $a2 + 'M): that floor is what ratchets toward the wall, and the holder line above names who kept it') }
+  else { L ('pool floor after the round: ' + $a2 + 'M against ' + $a0 + 'M before, so nothing meaningful was kept') }
+}
 L ('harness finished: ' + $done)
 # How long each transition actually took, read from the harness's own marks: a fullscreen animation AppKit animates in
 # about 0.4 s reads as "choppy" when the window arrives late, so every toggle-issued to did-enter/did-exit pair is a number
