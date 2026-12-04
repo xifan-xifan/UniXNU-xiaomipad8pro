@@ -5,9 +5,10 @@
 # took on 2026-12-04 22:4x, `0 -> 161`, SDAM 0x49 00 -> a1 - so an ordinary restart still lands in HyperOS, and HyperOS can ask
 # for its own bootloader. From there the ESP write is the normal -FromAbl round, and the set that goes in is the one whose
 # kernel claims the restart word, so the next round needs none of this.
+param([string]$Esp = 'ul110-audioguard.img', [string]$Expect = 'd1532bc6838af196d30df33b24912d8b711b4ca03519372614832618fa50a51b', [string]$Tag = 'ul110', [string]$Log = 'logs\ul110-android-door.log')
 $ErrorActionPreference = 'Continue'
 Set-Location 'E:\project\UniXNU-xiaomipad8pro'
-$log = 'logs\ul110-android-door.log'
+$log = $Log
 $F = 'out\pt33\platform-tools\fastboot.exe'; $ADB = 'out\pt33\platform-tools\adb.exe'
 $KEY = 'retained\backups\usb-dev-key\dev2'; $UKH = '-oUserKnownHostsFile=' + (Join-Path $env:TEMP 'piano-known-hosts')
 $BOARD = '192.168.31.98'
@@ -33,5 +34,5 @@ $ok = $false; $end = (Get-Date).AddMinutes(6)
 while ((Get-Date) -lt $end) { if ((& $F devices 2>&1 | Out-String) -match '7ccdd855') { $ok = $true; break }; Start-Sleep 3 }
 if (-not $ok) { L 'FAIL-C no fastboot on the wire after Android asked for its bootloader'; exit 4 }
 L 'ABL fastboot is on the wire, and no hand was needed: writing the ESP'
-& tooling\native\esp-write-round.ps1 -ESP 'ul110-audioguard.img' -Expect 'd1532bc6838af196d30df33b24912d8b711b4ca03519372614832618fa50a51b' -Tag 'ul110' -FromAbl 2>&1 | ForEach-Object { Add-Content -Path $log -Value ('    ' + ($_ -replace '\s+', ' ')) }
+& tooling\native\esp-write-round.ps1 -ESP $Esp -Expect $Expect -Tag $Tag -FromAbl 2>&1 | ForEach-Object { Add-Content -Path $log -Value ('    ' + ($_ -replace '\s+', ' ')) }
 L ('phase D (esp-write-round -FromAbl) exit=' + $LASTEXITCODE)
