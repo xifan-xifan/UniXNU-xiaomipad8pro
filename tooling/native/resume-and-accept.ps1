@@ -6,7 +6,7 @@
 param([Parameter(Mandatory=$true)][string]$Tag,[string]$ESP = '',[string]$Expect = '',
       [string]$Serial = '7ccdd855',[string]$Key = 'retained\backups\usb-dev-key\dev2',[int]$SshPort = 2222,
       [int]$WaitMinutes = 360,[ValidateSet('all','colds','switches','hard','none')][string]$Legs = 'all',
-      [switch]$SkipFlash,[switch]$SkipReArm,[string]$RestartTag = '')
+      [string]$MonitorPort = 'COM5',[switch]$SkipFlash,[switch]$SkipReArm,[string]$RestartTag = '')
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $D
@@ -15,6 +15,7 @@ $ADB = 'out\pt33\platform-tools\adb.exe'
 $PS = 'C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe'
 $LOG = 'logs\' + $Tag + '-resume.log'
 $UKH = '-oUserKnownHostsFile=' + (Join-Path $env:TEMP 'piano-known-hosts')
+. (Join-Path $PSScriptRoot 'monitor-door.ps1')   # the parked restart's other door, judged by the kernel's own reply
 function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $LOG -Encoding ascii -Value $line; Write-Host $line }
 $CHLOG = 'logs\' + $Tag + '-channel.log'
 # A leg whose board stopped answering does not fail: it prints nothing, and thirteen "nothing" rows read as thirteen hardware
@@ -63,7 +64,20 @@ function Wait-Any {
 }
 L ('=== resume: tag ' + $Tag + ', ESP ' + $(if ($ESP) { $ESP } else { '(no flash)' }) + ', legs ' + $Legs)
 $s = Wait-Any
-if ($s -eq 'off') { L 'nothing answered inside the wait: the board is still held by the stalled restart, and only a hand on the power key opens the door'; exit 5 }
+if ($s -eq 'off') {
+  # Nothing on fastboot, ssh or adb is not the same as the kernel being gone: on 2026-12-04 the counter threads kept
+  # printing on the monitor port for hours in exactly this state, while the monitor's command path stopped answering at all.
+  # When that path does answer, `reset fastboot` is a door that needs no hand, so it gets one try - and one try only -
+  # before this says a hand is needed (tooling/native/monitor-door.ps1).
+  $door = Try-MonitorFastboot -Port $MonitorPort
+  L ('monitor door: ' + $door.Line)
+  if ($door.Verdict -eq 'landed') {
+    $t0 = Get-Date
+    while (((Get-Date) - $t0).TotalSeconds -lt 150) { $s = State; if ($s -eq 'fastboot') { break }; Start-Sleep -Seconds 5 }
+    if ($s -eq 'fastboot') { L 'the monitor door opened into ABL fastboot, which touches no partition'; & $FB -s $Serial reboot 2>&1 | Out-Null; Start-Sleep -Seconds 25; $s = Wait-Any }
+  }
+}
+if ($s -eq 'off') { L 'nothing answered inside the wait and the monitor took no restart: only a hand on the power key opens the door'; exit 5 }
 if ($s -eq 'fastboot') { L 'in ABL fastboot: rebooting it, which touches no partition'; & $FB -s $Serial reboot 2>&1 | Out-Null; Start-Sleep -Seconds 25; $s = Wait-Any }
 if ($s -eq 'android') { L 'HyperOS is up: asking it for the bootloader, whose default entry is the installed set'; & $ADB -s $Serial reboot bootloader 2>&1 | Out-Null; Start-Sleep -Seconds 30; & $FB -s $Serial reboot 2>&1 | Out-Null; Start-Sleep -Seconds 25; $s = Wait-Any }
 if ($s -ne 'macos') { L "the board came up as $s and the chain needs macOS: stopping here rather than grading the wrong thing"; exit 6 }

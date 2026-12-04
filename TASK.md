@@ -75,3 +75,15 @@ owner notices.
   `-Backdrop` from the suite turns it red; restored after.
 - Host side: 118 tests `OK (skipped=28)`, `test-glass-arm`, `test-acceptance-verdict` green. Nothing on the panel this
   round: the board is still parked and the resume pass (PID 118812) is waiting for it.
+
+## 2026-12-04 21:4x the monitor door, measured instead of assumed
+
+- Re-polled the parked boot: COM5 replays the retained log and the live counter threads (31398 s), `reset fastboot` and a
+  deliberate unknown-command token both get no reply, uptime keeps counting. Output path alive, command path gone.
+- New `tooling/native/monitor-door.ps1` (token probe + line-anchored tail + three verdicts) and
+  `tooling/native/tests/test-monitor-door.ps1` (fixtures cover the replay trap and the "reply starts with the command" trap).
+- `resume-and-accept.ps1` tries the door once in the branch where nothing answers, and a `landed` verdict takes
+  `fastboot reboot` (no partition touched) and continues. k27 0082 / ul105 stays the real fix for the park.
+- Verdict on this board: `silent` / probe `dead`. Chain state verified alive: watch-and-resume 71412, resume-and-accept
+  118812, chain-ul106 91612, chain-damage-ab 131968, daytime-audio-legs 128140, resident capture 105256. ul105 SHA verified
+  against ARTIFACTS (1536c2cc...). Board still needs one hand on the power key.
