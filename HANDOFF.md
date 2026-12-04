@@ -390,3 +390,10 @@ failures=0（三次冷启动、两轮往返、写盘中硬复位、槽位重新�
 - `ul102acc` 这一趟没法给 cold1 记账，等板子回来重跑 `tooling/native/overnight-suite.ps1`；装机集没动（还是 `ul102-rootuuid.img` `fbd8683f...`）。
 - 顺带落地的工具：`piano-fs-loop` 多了 `-C fx,fy`（把带本窗口号的事件直接送进 WKWebView，绕开"post 到 HID 的指针事件到不了 WindowServer"）和 `-E js`；复现页多了 `?fsbox=1`（点盒子进/出**元素**全屏，进着的时候整块涂绿、被拒涂洋红）。这两个是为了 bilibili 那条 HTML5 元素全屏 + hover 显隐，Mac 上已编好待上板。
 - 全屏来回的耗时也进了 `fullscreen-leg`：每一对 toggle 到 did-enter/did-exit 的毫秒数和它们的中位数会打进日志，"动画卡"从此有数。
+
+## 2026-12-04 22:4x 停住的重启缺的不是复位手段，是"到点那一下没人跑"：ul104 已备好带回溯的那一刀
+
+- 读完 0079/0080 的码再看今晚那块板子，事情清楚了：0080 在 deadline 上先 `piano_watchdog_hold(PIANO_WDT_RESTART)` + `piano_watchdog_freeze_pings(true)` 再 PSCI，Gunyah 看门狗 30 s bark / 32 s bite，且 `docs/boot-guard.md:37` 已用实机证明"咬一次整机就复位"。也就是说复位手段本来就有，缺的是到点执行它的那个线程——`piano_restart_failover_thread` 靠 timer 醒来，而停住的重启正把 CPU 一个一个静默掉；COM5 回放只能回到最近约一分钟的心跳（645 KB），3520 s 那条 deadline 有没有打印过，已经查不回来了。
+- 所以 `out/persistent/ul104-restartpanic.img`（`b3a75cc57bedc914...`，基 `ul102-rootuuid`，只多一条 `piano-restart-failover-panic=1`）先上：同一刀改成 panic，回溯进 pstore，下一次开机 `console-witness` 读回来，就能第一次看见"卡在哪个 stage"；PSCI 若仍不理，未喂的狗 32 s 后自己咬。判明之后回到不带该参数的日常线（见 `artifacts/ARTIFACTS.md` 末节）。
+- 下一刀（还没写）k27 0082：把"停喂狗"从线程里搬到 stage 边界上——`piano_reboot_stage_begin()` 走到 `notify dext termination` 及其之后的 stage 就 `piano_watchdog_hold(PIANO_WDT_RESTART)` 并把喂狗交给 stage 推进本身（每进一个 stage 喂一次），于是不需要任何线程活着：卡在任何一个 stage 上，32 s 后就是硬复位；能推进的重启一路喂狗不会被咬。改动点 `osfmk/arm64/machine_routines.c`（0063 的 `piano_watchdog_hold/enable/ping`、0080 的 `piano_reboot_stage_begin`）与 `bsd/kern/kern_shutdown.c` 的 stage 名单。
+- 板子今晚回不来（parked 态没有软件门，`reset` 与 `panic` 都只回显，见 `docs/results-2026-12-04-a-shutdown-restart-left-the-kernel-alive-with-no-userspace-and-the-monitor-will-not-rea.md`），要机主长按电源 15-20 s 再短按一次；一起来我就刷 ul104 并重跑 `overnight-suite`。
