@@ -1,4 +1,11 @@
 ## 2026-12-04 12:0x ul99 ??? root???? ADT ???????????ul96 ???????????????
+## 2026-12-04 15:0x 全屏动画变成读数，以及一条把路线改掉的事实
+
+- `piano-fs-loop` 现在有 `-P`/`-F`/`-T`+`-E` 与 `fs: transition`，`fullscreen-leg.ps1` 按 100 ms 分桶判「卡」（某桶为 0 就是面板空了一整个 100 ms），`-GlassAB` 把毛玻璃做成对照臂；`acceptance-summary.ps1` 多出两行（动画不空屏、玻璃两臂），机主 2026-12-04 报的两件事从此进验收表而不只进日志。
+- 新构建 `out/fs-loop/piano-fs-loop` `c8708fd5eba146df...`（mac-lan，需 `-framework CoreMedia`），两条腿改成从 `out/fs-loop/piano-fs-loop.sha256` 读期望哈希并按哈希重装。板上仍是 `61a86d4ddd7f...`，腿第一次跑会自动换。
+- 判决：这套 WebKit 的 `div` 没有 `requestFullscreen`（页面自报 `no requestFullscreen on DIV`），元素级全屏只能回到 Safari，无人值守的按键手段只有面板自己的帧注入（`machdep.piano_touch_inject` + TEST-ONLY `piano-n=1`）。下一步的诊断集 `ul106-touchinject` 就是 ul105 的启动词尾多这一条，见 `docs/results-2026-12-04-a-wkwebview-hands-out-no-requestfullscreen-for-a-div-so-element-fullscreen-needs-the-glass.md` 与 `TASK.md` 第 6 条。
+- 主机侧：`test_pulse_controls` 7 条 OK；`tooling/native/tests` 里 `test_offline_graders`/bash 那一类在 Windows 上本来就红（分隔符与 launchd），与本轮无关。
+
 
 - ul99-ablentry ???????? kernel?? `rootvnode is not set` ??? 180 s?boot guard ????? ABL????? 0081 ???????reset ?? reason ?? ABL fastboot????? ADT?`/chosen/root-matching` ? `/chosen/owner-systemos-uuid` ? `tooling/k27/build-native-image.sh` ? `configs/k27-adt.toml` ??? `C73696D4`/`8846FE78`??????? `84581E99-85BE-4957-AC53-2947E887B3E4` ? `A8D7C405-7BF1-4ACA-94D0-5DE65E3A7D2B`?????????? `docs/results-2026-12-04-the-adt-generated-from-the-stock-config-asked-for-another-machines-volumes.md`?**?????? ADT ??? `python3 tooling/adt/adt-from-img.py` + `adt-dump.py` ???? UUID**?`ul100-gpuboost` ?? ul99 ???????? ADT??????
 - `ul96-restartword` 11:35:43 ????????`mode: live 120 Hz`?`logs/ul96back-flash.log` ? `done`?????? `out/persistent/ul102-rootuuid.img` `fbd8683f353d893f?`?ul99 ? 0081 ?? + ul96 ? ADT ?? + ul99 ? 700 ?????????? `logs/esp-ul102-rootuuid.log`?

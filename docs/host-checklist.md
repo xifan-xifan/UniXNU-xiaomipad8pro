@@ -118,11 +118,17 @@ with an Apple event timeout (-1712):
   the icon rows in both bars are visible with the clip playing, and whether the `-GlassOff` run looks different.
 * Open bilibili, play with sound, and toggle fullscreen six times: say the exact toggle count at which the sound stops. Run
   `tooling/native/fullscreen-audio-round.ps1` at the same time and its ledger lines will show whether the kernel was told to stop.
+  Both of these are now instruments rather than eyes, with one exception: a page taking the Space for itself (element
+  fullscreen) cannot be reached from our own window, because this WebKit hands out no `requestFullscreen` for a `div` at all
+  (`docs/results-2026-12-04-a-wkwebview-hands-out-no-requestfullscreen-for-a-div-so-element-fullscreen-needs-the-glass.md`).
+  The unattended way is the panel's own frame injection (`machdep.piano_touch_inject`, `package/PianoTouch/TouchInject.h`) on
+  a diagnostic set carrying the TEST-ONLY `piano-n=1`, which presses Safari's own button as a finger; until that set is
+  installed, "the white controls inside bilibili's element fullscreen" is the one item here that still needs a person.
 
 ## Real fullscreen without a hand (the bilibili report of 2026-12-04)
 
 `tooling/native/daily-checks.ps1 -Tag <set> -Audio -Fullscreen` runs the leg; on its own it is
-`tooling/native/fullscreen-leg.ps1 -Tag <set>fs [-GlassOff] [-Toggles 6] [-PeriodMs 6000]`. What it settles, per run:
+`tooling/native/fullscreen-leg.ps1 -Tag <set>fs [-GlassOff] [-GlassAB] [-Toggles 6] [-PeriodMs 6000]`. What it settles, per run:
 
 - the window really went in and out of fullscreen (`fs: entered fullscreen ... 1600x1068` / `exited ... 1100x732`,
   `fs: done toggles=N entered=N/2 exited=N/2`) - `piano-fs-loop` asks AppKit, so WebKit's no-gesture rule is out of the way;

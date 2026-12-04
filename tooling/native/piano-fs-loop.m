@@ -18,6 +18,12 @@
 //   fs: beat <ms> dl=<frames/s> gpu=<lvl=.. mhz=..> pos=<s>   the presentation cadence this process sees, the GPU's own
 //                                       level/clock, and the clip's position (a frozen pos with dl alive is an app-side
 //                                       stall; dl collapsing with pos alive is the compositor or the panel)
+//   fs: transition enter 412 ms frames 49 of 50    the ask-to-notification span and the frames the panel actually got
+//   fs: profile <kind> 100ms 12 12 3 0 0 7 12 ...   every 100 ms after a mark: the shape of one animation, so "choppy"
+//                                       is a run of buckets below the 12 a 120 Hz panel owes, not an impression
+//   fs: eval at <ms> -> <page says>     whatever -E returns, e.g. the computed style of the page's own control icons
+//   fs: page fullscreen at <ms> ...     -F: the page's own fullscreen state as it changes, which is the only transition
+//                                       mark bilibili has - element fullscreen never tells AppKit anything
 //   fs: done toggles=<k> entered=<k> exited=<k>
 // The display link is the panel's own cadence as seen from a client: WindowServer stops calling it when it stops
 // presenting, which is what "the screen flickers while dragging" and "the animation is choppy" look like from inside.
@@ -36,7 +42,8 @@
 static double startedAt = 0.0;
 static FILE *runLog = NULL;   // -o: the run writes its own log, because a redirect through ssh + sudo + launchd is a
                             // chain of working directories that a detached job does not always own
-static _Atomic long dlFrames = 0;
+static _Atomic long dlFrames = 0;      // what beat: reports, and clears
+static _Atomic long dlTotal = 0;       // never cleared: the only thing a mark or a bucket may be measured against
 
 static double nowMs(void) {
   return ([[NSDate date] timeIntervalSince1970] - startedAt) * 1000.0;
@@ -66,6 +73,7 @@ static CVReturn linkCallback(CVDisplayLinkRef link, const CVTimeStamp *now, cons
                              CVOptionFlags flagsIn, CVOptionFlags *flagsOut, void *ref) {
   (void)link; (void)now; (void)when; (void)flagsIn; (void)flagsOut; (void)ref;
   atomic_fetch_add(&dlFrames, 1);
+  atomic_fetch_add(&dlTotal, 1);
   return kCVReturnSuccess;
 }
 
@@ -83,6 +91,18 @@ static CVReturn linkCallback(CVDisplayLinkRef link, const CVTimeStamp *now, cons
 @property double clickFx, clickFy;   // -C fx,fy: click this fraction of the web view each tick instead of asking AppKit
 @property(copy) NSString *evalJs;    // -E js: run it and print what came back (to find a control's rect, for instance)
 @property bool hold;   // -H: enter fullscreen once and stay there, so the shots land inside that state
+@property bool elementHold;      // -C with -H: the page took fullscreen itself, so it is the page that has to leave it
+@property bool profileOn;        // -P: sample the display link every 100 ms after each mark
+@property(strong) NSTimer *profiler;
+@property(strong) NSMutableArray *profile;
+@property long profileBaseline, profileBuckets;
+@property double markMs;         // the ask; the pair below it turns the animation into frames-per-second and duration
+@property long markFrames;
+@property(copy) NSString *markKind;
+@property(strong) NSArray *evalTasks;   // -E js with its -T delay, in the order given
+@property bool pollFull;                // -F: watch the page's own fullscreen element
+@property(strong) NSTimer *fullPoll;
+@property(copy) NSString *fullState;
 @end
 
 @implementation FsLoop
@@ -90,11 +110,13 @@ static CVReturn linkCallback(CVDisplayLinkRef link, const CVTimeStamp *now, cons
   self.full = true; self.entered++;
   NSRect f = self.window.frame;
   say(@"fs: entered fullscreen at %.0f %.0fx%.0f", nowMs(), f.size.width, f.size.height);
+  [self closeMark];
 }
 - (void)windowDidExitFullScreen:(NSNotification *)n {
   self.full = false; self.exited++;
   NSRect f = self.window.frame;
   say(@"fs: exited fullscreen at %.0f %.0fx%.0f", nowMs(), f.size.width, f.size.height);
+  [self closeMark];
 }
 - (void)clickWeb {
   // The page's own fullscreen button answers only to a gesture WebKit accepts. An event posted to the HID system never
@@ -118,6 +140,8 @@ static CVReturn linkCallback(CVDisplayLinkRef link, const CVTimeStamp *now, cons
   [v mouseUp:up];
   say(@"fs: click issued at %.0f fx=%.2f fy=%.2f point=%.0f,%.0f view=%.0fx%.0f", nowMs(), self.clickFx, self.clickFy,
       loc.x, loc.y, b.size.width, b.size.height);
+  [self openMark:@"click"];
+  if (self.profileOn) [self startProfile:@"click"];
 }
 - (void)evalJs {
   if (!self.web || !self.evalJs.length) return;
@@ -127,20 +151,92 @@ static CVReturn linkCallback(CVDisplayLinkRef link, const CVTimeStamp *now, cons
   }];
 }
 - (void)toggle:(NSTimer *)t {
-  if (self.clickFx >= 0) { [self clickWeb]; return; }
+  if (self.clickFx >= 0) {
+    // -C with -H: the click is the page's own fullscreen button, so one is enough and the round then runs *inside*
+    // element fullscreen - which is where bilibili draws the bar the owner says is invisible.
+    if (self.hold) { [self.toggler invalidate]; self.toggler = nil; self.elementHold = true; }
+    [self clickWeb];
+    return;
+  }
   if (self.hold) {
     // -H: enter fullscreen once and stay there. The round that asks whether the page keeps its own bars over the clip
     // in fullscreen has to survive the transition it just made, so the timer retires itself instead of counting down.
     [self.toggler invalidate]; self.toggler = nil;
     self.issued++;
     say(@"fs: hold %ld: entering fullscreen at %.0f and staying", self.issued, nowMs());
+    [self openMark:@"enter"];
+    if (self.profileOn) [self startProfile:@"enter"];
     [self.window toggleFullScreen:nil];
     return;
   }
   if (self.issued >= (long)[[t userInfo] integerValue]) { [self stop:nil]; return; }
   self.issued++;
   say(@"fs: toggle %ld issued at %.0f%s", self.issued, nowMs(), self.full ? @" (leaving)" : @" (entering)");
+  [self openMark:(self.full ? @"exit" : @"enter")];
+  if (self.profileOn) [self startProfile:(self.full ? @"exit" : @"enter")];
   [self.window toggleFullScreen:nil];
+}
+// A mark opens when this process asks for the transition and closes when AppKit says it happened. What the panel really
+// presented in between is the only honest measure of a "choppy" animation: at 120 Hz a 400 ms transition owes about 48
+// frames, and a compositor that stalls mid-animation shows it as a duration that grew while the frame count did not.
+- (void)openMark:(NSString *)kind {
+  self.markMs = nowMs();
+  self.markFrames = atomic_load(&dlTotal);
+  self.markKind = kind;
+}
+- (void)closeMark {
+  if (!self.markMs) return;
+  double dur = nowMs() - self.markMs;
+  long frames = atomic_load(&dlTotal) - self.markFrames;
+  long owed = (long)(dur / 1000.0 * 120.0 + 0.5);
+  say(@"fs: transition %@ %.0f ms frames %ld of %ld", self.markKind, dur, frames, owed);
+  self.markMs = 0.0;
+}
+// The finer shape, because a duration alone cannot tell a slow animation from one that stops dead for 200 ms and then
+// finishes. Twenty buckets of the panel's own cadence, starting at the mark, printed as one line.
+- (void)startProfile:(NSString *)kind {
+  [self.profiler invalidate];
+  self.profile = [NSMutableArray array];
+  self.profileBaseline = atomic_load(&dlTotal);
+  self.profileBuckets = 0;
+  self.markKind = kind;
+  self.profiler = [NSTimer scheduledTimerWithTimeInterval:0.1 target:self selector:@selector(profileTick:) userInfo:nil repeats:YES];
+}
+- (void)profileTick:(NSTimer *)t {
+  long now = atomic_load(&dlTotal);
+  [self.profile addObject:@(now - self.profileBaseline)];
+  self.profileBaseline = now;
+  if (++self.profileBuckets < 20) return;
+  [self.profiler invalidate]; self.profiler = nil;
+  // The median is this machine's own cadence (60 Hz here, 120 Hz on the tablet), so the buckets are graded against it and
+  // not against a number guessed from a datasheet. A stall is a run of buckets far below that.
+  NSArray *sorted = [self.profile sortedArrayUsingSelector:@selector(compare:)];
+  long med = [(NSNumber *)sorted[sorted.count / 2] integerValue];
+  NSMutableString *row = [NSMutableString string];
+  long least = 1 << 30;
+  for (NSNumber *n in self.profile) { [row appendFormat:@" %ld", (long)n.integerValue]; if (n.integerValue < least) least = n.integerValue; }
+  say(@"fs: profile %@ 100ms min %ld med %ld:%@", self.markKind, least, med, row);
+}
+// Element fullscreen is invisible to AppKit: no window notification, no Space, no didEnterFullScreen. The page knows, so
+// the page is asked - and the answer, timestamped against the click that caused it, is what makes the transition measurable.
+- (void)pollFullTick:(NSTimer *)t {
+  if (!self.web) return;
+  [self.web evaluateJavaScript:@"(function(){var e=document.fullscreenElement||document.webkitFullscreenElement;if(!e)return '';var r=e.getBoundingClientRect();return e.tagName+' '+Math.round(r.width)+'x'+Math.round(r.height)})()"
+             completionHandler:^(id result, NSError *error) {
+    NSString *now = [result isKindOfClass:[NSString class]] ? result : @"";
+    if ([now isEqualToString:(self.fullState ?: @"")]) return;
+    self.fullState = now;
+    say(@"fs: page fullscreen at %.0f %@", nowMs(), now.length ? now : @"(none)");
+  }];
+}
+- (void)evalTask:(id)obj {
+  NSDictionary *task = obj;
+  NSString *js = task[@"js"];
+  if (!self.web || !js.length) return;
+  [self.web evaluateJavaScript:js completionHandler:^(id result, NSError *error) {
+    say(@"fs: eval at %.0f -> %@%@", nowMs(), result ? result : @"(nil)",
+        error ? [NSString stringWithFormat:@" error=%@", error.localizedDescription] : @"");
+  }];
 }
 - (void)beat:(NSTimer *)t {
   long frames = atomic_exchange(&dlFrames, 0);
@@ -160,6 +256,16 @@ static CVReturn linkCallback(CVDisplayLinkRef link, const CVTimeStamp *now, cons
 - (void)stop:(id)sender {
   [self.toggler invalidate]; self.toggler = nil;
   [self.beater invalidate]; self.beater = nil;
+  [self.profiler invalidate]; self.profiler = nil;
+  if (self.elementHold) {
+    // The page took the Space, so only the page can give it back; leaving it fullscreen hands the next leg a fullscreen
+    // web view where it expects a desktop.
+    self.elementHold = false;
+    say(@"fs: leaving the page's own fullscreen before the window closes at %.0f", nowMs());
+    if (self.web) [self.web evaluateJavaScript:@"(document.exitFullscreen && document.exitFullscreen(), 1)" completionHandler:nil];
+    [NSTimer scheduledTimerWithTimeInterval:1.5 target:self selector:@selector(stop:) userInfo:nil repeats:NO];
+    return;
+  }
   if (self.full && !self.exitingFull) {
     // The round that holds fullscreen must not leave the unit sitting on a fullscreen Space: the next leg expects a desktop.
     self.exitingFull = true;
@@ -182,6 +288,10 @@ int main(int argc, const char *argv[]) {
     double periodMs = 4000.0;
     bool sound = false;
     bool hold = false;
+    bool profileOn = false;
+    bool pollFull = false;
+    double evalDelay = 6.0;
+    NSMutableArray *evals = [NSMutableArray array];
     double clickFx = -1, clickFy = -1;
     NSString *evalJs = nil;
     double deadline = 0.0;
@@ -195,8 +305,14 @@ int main(int argc, const char *argv[]) {
       else if (!strcmp(argv[i], "-s")) sound = true;
       else if (!strcmp(argv[i], "-H")) hold = true;
       else if (!strcmp(argv[i], "-C") && i + 1 < argc) { double fx = -1, fy = -1; if (sscanf(argv[++i], "%lf,%lf", &fx, &fy) == 2 && fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1) { clickFx = fx; clickFy = fy; } else { printf("-C wants a fraction pair like -C 0.5,0.4\n"); return 2; } }
-      else if (!strcmp(argv[i], "-E") && i + 1 < argc) evalJs = [NSString stringWithUTF8String:argv[++i]];
-      else { printf("usage: piano-fs-loop [-f clip] [-w page-url] [-n toggles] [-p period-ms] [-o log] [-d seconds] [-H] [-C fx,fy] [-E js] [-s]\n"); return 2; }
+      else if (!strcmp(argv[i], "-P")) profileOn = true;
+      else if (!strcmp(argv[i], "-F")) pollFull = true;
+      else if (!strcmp(argv[i], "-T") && i + 1 < argc) evalDelay = atof(argv[++i]);
+      else if (!strcmp(argv[i], "-E") && i + 1 < argc) {
+        evalJs = [NSString stringWithUTF8String:argv[++i]];
+        [evals addObject:@{@"js": evalJs, @"delay": @(evalDelay)}];
+      }
+      else { printf("usage: piano-fs-loop [-f clip] [-w page-url] [-n toggles] [-p period-ms] [-o log] [-d seconds] [-H] [-P] [-F] [-C fx,fy] [-T secs] [-E js] [-s]\n"); return 2; }
     }
     @autoreleasepool {
       [NSApplication sharedApplication];
@@ -204,6 +320,7 @@ int main(int argc, const char *argv[]) {
     }
     FsLoop *loop = [FsLoop new];
     loop.hold = hold; loop.clickFx = clickFx; loop.clickFy = clickFy; loop.evalJs = evalJs;
+    loop.profileOn = profileOn; loop.evalTasks = evals; loop.pollFull = pollFull;
     NSRect rect = NSMakeRect(200, 160, 1100, 700);
     NSWindow *w = [[NSWindow alloc] initWithContentRect:rect
                                               styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
@@ -213,6 +330,10 @@ int main(int argc, const char *argv[]) {
     [w setDelegate:loop];
     loop.window = w;
     if (page) {
+      if (pollFull) {
+        loop.fullPoll = [NSTimer scheduledTimerWithTimeInterval:0.25 target:loop selector:@selector(pollFullTick:)
+                                                       userInfo:nil repeats:YES];
+      }
       WKWebViewConfiguration *cfg = [WKWebViewConfiguration new];
       cfg.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;
       WKWebView *web = [[WKWebView alloc] initWithFrame:rect configuration:cfg];
@@ -258,7 +379,9 @@ int main(int argc, const char *argv[]) {
       [NSTimer scheduledTimerWithTimeInterval:deadline target:loop selector:@selector(stop:)
                                      userInfo:nil repeats:NO];
     }
-    if (evalJs) { [loop performSelector:@selector(evalJs) withObject:nil afterDelay:6.0]; }
+    for (NSDictionary *task in evals) {
+      [loop performSelector:@selector(evalTask:) withObject:task afterDelay:[task[@"delay"] doubleValue]];
+    }
     [NSApp run];
     [loop stopLink];
   }

@@ -67,15 +67,30 @@ if(q.get("sound")==="1"){v.muted=false;v.volume=1}
 if(q.get("fullscreen")==="1"){setTimeout(()=>{const p=v.requestFullscreen?v.requestFullscreen():document.documentElement.requestFullscreen();p.then(()=>say("fullscreen held")).catch(e=>say("fullscreen refused "+e.name))},1200)}
 const fsBox=q.get("fsbox")==="1";
 if(fsBox){
+  // A fixed button inside the element that goes fullscreen: it stays at the same corner of the viewport before and after
+  // the transition, so a leg that clicks it does not have to recompute where it went, and it is the same shape as bilibili's
+  // own fullscreen button. The click has to come from a real gesture, which is what tooling/native/piano-fs-loop.m -C supplies.
   const wrap=document.querySelector(".wrap");
   const mark=(ok)=>{wrap.style.background=ok?"#00ff00":"#ff00ff"};
   mark(false);
-  wrap.addEventListener("click",()=>{
-    if(document.fullscreenElement){document.exitFullscreen();say("element fullscreen off");return}
-    const p=wrap.requestFullscreen?wrap.requestFullscreen():Promise.reject(new Error("no requestFullscreen"));
-    p.then(()=>{mark(true);say("element fullscreen HELD")}).catch(e=>{mark(false);say("element fullscreen refused "+e.name)});
-  });
-  say("click the box to toggle element fullscreen")
+  const btn=document.createElement("div");
+  btn.id="fsbtn";btn.textContent="FS";
+  btn.style.cssText="position:fixed;right:20px;bottom:20px;width:200px;height:80px;background:#00ff00;color:#000;"+
+    "display:flex;align-items:center;justify-content:center;font:32px -apple-system;z-index:9";
+  wrap.appendChild(btn);
+  // WebKit still hands out the prefixed verb: a leg that calls the unprefixed one gets an undefined method and reads the
+  // resulting TypeError as "the gesture was refused". Ask for whichever the engine has, and settle a promise either way.
+  const req=(el)=>{const f=el.requestFullscreen||el.webkitRequestFullscreen||el.webkitEnterFullscreen;
+    if(!f)return Promise.reject(new Error("no requestFullscreen on "+el.tagName));
+    const p=f.call(el);return p&&p.then?p:Promise.resolve()};
+  const quit=()=>{const f=document.exitFullscreen||document.webkitExitFullscreen||document.webkitCancelFullScreen;if(f)f.call(document)};
+  const shown=()=>document.fullscreenElement||document.webkitFullscreenElement;
+  const toggle=()=>{
+    if(shown()){quit();say("element fullscreen off");return}
+    req(wrap).then(()=>{mark(true);say("element fullscreen HELD")}).catch(e=>{mark(false);say("element fullscreen refused "+e.name+": "+e.message)});
+  };
+  btn.addEventListener("click",toggle);
+  say("click FS to toggle element fullscreen")
 }
 const pauseAt=+(q.get("pause")||0);
 if(pauseAt){setTimeout(()=>{v.pause();say("video paused at "+Math.round(v.currentTime*1000)+"ms")},pauseAt)}

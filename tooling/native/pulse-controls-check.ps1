@@ -14,10 +14,12 @@
 # Reduce Transparency on and puts the old value back, which is the owner's suggested control.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'pulse', [int]$PulseMs = 2200,
        [int]$Shots = 12, [int]$ShotGapMs = 600, [int]$PauseMs = 0, [int]$Tries = 25, [int]$SettleS = 12, [switch]$Fullscreen, [switch]$GlassOff, [switch]$Ramp,
-       [string]$HarnessSha = '61a86d4ddd7f790b938093b7910cdbdc246b8f66523bfe5f75389186b4a03f7f',
+       [string]$HarnessSha = '',
        [string]$OutDir = 'out\shots')
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
+# Which build of the harness this leg expects, from the file the build step writes.
+if (-not $HarnessSha) { $HarnessSha = (Get-Content 'out\fs-loop\piano-fs-loop.sha256' -EA SilentlyContinue).Trim() }
 $KEY = 'retained\backups\usb-dev-key\dev2'
 $UKH = Join-Path $env:TEMP 'piano-known-hosts'
 $log = "logs\$Tag-pulse.log"

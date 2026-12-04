@@ -238,6 +238,20 @@ foreach ($one in @(@('single-frame hardware decode', 'decode:'), @('continuous o
   else { Add $one[0] 'evidence' $ran }
 }
 
+# The animation the owner called choppy, as frames rather than an impression: the harness's 100 ms buckets against the
+# machine's own refresh (so 12 at 120 Hz, 6 on the build Mac) and the ask-to-notification span of each transition. A bucket
+# at zero is a tenth of a second in which the panel showed nothing, which is the thing being complained about.
+$anim = @(GrabFiles ('logs\' + $Stem + '*fsleg*.log') 'animation buckets:|^.*animation: |page took fullscreen')
+$agood = @($anim | Where-Object { $_ -match 'animation buckets: \d+ profiles, \d+ with a stall, 0 with a gap' })
+$abad = @($anim | Where-Object { $_ -match 'animation buckets: .* [1-9]\d* with a gap' })
+if ($abad) { Add 'the fullscreen animation never blanks the panel' 'FAIL' (@($agood) + $abad) }
+elseif ($agood) { Add 'the fullscreen animation never blanks the panel' 'PASS' ($agood | Select-Object -Last 2) }
+else { Add 'the fullscreen animation never blanks the panel' 'missing' ($anim | Select-Object -Last 2) }
+# The glass arm, because the owner suggested the effect and only a second arm can answer it: the same churn with Reduce
+# Transparency on and off, compared profile by profile.
+$gArm = @(GrabFiles ('logs\' + $Stem + '*-glass*-fsleg.log') 'animation buckets:|animation: ')
+Add 'the same churn with the glass effect on and off' $(if ($gArm) { 'evidence' } else { 'missing' }) ($gArm | Select-Object -Last 4)
+
 # Legs that ended non-zero, whatever they were.
 $bad = GrabFiles ('logs\' + $Stem + '-suite.log') 'exit=1|failures=[1-9]'
 if ($bad) { Add 'legs that ended non-zero' 'see quotes' $bad } else { Add 'legs that ended non-zero' 'none' $null }

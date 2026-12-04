@@ -10,10 +10,34 @@
 # tooling/native/overlay-pixels.py: a red bar (no backdrop-filter), a green bar (with it), and magenta for the page being there.
 # -GlassOff repeats the run with Reduce Transparency on, which is the owner's suggested control for the invisible controls.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'fsleg', [int]$Toggles = 8, [int]$PeriodMs = 4000,
-       [int]$PollS = 4, [switch]$GlassOff, [string]$PageUrl = '', [string]$HarnessSha = '61a86d4ddd7f790b938093b7910cdbdc246b8f66523bfe5f75389186b4a03f7f',
-       [string]$OutDir = 'out\shots')
+       [int]$PollS = 4, [switch]$GlassOff, [string]$PageUrl = '', [string]$HarnessSha = '',
+       [double]$ClickFx = -1, [double]$ClickFy = -1, [switch]$GlassAB, [string]$OutDir = 'out\shots')
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
+# The recorded build of the harness, so a leg that reports a number always says which instrument made it.
+if (-not $HarnessSha) { $HarnessSha = (Get-Content 'out\fs-loop\piano-fs-loop.sha256' -EA SilentlyContinue).Trim() }
+if ($GlassAB) {
+  # The owner's guess of 2026-12-04 was the glass effect. Two arms, one variable: the same churn with Reduce Transparency
+  # off and on, and the two profiles compared bucket by bucket. A glass pass that costs frames shows up here and nowhere else.
+  foreach ($arm in @(@('glasson', $false), @('glassoff', $true))) {
+    $args2 = @('-Board', $Board, '-SshPort', $SshPort, '-Tag', ($Tag + '-' + $arm[0]), '-Toggles', $Toggles, '-PeriodMs', $PeriodMs,
+               '-PollS', $PollS, '-OutDir', $OutDir)
+    if ($PageUrl) { $args2 += @('-PageUrl', $PageUrl) }
+    if ($ClickFx -ge 0) { $args2 += @('-ClickFx', $ClickFx, '-ClickFy', $ClickFy) }
+    if ($arm[1]) { $args2 += '-GlassOff' }
+    if ($HarnessSha) { $args2 += @('-HarnessSha', $HarnessSha) }
+    & (Join-Path $PSScriptRoot 'fullscreen-leg.ps1') @args2 | Out-Null
+  }
+  foreach ($arm in @('glasson', 'glassoff')) {
+    $t = 'logs\' + $Tag + '-' + $arm + '-fsleg.log'
+    if (-not (Test-Path $t)) { Write-Output ($arm + ': no log at ' + $t); continue }
+    $stall = @(Select-String -Path $t -Pattern 'stall buckets').Count
+    $line = ((Select-String -Path $t -Pattern 'animation: ') | Select-Object -Last 1).Line
+    Write-Output ($arm + ' -> ' + $line)
+    Write-Output ($arm + ' profiles with a stall: ' + $stall)
+  }
+  exit 0
+}
 $KEY = 'retained\backups\usb-dev-key\dev2'
 $UKH = Join-Path $env:TEMP 'piano-known-hosts'
 $log = "logs\$Tag-fsleg.log"
@@ -61,8 +85,19 @@ if ($PageUrl) {
   $url = $PageUrl
   L ('page: ' + $url + '; reachable: ' + ((Board ('curl -s -o /dev/null -m 12 -w "%{http_code} in %{time_total}s" "' + $url + '"')) -join ''))
 }
+# -P puts the transition under a 100 ms x 20 bucket scope, -F asks the page for its own fullscreen state, and -C is the
+# page's own fullscreen button - the only way an element fullscreen happens without a finger on the glass.
+$harnessArgs = ('-n {0} -p {1} -d {2} -P -F' -f $Toggles, $PeriodMs, $deadline)
+if ($ClickFx -ge 0 -and $ClickFy -ge 0) { $harnessArgs += (' -C {0},{1}' -f $ClickFx, $ClickFy) }
+if ($PageUrl) {
+  # Measured on the build Mac (tooling/native/piano-fs-loop.m against the same WebKit): a WKWebView hands out no
+  # requestFullscreen for a div at all, so our own window cannot stand in for a page's element fullscreen. A real page has
+  # to be driven in Safari, and the only unattended way to press Safari's own button is the panel's own frame injection
+  # (machdep.piano_touch_inject, gated by the TEST-ONLY piano-n=1 boot argument) on a diagnostic set.
+  L ('element fullscreen: this leg can churn window fullscreen here; a page taking the Space needs the injection set (package/PianoTouch/TouchInject.h), see docs/host-checklist.md')
+}
 $started = Get-Date
-L ('starting: ' + (Board ("rm -f /Users/Shared/$Tag-fs.txt; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-fs.txt -w ""$url"" -n $Toggles -p $PeriodMs -d $deadline > /Users/Shared/$Tag-fs.txt 2>&1 &)' ; echo started") + ' (as the console user, so the window belongs to WindowServer)'))
+L ('starting: ' + (Board ("rm -f /Users/Shared/$Tag-fs.txt; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-fs.txt -w ""$url"" $harnessArgs > /Users/Shared/$Tag-fs.txt 2>&1 &)' ; echo started") + ' (as the console user, so the window belongs to WindowServer)'))
 $shotTaken = $false; $shot = Join-Path $OutDir "$Tag-fs-fullscreen.png"; $verdict = 'PENDING'
 $stopsSeen = 0; $startsSeen = 0; $dl = @(); $marks = ''
 $named = $false
@@ -131,6 +166,29 @@ if ($pairs.Count) { $durs = @($pairs | ForEach-Object { [double](($_ -split ' ')
 L ('presentation cadence seen by the client: ' + $(if ($dl.Count) { 'min ' + (($dl | Measure-Object -Minimum).Minimum) + ' median ' + [int](($dl | Sort-Object)[[int]($dl.Count/2)]) + ' max ' + (($dl | Measure-Object -Maximum).Maximum) + ' over ' + $dl.Count + ' beats' } else { 'no beats' }))
 if ($GlassOff) { L ('glass restored: ' + (Board 'launchctl asuser 501 sudo -u piano defaults delete com.apple.universalaccess reduceTransparency 2>&1 | tail -1')) }
 if ($shotTaken -and (Test-Path $shot)) { L ('bars: ' + ((python tooling\native\overlay-pixels.py $shot 2>&1) -join ' ')) }
+# The animation, in the instrument's own words. `fs: transition` is the ask-to-notification span with the frames the panel
+# actually got; `fs: profile` is the same window in 100 ms buckets against its own median, which is the machine's refresh
+# rather than a datasheet. A bucket at zero is a tenth of a second with nothing on the panel, which is what "choppy" is.
+$anim = ((Board ("cat /Users/Shared/" + $Tag + "-fs.txt") 2>&1) -join "`n")
+$trans = @(); $profiles = @(); $stallProfiles = 0; $zeroProfiles = 0
+foreach ($ln in ($anim -split "`n")) {
+  if ($ln -match 'fs: transition (\w+) ([0-9.]+) ms frames (\d+) of (\d+)') { $trans += ('{0} {1} ms {2}/{3} frames' -f $Matches[1], [int]$Matches[2], $Matches[3], $Matches[4]) }
+  if ($ln -match 'fs: profile (\w+) 100ms min (-?\d+) med (\d+):(.*)') {
+    $med = [int]$Matches[3]; $b = @((($Matches[4]).Trim() -split '\s+' | Where-Object { $_ -match '^-?\d+$' } | ForEach-Object { [int]$_ }))
+    $bad = @($b | Where-Object { $_ -lt [Math]::Ceiling($med * 0.5) }); $zeros = @($b | Where-Object { $_ -le 0 })
+    if ($bad.Count) { $stallProfiles++ }; if ($zeros.Count) { $zeroProfiles++ }
+    $profiles += ('{0} med {1} stall-buckets {2} of {3}:{4}' -f $Matches[1], $med, $bad.Count, $b.Count, (($b | ForEach-Object { $_ }) -join ' '))
+  }
+}
+foreach ($pl in $profiles) { L ('profile ' + $pl) }
+if ($trans.Count) {
+  $ds = @($trans | ForEach-Object { [double](($_ -split ' ')[1]) })
+  L ('animation: ' + ($trans -join '; ') + ' (median ' + [int](($ds | Sort-Object)[[int]($ds.Count/2)]) + ' ms)')
+  if ($profiles.Count) { L ('animation buckets: ' + $profiles.Count + ' profiles, ' + $stallProfiles + ' with a stall, ' + $zeroProfiles + ' with a gap of a whole 100 ms') }
+  if ($zeroProfiles -gt 0) { L 'the panel showed nothing for a whole 100 ms during a transition: that is the reported choppiness, measured'; if ($verdict -eq 'PASS') { $verdict = 'FAIL' } }
+} else { L 'animation: no fs: transition line, so this round measured no window-fullscreen animation' }
+$pageFull = @(((Board ("cat /Users/Shared/" + $Tag + "-fs.txt") 2>&1) -match 'fs: page fullscreen') | ForEach-Object { ($_ -replace '^.*fs: page fullscreen ', '') })
+if ($pageFull.Count) { L ('the page took fullscreen itself ' + $pageFull.Count + ' times: ' + (($pageFull | Select-Object -First 6) -join '; ')) }
 L ('verdict: ' + $verdict + ' (audio stops ' + $stopsSeen + ', starts ' + $startsSeen + '; last mark ' + $marks + ')')
 L ('done: ' + $verdict)
 Write-Output ('full screen leg ' + $Tag + ': ' + $verdict + ' - log ' + $log)

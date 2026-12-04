@@ -10,6 +10,8 @@ parked：一次 shutdown 重启把内核留在「活着但没有用户态」的�
 ## 本轮已完成（未刷、未上板的部分都写了「待跑」）
 1. k27 **0082**：`patches/k27/0082-*.patch`。重启自己拿看门狗（arm 时 hold+freeze），喂狗搬到 stage 边界与三个合法慢点；`piano-restart-wdt=0` 可退。`docs/results-2026-12-05-k27-0082-*.md`、`docs/halt.md` 新节、`patches/k27/README.md` 补 0079-0082 行。主机测试 `test-piano-halt/guard/pm` 全绿。
 2. ul105 ESP 已出并回传校验（`artifacts/ARTIFACTS.md` 末节）。
+3b. 全屏动画的量法与一条硬事实：`piano-fs-loop.m` 加 `-P`（每次标记后 20×100 ms 的 display-link 分桶，与本机的众数比）、`-F`（每 250 ms 问页面自己的 `fullscreenElement`）、`-T`+可重复 `-E`（把某个控件的 computed style 读成数字），新行 `fs: transition <kind> <ms> frames <n> of <owed>`；`fullscreen-leg.ps1` 会分桶判分（某桶为 0 = 面板有一整个 100 ms 没东西 = 机主说的「卡」），`-GlassAB` 把毛玻璃当成一个对照臂而不是猜测。`fs: profile` 的分桶必须用新的 `dlTotal`（`beat:` 会 `atomic_exchange` 清零 `dlFrames`，早期读数因此是 -54）。构建 `out/fs-loop/piano-fs-loop` `c8708fd5eba146df...`，在 mac-lan 上跑通：分桶 `min 5 med 6`@60 Hz，`-C` 的点击确实进了页面的 handler。
+3c. 硬事实：这套 WebKit 的 `div` 根本没有 `requestFullscreen`/`webkitRequestFullscreen`/`webkitEnterFullscreen`（页面自己报 `no requestFullscreen on DIV`），所以「页面自己吃掉整个 Space」这条路径在我们自己的窗口里不可能出现，之前把它读成「没手势被拒」其实是方法不存在。要无人值守地按 Safari 里 B 站那个全屏键，只有面板自己的帧注入 `machdep.piano_touch_inject`（`package/PianoTouch/TouchInject.h`，脚本形如 `80:<x>,<y> 60:`，单位是面板像素），而它只在带 TEST-ONLY `piano-n=1` 的诊断集上有 OID。见 `docs/results-2026-12-04-a-wkwebview-hands-out-no-requestfullscreen-for-a-div-so-element-fullscreen-needs-the-glass.md`。
 3. 白色控件的可量化量法：`?ramp=1` 六格 alpha 阶梯 + `pulse-controls.py --ramp` + `pulse-controls-check.ps1 -Ramp`；`RampTest` 三条合成图自测（7 条全过）。这直接检验「alpha 被乘两次」这一条对 0.6 白图标的解释，毛玻璃那条此前已排除。
 
 ## 未完成任务（按能独立验收排）
@@ -18,3 +20,5 @@ parked：一次 shutdown 重启把内核留在「活着但没有用户态」的�
 3. `-Ramp` 一轮：若覆盖率≈alpha（斜率 1）→ 白色控件不是合成问题，转去查页面状态/事件；若斜率≈2 → 合成端 alpha 被乘两次，改 NativeGopDisplay/WindowServer 那条混合路径。
 4. GPU 池「会涨只还一部分」归因（`logs/gpu-leak-ratchet.log`）。
 5. 真人项：触摸上下/左右、ABL 菜单条目、听感（音频只在 09:00-22:00）。
+6. 诊断集 `ul106-touchinject`：在 ul105 的启动词尾加 `piano-n=1`（其余一字不动），装完后用 `machdep.piano_touch_inject` 在 Safari 里按 B 站自己的全屏键，把「切几次全屏后没声」与「白控件不悬停不显示」变成机器腿。注意 daily-checks 见到注入活着会把触摸判据作废，所以这一集只做诊断，日常集仍不带 `piano-n`。
+7. `-GlassAB` 一轮（同一轮改动只有 reduceTransparency）：两臂的 `fs: profile` 分桶直接对比，把毛玻璃这条猜测关在数字里。
