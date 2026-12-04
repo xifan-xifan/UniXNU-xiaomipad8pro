@@ -10,8 +10,13 @@
 # The only unattended way is the panel's own frame injection, which exists only on a boot carrying piano-touch-inject=1.
 # The order matters: the acceptance pass runs on the locked set (ul105, k27 0082) so its touch verdicts mean something, and
 # only afterwards does the diagnostic set go on, because daily-checks voids a touch axis verdict while injection is live.
-param([string]$WaitTag = 'ul105wdt', [string]$Esp = 'out/persistent/ul106-touchinject.img',
-      [string]$Expect = '4024e9077b92ae94b594b6f29265e7133c0bbad921202665b56351d2519f3383',
+# The injection set moved to ul114-touchinject: ul106 is built on the ul105 payload, and check-image-carriers.py reads it as
+# MISSING both audio-guard needles, so a fullscreen round run on it would grade a PianoAudio that cannot name which side a
+# silence sits on - the same mistake that made a mute look like a relapse. ul114 is ul113's payload plus piano-touch-inject=1
+# (two files differ from ul113: kernel.macho.adt and unixnu.toml; the macOS line is byte for byte the same, and the guard and
+# the damage arm come along). The set written back afterwards is ul113 for the same reason: it is the set the record is graded on.
+param([string]$WaitTag = 'ul113acc', [string]$Esp = 'out/persistent/ul114-touchinject.img',
+      [string]$Expect = '7cc00e8af2e1d9e3ea8c5ed1af2630b55810eac0793bcf5018d9d9aac406a839',
       [string]$Url = 'https://www.bilibili.com', [int]$MaxHours = 62, [switch]$NoWrite)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
@@ -87,8 +92,8 @@ L 'note: the touch axis legs are void on this set by design (daily-checks refuse
 if (-not $NoWrite) {
   # The machine has to end on the daily set: the injection argument is TEST-ONLY and it voids a touch verdict, so a unit left
   # on ul106 is a unit nobody can certify. Back to the set the acceptance record was taken on, same proof as the first write.
-  L ('writing the locked set back: ul105-restartwdt.img (the set ' + $record + ' was graded on)')
-  & $PS -NoProfile -ExecutionPolicy Bypass -File tooling\native\esp-write-round.ps1 -ESP out/persistent/ul105-restartwdt.img -Expect 1536c2cce9ba4d98d2fceb4bf7504fc5d85e5cea05d19a09bcd84362418a079f -Tag ul105back -FromAbl 2>&1 |
+  L ('writing the locked set back: ul113-budget.img (the set ' + $record + ' was graded on)')
+  & $PS -NoProfile -ExecutionPolicy Bypass -File tooling\native\esp-write-round.ps1 -ESP out/persistent/ul113-budget.img -Expect 9f0af4137cecd1c25956804a42829524fb5340caa82db09bbdbaeaac757b3a1a -Tag ul113back -FromAbl 2>&1 |
     ForEach-Object { Add-Content -Path $log -Value ('    ' + ($_ -replace '\s+', ' ')) }
   L ('write back exit=' + $LASTEXITCODE)
 }

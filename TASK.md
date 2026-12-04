@@ -215,3 +215,13 @@ overnight-suite(legs all) → acceptance-summary → daytime-audio-legs；串口
 下一步不变：1) ul113 的 fastboot 窗口（新的 FAIL-0b/FAIL-0d 门它都过）；2) 白天看 glass 臂是否 landed、damage=0 白控件、
 `fs: transition` 空桶、`sound:`；3) 注入集要在 ul113 payload 上重建带 `piano-touch-inject=1` 的 ADT 才能跑 chain-ul106。
 不要做：不要在早上把常驻抓取再开一份（两轮会抢 COM5）；不要把 `SL` 这种两字母函数名当安全名字。
+
+## 2026-12-05 02:0x 快照（压缩后先读这段）
+板子仍不在线（answering=False、fastboot 空、抓取 0 端口）；无人值守三段都在跑：flash-on-arrival(113156) →
+chain-after-write -Tag ul113 -Prefix ul113acc(124756) → 常驻抓取 supervisor(105940 + 子进程，supervisor.log 记着)。
+本轮新增（主机与构建机侧，已 push）：ARTIFACTS 补 ul113-budget（sha 9f0af4137cecd1c2...，三道门都过）与新构建的
+`out/persistent/ul114-touchinject.img`（sha 7cc00e8af2e1d9e3...，基 ul113 + `--arg piano-touch-inject=1`，与 ul113 只差
+kernel.macho.adt 与 unixnu.toml，尾巴 1039 B 里 inject/damage=0/audio-guard-recover 三条都在，daily PASS、carriers 三条 CARRIED）；
+`chain-ul106.ps1` 默认集与写回集都换掉（注入集 ul106 缺音频保护，判分无效；写回集改成日常集 ul113）。
+下一步：1) 等 ul113 的 fastboot 窗口；2) 早上看 glass 臂是否 landed、damage=0 白控件、`fs: transition` 空桶、`sound:`；
+3) 验收绿之后再跑 chain-ul106（它现在会刷 ul114 并在结束后把 ul113 写回）。

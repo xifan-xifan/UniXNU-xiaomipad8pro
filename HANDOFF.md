@@ -1,3 +1,14 @@
+## 2026-12-05 02:0x 注入集重建成 ul114（带音频保护的那份 payload），chain-ul106 的两个集都换了
+
+- `out/persistent/ul114-touchinject.img` sha `7cc00e8af2e1d9e3ea8c5ed1af2630b55810eac0793bcf5018d9d9aac406a839`：基 ul113-budget，
+  Mac 上 `--arg piano-touch-inject=1` 重建，与 ul113 只差 `kernel.macho.adt` 与 `unixnu.toml`，macOS 启动行逐字节相同，
+  `/chosen` 尾巴 1039 B 里 `piano-touch-inject=1`、`native-gop-display-damage=0`、`piano-audio-guard-recover` 三条都在；
+  `check-daily-args.py` PASS、`check-image-carriers.py` 三条 CARRIED；scp 回 Windows 后哈希一致。详见 `artifacts/ARTIFACTS.md` 末节。
+- 为什么重发：`ul106-touchinject.img` 是 ul105 payload，镜像级检查读它两枚 guard needle 全 MISSING —— 在它上面跑全屏轮，
+  读的是说不出静音在哪一侧的驱动。`tooling/native/chain-ul106.ps1` 的注入集因此改成 ul114，跑完写回的日常集改成 ul113
+  （`-WaitTag` 默认也跟着改成 `ul113acc`）。ul106 从未刷写，留档不判分。
+- 顺手把 ul113-budget 补进 ARTIFACTS（sha `9f0af4137cecd1c2...`，三道门：daily-args、image-carriers、两侧哈希一致）。
+
 ## 2026-12-05 01:4x 常驻串口抓取会自己哑掉十三分钟，而 resident 分支一直没有看门狗
 
 - 观察：`logs/usb-console/resident/com-1205-0111.log` 从 01:11:53 起 0 字节直到约 01:24，心跳配的是 30 s；上一段每 30 s 一跳连续了 40 分钟。
