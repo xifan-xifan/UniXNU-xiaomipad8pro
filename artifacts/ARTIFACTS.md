@@ -1,3 +1,12 @@
+## 2026-12-05 06:3x ul122-audiolarun：日常线 + 注入 + 0084 痕迹 + reset 兜底 + late stop 按连续计（构建完成，待发；ul121/ul120 留作回退）
+
+| 产物 | 大小 | SHA-256 | 说明 |
+|---|---|---|---|
+| `out/k27/kc-ul122-audiolarun.bin`（Mac） | 115,130,368 | `d30621573eb3f4aa…`（`shasum` 前 16 位，全值见 `logs/esp-ul122-audiolarun.log` 同目录记录） | 与 ul121 同一棵树、同一内核（`kernel-k273-0084-s0001-native.macho` `c71fe3d0…`），只多 `package/PianoAudio/{AudioLive.c,AudioLive.h,AudioDsp.cpp}` 的 late-stop 改动（`e10d8197`）。`PIANO_KC_ONLY=1 tooling/k273/build-k273-image.sh` 在 `mac-lan:~/Codex/upstream-tip`，`logs/kc-ul122-audiolarun.log`，`rc=0`。集合内 needle 逐枚命中：`late stops in a row` 1、`usb-console reset` 1、`charger blips held` 1、`quiet holds` 1（door 仍在，link 期解析没被这次改动带坏）。 |
+| `out/persistent/ul122-audiolarun.img` | 1,073,741,824 | `41214a66ca711178f90046ca7c9bc6ccb64c451c387a12e4a3e4de4ea0081b53` | 配方与 ul121 逐字相同（`--base out/persistent/ul113-budget.json --entry macos --root-part linux_rootfs --adt out/adt/piano-k27-ul113a.adt --arg piano-touch-inject=1 --expect-seed b2583ea517732505 --expect-store-lba 117735999 --expect-store-part linux_data`），只换 `--kc`；macos 条目 700 B byte-for-byte、store 绑定与 seed 不变、dropped 0 files。Windows 侧 `out\persistent` 里这份 `Get-FileHash` 与 Mac 一致。门：`check-daily-args.py` PASS；`check-image-carriers.py` 六枚全 CARRIED（`audio-guard-verdict`、`audio-charger-hold`、`damage-copies-off`、`restart-arm-trace`、`console-reset-door`、新增 `late-stop-run`），同一检查在 `ul121-resetdoor.img` 上对 `late-stop-run` 如实 MISSING。`OFFLINE_BUILD_NOT_DEVICE_TESTED`。 |
+
+装机顺序改了：**ul122 是下一次 ABL 窗口要写的那一发**（`flash-on-arrival -Tag ul122`，预算到约 11:28；`suite-on-board -Prefix ul122 -ImageLeaf ul122-audiolarun.img` 到约 11:38），ul121 与 ul120 留作回退。为什么把 door 和音频改动并成一发：door 只在控制台 `reset` 动词这条路上生效，AudioLive 只在音频通路上生效，两边各有机上证据（串口 `piano-restart-failover:` 与 `sysctl machdep.piano_audio_spk_live` 的 `late stops N (M in a row)`），并起来省一次长按——长按电源仍然是这台停车态唯一的门。
+
 # Artifacts of slice 1 (2026-11-10)
 
 Built on the Mac by `tooling/build-slice1.sh` (SIGN=1) at ~19:56 SGT from the pins of `unixnu.lock`; files under `out/`
