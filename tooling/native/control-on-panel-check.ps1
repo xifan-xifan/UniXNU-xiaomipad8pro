@@ -28,10 +28,9 @@ $UKH = Join-Path $env:TEMP 'piano-known-hosts'
 $log = "logs\$Tag-ctlpanel.log"
 function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $log -Value $line; $line }
 function Str($b) { ($b | ForEach-Object { "$_" }) -join ' ' }
-$SSH = @('-n', '-p', "$SshPort", '-i', $KEY, '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=' + $UKH, '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=5', '-o', 'ServerAliveCountMax=3')
-function Board([string]$c) { (Str (& ssh @SSH ('root@' + $Board) $c 2>&1)) }
-function BoardFile([string]$src, [string]$dst) { (& scp -P $SshPort -i $KEY -o 'StrictHostKeyChecking=no' -o ('UserKnownHostsFile=' + $UKH) -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=15 $src ('root@' + $Board + ':' + $dst) 2>&1) -join ' ' }
-function PullDir([string]$src, [string]$dst) { (& scp -P $SshPort -i $KEY -o 'StrictHostKeyChecking=no' -o ('UserKnownHostsFile=' + $UKH) -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=25 $src $dst 2>&1) -join ' ' }
+function Board([string]$c) { (Str (& ssh -n -p $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$UKH -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=15 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "root@$Board" $c 2>&1)) }
+function BoardFile([string]$src, [string]$dst) { (& scp -P $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$UKH -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=15 "$src" "root@${Board}:$dst" 2>&1) -join ' ' }
+function PullDir([string]$src, [string]$dst) { (& scp -P $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$UKH -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=25 "$src" $dst 2>&1) -join ' ' }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Remove-Item $log -ErrorAction SilentlyContinue
 $dir = '/Users/Shared/' + $Tag + '-ctl'
