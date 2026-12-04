@@ -37,7 +37,7 @@ $null=SH ('rm -rf ' + $tmp + '; mkdir -p ' + $tmp)
 foreach($n in $names){
   $o=(& scp -P $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$KH -o LogLevel=ERROR -q (Join-Path $StageDir $n) ('root@' + $Board + ':' + $tmp + '/' + $n) 2>&1|Out-String).Trim()
   if($LASTEXITCODE -ne 0){L ('FAIL push ' + $n + ': ' + $o);exit 7}
-  $g=(SH ('shasum -a 256 ' + $tmp + '/' + $n + ' | cut -d" " -f1'))
+  $g=(SH ('shasum -a 256 ' + $tmp + '/' + $n + ' | cut -c1-64'))
   if($g -ne $want[$n]){L ('FAIL push ' + $n + ': tablet read ' + $g + ', expected ' + $want[$n]);exit 8}
   L ('pushed ' + $n + ' (' + (Get-Item (Join-Path $StageDir $n)).Length + ' B), the tablet reads the same sha256')
 }

@@ -44,7 +44,7 @@ if (-not (Answering 20)) {
   L 'REFUSE: nothing answers ssh, so the command channel is already gone and nothing can be installed - the board has to reboot'
   exit 3
 }
-$have = (Board 'shasum -a 256 /usr/local/libexec/piano-sshd 2>/dev/null | cut -d" " -f1; grep -c "<true/>" /Library/LaunchDaemons/com.unixnu.piano-sshd.plist 2>/dev/null') -split "`r?`n"
+$have = (Board 'shasum -a 256 /usr/local/libexec/piano-sshd 2>/dev/null | cut -c1-64; grep -c "<true/>" /Library/LaunchDaemons/com.unixnu.piano-sshd.plist 2>/dev/null') -split "`r?`n"
 $haveSh = ($have[0] -replace '\s', '')
 if ($haveSh -eq $wantSh -and $have.Count -gt 1 -and $have[1] -match '^\s*[1-9]') {
   L 'the supervised script and the unconditional KeepAlive are already installed'
@@ -62,7 +62,7 @@ if ($haveSh -eq $wantSh -and $have.Count -gt 1 -and $have[1] -match '^\s*[1-9]')
   $shn = (Board 'sh -n /tmp/piano-sshd.new 2>&1; echo rc=$?')
   if ($shn -notmatch 'rc=0') { L ('REFUSE: the board will not parse the script: ' + $shn); exit 6 }
   $null = Board 'cp /usr/local/libexec/piano-sshd /tmp/piano-sshd.prev 2>/dev/null; install -m 0755 /tmp/piano-sshd.new /usr/local/libexec/piano-sshd && install -m 0644 /tmp/com.unixnu.piano-sshd.plist.new /Library/LaunchDaemons/com.unixnu.piano-sshd.plist && echo INSTALLED'
-  $back = (Board 'shasum -a 256 /usr/local/libexec/piano-sshd | cut -d" " -f1') -replace '\s', ''
+  $back = (Board 'shasum -a 256 /usr/local/libexec/piano-sshd | cut -c1-64') -replace '\s', ''
   if ($back -ne $wantSh) { L ('REFUSE: after the install the listener script still hashes ' + $back); exit 7 }
   L 'both files are in place and hash back the same'
   if ($CheckOnly) { L '-CheckOnly asked for a report only: files staged and verified, job not reloaded'; exit 0 }
