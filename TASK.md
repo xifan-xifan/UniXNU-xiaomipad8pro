@@ -151,3 +151,7 @@ the only thing they are waiting on is the panel.
   daytime-audio-legs.ps1。capture-com -Resident 还在跑。
 - 机主两件事仍未判：全屏切换动画卡 + 切几次掉声；白色控件不悬停不显示（ul109 的 `native-gop-display-damage=0` 才是能看见
   "整块区域根本没重算"的那条臂）。音频实机只在 09:00-22:00。
+
+## 2026-12-04 22:5x 补：三扇进 fastboot 的门都实测关着
+见 docs/results-2026-12-04-three-software-doors-into-abl-fastboot-all-came-back-as-the-installed-system.md。ul110 已就绪未刷；唯一缺口是一次物理断电进 fastboot，之后 esp-write-round -FromAbl 接手。
+
