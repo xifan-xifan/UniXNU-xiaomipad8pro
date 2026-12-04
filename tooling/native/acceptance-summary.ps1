@@ -366,10 +366,20 @@ $abad = @($anim | Where-Object { $_ -match 'animation buckets: .* [1-9]\d* blank
 if ($abad) { Add 'the fullscreen animation never blanks the panel' 'FAIL' (@($agood) + $abad) }
 elseif ($agood) { Add 'the fullscreen animation never blanks the panel' 'PASS' ($agood | Select-Object -Last 2) }
 else { Add 'the fullscreen animation never blanks the panel' 'missing' ($anim | Select-Object -Last 2) }
+# A silence that heals is a stream nobody reopened; a silence that holds until a reboot is a mute latched on this side.
+# The two are different bugs with different fixes, so the round's own `heal:` line is what this row grades.
+$hl = @(GrabFiles ('logs\' + $Stem + '*-churn.log') 'heal: ')
+$hstill = @($hl | Where-Object { $_ -match 'heal: none in' })
+$hback = @($hl | Where-Object { $_ -match 'heal: healed in' })
+if ($hstill) { Add 'a silence after a fullscreen stop does not hold for the boot' 'FAIL' (@($hback) + $hstill) }
+elseif ($hback) { Add 'a silence after a fullscreen stop does not hold for the boot' 'PASS' ($hback | Select-Object -Last 2) }
+else { Add 'a silence after a fullscreen stop does not hold for the boot' 'missing' @('run tooling/native/fullscreen-audio-round.ps1 -Tag ' + $Prefixes[0] + ' (the owner' + [char]39 + 's 09:00-22:00 window)') }
 # The glass arm, because the owner suggested the effect and only a second arm can answer it: the same churn with Reduce
 # Transparency on and off, compared profile by profile.
 $gArm = @(GrabFiles ('logs\' + $Stem + '*-glass*-fsleg.log') 'animation buckets:|animation: ')
-Add 'the same churn with the glass effect on and off' $(if ($gArm) { 'evidence' } else { 'missing' }) ($gArm | Select-Object -Last 4)
+$gstill = @(GrabFiles ('logs\' + $Stem + '*-glass*-fsleg.log') 'glass arm did not land')
+$gland = @(GrabFiles ('logs\' + $Stem + '*-glass*-fsleg.log') 'glass arm landed')
+Add 'the same churn with the glass effect on and off' $(if ($gstill) { 'missing' } elseif ($gland) { 'evidence' } elseif ($gArm) { 'evidence' } else { 'missing' }) ((@($gArm | Select-Object -Last 3) + $gstill + $gland) | Select-Object -Last 4)
 # 2026-12-04: the bar that only shows under the pointer has two delivery paths behind it, and the flip
 # A/B says which one loses it. Correct pixels cannot depend on whether PianoDpu or the copier put the
 # frame up, so both arms passing is the row and one arm failing names the path instead of the mood.

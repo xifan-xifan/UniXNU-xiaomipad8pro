@@ -16,6 +16,7 @@ $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 # The recorded build of the harness, so a leg that reports a number always says which instrument made it.
 if (-not $HarnessSha) { $HarnessSha = (Get-Content 'out\fs-loop\piano-fs-loop.sha256' -EA SilentlyContinue).Trim() }
+. (Join-Path $PSScriptRoot 'glass-arm.ps1')   # an arm that never landed is the same measurement twice (glass-arm.ps1)
 if ($GlassAB) {
   # The owner's guess of 2026-12-04 was the glass effect. Two arms, one variable: the same churn with Reduce Transparency
   # off and on, and the two profiles compared bucket by bucket. A glass pass that costs frames shows up here and nowhere else.
@@ -36,6 +37,20 @@ if ($GlassAB) {
     Write-Output ($arm + ' -> ' + $line)
     Write-Output ($arm + ' profiles with a stall: ' + $stall)
   }
+  # Were the two arms two settings, or one setting measured twice? The frames are the panel's own answer: an identical pair
+  # can only mean the flip never reached what composites the page, and then this A/B has not cleared the glass effect - it has
+  # only looked like it. The preference each arm read is quoted from its own log so the line stands on its own.
+  $fa = Join-Path $OutDir ($Tag + '-glasson-fs-fullscreen.png'); $fb = Join-Path $OutDir ($Tag + '-glassoff-fs-fullscreen.png')
+  $prefs = @()
+  foreach ($arm in @('glasson', 'glassoff')) {
+    $lt = ((Select-String -Path ('logs\' + $Tag + '-' + $arm + '-fsleg.log') -Pattern 'glass before:|glass: ' -EA SilentlyContinue |
+           Select-Object -Last 2 | ForEach-Object { $_.Line }) -join ' ')
+    $prefs += ($arm + ': ' + (($lt -replace '\s+', ' ').Trim()))
+  }
+  $d = GlassPixelDiff $fa $fb
+  if ($d.Changed -eq 0) { Write-Output ($script:GlassStillText + ': the two arms' + [char]39 + ' frames match pixel for pixel, so the glass effect was never compared with anything (' + $d.Line + '; ' + ($prefs -join '; ') + ')') }
+  elseif ($d.Changed -lt 0) { Write-Output ($script:GlassStillText + ': no frame pair to compare (' + $d.Line + ')') }
+  else { Write-Output ($script:GlassLandedText + ': ' + $d.Changed + ' sampled pixels differ between the arms (' + $d.Line + '); ' + ($prefs -join '; ')) }
   exit 0
 }
 $KEY = 'retained\backups\usb-dev-key\dev2'
@@ -141,8 +156,9 @@ L ('ledger clock at the start: newest record at ' + $base + ' ms')
 $pool0 = PoolText
 L ('gpu pool at the start: ' + $pool0)
 if ($GlassOff) {
-  L ('glass before: ' + ((Board 'launchctl asuser 501 sudo -u piano defaults read com.apple.universalaccess reduceTransparency 2>&1 | tail -1') -join ''))
-  L ('glass: ' + (Board 'launchctl asuser 501 sudo -u piano defaults write com.apple.universalaccess reduceTransparency -bool true'))
+  $glassBefore = GlassPrefRead { param($c) Board $c }
+  L ('glass before: ' + $glassBefore)
+  GlassPrefApply { param($c) Board $c } 1 | ForEach-Object { L $_ }
 }
 $fh = $false
 # By default the page is the repro: its clip parks so gop-shot will take a frame, and its looping audio element is the
@@ -294,7 +310,7 @@ if ($gpuSamples.Count) {
   L ('' + $low.Count + ' of ' + $gpuSamples.Count + ' samples at level 2 or below (222 MHz): ' + $(if ($low.Count * 2 -gt $gpuSamples.Count) { 'the clock, not the queue, is what makes the fence outlast a period' } else { 'the clock was mostly up, so the wait is the queue in front of the frame' }))
 }
 L ('presentation cadence seen by the client: ' + $(if ($dl.Count) { 'min ' + (($dl | Measure-Object -Minimum).Minimum) + ' median ' + [int](($dl | Sort-Object)[[int]($dl.Count/2)]) + ' max ' + (($dl | Measure-Object -Maximum).Maximum) + ' over ' + $dl.Count + ' beats' } else { 'no beats' }))
-if ($GlassOff) { L ('glass restored: ' + (Board 'launchctl asuser 501 sudo -u piano defaults delete com.apple.universalaccess reduceTransparency 2>&1 | tail -1')) }
+if ($GlassOff) { GlassPrefRestore { param($c) Board $c } $glassBefore | ForEach-Object { L $_ } }
 if ($shotTaken -and (Test-Path $shot)) { L ('bars: ' + ((python tooling\native\overlay-pixels.py $shot 2>&1) -join ' ')) }
 # The animation, in the instrument's own words. `fs: transition` is the ask-to-notification span with the frames the panel
 # actually got; `fs: profile` is the same window in 100 ms buckets against its own median, which is the machine's refresh

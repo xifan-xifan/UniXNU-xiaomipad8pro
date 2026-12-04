@@ -9,7 +9,9 @@
 #   tooling/native/fullscreen-audio-round.ps1 [-Tag churn01] [-Windows 5] [-WindowSec 5] [-SampleS 0]
 # It makes sound, so it belongs to the owner's 09:00-22:00 window like every other leg that moves the speaker.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'churn', [int]$Windows = 6, [int]$WindowSec = 5,
-       [int]$SampleS = 0, [switch]$NowAudio)   # -SampleS 0 measures the sample instead of trusting a guess
+       [int]$SampleS = 0, [int]$HealS = 25, [int]$HealPollS = 5, [switch]$NowAudio)   # -SampleS 0 measures the sample instead of trusting a guess;
+       # -HealS is how long a silence is watched after a stop record: whether it comes back on its own is the difference
+       # between a stream the page never reopened and a mute this side latches for the rest of the boot.
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
@@ -56,7 +58,7 @@ L ('sample length ' + $SampleS + ' s (' + ((Board 'afinfo /tmp/along.aiff 2>&1 |
 L ('one long stream: ' + (Board 'rm -f /tmp/along.log; afplay -v 0.9 /tmp/along.aiff >/tmp/along.log 2>&1 & echo started'))
 $started = Get-Date
 $expectS = $SampleS + 12
-$stops = 0; $starts = 0; $verdict = ''
+$stops = 0; $starts = 0; $verdict = ''; $heal = 'no silence to heal'
 for ($k = 1; $k -le $Windows; $k++) {
   Start-Sleep -Seconds $WindowSec
   $out = (Board "launchctl asuser 501 sudo -u piano /Users/Shared/piano-play-probe -f /Users/Shared/piano-1080p30.mp4 -t $WindowSec 2>&1 | grep -E 'end played|stalled|error' | tail -1")
@@ -71,7 +73,24 @@ for ($k = 1; $k -le $Windows; $k++) {
   $note = 'window ' + $k + ' (t+' + [int] ((Get-Date) - $started).TotalSeconds + 's): probe [' + ($out -replace '\s+', ' ') + '] ledger ' + $rows.Count + ' (starts ' + $st.Count + ' stops ' + $sp.Count + ') stream process ' + $(if ($alive) { 'alive ' + $alive } else { 'gone' }) + ' age ' + $age + ' gpu ' + $gpu
   L ($note -replace '\s+', ' ')
   if ($sp.Count -gt 0 -and $alive) { L ('live text: ' + ((Board 'ioreg -n PianoAudio -c PianoAudio -o plane 2>&1 | grep -a piano-audio-live') -replace '\s+', ' ')); L ('guard: ' + (((Board 'log show --style compact --last boot --predicate ''eventMessage CONTAINS \"quiet\"'' 2>&1 | grep -aE \"asks for quiet|quiet over\" | tail -3') -join ' ') -replace '\s+', ' ')) }
-  if ($sp.Count -gt 0 -and $alive) { L ('the stream was taken down at ' + ((($sp | Select-Object -Last 1) -split ',')[2]) + ' ms while the sample still had ' + [int] ($expectS - ((Get-Date) - $started).TotalSeconds) + ' s to play: ' + (($sp | Select-Object -Last 1) -replace '\s+', ' ')); $verdict = 'FAIL'; break }
+  if ($sp.Count -gt 0 -and $alive) {
+    L ('the stream was taken down at ' + ((($sp | Select-Object -Last 1) -split ',')[2]) + ' ms while the sample still had ' + [int] ($expectS - ((Get-Date) - $started).TotalSeconds) + ' s to play: ' + (($sp | Select-Object -Last 1) -replace '\s+', ' '))
+    $verdict = 'FAIL'
+    # The owner's own report says the sound came back later, so a stop is only half the story: a silence that heals inside
+    # the boot is a stream nobody reopened, while one that holds until a reboot is a mute the driver latched. The two need
+    # different fixes, and only the clock separates them, so the round waits and says which one it saw.
+    $stopMs = [long] ((($sp | Select-Object -Last 1) -split ',')[2])
+    $t0 = Get-Date; $healS = -1
+    while (((Get-Date) - $t0).TotalSeconds -lt $HealS) {
+      Start-Sleep -Seconds $HealPollS
+      if (@(@(LedgerRows $stopMs) | Where-Object { ($_ -split ',')[1] -eq '2' }).Count) { $healS = [int] (((Get-Date) - $t0).TotalSeconds); break }
+      if (-not ((Board 'pgrep -f "afplay -v 0.9" | head -1') -join '').Trim()) { L 'the sample process went away during the watch, so nothing more can restart the stream'; break }
+    }
+    if ($healS -ge 0) { $heal = ('healed in ' + $healS + ' s (a start record came after the stop without a reboot and nobody at the glass)') }
+    else { $heal = ('none in ' + $HealS + ' s (speaker ' + (((Board 'sysctl -n machdep.piano_audio_spk_state 2>&1 | tail -1') -join '') -replace '\s+', ' ').Trim() + ' with the sample still running)') }
+    L ('heal: ' + $heal)
+    break
+  }
   if ($st.Count -eq 0 -and $k -ge 2) { L 'no start record after two windows, so the sample never reached the DSP'; $verdict = 'FAIL'; break }
   if (-not $alive -and ((Get-Date) - $started).TotalSeconds -lt $SampleS) { L ('the stream ended ' + [int] ($SampleS - ((Get-Date) - $started).TotalSeconds) + ' s early with no stop record to explain it: ' + ((Board 'tail -2 /tmp/along.log 2>&1') -join ' ')); $verdict = 'FAIL'; break }
 }
@@ -82,7 +101,7 @@ L ('last four records (seq/event/ms): ' + ((($rows | Select-Object -Last 4) | Fo
 L ('speaker text at the end: ' + (((Board 'sysctl -n machdep.piano_audio_spk_state 2>&1 | tail -1') -join '') -replace '\s+', ' '))
 L ('live text: ' + ((Board 'ioreg -n PianoAudio -c PianoAudio -o plane 2>&1 | grep -a piano-audio-live') -replace '\s+', ' '))
 L ('guard: ' + (((Board 'log show --style compact --last boot --predicate ''eventMessage CONTAINS \"quiet\"'' 2>&1 | grep -aE \"asks for quiet|quiet over\" | tail -3') -join ' ') -replace '\s+', ' '))
-if ($stops -gt 0 -and $alive) { L 'verdict: FAIL - the output stream was stopped mid-sample while video windows came and going: this is the reported silence with a moving picture'; exit 1 }
+if ($stops -gt 0 -and $alive) { L ('verdict: FAIL - the output stream was stopped mid-sample while video windows came and going: this is the reported silence with a moving picture; heal ' + $heal); exit 1 }
 if ($starts -eq 0) { L 'verdict: FAIL - the sample never got a stream at all'; exit 1 }
-if ($stops -gt 0) { L 'verdict: PASS with a note - the stream came down only after the sample had played its full length'; exit 0 }
+if ($stops -gt 0) { L ('verdict: PASS with a note - the stream came down only after the sample had played its full length; heal ' + $heal); exit 0 }
 L 'verdict: PASS (machine half) - one long stream survived every video window; the owner still has to say the sound was audible'
