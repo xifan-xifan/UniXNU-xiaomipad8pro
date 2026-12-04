@@ -1,0 +1,81 @@
+# The fullscreen leg, on its own terms. The owner's report of 2026-12-04: bilibili's fullscreen animation is choppy, the page's
+# white controls stay invisible until the pointer is over them, and after a few toggles the sound is gone - a thing this machine
+# has been asked to keep before. Safari cannot be driven into fullscreen without a finger, so /Users/Shared/piano-fs-loop owns the
+# window (tooling/native/piano-fs-loop.m) and the repro page brings the clip, the page chrome and a looping audio element:
+#
+#   tooling/native/fullscreen-leg.ps1 [-Tag ul102fs1] [-Toggles 8] [-PeriodMs 4000] [-GlassOff]
+#
+# Every poll puts the harness's newest line next to the audio ledger's start/stop records and the GPU's own level, so "the sound
+# died at the nth toggle" is read off the log rather than remembered. The shot taken while the window is fullscreen is graded by
+# tooling/native/overlay-pixels.py: a red bar (no backdrop-filter), a green bar (with it), and magenta for the page being there.
+# -GlassOff repeats the run with Reduce Transparency on, which is the owner's suggested control for the invisible controls.
+param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'fsleg', [int]$Toggles = 8, [int]$PeriodMs = 4000,
+       [int]$PollS = 4, [switch]$GlassOff, [string]$HarnessSha = '36eca7f05d3976b6fadf093cd40bf33c4822064db52be1e5c69c1ea7af4578a2',
+       [string]$OutDir = 'out\shots')
+$ErrorActionPreference = 'Continue'
+Set-Location (Join-Path $PSScriptRoot '..\..')
+$KEY = 'retained\backups\usb-dev-key\dev2'
+$UKH = Join-Path $env:TEMP 'piano-known-hosts'
+$log = "logs\$Tag-fsleg.log"
+function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $log -Value $line; $line }
+function Str($b) { ($b | ForEach-Object { "$_" }) -join ' ' }
+function Board([string]$c) { (Str (& ssh -n -p $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$UKH -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=15 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "root@$Board" $c 2>&1)) }
+function BoardFile([string]$src, [string]$dst) { (& scp -P $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$UKH -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=15 $src "root@${Board}:$dst" 2>&1) -join ' ' }
+function PullFile([string]$src, [string]$dst) { (& scp -P $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$UKH -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=20 "root@${Board}:$src" $dst 2>&1) -join ' ' }
+function LedgerText { (Board 'sysctl -n machdep.piano_audio_ledger 2>&1 | tail -130') }
+function LastMs { $max = 0; foreach ($tok in ((LedgerText) -split '\s+')) { if ($tok -match '^[0-9]+,[0-9]+,(?<ms>[0-9]+),') { $v = [long] $Matches['ms']; if ($v -gt $max) { $max = $v } } }; return $max }
+function Rows([long]$after) { @(((LedgerText) -split '\s+') | Where-Object { $_ -match '^[0-9]+,[0-9]+,' } | Where-Object { [long] ($_ -split ',')[2] -gt $after }) }
+New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+Remove-Item $log -ErrorAction SilentlyContinue
+$deadline = [int](($Toggles * $PeriodMs / 1000.0) + 30)
+L "=== fullscreen leg $Tag on $Board: $Toggles toggles every $PeriodMs ms, deadline ${deadline}s, glass off: $GlassOff ==="
+if ((Board 'test -x /Users/Shared/piano-fs-loop') -notmatch 'piano-fs-loop') { L ('deployed harness: ' + (BoardFile 'out\fs-loop\piano-fs-loop' '/Users/Shared/piano-fs-loop') + '; ' + (Board 'chmod 755 /Users/Shared/piano-fs-loop; shasum -a 256 /Users/Shared/piano-fs-loop 2>/dev/null || /usr/bin/shasum -a 256 /Users/Shared/piano-fs-loop 2>/dev/null || true')) }
+$haveSha = ((Board '/usr/bin/shasum -a 256 /Users/Shared/piano-fs-loop 2>/dev/null || true') -split ' ')[0]
+L ('harness on the board: ' + $haveSha + $(if ($haveSha -eq $HarnessSha) { ' (the recorded build)' } else { ' (NOT the recorded build ' + $HarnessSha.Substring(0,12) + ')' }))
+L ('staged page: ' + (BoardFile 'tooling\native\assets\video-overlay-repro.html' '/Users/Shared/video-overlay-repro.html'))
+$words = ('one, two, three, four, five, six, seven, eight, nine, ten. ' * 12).Trim()
+L ('audio sample: ' + (Board ('say -r 90 -o /tmp/along.aiff "' + $words + '" 2>&1 | head -1; afconvert -f m4af -d aac /tmp/along.aiff /Users/Shared/piano-long.m4a 2>&1 | head -1; ls -l /Users/Shared/piano-long.m4a | tail -1')))
+L ('clearing stray players: ' + (Board 'pkill -f piano-fs-loop 2>/dev/null; pkill -f afplay 2>/dev/null; sleep 1; echo cleared'))
+$base = LastMs
+L ('ledger clock at the start: newest record at ' + $base + ' ms')
+if ($GlassOff) {
+  L ('glass before: ' + ((Board 'launchctl asuser 501 sudo -u piano defaults read com.apple.universalaccess reduceTransparency 2>&1 | tail -1') -join ''))
+  L ('glass: ' + (Board 'launchctl asuser 501 sudo -u piano defaults write com.apple.universalaccess reduceTransparency -bool true'))
+}
+$fh = $false
+$url = 'file:///Users/Shared/video-overlay-repro.html?audio=piano-long.m4a'
+L ('starting: ' + (Board ("rm -f /Users/Shared/$Tag-fs.txt; launchctl asuser 501 sudo -u piano sh -c 'nohup /Users/Shared/piano-fs-loop -w ""$url"" -n $Toggles -p $PeriodMs -d $deadline > /Users/Shared/$Tag-fs.txt 2>&1 &' ; echo started") + ' (as the console user, so the window belongs to WindowServer)'))
+$started = Get-Date
+$shotTaken = $false; $shot = Join-Path $OutDir "$Tag-fs-fullscreen.png"; $verdict = 'PENDING'
+$stopsSeen = 0; $startsSeen = 0; $dl = @(); $marks = ''
+while (((Get-Date) - $started).TotalSeconds -lt ($deadline + 40)) {
+  Start-Sleep -Seconds $PollS
+  $h = (Board "tail -6 /Users/Shared/$Tag-fs.txt 2>/dev/null") -replace '\s+', ' '
+  $rows = Rows $base
+  $st = @($rows | Where-Object { ($_ -split ',')[1] -eq '2' }); $sp = @($rows | Where-Object { ($_ -split ',')[1] -eq '3' })
+  $startsSeen = $st.Count; $stopsSeen = $sp.Count
+  if ($h -match 'dl=([0-9.]+)') { $dl += [double] $Matches[1] }
+  $lines = @(((Board "grep -e '^fs: ' /Users/Shared/-fs.txt 2>/dev/null | tail -1") -split '(?<=\r?\n)') | Where-Object { $_.Trim() })
+  $mark = if ($lines.Count) { ($lines[-1] -replace '\s+', ' ').Trim() } else { 'no output yet' }
+  $marks = $mark
+  $age = [int] ((Get-Date) - $started).TotalSeconds
+  L ("t+${age}s: [$mark] ledger starts=$startsSeen stops=$stopsSeen dl=" + (($dl | Select-Object -Last 3) -join '/'))
+  if (-not $shotTaken -and $h -match 'entered fullscreen' -and $age -gt 6) {
+    $shotTaken = $true
+    Board 'rm -f /Users/Shared/q-fs.png; caffeinate -u -t 6 >/dev/null 2>&1; sleep 1; /usr/local/bin/gop-shot /Users/Shared/q-fs.png 2>&1 | tail -1' | Out-Null
+    L ("shot in fullscreen: " + (PullFile '/Users/Shared/q-fs.png' $shot) + ' bytes=' + ((Board 'stat -f%z /Users/Shared/q-fs.png 2>/dev/null') -join ''))
+  }
+  if ($stopsSeen -gt 0 -and $h -notmatch 'fs: done') { L ("the audio stream was taken down (stop record $(($sp | Select-Object -Last 1))) while the window was still churning at [$mark]: this is the reported bug"); $verdict = 'FAIL'; break }
+  if ($h -match 'fs: done') { $verdict = 'PASS'; break }
+  if ($h -match 'fullscreen refused|display link refused') { L ("the harness could not do its job: " + ($h -replace '\s+',' ')) }
+}
+if ($verdict -eq 'PENDING') { $verdict = 'INCONCLUSIVE (no fs: done within the window)' }
+$done = (Board "tail -3 /Users/Shared/$Tag-fs.txt 2>/dev/null") -replace '\s+',' '
+L ('harness finished: ' + $done)
+L ('presentation cadence seen by the client: ' + $(if ($dl.Count) { 'min ' + (($dl | Measure-Object -Minimum).Minimum) + ' median ' + [int](($dl | Sort-Object)[[int]($dl.Count/2)]) + ' max ' + (($dl | Measure-Object -Maximum).Maximum) + ' over ' + $dl.Count + ' beats' } else { 'no beats' }))
+if ($GlassOff) { L ('glass restored: ' + (Board 'launchctl asuser 501 sudo -u piano defaults delete com.apple.universalaccess reduceTransparency 2>&1 | tail -1')) }
+if ($shotTaken -and (Test-Path $shot)) { L ('bars: ' + ((python tooling\native\overlay-pixels.py $shot 2>&1) -join ' ')) }
+L ('verdict: ' + $verdict + ' (audio stops ' + $stopsSeen + ', starts ' + $startsSeen + '; last mark ' + $marks + ')')
+L ('done: ' + $verdict)
+Write-Output ('full screen leg ' + $Tag + ': ' + $verdict + ' - log ' + $log)
+

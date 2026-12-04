@@ -23,6 +23,9 @@ video{width:900px;display:block;background:#000}
 //   ?toggle=<ms>&cycles=<n>      enter and leave real fullscreen every <ms> for <n> steps (the bilibili gesture)
 //   ?sound=1                     try to unmute the clip (Safari may refuse without a gesture)
 //   ?fullscreen=1                enter fullscreen and stay there, which is where bilibili draws its controls
+//   ?audio=FILE                  a looping <audio> of FILE (same directory) that needs no gesture: the sound that the
+//                                owner heard die after a few bilibili fullscreen toggles, drawn as a status line the
+//                                panel can show and machdep.piano_audio_ledger can confirm.
 // The three fiducials are read off the panel by tooling/native/overlay-pixels.py: the red bar over the top of the clip,
 // the green bar with backdrop-filter over its bottom, the magenta status line. Each answers a different question.
 const q=new URLSearchParams(location.search), v=document.querySelector("video"), st=document.getElementById("state");
@@ -41,5 +44,7 @@ if(toggle){let on=false;const step=()=>{
   p.then(()=>{on=!on;say(on?"fullscreen on":"fullscreen off")}).catch(e=>say("fullscreen refused "+e.name));
   setTimeout(step,toggle);
 };setTimeout(step,toggle)}
+const audioFile=q.get("audio");let au=null;
+if(audioFile){au=new Audio(audioFile);au.loop=true;au.volume=1;au.play().then(()=>say("audio playing")).catch(e=>say("audio refused "+e.name));setInterval(()=>{if(au)st.textContent="aud paused="+(au.paused?1:0)+" t="+Math.round(au.currentTime)+" step="+n+" t="+Math.round(performance.now())},1000)}
 say("playing muted="+v.muted)
 </script></body></html>
