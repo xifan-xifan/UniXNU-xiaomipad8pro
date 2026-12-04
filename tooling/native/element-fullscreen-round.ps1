@@ -61,7 +61,7 @@ if ($FlipY) { $py = $kPanelH - 1 - $py }
 L ('press point: panel ' + $px + ',' + $py + ' of ' + $kPanelW + 'x' + $kPanelH + $(if ($FlipY) { ' (Y flipped with this boot)' } else { ' (no flip)' }))
 $flipLine = ''
 $cons = Get-ChildItem logs\usb-console -Filter '*.log' -Recurse -EA SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if ($cons) { $flipLine = ((Select-String -Path $cons.FullName -Pattern 'piano-touch-flip' | Select-Object -Last 1).Line -replace '\s+', ' ') }
+if ($cons) { $flipLine = ((Select-String -Path $cons.FullName -Pattern 'orientation: flip X (0|1), Y (0|1)' | Select-Object -Last 1).Line -replace '\s+', ' ') }
 L ('the driver flips as: ' + $(if ($flipLine) { $flipLine } else { 'not on the newest console log; a wrong press point shows up as nothing moving' }))
 if ($GlassOff) { L ('reduceTransparency: ' + (Board 'launchctl asuser 501 sudo -u piano defaults write com.apple.universalaccess reduceTransparency -bool true 2>&1 | tail -1')) }
 L ('page: ' + $Url + '; reachable: ' + ((Board ('curl -s -o /dev/null -m 12 -w "%{http_code} in %{time_total}s" "' + $Url + '"')) -join ''))
@@ -73,6 +73,7 @@ L ('shot before the presses: ' + (PullFile '/Users/Shared/e-b.png' $shot0) + ' b
 $base = 0; foreach ($tok in ((LedgerText) -split '\s+')) { if ($tok -match '^[0-9]+,[0-9]+,(?<ms>[0-9]+),') { $v = [long] $Matches['ms']; if ($v -gt $base) { $base = $v } } }
 L ('audio ledger at: ' + $base + ' ms; pool at the start: ' + (PoolText))
 $minima = @(); $verdict = 'PENDING'; $named = $false
+$prevShot = $shot0
 for ($k = 1; $k -le $Toggles; $k++) {
   $s0 = Shown
   $pressed = Tap $px $py
@@ -88,6 +89,18 @@ for ($k = 1; $k -le $Toggles; $k++) {
   $med = 0; $mn = 0
   if ($nums.Count) { $med = (($nums | Sort-Object)[[int]($nums.Count / 2)]); $mn = ($nums | Measure-Object -Minimum).Minimum; $minima += $mn }
   L ('press ' + $k + ': panel presentations per second ' + ($d -join ' ') + ' (median ' + $med + ', min ' + $mn + '); the write said: ' + ($pressed -replace '\s+', ' '))
+  # Whether the press moved the page at all: entering or leaving real fullscreen always changes Safari's chrome strip, and that
+  # needs nothing from the page. A press that changes nothing there is a missed button, not a refused one.
+  $shotK = Join-Path $OutDir ($Tag + '-press-' + $k + '.png')
+  Board 'rm -f /Users/Shared/e-k.png; /usr/local/bin/gop-shot /Users/Shared/e-k.png 2>&1 | tail -1' | Out-Null
+  [void](PullFile '/Users/Shared/e-k.png' $shotK)
+  $kb = [int64]((Get-Item $shotK -ErrorAction SilentlyContinue).Length)
+  if ($kb -gt 1000 -and (Test-Path $prevShot)) {
+    L ('press ' + $k + ' chrome: ' + ((& python 'tooling\native\topband-diff.py' $prevShot $shotK 2>&1) -join ' '))
+    $prevShot = $shotK
+  } else {
+    L ('press ' + $k + ' chrome: no shot to compare (' + $kb + ' bytes read), so nothing here proves the press reached the page')
+  }
   $rows = Rows $base
   $st = @($rows | Where-Object { ($_ -split ',')[1] -eq '2' }); $sp = @($rows | Where-Object { ($_ -split ',')[1] -eq '3' })
   if ($sp.Count -gt 0 -and $st.Count -gt 0) {
