@@ -1,0 +1,30 @@
+{
+  "about": "Strings that only exist in a build containing a given fix. An ESP rebuild copies the previous ESP's payload, so code that left the tree once leaves every later image in silence, exactly like a dropped boot argument - but a build record cannot show it, because the record only names the arguments. This is the sibling of configs/daily-boot-args.json for the code itself: it is checked against the bytes that are about to be written, before the cable is needed.",
+  "check": "tooling/k273/check-image-carriers.py <out/persistent/NAME.img>",
+  "note": "A needle is a compile-time literal, so a hit proves the code is in the image and says nothing about whether an argument arms it; arming is graded by configs/daily-boot-args.json and by tooling/native/set-carriers.ps1 on the running board.",
+  "required": [
+    {
+      "id": "audio-guard-verdict",
+      "needle": "quiet holds",
+      "commit": "64ff6576",
+      "source": "package/PianoAudio/AudioDsp.cpp liveSummary",
+      "answers": "a silence after the fullscreen churn can be blamed on a side instead of assumed"
+    },
+    {
+      "id": "audio-charger-hold",
+      "needle": "charger blips held",
+      "commit": "6c0536d0",
+      "source": "package/PianoAudio/AudioDsp.cpp and AudioDspLink.c",
+      "answers": "sound that dies after a few fullscreen transitions and only returns at a restart"
+    }
+  ],
+  "reported": [
+    {
+      "id": "damage-copies-off",
+      "needle": "damage copies off",
+      "commit": "0000",
+      "source": "package/NativeGopDisplay/NativeGopDisplay.cpp",
+      "answers": "white page controls that only appear once the pointer is on them, when native-gop-display-damage=0 arms it"
+    }
+  ]
+}

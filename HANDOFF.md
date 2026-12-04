@@ -1,3 +1,20 @@
+## 2026-12-05 01:2x 掉声那条：不是回归，是镜像从来没有带它 —— 于是镜像本身要在上线前被读一遍
+
+- 证据与判决：`docs/results-2026-12-05-the-image-is-what-carries-a-fix-so-the-bytes-are-now-checked-before-the-cable-is.md`。
+  新工具 `tooling/k273/check-image-carriers.py` 在 ESP 的字节里找「只有含这条修复的构建才会出现的字面量」：
+  `ul102-rootuuid` 两枚都 MISSING，`ul103`/`ul105`/`ul106`/`ul109` 同样缺 charger-hold，`ul110`/`ul112`/`ul113` 全 CARRIED。
+  所有全屏腿都是在 ul102 上判的分，所以「切几次全屏就没声」不是 64ff6576/6c0536d0 被改坏，是那条 payload 从来没带 guard。
+- 门：`configs/image-carriers.json` 是目录（required/reported 两级，字面量是编译期常量，只能证明代码在、不能证明参数 arm 了它，
+  参数那半仍归 `configs/daily-boot-args.json` 与 `set-carriers.ps1`）。`esp-write-round.ps1` 的 phase 0 现在会在写之前退：
+  FAIL-0b 丢掉批准参数、FAIL-0d 镜像里没有这条修复的代码，`-AllowCarrier` 是机主点名要挪这个旋钮时用（对齐 `-AllowTouchFlip`）。
+  `piano-audio-guard-recover=3` 进 required（ul113 PASS、ul102 会被退）。
+- 表：`acceptance-summary.ps1` 多两行「the flashed image carries the graded fixes / the approved daily arguments」，读
+  `logs\*-flash.log`；`ul110-acceptance.md` 里 arguments 那行已经从 ul112 那趟的真日志里读到 PASS，carries 那行等下一次写。
+- 测试：`tooling/native/tests/test-image-carriers.py` 九条全绿 —— 跨块 needle 只算一次、每条 required 逐个删掉必须变 MISSING 且退 3、
+  以及这次真正咬人的漂移：`set-carriers.ps1` 里有这条 carrier 但镜像目录里没有，或 writer 根本没调用检查器。
+- 板子（00:51）：ul113 的 maint-session 停在 esp-final 预检之后（备份/槽 CRC/store 都 ok），**ESP 没写**；LUN4 GPT 的 bit54 已写并回读。
+  现在 ssh 2222 超时、fastboot 空。镜像 `ul113-budget.img` `9f0af4137cecd1c2...` 两道新门都过，由 `flash-on-arrival` 盯 fastboot。
+
 ## 2026-12-04 21:0x ?????????????????backdrop-filter ????????????
 
 - ??? fixture ???"? backdrop-filter ????????"?????75% ????????????????????????? bar ??? frosted band ??????????????? repro ??????????????????????`?thin=1`?`#t1` ??? 25% ???????`#t2` ?????? 90 px?? `backdrop-filter: blur(16px)`??`?bars=0`????? fixture ?????????????????

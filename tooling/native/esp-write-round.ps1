@@ -4,7 +4,7 @@
 # -> console-captured first boot -> marker read back -> the diagnostics the caller asked for. -Board is the Wi-Fi address,
 # because after `fastboot reboot` the link-local 169.254.80.2 stops answering for minutes (logs/../../docs/results-2026-11-29-the-install-set-is-ul25-quiet-*.md).
 param([Parameter(Mandatory=$true)][string]$ESP,[Parameter(Mandatory=$true)][string]$Expect,[string]$Tag='ul',
-      [string]$Board='192.168.31.98',[string[]]$Diag=@('dpu-snapshot','shot'),[switch]$FromAbl,[switch]$AllowTouchFlip)
+      [string]$Board='192.168.31.98',[string[]]$Diag=@('dpu-snapshot','shot'),[switch]$FromAbl,[switch]$AllowTouchFlip,[switch]$AllowCarrier)
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $LOG = "logs\$Tag-flash.log"
 function L([string]$m) { Add-Content -Path $LOG -Value ((Get-Date -Format 'HH:mm:ss') + ' | ' + $m) }
@@ -30,7 +30,16 @@ $rec = 'out\persistent\' + $ESP.Replace('.img', '.json')
 if (Test-Path $rec) {
   $d = (& python tooling\k273\check-daily-args.py $rec 2>&1)
   L ('daily-args: ' + (($d | Select-Object -Last 1)))
+  # The approved daily set is a decision the owner made, and a rebuild inherits whatever the base had, so an argument that was
+  # dropped once stays dropped. Say so before the cable rather than after the boot.
+  if ($LASTEXITCODE -ne 0 -and -not $AllowCarrier) { L 'FAIL-0b the image drops an approved daily argument; rebuild with --arg, or pass -AllowCarrier when moving that knob is the point of the round'; exit 8 }
 } else { L 'daily-args: no build record beside the image, not checked' }
+# The arguments surviving a rebuild is one half of the story: the ESP builder also copies the previous ESP's payload, so
+# code can leave a build and take every later image with it. That is how the audio guard was absent from the unit every
+# fullscreen round was graded on, while its boot argument kept looking fine. Grade the bytes about to be written.
+$ic = (& python tooling\k273\check-image-carriers.py "out\persistent\$ESP" 2>&1)
+foreach ($line in $ic) { L ('image-carriers: ' + $line) }
+if ($LASTEXITCODE -eq 3 -and -not $AllowCarrier) { L 'FAIL-0d the image lacks a fix the rounds are graded on: rebuild the payload, or pass -AllowCarrier when the missing fix is the point of the round'; exit 7 }
 # The touch axis is the leg only a finger can grade, so it is the leg that ships wrong in silence: piano-touch-flip moved
 # four times and the reversed Y went back onto the board each time, because nothing compared the new image with the last
 # verdict a finger actually gave. Refuse the write when this image moves piano-touch-flip away from the newest measured-good

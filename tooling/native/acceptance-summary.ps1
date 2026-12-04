@@ -356,6 +356,30 @@ foreach ($cid in $carNames.Keys) {
   Add $carNames[$cid] $rowState @(($last -replace '\s+', ' '))
 }
 # --- end of the carrier reads ---
+
+# --- the image, graded before the cable ---
+# A carrier is read off a running board, so a board that never came back tells you nothing about the image you are about to
+# flash. esp-write-round grades the ESP's own bytes before it writes them and refuses on FAIL-0d; this row is that verdict in
+# the table, because "the sound fix walked off a rebuild" is a fact about an image, not about a boot.
+$ic = @(GrabFiles ('logs\' + $Stem + '*-flash.log') 'image carrier ')
+if (-not $ic) { Add 'the flashed image carries the graded fixes' 'missing' @('run tooling/k273/check-image-carriers.py out/persistent/<ESP>.img') }
+else {
+  $imiss = @($ic | Where-Object { $_ -match ': MISSING ' })
+  $icarry = @($ic | Where-Object { $_ -match ': CARRIED ' })
+  $istate = if ($imiss) { 'FAIL' } elseif ($icarry) { 'PASS' } else { 'missing' }
+  $ievid = @(($imiss + $icarry) | Select-Object -Last 3)
+  Add 'the flashed image carries the graded fixes' $istate $ievid
+}
+
+# The same shape for the arguments: the writer logs the approved-set verdict before it writes, and a dropped knob is a fact
+# about the image, not about the boot that followed it.
+$da = @(GrabFiles ('logs\' + $Stem + '*-flash.log') 'daily-args: ')
+if (-not $da) { Add 'the flashed image carries the approved daily arguments' 'missing' @('run tooling/k273/check-daily-args.py out/persistent/<ESP>.json') }
+else {
+  $dlast = ($da | Select-Object -First 1)
+  $dstate = if ($dlast -match 'MISSING') { 'FAIL' } elseif ($dlast -match 'PASS') { 'PASS' } else { 'missing' }
+  Add 'the flashed image carries the approved daily arguments' $dstate @($dlast)
+}
 $gvlines = @(GrabFiles ('logs\' + $Stem + '*.log') 'live text: |the driver at the stop: ')
 $gv = GuardVerdict $gvlines
 Add 'the driver names the side a silence sits on' $gv.State (@($gv.Why) + @($gvlines | Select-Object -Last 2))

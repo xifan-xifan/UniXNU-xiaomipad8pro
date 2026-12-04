@@ -172,3 +172,19 @@ Mac 构建机已对齐：~/Codex/upstream-tip 现在 checkout 到 piano-tip = 1f
 不要做：不要再给有副作用的脚本传 -?；不要用不带 -ConsoleLog 的 bootlog 判决；不要再重复证明"音频修复没上板"。
 
 00:5x 更正与进展（同一夜）：park 自己结束并落在 ABL fastboot，因为 ABL 把 slot a 的 retry 花光并标成 unbootable（retry 0、unbootable yes、successful no）- 这就是无人值守能用的门，代价是槽预算，用完必须修（fastboot --set-active=a 把 unbootable 清掉、retry 回到 7；successful 交给 maint-session 的 slot-success-crc）。ul113-budget.img 已在 Mac 建成并 scp 回 Windows，sha256 9f0af4137cecd1c25956804a42829524fb5340caa82db09bbdbaeaac757b3a1a（0083 kc + ul112 payload，store 仍是 linux_data LBA 117735999-124027647、seed b2583ea517732505）；建 ul113 需要 PIANO_UNIT_PROFILE=out/unit-profile/piano-7ccdd855-shim.json 与 --root-part linux_rootfs，否则 check_store_size 会按参考机几何报 117998394。maint-session 正在同一个 maintenance shell 里跑 maint-boot map backup slot-success-crc esp-final check maint-exit（--esp/--esp-final ul113-budget.img，日志 logs\ul113-maint.out）。
+
+## 2026-12-05 01:3x 快照（压缩后先读这段）
+目标不变：piano 原生 macOS 27.3 日用可接受 + HyperOS OS3.0.309.0.WPYCNXM 保留 + 无人值守双向切换；acceptance-summary 仍未盖章。
+本轮（主机侧，纯静态，已 push）：镜像级回归门。`configs/image-carriers.json` + `tooling/k273/check-image-carriers.py`（流式扫 ESP 字节，
+required 缺一条退 3）；`esp-write-round.ps1` phase 0 加 FAIL-0b（丢批准参数）/FAIL-0d（代码不在镜像里）与 `-AllowCarrier`；
+`configs/daily-boot-args.json` required 加 `piano-audio-guard-recover=3`；`acceptance-summary.ps1` 多两行；
+`tooling/native/tests/test-image-carriers.py` 九条全绿（含逐条 mutation、跨块计数、两个目录的 id 漂移、writer 是否真调用）。
+判决与证据见 `docs/results-2026-12-05-the-image-is-what-carries-a-fix-so-the-bytes-are-now-checked-before-the-cable-is.md`：
+ul102 两枚 needle 全缺，ul103/105/106/109 也缺 charger-hold，ul110/112/113 全 CARRIED —— 掉声是「镜像从来没带过 guard」，
+不是 guard 被改坏；而全屏腿一直在 ul102 上判分，所以那批 FAIL 读的是没有 guard 的驱动。
+板子：00:51 ul113 的 maint-session 停在 esp-final 预检之后，ESP 未写（备份/槽 CRC/store 三项 ok，LUN4 GPT bit54 已写并回读）；
+01:3x ssh 2222 超时、fastboot 空。`ul113-budget.img` `9f0af4137cecd1c25956804a42829524fb5340caa82db09bbdbaeaac757b3a1a` 两道新门都过，
+`flash-on-arrival -Esp out\persistent\ul113-budget.img -Expect <该 sha> -Tag ul113` 盯 fastboot，一出现就全自动写完并跑 set-carriers。
+白天窗口（09:00-22:00）四臂照旧：`-GlassAB`（玻璃那条现在有 `glass-arm.ps1` 的落地判决，两帧全同记 missing 而不是记结论）、
+`-FenceAB`、damage=0 臂（就在 ul113 的 payload 里）、触摸轴；掉声那条腿读 `machdep.piano_audio_ledger` 与 `; guard ` 尾巴。
+不要做：不要把「镜像里没有这条代码」再当成代码回归来查；不要在 esp-write-round 上随手加 `-AllowCarrier`。
