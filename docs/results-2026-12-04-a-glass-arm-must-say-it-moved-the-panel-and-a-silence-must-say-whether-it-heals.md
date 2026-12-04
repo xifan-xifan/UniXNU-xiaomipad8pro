@@ -35,3 +35,13 @@ Two frames that match pixel for pixel can only mean the flip never reached the c
 Host side: `tooling/native/tests/test-glass-arm.ps1` (new) pins the shared strings across the four files and runs the verdict on frames it draws itself - identical frames must read as a dud pair, a moved row must read as landed, and a missing frame must not read as a clean verdict. It passes, as do `test-flip-arm.ps1` and `test-acceptance-verdict.ps1`, and `acceptance-summary.ps1 -Prefix ul102acc` still builds its table (now 39 rows, the two new ones reading `missing`).
 
 **Built, to be run:** none of this has been on the tablet. As of 20:2x the board answers ping at 192.168.31.98 and the kernel is still printing its heartbeats on COM5 (last capture 20:03:18, uptime 27,902 s of one boot), port 2222 is closed, `fastboot` and `adb` are empty, and the console monitor does not answer `uptime` - the parked state that `docs/results-2026-12-04-the-console-monitor-goes-silent-in-the-parked-restart-so-the-unattended-door-needs-the-power-key.md` describes. The USB network function enumerates (USB\VID_1209&PID_0001&MI_06, link up) with the host self-assigned at 169.254.142.124, which is what the pair looks like when the tablet's userspace is gone: the ping answers because the stack is up, and nothing answers the rest.
+
+
+## 3. A live reading, 20:35, from the boot the owner was watching
+
+The kernel answers on COM5 while its userspace is gone, and one of its heartbeats is PianoPower's DSP line, which carries the three numbers the guard reads. Eight hours into this boot, with the panel on a bilibili session earlier in it:
+
+    PianoPower: [29851s] adsp: stage 20 (a channel up), slave-kernel 6, 0 fatal, 167789 doorbells, GLINK 395402 in 395274 out, channels 0x7, ..., link generation 0, quiet 0, client ports 0
+    PianoPower: [29851s] diag board: ... charger_pd up (generation 1)
+
+link generation 0, quiet 0,   fatal and a charger domain that never changed generation is the guard's own input saying nothing ever happened to it in this boot. That does not grade the dropout - nothing was playing when the line was read - but it removes the excuse of guessing: the heal stopwatch (heal:) and the arm that has to prove it landed are what this file asks for, not another theory about go_off.
