@@ -87,6 +87,11 @@ L ('the driver is running without damage copies: ' + (($Landed -replace '\s+', '
 $null = Start-Process $PS -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','tooling\native\capture-com.ps1','-Resident') -WindowStyle Hidden
 Start-Sleep -Seconds 6
 L 'resident console capture started for the arm'
+$a = @('-Tag', 'ul108dmg', '-Url', $Url, '-Toggles', 6, '-PeriodMs', 6000)
+L ('running the same round arm A ran: element-fullscreen-round ' + ($a -join ' '))
+& $PS -NoProfile -ExecutionPolicy Bypass -File tooling\native\element-fullscreen-round.ps1 @a 2>&1 |
+  ForEach-Object { Add-Content -Path $log -Value ('    ' + ($_ -replace '\s+', ' ')) }
+L ('element round (damage off) exit=' + $LASTEXITCODE + ' -> logs\ul108dmg-efsround.log')
 & $PS -NoProfile -ExecutionPolicy Bypass -File tooling\native\pulse-controls-check.ps1 -Tag ul108dmg -Board $Board -SshPort $SshPort -Ramp -Fullscreen 2>&1 |
   ForEach-Object { Add-Content -Path $log -Value ('    ' + ($_ -replace '\s+', ' ')) }
 L ('pulse controls (damage off) exit=' + $LASTEXITCODE)
@@ -97,7 +102,7 @@ foreach ($p in @(& Get-CimInstance Win32_Process -Filter "Name='powershell.exe'"
 
 foreach ($arm in @('ul106efs', 'ul108dmg')) {
   $src = @(Get-ChildItem ('logs\' + $arm) -Filter '*.log' -EA SilentlyContinue) + @(Get-ChildItem 'logs' -Filter ($arm + '*.log') -EA SilentlyContinue)
-  $lines = @($src | ForEach-Object { Select-String -Path $_.FullName -Pattern 'bars: |ramp|exponent|sound|the driver at the stop:' } | Select-Object -Last 4 | ForEach-Object { ($_.Line -replace '\s+', ' ') })
+  $lines = @($src | ForEach-Object { Select-String -Path $_.FullName -Pattern 'bars: |ramp|exponent|sound|band|glyph|audio|the driver at the stop:|verdict|FAIL|PASS' } | Select-Object -Last 4 | ForEach-Object { ($_.Line -replace '\s+', ' ') })
   Add-Content -Path 'logs\damage-ab.md' -Value ('- ' + $arm + ': ' + ($lines -join ' ;; '))
 }
 L 'comparison lines written to logs\damage-ab.md'
