@@ -12,7 +12,7 @@
 # only afterwards does the diagnostic set go on, because daily-checks voids a touch axis verdict while injection is live.
 param([string]$WaitTag = 'ul105wdt', [string]$Esp = 'out/persistent/ul106-touchinject.img',
       [string]$Expect = '4024e9077b92ae94b594b6f29265e7133c0bbad921202665b56351d2519f3383',
-      [string]$Url = 'https://www.bilibili.com', [int]$MaxHours = 26, [switch]$NoWrite)
+      [string]$Url = 'https://www.bilibili.com', [int]$MaxHours = 62, [switch]$NoWrite)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $started = Get-Date
