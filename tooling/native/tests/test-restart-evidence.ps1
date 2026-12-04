@@ -83,5 +83,23 @@ if ($suiteModes -notmatch 'ColdModes' -or $suiteModes -notmatch '-split') { Writ
 else { Write-Output '  ok   the cold doors are chosen and split per run' }
 if ($suiteModes.IndexOf("'shutdown','detached'") -lt 0) { Write-Output '  FAIL an unknown door name would reach the tablet instead of stopping the run'; $fail++ }
 else { Write-Output '  ok   an unknown door name stops the run before the tablet' }
+# The budget ul115 exists to arm: an argument in the ADT tail past the 1023-byte kern.bootargs clip arms nothing, so the
+# kernel's own line is the only proof. A bite is the safety net rather than the restart that was asked for, and a round that
+# reads it as a clean restart would let the acceptance pass report a door it never used.
+$armLine = 'piano-restart-failover: armed for the reboot_kernel restart: the tablet resets on its own if it is still here at 120 s'
+$hold    = 'piano-restart-failover: watchdog held from the restart''s start, petted only as its stages advance'
+$overrun = 'piano-restart-budget: the reboot_kernel restart begun at 96512 ms is 130000 ms past its 120 s budget; last stage completed: notify process exit'
+$bite    = 'piano-restart-budget: the watchdog is not petted any more, so its 32 s bite ends this restart'
+$echo    = 'piano-restart-failover: a restart that is still here 120 s later resets on its own (0: off)'
+Check 'a budget the watchdog ended' (Grade-Restart (Lines @($began, $stall, $torn, $flags, $opt0, $armLine, $hold, $overrun, $bite))).State 'BITTEN'
+Check 'the bite outranks the park it ends' (Grade-Restart (Lines @($opt0, $bite))).State 'BITTEN'
+Check 'the handler still outranks the bite' (Grade-Restart (Lines @($opt0, $bite, $handler))).State 'RESET'
+Check 'an armed budget is reported' (Grade-Restart (Lines @($began, $armLine))).Armed $true
+Check 'the boot echo is the budget being read' (Grade-Restart $echo).Armed $true
+Check 'a budget the kernel never read is unarmed' (Grade-Restart (Lines @($began, $opt0))).Armed $false
+if ($cbr -notmatch 'restart budget: ') { Write-Output '  FAIL the cold round never says whether the budget reached the kernel'; $fail++ }
+else { Write-Output '  ok   the cold round says whether the budget reached the kernel' }
+if ($cbr -notmatch 'piano-restart-failover: \(armed for the|a restart that is still here') { Write-Output '  FAIL the cold round does not look for the kernel''s own budget line'; $fail++ }
+else { Write-Output '  ok   the cold round looks for the kernel''s own budget line' }
 if ($fail) { throw ('restart evidence: ' + $fail + ' check(s) failed') }
 Write-Output 'restart evidence: all checks passed'

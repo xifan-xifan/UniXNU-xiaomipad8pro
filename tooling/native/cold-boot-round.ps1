@@ -145,7 +145,7 @@ if($Mode -ne 'abl'){
     ((& $fastboot -s $Serial reboot 2>&1) | Out-String) -split "`r?`n" | Where-Object { $_.Trim() } | ForEach-Object { "early: fastboot reboot $($_.Trim())" }
   }
 }
-$healthy=''; $store=''; $launchd=''; $armed=''; $inferred=''; $clSeen = 0; $clAt = $null
+$healthy=''; $store=''; $launchd=''; $armed=''; $inferred=''; $clSeen = 0; $clAt = $null; $budget=''
 $deadline=(Get-Date).AddSeconds($HealthySeconds)
 while((Get-Date) -lt $deadline){
   if(Test-Path $log){
@@ -153,7 +153,8 @@ while((Get-Date) -lt $deadline){
     if($t){ if(-not $armed   -and $t -match '(?m)^.*piano-boot-guard: armed:.*$'){ $armed=$Matches[0] }
             if(-not $store   -and $t -match '(?m)^.*NativeRamBlock: Data store state.*$'){ $store=$Matches[0] }
             if(-not $launchd -and $t -match '(?m)^.*piano-boot-guard: exec of launchd.*$'){ $launchd=$Matches[0] }
-            if(-not $healthy -and $t -match '(?m)^.*piano-boot-guard: healthy after.*$'){ $healthy=$Matches[0]; break } }
+            if(-not $healthy -and $t -match '(?m)^.*piano-boot-guard: healthy after.*$'){ $healthy=$Matches[0]; break }
+            if(-not $budget  -and $t -match '(?m)^.*piano-restart-failover: (armed for the|a restart that is still here).*$'){ $budget=$Matches[0] } }
   }
   # The gadget's CDC-ACM function re-enumerates mid-boot, and a capture that loses the handle mid-reset then never sees the
   # healthy line even though the boot completed (ul34x-cold2). Two minutes without a byte says "console lost", and the board
@@ -197,6 +198,7 @@ if (-not $healthy) {
 "armed:   $armed"
 "store:   $(if($store){ ($store -replace '^.*Data store state','Data store state').Substring(0,[Math]::Min(150,$store.Length)) }else{'MISSING'})"
 "launchd: $launchd"
+"restart budget: $(if($budget){ ($budget -replace '^.*piano-restart-failover','piano-restart-failover').Substring(0,[Math]::Min(150,$budget.Length)) }else'MISSING - the budget argument never reached PE_parse_boot_argn')"
 "healthy: $(if($healthy){$healthy}else{'MISSING'})"
 $r = SshRemote "date '+%F %T'; sysctl kern.boottime; sysctl -n machdep.piano_boot_guard; uptime; cd /Users/piano/Desktop; md5 $Marker.txt; ls | wc -l" 12
 if(-not $r.ok){ "READBACK FAILED after retries: $($r.text.Trim())"; "### round $Name FAIL no ssh read-back $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"; exit 1 }

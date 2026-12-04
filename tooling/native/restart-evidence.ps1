@@ -12,12 +12,19 @@
 #
 # A round that sees the opt-0 line and no handler line cannot become a boot, so it should say PARK and stop rather than
 # sit out its healthy window and let every later leg read "board unreachable".
+# The restart budget of k27 0080-0083 prints its own story, and two of its lines matter here. The arm line is the only
+# on-device proof that piano-restart-failover reached PE_parse_boot_argn: the argument can sit in the ADT tail, past the
+# 1023-byte kern.bootargs clip, and arm nothing at all - the park of 2026-12-05 02:15 read exactly like that. A bite is the
+# safety net, not the door: the board comes back on its own, but the restart itself never finished, so it cannot be graded
+# as the clean restart the acceptance pass asks for.
 function Grade-Restart([string]$text) {
   $t = if ($text) { $text } else { '' }
   $ms = [regex]::Match($t, 'Userspace teardown took: (\d+) ms').Groups[1].Value
   $reset = ($t -match 'piano-psci-halt: PE_halt_restart\(')
   $opt0 = ($t -match 'reboot: pid 1 launchd opt 0')
   $stall = ($t -match 'WAITING_ON_SHUTDOWN_STALL_REPORT -> TIMEOUT')
+  $armed = ($t -match 'piano-restart-failover: (armed for the|a restart that is still here)')
+  $bitten = ($t -match 'piano-restart-failover: PSCI SYSTEM_RESET|32 s bite ends this restart')
   $began = ($t -match 'shutdown DOMAIN_DEACTIVATE|System shutdown message')
   $why = ''
   $state = ''
@@ -25,6 +32,8 @@ function Grade-Restart([string]$text) {
     $state = 'BLIND'; $why = 'the console said nothing at all, so no claim about this restart is possible'
   } elseif ($reset) {
     $state = 'RESET'; $why = 'the restart reached the platform handler, which is the line that precedes PSCI SYSTEM_RESET'
+  } elseif ($bitten) {
+    $state = 'BITTEN'; $why = 'the budgeted restart did not finish and the watchdog ended it: the board comes back on its own, but this is the safety net rather than the restart that was asked for'
   } elseif ($opt0) {
     $state = 'PARK'; $why = 'launchd forced reboot(2) with opts 0 and it returned 0: a sync, not a restart, so the board stays alive without userspace until someone power-cycles it'
   } elseif ($stall) {
@@ -34,5 +43,5 @@ function Grade-Restart([string]$text) {
   } else {
     $state = 'NOT-STARTED'; $why = 'the console has no shutdown line at all, so the restart was never asked of the board'
   }
-  return [pscustomobject]@{ State = $state; Why = $why; TeardownMs = $ms }
+  return [pscustomobject]@{ State = $state; Why = $why; TeardownMs = $ms; Armed = [bool]$armed }
 }
