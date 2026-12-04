@@ -48,7 +48,7 @@ while ($true) {
   $done = @(); if ((Test-Path $WaitLog) -and (Get-Item $WaitLog).LastWriteTime -gt $started) { $done = @(Select-String -Path $WaitLog -Pattern 'chain done') }
   if ($done.Count -gt 0) { break }
   if (-not $NoWrite -and (Test-Path 'logs\ul106efs-efsround.log') -and ((Get-Item 'logs\ul106efs-efsround.log').LastWriteTime -gt $started)) {
-    $quiet = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -EA SilentlyContinue | Where-Object { $_.CommandLine -match 'chain-ul106\.ps1|capture-com\.ps1' })
+    $quiet = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -EA SilentlyContinue | Where-Object { $_.CommandLine -match 'chain-ul106\.ps1|capture-com\.ps1|resume-and-accept\.ps1|watch-and-resume\.ps1|element-fullscreen-round\.ps1|fullscreen-leg\.ps1|daily-checks\.ps1|esp-write-round\.ps1' })
     if ($quiet.Count -eq 0) { L 'the injection chain is no longer running and its round is on disk: taking the tablet'; break }
   }
   if ((Get-Date) -gt $deadline) { L ('give up: ' + $WaitLog + ' never reported its own end within ' + $MaxHours + ' h'); exit 4 }
