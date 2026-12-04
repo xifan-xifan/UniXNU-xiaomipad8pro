@@ -19,7 +19,8 @@
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'ctlpanel',
       [string]$Url = 'https://www.bilibili.com/video/BV1GJ411x7h7/', [string]$Control = 'volume',
       [switch]$Fullscreen, [int]$Cycles = 4, [int]$PeriodMs = 8000, [int]$ShotGapMs = 800, [int]$SettleS = 16,
-      [int]$LayoutWaitS = 12, [string]$HarnessSha = '', [string]$OutDir = 'out\shots')
+      [int]$LayoutWaitS = 12, [string]$HarnessSha = '', [string]$OutDir = 'out\shots',
+      [int]$FlipLossless = -1)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 if (-not $HarnessSha) { $HarnessSha = (Get-Content 'out\fs-loop\piano-fs-loop.sha256' -EA SilentlyContinue).Trim() }
@@ -34,6 +35,25 @@ function PullDir([string]$src, [string]$dst) { (& scp -P $SshPort -i $KEY -o Str
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Remove-Item $log -ErrorAction SilentlyContinue
 $dir = '/Users/Shared/' + $Tag + '-ctl'
+# -FlipLossless 0|1 moves the '&BGA' plane-0 flips between PianoDpu and the copier at run time
+# (machdep.native_gop_flip_lossless, NativeGopDisplay.cpp:693), so one boot compares a flipped
+# frame with a copied one: same page, same shape, same clock, no reflash. The arm is only worth
+# its number while the switch is really holding, so the boot's own flip line is read before and
+# after the round and the arm names the state it measured.
+$flipBefore = 'unset'
+function FlipLine { (((Board 'log show --style compact --last boot --predicate ''eventMessage CONTAINS "swaps flipped"'' 2>&1 | tail -1') -replace '\s+', ' ').Trim()) }
+function Restore-Flip {
+  if ($FlipLossless -ge 0 -and $flipBefore -match '^[0-9]+$' -and $flipBefore -ne [string]$FlipLossless) {
+    L ('flip arm: put back to ' + ((Board ('sysctl -w machdep.native_gop_flip_lossless=' + $flipBefore + ' 2>&1 | tail -1')) -replace '\s+', ' '))
+  }
+}
+if ($FlipLossless -ge 0) {
+  $flipBefore = ((Board 'sysctl -n machdep.native_gop_flip_lossless 2>&1 | tail -1') -replace '\s+', ' ').Trim()
+  if ($flipBefore -notmatch '^[0-9]+$') { L ('flip arm: FAIL - machdep.native_gop_flip_lossless is not there (' + $flipBefore + '), so this boot is not in flip mode and the arm would measure nothing'); exit 1 }
+  L ('flip arm: machdep.native_gop_flip_lossless was ' + $flipBefore + ', asking for ' + $FlipLossless + ': ' + ((Board ('sysctl -w machdep.native_gop_flip_lossless=' + $FlipLossless + ' 2>&1 | tail -1')) -replace '\s+', ' '))
+  L ('flip arm said: ' + ((Board 'log show --style compact --last boot --predicate ''eventMessage CONTAINS "plane-0 flips"'' 2>&1 | tail -1') -replace '\s+', ' '))
+  L ('flip counters at the start: ' + (FlipLine))
+}
 L ('=== control-on-panel ' + $Tag + ' on ' + $Board + ': ' + $Url + ' (control "' + $Control + '", fullscreen ' + $Fullscreen + ', ' + $Cycles + ' cycles every ' + $PeriodMs + ' ms, shot every ' + $ShotGapMs + ' ms) ===')
 
 $have = ((Board '/usr/bin/shasum -a 256 /Users/Shared/piano-fs-loop 2>/dev/null || echo missing') -split ' ')[0]
@@ -108,6 +128,7 @@ foreach ($a in $attempts) {
   elseif ($dt -ge 5 -and $dt -le 7) { $hidden += $a.file }
 }
 L ('phases: ' + $shown.Count + ' shown shot(s), ' + $hidden.Count + ' hidden shot(s) of ' + $attempts.Count + ' taken')
+Restore-Flip
 if ($shown.Count -lt 1 -or $hidden.Count -lt 1) { L 'verdict: FAIL - the burst did not cover both phases, so the panel cannot be graded this round'; exit 1 }
 $grade = Str (& python 'tooling\native\control-box.py' '--view' $viewArgs '--css' $css '--peers' $peers '--shown' ($shown | Select-Object -First 4) '--hidden' ($hidden | Select-Object -First 4) 2>&1)
 L ('control box: ' + $name + ' css ' + $css + '; peers ' + (@($peers -split ';').Count) + ' box(es)')
@@ -116,6 +137,8 @@ $state = 'UNKNOWN'
 if ($grade -match 'verdict: PASS') { $state = 'PASS' } elseif ($grade -match 'verdict: FAIL') { $state = 'FAIL' }
 $where = 'a windowed page'
 if ($Fullscreen) { $where = 'element fullscreen' }
+if ($FlipLossless -ge 0) { L ('flip counters at the end: ' + (FlipLine)) }
+Restore-Flip
 L ('bar on the panel: ' + $state + ' - ' + $name + ' graded over ' + $where)
 L '=== control-on-panel done ==='
 if ($grade -match 'verdict: PASS') { exit 0 }

@@ -345,6 +345,28 @@ else { Add 'the fullscreen animation never blanks the panel' 'missing' ($anim | 
 # Transparency on and off, compared profile by profile.
 $gArm = @(GrabFiles ('logs\' + $Stem + '*-glass*-fsleg.log') 'animation buckets:|animation: ')
 Add 'the same churn with the glass effect on and off' $(if ($gArm) { 'evidence' } else { 'missing' }) ($gArm | Select-Object -Last 4)
+# 2026-12-04: the bar that only shows under the pointer has two delivery paths behind it, and the flip
+# A/B says which one loses it. Correct pixels cannot depend on whether PianoDpu or the copier put the
+# frame up, so both arms passing is the row and one arm failing names the path instead of the mood.
+# --- the flip arm verdict
+function FlipArm([string[]]$lines) {
+  $out = [pscustomobject]@{ State = 'missing'; Why = 'no flip A/B line in this pass' }
+  $arms = @($lines | Where-Object { $_ -match 'flip A/B \((flipped|copied)\): ' })
+  if ($arms.Count -lt 2) { $out.Why = 'both arms have to report, flipped and copied; only ' + $arms.Count + ' did'; return $out }
+  $bad = @($arms | Where-Object { $_ -notmatch ': PASS' })
+  $gone = @($bad | Where-Object { $_ -match '\(flipped\)' })
+  $out.State = 'PASS'; $out.Why = $arms.Count.ToString() + ' arms reported, neither lost the bar'
+  if ($bad.Count) {
+    $out.State = 'FAIL'
+    if ($gone.Count) { $out.Why = 'the bar does not reach the panel while PianoDpu is flipping it, and the copy arm says where to look' }
+    else { $out.Why = 'the flipped arm shows the bar and the copied arm does not, so the copier is the one losing it' }
+  }
+  return $out
+}
+# --- end of the flip arm verdict ---
+$fArms = GrabFiles ('logs\' + $Stem + '*-daily.log') 'flip A/B '
+$fArmV = FlipArm (@($fArms | ForEach-Object { ('' + $_ -replace '^\s*', '') }))
+Add 'the page raises its own bar on the panel, flipped and copied' $fArmV.State (@($fArms | Select-Object -Last 2) + @($fArmV.Why))
 
 # Legs that ended non-zero, whatever they were.
 $bad = GrabFiles ('logs\' + $Stem + '-suite.log') 'exit=1|failures=[1-9]'

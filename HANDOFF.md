@@ -1,3 +1,11 @@
+## 2026-12-04 19:0x 白控件与拖动闪烁有了同一个解释：flip 模式下**光标在屏上时改用拷贝**，而这条 A/B 一次开机就能测完
+
+- 机主两条新观察把解释收窄到一条：白色控件只有光标压上去才出现；**拖动鼠标时屏幕闪烁、停手就不闪**。驱动自己在 flip 模式下就是这么干的——`NativeGopDisplay.cpp:14` 写"光标在屏上就拷贝"，`:2325` 数 `fFlipCopies`，周期行里那句 `a cursor was on the panel: %llu`（`:1488-1490`）就是这条规则的计数器。flip 把 surface 直接交给 DPU、这里什么都不合成；拷贝是**我们这个驱动自己合成面板**。两条路径对面板内容的责任不同，而选哪条只看光标在哪——"指上去才看得见"与"拖动时来回闪"就是这么读出来的。
+- **不用多发一枚镜像**：`machdep.native_gop_flip_lossless`（`:693`，本机启动词 `...-flip-lossless=1` 播种）能在运行中把 `&BGA` 帧在 PianoDpu 与拷贝之间来回切；27.3 上 WindowServer 的 framebuffer 就是 `&BGA`，所以写 0 ≈ 全部走拷贝，写 1 回到 flip。A/B 同一次开机、同一页面、同一播放器状态， ul110 这种变体因此根本不需要发。
+- 落地的臂：`control-on-panel-check.ps1 -FlipLossless 0|1`（sysctl 不在就 FAIL——ul49 那次"臂没落地"的教训；开始/结束各读一次驱动自己的 flip 计数；**所有出口**都写回原值）；`daily-checks.ps1 -FlipAB` 在元素全屏里跑两臂并各打印一行 `flip A/B (flipped|copied): ...`；验收表新增一行 `the page raises its own bar on the panel, flipped and copied`（两条路径都该显示，单臂 FAIL 就点名是 flip 还是拷贝丢了控件）；`overnight-suite.ps1` 已经把 `-FlipAB` 排进日常腿；`tooling/native/tests/test-flip-arm.ps1` 钉住三处共享字符串与判决的六种读数。
+- 顺手抓到一处老伤：`daily-checks.ps1` 的 alpha 斜坡那行读的是 `'logs' + $rTag + '-pulse.log'`（少了分隔符，落到工作目录），所以**验收表里 `a control shows the alpha the page asked for` 从来就没可能找到证据**——它一直是 missing 而不是 FAIL 的原因在此，已修。
+- 板子现状（三条通道都亲自试过）：`ping` 通，2222 关、`adb`/`fastboot` 空、USB 用户管道无响应，串口捕获 18:33 之后一个字节都没有（之前每 5 s 的 A830/PianoPower 心跳整段消失）。**内核活着、上面全没了**，软件够不着，唯一动作仍是长按电源 15-20 s 再短按。上一轮的 `swap_wait ... 0xe00002d5` 洪水（12-03，10 分钟 1000 次超时）在今天的三段捕获里 0 次，今天这次停摆不是那个。
+- 掉声这一条没有动驱动：`AudioLive.c:2152` 的锁存只在电源转换失败时进入，而 ul102→ul105 只换内核集合、kext 集与 trustcache 逐字节未变，所以"以前修过的东西又回来了"不太可能是 kext 回退；`the driver at the stop:` 那行已经带 `piano-audio-sleep-ready` 读数，等一次真的掉声来点名是驱动锁住还是页面没重开。音频仍按 09:00-22:00 测。
 ## 2026-12-04 18:1x 白色控件的第三种解释有了自己的臂：ul108-damage0（damage 拷贝关掉），链子已排好
 
 - 机主的两条都在等读数：切全屏动画卡、切几次之后没声（且这问题"以前修过"）；白色控件不悬停不上屏。前一小时已经排掉两条解释——玻璃（页面 `backdrop-filter: none`）与 alpha 斜坡（0.8 立方也还看得见），剩下的第三种是 **damage 拷贝只重算脏区**（`NativeGopDisplay.cpp:960`，2026-11-12 起默认开）：脏区没带上的那一块永远不被写，鼠标一移过去逼出一趟覆盖它的 swap 就出现了，这与"拖鼠标时整屏闪"是同一个规则。判据与臂的说明见 `docs/results-2026-12-04-the-defer-arm-did-not-fail-to-land-because-flip-mode-picks-the-completion-rule.md`。

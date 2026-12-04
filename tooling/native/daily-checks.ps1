@@ -5,7 +5,7 @@
 # -Audio picks the two legs that make sound; the owner's quiet hours still hold them. -NowAudio is the owner saying out loud
 # that sound is fine right now, and it is the only way to run them outside 09:00-22:00.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'daily', [switch]$Audio, [switch]$NowAudio,
-      [switch]$Fullscreen, [switch]$Pulse, [switch]$Ramp, [switch]$Controls, [int]$Toggles = 6)
+      [switch]$Fullscreen, [switch]$Pulse, [switch]$Ramp, [switch]$Controls, [switch]$FlipAB, [int]$Toggles = 6)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
@@ -421,7 +421,7 @@ if ($Pulse) {
 # ramp replaces the three treatments rather than adding to them.
 if ($Ramp) {
   $rTag = $Tag + '-plramp'
-  $rLog = 'logs' + $rTag + '-pulse.log'
+  $rLog = 'logs\' + $rTag + '-pulse.log'
   Remove-Item $rLog -ErrorAction SilentlyContinue
   & tooling\native\pulse-controls-check.ps1 -Board $Board -SshPort $SshPort -Tag $rTag -Ramp | Out-Null
   $rv = ((Get-Content $rLog -ErrorAction SilentlyContinue | Select-String -Pattern 'verdict: ' | Select-Object -Last 1) -join '')
@@ -449,5 +449,25 @@ if ($Controls) {
     L ('page bar on the panel (' + $arm[0] + '): ' + $cs + ' | ' + $cd)
   }
 } else { L 'real-page bar round: not asked for (-Controls)' }
+# 13d. The owner's bar is invisible until the pointer is on it, and flip mode turns every flip into a
+# copy for as long as a cursor is on the panel - the period line counts exactly that (fFlipCopies with
+# "a cursor was on the panel: %llu", NativeGopDisplay.cpp:1488-1490, counted at :2325). The two paths
+# disagree about the panel by construction: a flip hands the surface to the DPU, a copy composes the
+# panel itself. A bar that survives one and not the other reads from the chair as "it appears when the
+# pointer gets there". One boot answers which, because machdep.native_gop_flip_lossless moves '&BGA'
+# frames between the two without a reflash: same page, same shape, same clock, same grader.
+if ($FlipAB) {
+  foreach ($arm in @(@('flipped', 1), @('copied', 0))) {
+    $fTag = $Tag + '-ctlf-' + $arm[1]
+    $fLog = 'logs' + $fTag + '-ctlpanel.log'
+    Remove-Item $fLog -ErrorAction SilentlyContinue
+    & tooling
+ative\control-on-panel-check.ps1 -Board $Board -SshPort $SshPort -Tag $fTag -Fullscreen -FlipLossless $arm[1] | Out-Null
+    $bs = ((Get-Content $fLog -ErrorAction SilentlyContinue | Select-String -Pattern 'bar on the panel: ' | Select-Object -Last 1) -join '')
+    $fl = ((Get-Content $fLog -ErrorAction SilentlyContinue | Select-String -Pattern 'flip counters at the end: ' | Select-Object -Last 1) -join '')
+    $fs = 'UNKNOWN'; if ($bs -match 'bar on the panel: PASS') { $fs = 'PASS' } elseif ($bs -match 'bar on the panel: FAIL') { $fs = 'FAIL' }
+    L ('flip A/B (' + $arm[0] + '): ' + $fs + ' | ' + (($fl -replace '^.*flip counters at the end: ', '') -replace '^\s*', ''))
+  }
+} else { L 'flip A/B: not asked for (-FlipAB)' }
 
 L '=== daily checks done ==='
