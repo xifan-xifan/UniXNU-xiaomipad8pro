@@ -1,3 +1,11 @@
+## 2026-12-05 07:3x 板子还停着，就把能钉的先钉死：ul122 的源码与主机全绿的这一份逐字节相同；玻璃那条猜测有了机制解释
+
+- 校验清单跑了一遍权威入口：Windows 侧没有可用的 `scripts/ci/self-tests.py`（`os.killpg` 是 POSIX），所以按目录跑了 `tooling/native/tests` 全部 39 项——38 绿，唯一的红 `test_mic_diag.py` 是 `self-tests.skip` 里记了 `ARGS` 的取参检查器（要 recorded fixture），不是回归。
+- 上游现状核实：`upstream/main` 的 tip 就是我们的 merge-base `5ba8df86`（11-29），`HEAD` 领先 2507、落后 0；剩下的 `pr/10`（SoftwareAES，树里已有）、`pr/11`（AppleKeyStoreState，我们不需要）、`pr/12`（NativeSandboxGrantProcess 逗号列表）都还是上游没合的 PR，没有待合并的上游改动。
+- 源码可复现性：Mac 构建树那批未提交的改动用 git blob 哈希逐个对上我们 HEAD（`AudioLive.c 77e52eea`、`AudioLive.h 597f9037`、`AudioDsp.cpp 47609fc8`、`live_host.c 655d4427`、`PianoDwc3.cpp b8b19a13`、`image-carriers.json 21101fac`），Mac 上比 HEAD 多的只有 13 行更旧的工具文本，已被这里取代，没有需要捞回来的唯一副本；`run-audio-host.sh` 就在这份文件上跑完，0 FAIL / 17 PASS / `PASS live: 1030388 checks`。
+- 玻璃特效为什么注定只改到时钟：`docs/drivers/soft-metal.md` §11 写死了这个杠杆——Reduce Transparency 只让 **AppKit** 的 visual-effect 视图变不透明，WebKit 不会因为系统偏好去掉页面自己的 `backdrop-filter` 层（页面得用 `prefers-reduced-transparency` 自己声明，bilibili 没有）。所以 04:04 那六个像素就是机制允许的全部效果，不是设置没生效。白色控件继续由 `control alpha coverage:` 与 streamed-clip 那两臂量。详见 `docs/results-2026-12-05-reduce-transparency-only-reaches-appkit-and-the-staged-collection-is-the-source-the-host-suite-passes.md`。
+- 板子侧不变：parked-alive，`fastboot devices` 空、adb 空，串口照旧打 R3a/R3b（常驻抓取这一段已长到 2.5 MB，证明抓取修好了）。三枚 watcher 在表（arrival 预算到 22:2x、suite `-WaitMinutes 860`、音频腿守白天窗口），长按电源之后全自动。
+
 ## 2026-12-05 07:2x 那一发 parked-alive 出不来：console reset 被收下但没有结束这次启动；常驻抓取的监管进程会自我复制，已修并 push
 
 - 04:46 的 parked-alive 到 07:08 仍是"内核活、用户态没"。`park-exit.ps1 -Send` 在 07:08:51 把 reset 发到控制台，串口照旧每 500 ms 打 R3a/R3b，但 **uptime 一路涨**：06:57 是 11153 s，07:18 是 12231 s——这次启动根本没结束。原因清楚：机上这一发早于 door（door 正是为此而生），控制台那条 reset 走进来之后没法把重启交给看门狗，于是留在原地。ul122 带 door，之后再遇到 park 能自己咬；**这一次只剩长按电源 15–20 s 这一条路**，不重复发命令。
