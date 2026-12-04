@@ -96,8 +96,10 @@ $gk = $car.IndexOf('function Grade-Carrier')
 $gz = $car.IndexOf('if ($SelfTest)')
 if ($gk -lt 0 -or $gz -le $gk) { throw 'the carrier grader is no longer marked in set-carriers.ps1' }
 . ([scriptblock]::Create($car.Substring($gk, $gz - $gk)))
+# The present sample has to print the argument itself, because that is the case being graded: a driver line that names its own
+# argument (the charger line and the late-stop rule line both do) is proof even when the boot-argument view is the 1024-byte clip.
 $clipEntry = [pscustomobject]@{ id = 'x'; find = 'the driver line'; boot_arg = 'piano-audio-guard-recover=3';
-  proof = ''; control = 'PianoAudio'; present = 'PianoAudio: the driver line'; absent = 'PianoAudio: mode: live' }
+  proof = ''; control = 'PianoAudio'; present = 'PianoAudio: the driver line (piano-audio-guard-recover=3)'; absent = 'PianoAudio: mode: live' }
 $clipState = (Grade-Carrier $clipEntry '' ([string]$clipEntry.absent) $true 1021).State
 if ($clipState -ne 'NOT RECORDED') { throw ('a clipped argument view grades as ' + $clipState + ', which reads as a fix that was never asked for') }
 $shortState = (Grade-Carrier $clipEntry '' ([string]$clipEntry.absent) $true 200).State

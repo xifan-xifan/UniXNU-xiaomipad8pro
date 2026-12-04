@@ -83,8 +83,14 @@ board_ids = set(re.findall(r"id = '([a-z0-9-]+)'", ps))
 image_ids = {e["id"] for e in REQUIRED + SPEC.get("reported", [])}
 check("every board-side carrier has an image-side needle", board_ids and board_ids <= image_ids,
       "missing from configs/image-carriers.json: " + ", ".join(sorted(board_ids - image_ids)))
-check("no image-side id the board never grades", image_ids <= board_ids,
-      "unknown to set-carriers.ps1: " + ", ".join(sorted(image_ids - board_ids)))
+# Two ids name a line that only prints on a restart (the console reset's watchdog door and reboot_kernel's arm line), so a
+# healthy boot cannot be asked about them and a board carrier would cry wolf: the bytes are the proof for those, and they are
+# exempt by name. A required daily fix may never be one of them, and that is graded here too.
+restart_only = {"restart-arm-trace", "console-reset-door"}
+check("no image-side id the board never grades", image_ids - board_ids <= restart_only,
+      "unknown to set-carriers.ps1: " + ", ".join(sorted(image_ids - board_ids - restart_only)))
+check("a daily fix is never exempt from the board", not restart_only & {e["id"] for e in REQUIRED},
+      "required ids exempted from the board catalogue: " + ", ".join(sorted(restart_only & {e["id"] for e in REQUIRED})))
 
 # The gate has to be wired into the only path that writes an ESP, or it is documentation.
 writer = (ROOT / "tooling" / "native" / "esp-write-round.ps1").read_text(encoding="utf-8")
