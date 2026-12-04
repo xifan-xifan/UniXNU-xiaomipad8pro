@@ -36,13 +36,16 @@ if ((Get-Item $record).LastWriteTime -lt $started.AddMinutes(-5)) {
 }
 L ('acceptance record is in: ' + (((Get-Content $record | Select-String -Pattern '^OPEN: ' | Select-Object -First 6) -join ' ;; ') -replace '\s+', ' '))
 # Which way the glass maps, read off the driver's own line, because the press point has to agree with it.
-$flip = $false; $flipLine = ''
+# The press point is in panel pixels and this unit's glass is mounted with Y reversed, so guessing wrong presses the mirrored
+# row. The grep below looks for what PianoTouch prints ("orientation: flip X 0, Y 1"); when no capture covers the
+# boot, the build-time truth is used instead of a coin flip: PIANO_TOUCH_INVERT_Y=1, and flip Y 1 in every log.
+$flip = $true; $flipLine = ''
 $cons = Get-ChildItem logs\usb-console -Filter '*.log' -Recurse -EA SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 3
 foreach ($c in $cons) {
-  $m = (Select-String -Path $c.FullName -Pattern 'piano-touch-flip X (0|1), Y (0|1)' | Select-Object -Last 1)
+  $m = (Select-String -Path $c.FullName -Pattern 'orientation: flip X (0|1), Y (0|1)' | Select-Object -Last 1)
   if ($m) { $flipLine = ($m.Line -replace '\s+', ' '); $flip = ($m.Matches[0].Groups[2].Value -eq '1'); break }
 }
-L ('flip read from the console: ' + $(if ($flipLine) { $flipLine + ' -> -FlipY ' + $flip } else { 'nothing found, the round will log its own press point' }))
+L ('flip read from the console: ' + $(if ($flipLine) { $flipLine + ' -> -FlipY ' + $flip } else { 'no orientation line in the captured console, so this unit''s build-time truth stands (PianoTouch is built with PIANO_TOUCH_INVERT_Y=1 and every boot log reads flip X 0, Y 1) -> -FlipY True' }))
 if (-not $NoWrite) {
   L ('writing the injection set: ' + $Esp)
   & $PS -NoProfile -ExecutionPolicy Bypass -File tooling\native\esp-write-round.ps1 -ESP $Esp -Expect $Expect -Tag ul106inj -FromAbl 2>&1 |
