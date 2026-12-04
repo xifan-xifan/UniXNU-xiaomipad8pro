@@ -155,3 +155,8 @@ the only thing they are waiting on is the panel.
 ## 2026-12-04 22:5x 补：三扇进 fastboot 的门都实测关着
 见 docs/results-2026-12-04-three-software-doors-into-abl-fastboot-all-came-back-as-the-installed-system.md。ul110 已就绪未刷；唯一缺口是一次物理断电进 fastboot，之后 esp-write-round -FromAbl 接手。
 
+TASK.md - 2026-12-04 23:55 快照（压缩后先读这段）
+目标不变：piano 原生 macOS 27.3 日用可接受 + HyperOS OS3.0.309.0.WPYCNXM 保留 + 无人值守双向切换；判据 tooling/native/acceptance-summary.ps1，全部条目仍未盖章。
+已达成（本轮）：ul110-audioguard（音频保护，ESP d1532bc6...）第一次真正上板并开机，串口与校验台账都读到 guard；校验台账四类"读空"修完（12 个主机测试全绿，提交 48c5e437..c25bdce2）；ul112-damage0（白控件臂，sha 0507920d...）已构建并 scp 回 out/persistent。
+下一步（按序）：1) 板子若又停在半重启，先等它自己回；2) 早上窗口跑 tooling/native/fullscreen-leg.ps1 -GlassAB -FenceAB 与 overnight-suite -Legs all（09:00-22:00 才允许出声）；3) 白控件 A/B：fastboot 一出现就 flash-on-arrival/esp-write-round -FromAbl 刷 ul112-damage0，然后 set-carriers -ConsoleLog <本轮抓取>；4) 写 k27 0083（重启喂狗总预算 = piano-restart-failover 秒数，超了就停止喂狗让 32 s 咬）：见 docs/results-2026-12-04-midnight-a-restart-asked-for-on-ul110-parks-the-board-twice-and-no-watchdog-bites.md 最后一节，Mac 上 K27_DIR/PIANO_K27_TREE 树 + tooling/k273/prepare-k27-tree.sh 重编，内核约 1.5-2 h。
+不要做：不要重复证明"音频修复没上板"（已上板）；不要用不带 -ConsoleLog 的 bootlog 判决；不要在 fastboot 之外重写 GPT/Data。
