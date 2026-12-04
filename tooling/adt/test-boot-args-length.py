@@ -225,6 +225,29 @@ def test_daily_combo():
     print('PASS y12u fixed 120/144 ESP replay keeps the installed USB arguments visible')
 
 
+def test_restart_failover_stays_on_the_loader_line():
+    # k27 0079 reads piano-restart-failover with PE_parse_boot_argn, before the ADT tail has been merged, so a
+    # restart budget that lands in the tail is a budget that was never armed. The park of 2026-12-05 02:15 is the
+    # reason this is worth a test: the restart was asked for, armed nothing, and the board stayed alive.
+    for word in ('piano-restart-failover=90', 'piano-restart-failover-panic=1'):
+        assert not ba.movable_long(word), word
+    base = [OPT_IN, 'piano-restart-failover=90', 'piano-restart-failover-panic=1',
+            'piano-audio-guard-recover=3', 'native-gop-display-night-shift=1',
+            'test-prefix=' + 'x' * 860, SMP]
+    line, tail = ba.fit(base, 'macos', force=True)
+    assert 'piano-restart-failover=90' in line, line
+    assert 'piano-restart-failover-panic=1' in line, line
+    assert 'piano-audio-guard-recover=3' in tail, tail
+    assert 'native-gop-display-night-shift=1' in tail, tail
+    adt = ba.with_set(ba.tiny_adt(), 'macos', tail)
+    full, status = ba.merged(' '.join(line), adt)
+    assert status == 'appended', status
+    clip = ba.legacy_clip(full.encode()).decode().split()
+    assert 'piano-restart-failover=90' in clip, clip
+    assert 'piano-restart-failover-panic=1' in clip, clip
+    print('PASS restart failover budget stays on the loader line and inside the legacy clip')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--qual-record', type=Path, help='record from an existing RAM qualification image')
@@ -235,6 +258,7 @@ def main():
     test_adt_bounds()
     ba.test_userland_visibility()
     test_identity_overlay()
+    test_restart_failover_stays_on_the_loader_line()
     test_daily_combo()
     if args.qual_record:
         test_qual(args.qual_record)

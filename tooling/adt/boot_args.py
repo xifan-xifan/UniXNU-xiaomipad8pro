@@ -67,6 +67,10 @@ LEGACY_READERS = {
     'Turnip surface residency': ('piano-surface-residency',),
     'Turnip BO clear': ('piano-tu-bo-clear',),
     'settime.sh': ('droidvm-utc', 'droidvm-tz'),
+    # k27 0079's failover is read by the kernel itself (machine_routines.c reads piano-restart-failover once, early,
+    # while the restart budget of 0083 then depends on it), so an armed budget has to be in the loader line rather than
+    # somewhere the merge may not have reached yet.
+    'k27 0079 restart failover': ('piano-restart-failover', 'piano-restart-failover-panic'),
 }
 SHORT_READERS = {'NativeSoftMetal', 'NativeAdrenoMetal'}  # pass 1023 bytes to sysctl, including the NUL
 LEGACY_KEYS = {key for keys in LEGACY_READERS.values() for key in keys}
