@@ -20,10 +20,11 @@ function L([string]$m) { $line = (Get-Date -Format 'MM-dd HH:mm:ss') + ' | ' + $
 # What the four doors say, graded into one state. The console is counted because a parked board is not a dead one: its kernel
 # keeps logging, and the difference decides whether a reset is worth asking for at all.
 function Classify-Board {
-  param([bool]$Fastboot, [bool]$Ssh, [bool]$Adb, [int]$ConsoleBytes)
+  param([bool]$Fastboot, [bool]$Ssh, [bool]$Adb, [int]$ConsoleBytes, [bool]$ConsoleReadable = $true)
   if ($Fastboot) { return [pscustomobject]@{ State = 'abl'; Wording = 'the unit is in ABL fastboot, where the ESP is writable and no reset is needed' } }
   if ($Ssh) { return [pscustomobject]@{ State = 'macos'; Wording = 'macOS answers on ssh, so this is not the parked state' } }
   if ($Adb) { return [pscustomobject]@{ State = 'android'; Wording = 'HyperOS answers on adb' } }
+  if (-not $ConsoleReadable) { return [pscustomobject]@{ State = 'console-locked'; Wording = 'no door answers and the console port would not open even after the pause marker, so the board cannot be graded from the console' } }
   if ($ConsoleBytes -gt 0) { return [pscustomobject]@{ State = 'parked-alive'; Wording = ('no door answers and the console still wrote ' + $ConsoleBytes + ' B: a kernel with no userspace') } }
   return [pscustomobject]@{ State = 'dark'; Wording = 'nothing answers and the console wrote nothing: the board is off, asleep or unplugged, and a reset verb would be a guess' }
 }
@@ -61,6 +62,7 @@ if ($SelfTest) {
   $t += ,@((Classify-Board -Fastboot $false -Ssh $true -Adb $false -ConsoleBytes 0).State, 'macos')
   $t += ,@((Classify-Board -Fastboot $false -Ssh $false -Adb $true -ConsoleBytes 0).State, 'android')
   $t += ,@((Classify-Board -Fastboot $false -Ssh $false -Adb $false -ConsoleBytes 4096).State, 'parked-alive')
+  $t += ,@((Classify-Board -Fastboot $false -Ssh $false -Adb $false -ConsoleBytes 0 -ConsoleReadable $false).State, 'console-locked')
   $t += ,@((Classify-Board -Fastboot $false -Ssh $false -Adb $false -ConsoleBytes 0).State, 'dark')
   $bad = @($t | Where-Object { $_[0] -ne $_[1] })
   $leaf = 'parkexit-selftest-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.img'
@@ -86,15 +88,20 @@ if ($Board) {
   $ssh = ((& ssh -n -p $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$UKH -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=6 ('root@' + $Board) 'uptime' 2>&1) | Out-String)
 }
 $bytes = 0
+$bytes = 0
+$consoleReadable = $true
+# The same call the other rounds use: it announces itself with the pause marker the resident capture watches, so it can open the
+# port while a capture is running, and it collects everything the port said - which in a parked boot is the kernel's own log.
+$tmp = Join-Path $env:TEMP ('park-exit-console-' + (Get-Date -Format 'HHmmss') + '.log')
+Remove-Item $tmp -ErrorAction SilentlyContinue
 try {
-  $sp = New-Object IO.Ports.SerialPort($Port, 921600, 'None', 8, 'One')
-  $sp.ReadTimeout = 1000; $sp.Open()
-  $sp.WriteLine('')
-  $end = (Get-Date).AddSeconds($ConsoleSeconds)
-  while ((Get-Date) -lt $end) { try { $line = $sp.ReadLine(); $bytes += $line.Length + 1 } catch { } }
-  $sp.Close()
-} catch { L ('the console on ' + $Port + ' did not open: ' + $_.Exception.Message) }
-$state = Classify-Board -Fastboot ($fw -match 'fastboot') -Ssh ($ssh -match 'load averages') -Adb ($adb -match '\sdevice(\s|$)') -ConsoleBytes $bytes
+  & (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line 'uptime' -WaitSeconds $ConsoleSeconds -OutFile $tmp | Out-Null
+  if (Test-Path $tmp) { $bytes = (Get-Item $tmp).Length }
+} catch {
+  $consoleReadable = $false
+  L ('the console on ' + $Port + ' would not open even with the pause marker: ' + $_.Exception.Message)
+} finally { Remove-Item $tmp -ErrorAction SilentlyContinue }
+$state = Classify-Board -Fastboot ($fw -match 'fastboot') -Ssh ($ssh -match 'load averages') -Adb ($adb -match '\sdevice(\s|$)') -ConsoleBytes $bytes -ConsoleReadable $consoleReadable
 L ($state.State + ': ' + $state.Wording)
 if ($state.State -ne 'parked-alive') { Write-Output ($state.State + ': ' + $state.Wording); exit $(if ($state.State -eq 'macos') { 0 } else { 5 }) }
 $needle = 'usb-console reset'
