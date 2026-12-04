@@ -1,3 +1,11 @@
+## 2026-12-05 05:5x 控制台 reset 那条门现在必须结束它自己启动的重启（ul121 的候选改动，未上机）；ul120 仍然先上
+
+- 找到 04:46 那次停车的下游原因：`logs/monitor-reset-0450.log` 里 `machdep.piano_restart_started: SDAM restart reason 0x00 -> 0x00 (APID 586)` + `piano-restart-word: ... carries normal (0)` —— 控制台的 `reset fastboot` **进内核了**，PianoDwc3 随后调 `PEHaltRestart(kPERestartCPU)`，平台没重启，后面没有任何东西结束这次启动。
+- 内核自己的兜底 `piano_restart_failover_arm`（machine_routines.c:1257）有三种不举钟的返回，其中"**一次启动只举一次钟**"最关键：同一启动里第二次重启请求只打印"clock already started"，什么都不接管；0084 之前的三种返回全是静默。
+- 新增 `package/PianoDwc3/ResetDoor.h` + `tests/reset_door_host.cpp`（进 run.sh 列表，Mac 上 ASan/UBSan 绿，05:44）：控制台 reset 在问平台**之前**先 `piano_restart_failover_arm("usb-console reset")`（把拒绝理由打到串口），在 `PEHaltRestart` **返回之后**（返回本身就是拒绝）自己拿 `PIANO_WDT_RESTART`（0x8）+ 冻住所有 keeper + pet 一次，并把 holder 掩码打出来；没有 holder 使能看门狗时老实说"这次重启没人兜底"。
+- 顺序写死：**ul120（0084）先上**，它回答"钟为什么没举"；这个 door 是它的下一发 ul121，两件事不在同一轮里判（老规矩，别把两个未知塞进一个镜像）。
+- 提交已 push（main）：`a49ce814`（本地）→ amend 后 `322a3c95`。
+
 ## 2026-12-05 05:2x 掉声那一轮现在必须说出是哪一侧；所有重启门改成 launchd 定时；验收链已挂在门口等板子
 
 - 板子还在 04:14 的停车态：resident 串口在打（`logs/usb-console/resident/com-1205-0501.log` 2.4 MB，内核时钟在走），fastboot / adb / ssh 三路全空。唯一没有软件门的动作仍然是长按电源 15-20 s 后短按，之后全自动。
