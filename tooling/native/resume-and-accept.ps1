@@ -15,7 +15,7 @@ $ADB = 'out\pt33\platform-tools\adb.exe'
 $PS = 'C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe'
 $LOG = 'logs\' + $Tag + '-resume.log'
 $UKH = '-oUserKnownHostsFile=' + (Join-Path $env:TEMP 'piano-known-hosts')
-function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $LOG -Encoding ascii -Value $line; $line }
+function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $LOG -Encoding ascii -Value $line; Write-Host $line }
 function One([string]$file, [string[]]$argv_) {
   & $PS -NoProfile -ExecutionPolicy Bypass -File $file @argv_ 2>&1 |
     ForEach-Object { Add-Content -Path $LOG -Encoding ascii -Value ('    ' + (($_ -replace '\s+', ' '))) }

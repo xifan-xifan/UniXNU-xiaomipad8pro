@@ -18,7 +18,7 @@ $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $D
 $PS = 'C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe'
 $LOG = 'logs\' + $Tag + '-watch.log'
-function L([string]$m) { $line = (Get-Date -Format 'MM-dd HH:mm:ss') + ' | ' + $m; Add-Content -Path $LOG -Encoding ascii -Value $line; $line }
+function L([string]$m) { $line = (Get-Date -Format 'MM-dd HH:mm:ss') + ' | ' + $m; Add-Content -Path $LOG -Encoding ascii -Value $line; Write-Host $line }
 $childArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File','tooling\native\resume-and-accept.ps1','-Tag',$Tag,'-ESP',$ESP,'-Expect',$Expect,'-Legs',$Legs,'-WaitMinutes',[string]$WaitMinutes)
 if ($SkipReArm) { $childArgs += '-SkipReArm' }
 L ('=== watch ' + $Tag + ': up to ' + $Attempts + ' resume passes, each waiting ' + $WaitMinutes + ' min, ' + $RetryMinutes + ' min apart (ESP ' + $ESP + ')')

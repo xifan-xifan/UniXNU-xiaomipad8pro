@@ -19,7 +19,7 @@ $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $D
 if (-not $Log) { $Log = 'logs\usb-console\slot-rearm-' + (Get-Date -Format 'MMdd-HHmmss') + '.log' }
 if (-not (Test-Path (Split-Path -Parent $Log))) { New-Item -ItemType Directory -Path (Split-Path -Parent $Log) | Out-Null }
-function Log($m) { $line = ('{0:HH:mm:ss} {1}' -f (Get-Date), $m); Add-Content -Path $Log -Value $line; $line }
+function Log($m) { $line = ('{0:HH:mm:ss} {1}' -f (Get-Date), $m); Add-Content -Path $Log -Value $line; Write-Host $line }
 function Str($blocks) { ($blocks | ForEach-Object { "$_" }) -join ' ' }
 function Board($cmd) {
   Str (& ssh -n -p $SshPort -i $Key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR `
