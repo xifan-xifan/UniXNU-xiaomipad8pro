@@ -1,3 +1,13 @@
+## 2026-12-05 05:2x 掉声那一轮现在必须说出是哪一侧；所有重启门改成 launchd 定时；验收链已挂在门口等板子
+
+- 板子还在 04:14 的停车态：resident 串口在打（`logs/usb-console/resident/com-1205-0501.log` 2.4 MB，内核时钟在走），fastboot / adb / ssh 三路全空。唯一没有软件门的动作仍然是长按电源 15-20 s 后短按，之后全自动。
+- 为"B 站切全屏几次后掉声"补上此前缺的那一半（`tooling/native/fullscreen-leg.ps1`）：`driver reason at the silence` 从 oslog 取驱动原话（能分清 `OFF for this boot` / `late stops` / `comes back with the next sound`，见 package/PianoAudio/AudioLive.c:1466-1471 与 AudioLive.h:58 的 `AUDIO_LIVE_LATE_STOPS 3`），`a fresh stream after the silence` 在停声后再起一条 afplay、看账本 12 s 内有没有 start。两条折成 `silence cause:`，daily-checks 转发成 `fullscreen leg silence cause:`，验收表新增行 `a silence names the side that went quiet`。**只有主机 parse，未上机。**
+- `tooling/native/restart-door.ps1` 是现在唯一的重启门：`sync; launchctl submit -l com.unixnu.restart.<round> -- /sbin/shutdown -r +1 round-<round>`。`android-door-chain.ps1` 的两次请求与 `device-switch-round.ps1` 都走它，这三个脚本里再没有 `shutdown -r now`；`tooling/native/test-restart-door.ps1` 05:10 绿（标签净化、延时不短于一分钟、不许出现 `-r now`、sender 收到完整命令、两个脚本必须走门）。
+- 验收链已挂上：`tooling/native/suite-on-board.ps1 -Prefix ul120 -WaitMinutes 300`（`logs/ul120-waitboard.log` 已在等 ssh；fastboot 先出现就报出来并退出）。flash-on-arrival（PID 79652，预算到 ~09:51）一看到 ABL 就写 `out/persistent/ul120-armtrace.img`（sha256 `3f1e2b7971c4a23c...`），板子回到 macOS 后自动跑 overnight-suite（三把冷启门 + 两轮双向切换 + 硬复位 + daily 全套：`-Audio -Pulse -Fullscreen -Ramp -Controls -FlipAB -GlassAB -Backdrop -Mse -FenceAB`，音频腿自己守 09:00-22:00）。
+- 上游：`upstream/main` = `5ba8df86`，已在 HEAD 内；`pr-10`（SoftwareAES FairPlay 0x899）、`pr-11`（AppleKeyStoreState）、`pr-12`（NativeSandboxGrantProcess 逗号表）与 audio/video 无关，未合。
+- 已 push（main）：`9133e677`（掉声定侧）、`e31f6b56`（launchd 重启门）、`d09f4a00`（板子一应答就开跑）、`19726052`（当日结果文件）。
+- 下一步（板子回来后，顺序）：1) 看 ul120 开机回显里 `piano-touch-inject` 与 `restart budget`；2) `overlay-controls-check.ps1 -Tag ul120mse -Mse`（白控件是视频通路还是页面 alpha）；3) `element-fullscreen-round.ps1` + `hid-tap.ps1` 走真页面自己那个全屏键；4) 09:00 后 `fullscreen-leg` 的 `silence cause:` 出判决，结果进 `logs/ul120daily-acceptance.md`。
+
 ## 2026-12-05 05:0x 这次停车：内核压根没收到重启请求；ul120（注入 + park 痕迹）已备好待发
 
 - 04:14:25 从 ssh 发 `sync; shutdown -r now`（bootflag 已读 161 once-android）。之后两把时钟一致：ssh `uptime` 在 04:05 说
