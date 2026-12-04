@@ -43,3 +43,11 @@ parked：一次 shutdown 重启把内核留在「活着但没有用户态」的�
 - 板子仍 parked（16:07 当场核实：fastboot 空、192.0.2.1 无 ICMP）。看守 103712/135624 与链子 91612 活着，回来即自动刷 ul105 → `overnight-suite`（含 `-Audio -Pulse -Fullscreen -Ramp`）→ ul106 元素轮 → 刷回 ul105，不需要人再碰。
 
 - ??????????????`tooling/native/control-on-panel-check.ps1` ?????????? B ?????????bar ??????????????`control-box.py` ????????????????????????????`daily-checks -Controls` ?????????????????????? `the page raises its own bar on the panel (...)`?harness ?????`a8a833d8?`?? `fs: view backing` ??? `epoch=`??`out/fs-loop/piano-fs-loop.sha256` ???????? 109 tests `OK (skipped=28)`??? PS ????**?? parked?????**?? `artifacts/ARTIFACTS.md` ??? `docs/host-checklist.md`?
+
+
+## 2026-12-04 20:4x 增补（本轮，纯主机侧，没上机）
+
+- 掉声：先证伪再动手 —— 所有已捕获开机里没有 `live: speaker: STOPPED:` 也没有 `guard OFF:`，加上机主 `声音好了`，锁存类解释出局；改成量"多久自己好"：`fullscreen-audio-round.ps1 -HealS 25` 打 `heal:` 行，验收表新增 `a silence after a fullscreen stop does not hold for the boot`。判决细节见 `docs/results-2026-12-04-a-glass-arm-must-say-it-moved-the-panel-and-a-silence-must-say-whether-it-heals.md`。
+- 白色控件：玻璃没被排除，是被读反（blur 与不加 blur 逐像素相同 = blur 无效）。玻璃臂从此必须自证落地：`tooling/native/glass-arm.ps1`（读/写/放回 + 面板像素落地判决 `glass arm landed|did not land`），`fullscreen-leg -GlassAB` 与 `overlay-controls-check -GlassOff` 改用它，`acceptance-summary` 把哑臂记 missing。
+- 主机测试：`tooling/native/tests/test-glass-arm.ps1` 新增并绿（含自画两帧的正反用例）；`test-flip-arm`、`test-acceptance-verdict` 绿；`acceptance-summary -Prefix ul102acc` 出 39 行表。
+- 待办不变：板子 parked，等人长按电源；回来后看守自动刷 ul105 跑全腿（含 `-GlassAB`、heal、damage 臂、触摸轴校验），三条机主白天项照旧。
