@@ -40,7 +40,7 @@ function GlassPrefRestore($Run, [string]$before) {
   if ($before -match '^[01]$') {
     return @((('glass: restored to ' + ((& $Run ('launchctl asuser 501 sudo -u piano defaults write ' + $script:GlassPrefDomain + ' ' + $script:GlassPrefKey + ' -int ' + $before)) -join ' ')).Trim()))
   }
-  return @('glass: leaving as set, the session had no prior value (' + $before + ')')
+  return @((('glass: cleared again, the session had no prior value (' + $before + '): ' + ((& $Run ('launchctl asuser 501 sudo -u piano defaults delete ' + $script:GlassPrefDomain + ' ' + $script:GlassPrefKey)) -join ' ')).Trim()))
 }
 
 # The panel's own answer: how much of the frame did the flip actually move? A still, paused page is the honest pair - if the

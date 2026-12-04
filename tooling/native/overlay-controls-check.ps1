@@ -13,7 +13,7 @@
 # The pair is only a pair if the setting actually reached the panel, so the round says that in its own line too
 # (tooling/native/glass-arm.ps1): two identical frames means the arm never landed, not that the glass is innocent.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'overlay', [int]$PauseMs = 9000,
-       [int]$SettleS = 14, [switch]$GlassOff, [switch]$Fullscreen, [switch]$Backdrop, [string]$OutDir = 'out\shots')  # -PauseMs 0 leaves the clip playing, which is the case the owner reports
+       [int]$SettleS = 14, [switch]$GlassOff, [switch]$Fullscreen, [switch]$Backdrop, [switch]$Mse, [string]$OutDir = 'out\shots')  # -PauseMs 0 leaves the clip playing, which is the case the owner reports
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 . (Join-Path $PSScriptRoot 'glass-arm.ps1')
@@ -31,6 +31,15 @@ Remove-Item $log -ErrorAction SilentlyContinue
 L "=== overlay controls check on $Board (pause ${PauseMs} ms, fullscreen: $Fullscreen, glass off: $GlassOff) ==="
 
 L ('staged page: ' + (BoardFile 'tooling\native\assets\video-overlay-repro.html' '/Users/Shared/video-overlay-repro.html') + '; ' + (Board 'ls -l /Users/Shared/piano-1080p30.mp4 2>&1 | tail -1'))
+if ($Mse) {
+  # A browser will not take a whole progressive MP4 in one append, so the streamed arm needs the same clip cut into
+  # fragments. Same frames, same codec, only the container shape different - which is the whole point of the arm.
+  $frag = Board 'ls -l /Users/Shared/piano-1080p30.m4s 2>&1 | tail -1'
+  if ($frag -notmatch '\d{6,}') {
+    $frag = (BoardFile 'out\native-tools\piano-1080p30.m4s' '/Users/Shared/piano-1080p30.m4s') + '; ' + (Board 'ls -l /Users/Shared/piano-1080p30.m4s 2>&1 | tail -1')
+  }
+  L ('mse clip: ' + $frag)
+}
 
 # The panel, twice, the same way both times: gop-shot refuses a scanout that is still moving, so this loop is what makes
 # "the same page, settled" repeatable enough that a difference between the two shots means something.
@@ -40,11 +49,13 @@ function Take-Shot([string]$name, [string]$remote) {
     Board ('rm -f ' + $remote) | Out-Null
     $r = Board ('/usr/local/bin/gop-shot ' + $remote + ' 2>&1 | tail -1; stat -f%z ' + $remote + ' 2>/dev/null || echo 0')
     if ($r -match '\s([0-9]{6,})\s*$') {
-      L ($name + ': ' + ($r -replace '\s+', ' '))
-      L ($name + ' pulled: ' + (PullFile $remote $local) + '; local size ' + ((Get-Item $local -ErrorAction SilentlyContinue).Length))
+      # Every word this function writes to the pipeline is part of its return value, and the callers hand that value straight
+      # to python as an argument: a log line that escapes here arrives there as "unrecognized arguments" and the grade is lost.
+      L ($name + ': ' + ($r -replace '\s+', ' ')) | Out-Null
+      L ($name + ' pulled: ' + (PullFile $remote $local) + '; local size ' + ((Get-Item $local -ErrorAction SilentlyContinue).Length)) | Out-Null
       return $local
     }
-    L ($name + ': gop-shot refused attempt ' + $i + ': ' + ($r -replace '\s+', ' '))
+    L ($name + ': gop-shot refused attempt ' + $i + ': ' + ($r -replace '\s+', ' ')) | Out-Null
     Start-Sleep -Seconds 1
   }
   return ''
@@ -86,6 +97,29 @@ if ($Backdrop) {
   }
   if ($thinShot -and $thinrefShot) { L (Str (& python 'tooling/native/backdrop-pixels.py' $thinShot $thinrefShot 2>&1)) }
   else { L 'backdrop: UNKNOWN - one of the two shots never came off the panel, so the pair was not taken' }
+}
+if ($Mse) {
+  # Same page, same bars, same paused frame, one thing different: the clip arrives through MediaSource the way a streaming
+  # site hands a clip over, instead of through <video src>. A bar that survives the plain file and not the streamed one was
+  # never an alpha question, and the round then names the video path instead of the glass.
+  $mUrl = 'file:///Users/Shared/video-overlay-repro.html?pause=' + $PauseMs + '&mse=1'
+  L ('mse opening: ' + (Board ('launchctl asuser 501 sudo -u piano open -a Safari "' + $mUrl + '"') + ' (the fixture again, fed by MediaSource)'))
+  Start-Sleep -Seconds ($PauseMs / 1000 + $SettleS + 6)
+  $shotM = Take-Shot ($Tag + '-mse') "/Users/Shared/$Tag-mse.png"
+  if (-not $shotM) { L 'bars over a streamed clip: UNKNOWN - the panel never settled, so the streamed arm was not taken' }
+  else {
+    $gPlain = (Str (& python 'tooling\native\overlay-pixels.py' $shotA --marker 2>&1))
+    $gMse = (Str (& python 'tooling\native\overlay-pixels.py' $shotM --marker 2>&1))
+    $pa = if ($gPlain -match 'red (\d+), green (\d+)') { @([int]$Matches[1], [int]$Matches[2]) } else { @(-1, -1) }
+    $ma = if ($gMse -match 'red (\d+), green (\d+)') { @([int]$Matches[1], [int]$Matches[2]) } else { @(-1, -1) }
+    if ($pa[0] -lt 0 -or $ma[0] -lt 0) {
+      L ('bars over a streamed clip: UNKNOWN - a grade did not parse (plain ' + ($pa -join '/') + ', streamed ' + ($ma -join '/') + ')')
+    } else {
+      $keep = [math]::Round([double]$ma[0] / [double]$pa[0], 2); $keepB = [math]::Round([double]$ma[1] / [double]$pa[1], 2)
+      $word = if ($keep -ge 0.8 -and $keepB -ge 0.8) { 'PASS' } else { 'FAIL' }
+      L ('bars over a streamed clip: ' + $word + ' - the plain file put red ' + $pa[0] + ' and green ' + $pa[1] + ' on the panel, MediaSource put red ' + $ma[0] + ' (' + $keep + ') and green ' + $ma[1] + ' (' + $keepB + ')')
+    }
+  }
 }
 L ('panel after the round: ' + ((Board 'sysctl -n machdep.piano_dpu_snapshot 2>&1 | head -3') -join ' '))
 
