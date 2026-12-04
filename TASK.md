@@ -14,6 +14,10 @@ parked：一次 shutdown 重启把内核留在「活着但没有用户态」的�
 3c. 硬事实：这套 WebKit 的 `div` 根本没有 `requestFullscreen`/`webkitRequestFullscreen`/`webkitEnterFullscreen`（页面自己报 `no requestFullscreen on DIV`），所以「页面自己吃掉整个 Space」这条路径在我们自己的窗口里不可能出现，之前把它读成「没手势被拒」其实是方法不存在。要无人值守地按 Safari 里 B 站那个全屏键，只有面板自己的帧注入 `machdep.piano_touch_inject`（`package/PianoTouch/TouchInject.h`，脚本形如 `80:<x>,<y> 60:`，单位是面板像素），而它只在带 TEST-ONLY `piano-touch-inject=1` 的诊断集上有 OID。见 `docs/results-2026-12-04-a-wkwebview-hands-out-no-requestfullscreen-for-a-div-so-element-fullscreen-needs-the-glass.md`。
 3. 白色控件的可量化量法：`?ramp=1` 六格 alpha 阶梯 + `pulse-controls.py --ramp` + `pulse-controls-check.ps1 -Ramp`；`RampTest` 三条合成图自测（7 条全过）。这直接检验「alpha 被乘两次」这一条对 0.6 白图标的解释，毛玻璃那条此前已排除。
 
+3d. 面板实测量（ul102pl11，真全屏播放中）：不透明白、alpha .55、alpha .55+blur 三种控件 6/6 同相帧全部上屏；alpha .55 的品红填充实测 (146,11,157)，正是一次 alpha（alpha^2 会是 ~86），blur 与不加 blur 逐像素相同，所以 backdrop-filter 层没被丢。低段（页面把控件压在 0.15 那一类）仍等 `-Ramp` 上板。判决见 `docs/results-2026-12-04-a-page-toggled-control-reaches-the-panel-at-the-alpha-it-asked-for-and-a-stop-before-the-harness-was-no-evidence.md`。
+
+3e. 掉声判据本身修好了（`56a217bd`、`20757636`）：`AudioGrade` 把「这次 stop 算不算这一轮」变成带 fixture 的函数（`test-fsleg-grader.ps1` 含变异自测）；leg 先打 `proof of life`，结束打一行 `sound: PASS|FAIL|PENDING`，daily-checks 抬成 `fullscreen leg sound:`，验收表把「sound survives the real fullscreen churn」改成读这一行；功放/coreaudiod/进程三组证据从 `break` 之后挪到之前。`ul96fsglass` 那句 FAIL 是 t+4s 的算术，不是耳朵。
+
 ## 未完成任务（按能独立验收排）
 1. 板子回来 → 刷 ul105 → `overnight-suite`（三次冷启动 / 两轮往返 / 写盘中硬复位 / 正常重启自愈）。停住时应看到 `piano-halt: begin <stage>` 后 32 s 自动复位回到装机系统；这就是 0082 的验收。
 2. 掉声回归：`fullscreen-audio-round.ps1` + `fullscreen-leg.ps1` 在真 B 站页复现「切几次全屏后没声」，读 `machdep.piano_audio_ledger`（事件 1 Refill、2 Start、3 Stop、4 Park、5 Rearm、6 Prime、7 Lead）。读法：`park`/`rearm` 只在系统睡眠那条路上发生（`audio_live_sleep` → `parked`），所以播放中变静音而账本没有新的 3，就是我们这侧的功放/mute 卡住；有 3 没有第二个 2，是 CoreAudio/页面侧自己停了没重开。判决进 `acceptance-summary`（新腿 `tooling/native/element-fullscreen-round.ps1`：在 Safari 里用注入按页面自己的全屏键，逐秒读 DPU 的 `clean: shown` 计数，掉声那一刻顺手读 `piano_audio_spk_state/_spk_live/_age`，带 `-GlassAB` 两臂）。
