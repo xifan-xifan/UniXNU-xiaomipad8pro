@@ -124,3 +124,11 @@ board address. Four sites were built that way and all four are legs the owner's 
 PASS because the marker never reached the verifier. All four now splat hashtables; `test-splat-binding.ps1` scans every leg for
 an in-process `.ps1` call that splats an array (mutation-checked on two of the four), and the fence summary line now carries a
 refusal instead of a blank. The `logs\` prefix lost in the fence summary by the same patch is back.
+
+## 2026-12-04 21:4x the two controls legs run for the first time, against a dead board
+
+`pulse-controls-check.ps1` and `control-on-panel-check.ps1` were driven through the same hashtable splat daily-checks now uses,
+with `-Board 127.0.0.1 -SshPort 2`: each printed its own header (its own Tag, the panel address, its own defaults - the controls
+leg names the control it grades as "volume" and the real page URL), then failed cleanly with exit 1 on the refused ssh. Before
+the splat fix these two could only have bound positionally, so their first real run would have been their first run ever; now
+the only thing they are waiting on is the panel.
