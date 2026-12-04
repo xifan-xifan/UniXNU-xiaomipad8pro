@@ -5,6 +5,19 @@
 - ???`tooling/native/overlay-controls-check.ps1 -Backdrop` ???????????????? `backdrop-filter changes the pixels behind what asks for it`?`tooling/native/tests/test-backdrop-pixels.py` ??????????????? PASS???????? FAIL?????? / ????? / ???????????????`test-glass-arm` ???????? `?thin=1`?`?bars=0` ????????????????????????
 - ?? **???**?`built, to be run`?????????????`?thin=1` ??????Reduce Transparency ?????????????????? heal ???????????????? 20:5x ??????? ping?2222 ??fastboot ?????????????? 71412 ?????????
 
+## 2026-12-04 22:2x 掉声不是复发：装机的 kext 比诊断行还老；三条腿读驱动的写法一直读到空字符串
+
+- 判决与证据：`docs/results-2026-12-04-the-sound-fix-was-never-on-the-unit-and-every-live-driver-read-was-reading-nothing.md`。
+  一句话：板上 `piano-audio-live` 的原文停在 `0 live reads)`，没有 `; guard ` 尾巴，所以 64ff6576 与 6c0536d0 都不在这台机器上，
+  `piano-audio-guard-recover` 也不在 `kern.bootargs`（1021 字符整行读过）。6c0536d0 自己就写着 `built, to be run`。
+- 抓到一条读法 bug：`ioreg -n PianoAudio -c PianoAudio -o plane` 少了 `-l`，只打注册表不打属性，所以 `the driver at the stop:`
+  与 `live text:` 一直是空串冒充判决。四条腿（含 set-carriers）改成 `ioreg -l -n PianoAudio`，本机实测：改后有整行，改前没有。
+- 新增 `tooling/native/set-carriers.ps1`：逐条问板子「这条修复的驱动行有没有打出来、 armed 它的参数在不在启动词里」，五态
+  `PRESENT / NOT ARMED / NOT CARRIED / READ FAILED / UNREACHABLE`；`overnight-suite` 在 daily 仪表之前先跑它，
+  `acceptance-summary` 因此能在判红之前先说明这一轮量的是不是装了那套代码的机器。`tests/test-set-carriers.ps1` 已做变异验证。
+- 承载构建已在 Mac 上出核集合：六个 PianoAudio 文件先与 `main` 逐 blob 核对，ul105 用的那份集合原样留成
+  `kc-k27-native.bin.ul105`（`935c0ea8…`），新集合 `c29500e6d4e704d77a…`，主机侧 `PASS dsplink: 431 checks`。
+  ESP `ul110-audioguard` 基 `ul105-restartwdt.json` 加 `piano-audio-guard-recover=3`（`logs/esp-ul110-audioguard.log`）。
 ## 2026-12-04 20:5x 两条抱怨都要能自己报出机制：玻璃臂必须说它动了画面，掉声必须说它多久自己好
 
 - 先把掉声的方向钉死再动手：`rg -a -l "PianoAudio: live" logs` 列出 20 多份开机捕获，里面**没有一行** `live: speaker: STOPPED:`，也**没有一行** `guard OFF:`（这两句正是驱动摘掉音轨、以及整段开机静音时打的原文，`AudioLive.c:1120` / `:1843`）；再叠上机主后面那句 `声音好了` —— 能自己好的静音不可能是锁，`go_off` 是全树不清零的终态。所以这条不再猜方向，改成一个秒表：`tooling/native/fullscreen-audio-round.ps1` 在 stop 记录落下后盯 `-HealS`（默认 25 s）账本有没有新 start，打 `heal: healed in N s (...)` 或 `heal: none in N s (...)`；验收表新增 `a silence after a fullscreen stop does not hold for the boot`，自己回来 = 带注 PASS，锁住 = 点名我们这侧 FAIL，两行判决本身也带 heal。

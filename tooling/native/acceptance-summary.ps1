@@ -336,6 +336,26 @@ function GuardVerdict([string[]]$lines) {
   return [pscustomobject]@{ State = 'missing'; Why = 'the rounds never read the live summary: 0 line(s)' }
 }
 # --- end of the guard verdict verdict ---
+# --- what the unit itself says it carries ---
+# Before a row can blame a fix, the board has to be running that fix. set-carriers asks the unit for the line each fix makes
+# its driver print (and the argument that arms it), so a FAIL below is a verdict about code that is actually there and not
+# about a set that predates the patch. PRESENT passes, an arm nobody installed is not asked for, and a NOT CARRIED with its
+# argument on the line is the code missing from what is running.
+$carNames = [ordered]@{
+  'audio-guard-verdict' = 'the driver names which side of the line a silence is on';
+  'audio-charger-hold'  = 'a charger-domain blip holds the stream instead of muting for the rest of the boot';
+  'damage-copies-off'   = 'the whole-frame recomposition arm is installed, the one suspect for controls that only show under the pointer'
+}
+foreach ($cid in $carNames.Keys) {
+  $cl = @(GrabFiles ('logs\' + $Stem + '*-carriers.log') ('carrier ' + $cid + ': '))
+  if (-not $cl) { Add $carNames[$cid] 'missing' @('run tooling/native/set-carriers.ps1 -Tag ' + $Prefixes[0]); continue }
+  $last = ($cl | Select-Object -Last 1)
+  $cst = ([regex]::Match($last, ('carrier ' + $cid + ': ([A-Z][A-Z ]*) \|'))).Groups[1].Value.Trim()
+  $map = @{ 'PRESENT' = 'PASS'; 'NOT ARMED' = 'not asked for'; 'NOT CARRIED' = 'FAIL'; 'READ FAILED' = 'FAIL'; 'UNREACHABLE' = 'missing' }
+  $rowState = if ($map.ContainsKey($cst)) { $map[$cst] } else { 'missing' }
+  Add $carNames[$cid] $rowState @(($last -replace '\s+', ' '))
+}
+# --- end of the carrier reads ---
 $gvlines = @(GrabFiles ('logs\' + $Stem + '*.log') 'live text: |the driver at the stop: ')
 $gv = GuardVerdict $gvlines
 Add 'the driver names the side a silence sits on' $gv.State (@($gv.Why) + @($gvlines | Select-Object -Last 2))

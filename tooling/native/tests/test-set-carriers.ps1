@@ -1,0 +1,35 @@
+# Two things are pinned here, and both are about reading instead of about the tablet.
+# 1. The carrier ledger grades five states off what a driver prints, and a read that came back without the thing it was
+#    supposed to read has to grade READ FAILED rather than NOT CARRIED: the installed boot was first read as "no guard text"
+#    through `ioreg -n PianoAudio -c PianoAudio -o plane`, which prints no properties at all without -l. Every leg that reads
+#    the driver's live text shared that command, so a whole class of verdicts had been printing empty lines while looking
+#    like measurements. The pin is the command, not the conclusion.
+# 2. The acceptance table says which fixes are on the unit before it lets a row blame one of them.
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tooling/native/tests/test-set-carriers.ps1
+$ErrorActionPreference = 'Stop'
+Set-Location (Join-Path $PSScriptRoot '..\..\..')
+$self = & powershell -NoProfile -ExecutionPolicy Bypass -File tooling/native/set-carriers.ps1 -SelfTest 2>&1
+if ($LASTEXITCODE) { throw ('the carrier grader does not pass its own selftest: ' + (($self | Select-Object -Last 2) -join ' ')) }
+if (-not (($self | Out-String) -match 'selftest: PASS')) { throw 'the selftest did not report a pass: ' + (($self | Select-Object -Last 1)) }
+
+$car = [IO.File]::ReadAllText('tooling/native/set-carriers.ps1')
+$acc = [IO.File]::ReadAllText('tooling/native/acceptance-summary.ps1')
+$suite = [IO.File]::ReadAllText('tooling/native/overnight-suite.ps1')
+foreach ($id in @('audio-guard-verdict', 'audio-charger-hold', 'damage-copies-off')) {
+  if (-not $car.Contains("id = '" + $id + "'")) { throw ('the carrier ledger lost ' + $id) }
+  if (-not $acc.Contains("'" + $id + "'")) { throw ('the acceptance table no longer rows ' + $id) }
+}
+foreach ($state in @('PRESENT', 'NOT ARMED', 'NOT CARRIED', 'READ FAILED', 'UNREACHABLE')) {
+  if (-not $car.Contains("'" + $state + "'")) { throw ('the grader no longer names ' + $state) }
+}
+if (-not $car.Contains('ioreg -l -n PianoAudio')) { throw 'the live read lost -l, which is the flag that makes ioreg print properties at all' }
+if ($car -match 'ioreg -n PianoAudio -c PianoAudio -o plane') { throw 'the property-blind ioreg read is back in the carrier tool' }
+foreach ($leg in @('fullscreen-leg.ps1', 'element-fullscreen-round.ps1', 'fullscreen-audio-round.ps1')) {
+  $txt = [IO.File]::ReadAllText('tooling/native/' + $leg)
+  if ($txt -match 'ioreg -n PianoAudio -c PianoAudio -o plane') { throw ($leg + ' still reads the driver with a command that returns no properties') }
+  if ($txt -notmatch 'ioreg -l -n PianoAudio') { throw ($leg + ' no longer reads the driver through -l, so its live text line prints empty') }
+}
+if ($suite -notmatch "set-carriers\.ps1") { throw 'the nightly suite never asks the unit what it carries, so the three rows could only ever be missing' }
+if ($suite -notmatch "\$Prefix \+ '-carriers'") { throw 'the carriers leg writes to a log the table does not read' }
+if (-not $acc.Contains("'not asked for'")) { throw 'an arm nobody installed would be graded as a failed fix instead of as not asked for' }
+Write-Output 'set carriers: all checks passed'

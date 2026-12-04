@@ -278,7 +278,7 @@ while (((Get-Date) - $started).TotalSeconds -lt ($deadline + 40)) {
     L ('at the stop: ' + ((Board 'sysctl -n machdep.piano_audio_ledger 2>&1 | tail -4') -replace '\s+', ' '))
     L ('coreaudiod around the stop: ' + ((Board 'log show --last 2m --style compact --predicate ''process == "coreaudiod"'' 2>&1 | tail -25') -replace '\s+', ' '))
     L ('amps at the stop: ' + ((Board 'sysctl -n machdep.piano_audio_spk_state machdep.piano_audio_spk_live machdep.piano_audio_age 2>&1 | head -3') -replace '\s+', ' '))
-    L ('the driver at the stop: ' + ((Board 'ioreg -n PianoAudio -c PianoAudio -o plane 2>&1 | grep -a piano-audio- | head -4') -replace '\s+', ' '))
+    L ('the driver at the stop: ' + ((Board 'ioreg -l -n PianoAudio 2>&1 | grep -a piano-audio- | head -4') -replace '\s+', ' '))
     L ('media processes at the stop: ' + ((Board 'ps -Ao pid,rss,comm 2>/dev/null | grep -iE ''WebContent|com.apple.CoreMedia|piano-fs-loop|afplay'' | head -8') -replace '\s+', ' '))
     $verdict = 'FAIL'; break
   }

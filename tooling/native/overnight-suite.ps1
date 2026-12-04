@@ -63,6 +63,14 @@ if ($Legs -in @('all')) {
   # make sound, so a suite that runs past ten simply logs them as skipped.
   $argv_ = @('-Tag', ($Prefix + '-daily'), '-SshPort', "$SshPort", '-Audio', '-Pulse', '-Fullscreen', '-Ramp', '-Controls', '-FlipAB', '-GlassAB', '-Backdrop', '-FenceAB')
   if ($Board) { $argv_ += @('-Board', $Board) }
+  # Before anything is graded, ask the unit which of the fixes under test it actually runs. A leg that measures a driver
+  # which never got the code writes a FAIL that reads as the fix failing, and that is exactly how a mute nobody had ever
+  # flashed came to be reported to the owner as a relapse.
+  $cargv = @('-Tag', ($Prefix + '-carriers'), '-SshPort', "$SshPort")
+  if ($Board) { $cargv += @('-Board', $Board) }
+  L 'carriers start'
+  $cc = OneLeg (Join-Path $D 'tooling\native\set-carriers.ps1') $cargv
+  L ("carriers exit=" + $cc)
   L 'daily instruments start'
   $rc = OneLeg (Join-Path $D 'tooling\native\daily-checks.ps1') $argv_
   L ("daily instruments exit=" + $rc); if ($rc) { $fail++ }
