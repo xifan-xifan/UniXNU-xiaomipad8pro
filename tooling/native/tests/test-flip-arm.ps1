@@ -15,6 +15,8 @@ if (([regex]::Matches($cop, 'Restore-Flip')).Count -lt 3) { throw 'every way out
 if (-not ($cop -match 'sysctl -w machdep.native_gop_flip_lossless')) { throw 'the switch is not being written' }
 if ($dc -notmatch '-FlipLossless \$arm\[1\]') { throw 'daily-checks no longer runs the two arms' }
 if ($dc -notmatch 'L \(''flip A/B \('' \+ \$arm\[0\] \+ ''\): ''') { throw 'the daily line changed shape, and the row reads it by that shape' }
+if ($dc -notmatch 'flips='' \+ \$fc\.Groups\[1\]\.Value') { throw 'the arm has to carry the driver''s own flip count, or the A/B cannot be shown to have landed' }
+if ($acc -notlike '*flip A/B \((flipped|copied)\)*') { throw 'the row no longer looks for both arms by that shape' }
 $h = $acc.IndexOf('# --- the flip arm verdict'); $z = $acc.IndexOf('# --- end of the flip arm verdict ---')
 if ($h -lt 0 -or $z -le $h) { throw 'the flip arm verdict is no longer marked in acceptance-summary.ps1' }
 . ([scriptblock]::Create($acc.Substring($h, $z - $h)))

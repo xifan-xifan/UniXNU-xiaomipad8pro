@@ -466,7 +466,10 @@ ative\control-on-panel-check.ps1 -Board $Board -SshPort $SshPort -Tag $fTag -Ful
     $bs = ((Get-Content $fLog -ErrorAction SilentlyContinue | Select-String -Pattern 'bar on the panel: ' | Select-Object -Last 1) -join '')
     $fl = ((Get-Content $fLog -ErrorAction SilentlyContinue | Select-String -Pattern 'flip counters at the end: ' | Select-Object -Last 1) -join '')
     $fs = 'UNKNOWN'; if ($bs -match 'bar on the panel: PASS') { $fs = 'PASS' } elseif ($bs -match 'bar on the panel: FAIL') { $fs = 'FAIL' }
-    L ('flip A/B (' + $arm[0] + '): ' + $fs + ' | ' + (($fl -replace '^.*flip counters at the end: ', '') -replace '^\s*', ''))
+    $fc = [regex]::Match($fl, '(\d+) swaps flipped.*cursor was on the panel: (\d+)', 'Singleline')
+    $fn = 'flips=? cursor-copies=?'
+    if ($fc.Success) { $fn = 'flips=' + $fc.Groups[1].Value + ' cursor-copies=' + $fc.Groups[2].Value }
+    L ('flip A/B (' + $arm[0] + '): ' + $fs + ' ' + $fn + ' | ' + (($fl -replace '^.*flip counters at the end: ', '') -replace '^\s*', ''))
   }
 } else { L 'flip A/B: not asked for (-FlipAB)' }
 
