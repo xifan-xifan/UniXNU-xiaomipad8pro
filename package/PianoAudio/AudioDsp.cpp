@@ -293,12 +293,21 @@ const PianoPcmTransport kDsp = {"dsp", nullptr, AUDIO_LIVE_OUTPUT_LATENCY, AUDIO
 
 void liveSummary(const AudioLive &l, char *line, size_t size)
 {
-    snprintf(line, size, "level %u: speaker %s (%u starts, %u periods, %u with sound, %u underruns, %u slips), mic %s (%u starts, %u periods); "
+    int used = snprintf(line, size, "level %u: speaker %s (%u starts, %u periods, %u with sound, %u underruns, %u slips), mic %s (%u starts, %u periods); "
              "frames offered %llu, taken %llu, dropped %llu; speaker protection %s (%u starts, %u fallbacks, %u live reads)", l.cfg.level,
              audio_live_state(l.spk_state), l.spk_starts, l.periods, l.sound_periods, l.underruns, l.drops + l.repeats,
              audio_live_state(l.mic_state), l.mic_starts, l.mic_periods, (unsigned long long)l.sh->offered, (unsigned long long)l.sh->taken,
              (unsigned long long)l.sh->dropped, !l.prot_ready ? "not ready" : l.prot_active ? "active" : l.prot_failed ? "fallen back" :
              __atomic_load_n(&l.sh->spk_prot, __ATOMIC_ACQUIRE) ? "on" : "off", l.prot_starts, l.prot_fallbacks, l.live_reads);
+    // The guard's verdict on the line the rounds already print. A stream that stopped for the rest of the boot names its
+    // side here (adg_reason), and sleep_failed - a flag nothing in the tree ever clears - is printed beside it. Without
+    // this, a silent panel only proves the page stopped asking; with it, one read says which side stopped.
+    const AudioDspGuard *g = l.guard;
+    const char *state = !g ? "none" : g->state == AdgRun ? "run" : g->state == AdgWait ? "wait" : "off";
+    const char *why = (g && g->state == AdgOff) ? adg_reason(g->reason) : "";
+    if (used > 0 && used < (int)size - 1)
+        snprintf(line + used, size - (size_t)used, "; guard %s%s%s, quiet holds %u%s", state, *why ? ": " : "", why,
+                 g ? g->holds : 0u, l.sleep_failed ? ", the sleep contract failed" : "");
 }
 
 uint32_t liveWord(const AudioLive &l)
@@ -671,7 +680,7 @@ void liveRun(const PianoAudioLevelArgs *a)
     uint8_t in[AUDIO_INBOX_BYTES];
     PianoAdspHealth h;
     AdgObservation o;
-    char line[300] = "", last[300] = "";
+    char line[420] = "", last[420] = "";   // the guard tail on the summary needs the room the counters already fill
     uint32_t lastWord = ~0u, registryAt = 0;
     while (!gLive->finished) {
         const uint32_t now = nowMs();
