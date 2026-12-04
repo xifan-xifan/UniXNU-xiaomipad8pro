@@ -12,6 +12,22 @@ function Check([string]$Name, [bool]$Ok, [string]$Detail) {
 
 Check 'the marker is never spelled in the command we send' ($script:UpMarkerAsk -notmatch 'PONG') $script:UpMarkerAsk
 
+# The ask has to survive the quoting Windows PowerShell 5.1 builds around a native command's arguments, not just the board's
+# shell. Measured on the unit on 2026-12-05 with an ask carrying quotes and a backslash: what reached ssh was PO%sn, the board
+# printed PONGn, and the write round sat in Wait-Board for nine minutes against a board that had booted and was answering.
+$quote = [string][char]34; $slash = [string][char]92
+Check 'the ask carries no quote and no backslash' (-not ($script:UpMarkerAsk.Contains($quote) -or $script:UpMarkerAsk.Contains($slash))) $script:UpMarkerAsk
+$PS51 = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+if ((Test-Path $PS51) -and (Get-Command python -ErrorAction SilentlyContinue)) {
+  $runner = Join-Path $env:TEMP ('piano-ask-argv-' + $PID + '.ps1')
+  $src = '. "' + (Join-Path (Get-Location) 'tooling\native\board-up.ps1') + '"' + [Environment]::NewLine +
+         'python -c "import sys; sys.stdout.write(sys.argv[1])" $script:UpMarkerAsk' + [Environment]::NewLine
+  [IO.File]::WriteAllText($runner, $src)
+  $seen = ((& $PS51 -NoProfile -ExecutionPolicy Bypass -File $runner 2>&1) | ForEach-Object { "$_" }) -join ''
+  Remove-Item $runner -Force -ErrorAction SilentlyContinue
+  Check 'Windows PowerShell hands the board exactly the ask' ($seen -eq $script:UpMarkerAsk) ('5.1 sent [' + $seen + ']')
+}
+
 # Verbatim shape of a dead board: ssh's own complaint, then PowerShell quoting the script line that asked for the marker.
 $dead = 'ssh : ssh: connect to host 192.168.31.98 port 2222: Connection timed out' + [Environment]::NewLine +
         'At D:\Temp\probe.ps1:3 char:8' + [Environment]::NewLine +

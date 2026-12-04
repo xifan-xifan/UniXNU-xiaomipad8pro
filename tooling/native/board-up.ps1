@@ -14,7 +14,13 @@
 #
 #   $SSH = @('-n','-p',"$SshPort",'-i',$Key, ...); . (Join-Path $PSScriptRoot 'board-up.ps1')
 #   function Up { (((ssh @SSH ('root@' + $Board) $script:UpMarkerAsk 2>&1) | Out-String) -match $script:UpPattern) }
-$script:UpMarkerAsk = 'printf "PO%s\n" NG'
+# No quotes and no backslash, because Windows PowerShell 5.1 rebuilds a native command line itself: an ask carrying
+# "PO%s\n" reaches the board as PO%sn, which prints PONGn, and every Up / Wait-Board built on this ask then reads a
+# board that answered as a board that did not. It was measured on the unit on 2026-12-05 with ul113 already written and
+# already booted: 48 tries in nine minutes, each one logged as 'the board said: PONGn'. printf without a format
+# placeholder of its own and echo for the newline survive every quoting layer, and the marker is still assembled by the
+# board: the word PONG never appears in what we send.
+$script:UpMarkerAsk = 'printf PO%s NG; echo'
 $script:UpPattern = '(?m)^PONG\s*$'
 
 # Pure, so a test can grade it: what the board answered, and whether it is answering.
