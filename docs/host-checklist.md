@@ -164,3 +164,23 @@ up and the panel does not show it) or `UNKNOWN` (too few on-phase shots, so retu
 the window in real fullscreen, which is where bilibili draws its bar; `-GlassOff` runs it again with Reduce Transparency on and puts
 the old value back. The reader has its own host test (`python -m unittest discover -s tooling/native/tests -p test_pulse_controls.py`),
 so a broken reader cannot let a real round pass.
+
+## Which hop holds the frame during a fullscreen animation (the hop line and the churn ladder)
+
+The owner's "the fullscreen animation is choppy" is a claim about one of four intervals, and the driver already prints all
+four every ten seconds of activity (`package/NativeGopDisplay/NativeGopDisplay.cpp:1496-1502`): programmed to the copy thread
+taking the job, to the GPU fence passing, to the flip latched, and to jobDoneAction running. `tooling/native/fullscreen-leg.ps1`
+now reads those lines off the captured console at the end of a churn and prints one `hops over N reports ... the biggest is <hop>
+at P % of the four` line with a conclusion, and `tooling/native/daily-checks.ps1 -Fullscreen` lifts that line into the daily
+record next to the animation buckets. The rule is `HopRule`, marked in the leg and fed the driver's own wording as fixtures by
+`tooling/native/tests/test-fsleg-grader.ps1`, so if the printed sentence is ever reworded the host test goes red instead of the
+board quietly reporting nothing to attribute. It needs a console capture to be running
+(`tooling/native/capture-com.ps1 -Resident` writes `logs/usb-console`); without one the line says so by name.
+
+`tooling/native/cadence-ladder.ps1 -Churn [-Toggles 8] [-PeriodMs 4000]` answers the next question without a flash: it runs the
+same fullscreen toggling under each live setting (`piano_dpu_clean_skip`, `native_gop_flip_lossless`) and reports, per stage, the
+panel's own presentations per second, the harness's client display-link median, the transition p50, WindowServer CPU and the
+four-hop split at the end. A stage writes live `machdep` values and the last stage restores direct flips, so the ladder is a
+diagnostic to run between passes, never inside one - it would contaminate the very settings the acceptance record describes.
+The options a latch-heavy attribution opens up, and what each one risks, are in
+[display-flip-animation-fix-options.md](display-flip-animation-fix-options.md).
