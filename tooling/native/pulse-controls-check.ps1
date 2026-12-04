@@ -6,11 +6,14 @@
 #
 #   tooling/native/pulse-controls-check.ps1 [-Tag pulse01] [-Fullscreen] [-GlassOff] [-PulseMs 2200] [-Shots 12]
 #
+# -Ramp grades the page's alpha ramp instead: six boxes of white at asked alpha 0, .2, .4, .6, .8 and 1 over the page's own
+#   flat strip, read as numbers by pulse-controls.py --ramp. The owner's 2026-12-04 note that bilibili's 0.6-white
+#   icons arrive as nothing is a coverage question, and this is the leg that puts a number on it. No pulsing, no sound.
 # -Fullscreen runs the same burst with the window in real fullscreen, which is where bilibili draws its bar: the harness
 # (tooling/native/piano-fs-loop.m) owns that window, so the transition needs no finger. -GlassOff repeats the burst with
 # Reduce Transparency on and puts the old value back, which is the owner's suggested control.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'pulse', [int]$PulseMs = 2200,
-       [int]$Shots = 12, [int]$ShotGapMs = 600, [int]$PauseMs = 0, [int]$Tries = 25, [int]$SettleS = 12, [switch]$Fullscreen, [switch]$GlassOff,
+       [int]$Shots = 12, [int]$ShotGapMs = 600, [int]$PauseMs = 0, [int]$Tries = 25, [int]$SettleS = 12, [switch]$Fullscreen, [switch]$GlassOff, [switch]$Ramp,
        [string]$HarnessSha = '61a86d4ddd7f790b938093b7910cdbdc246b8f66523bfe5f75389186b4a03f7f',
        [string]$OutDir = 'out\shots')
 $ErrorActionPreference = 'Continue'
@@ -41,7 +44,7 @@ L ('clearing stray players: ' + (Board ('mkdir -p ' + $dir + '; pkill -f ''[p]ia
 $deadline = [int]($SettleS + ($Shots * ($ShotGapMs + 1000 + $Tries * 110) / 1000.0) + 90)
 $toggles = 0; $period = 120000; $hold = ''
 if ($Fullscreen) { $toggles = 1; $period = 2500; $hold = '-H' }
-$url = 'file:///Users/Shared/video-overlay-repro.html?pulse=' + $PulseMs
+if ($Ramp) { $url = 'file:///Users/Shared/video-overlay-repro.html?ramp=1' } else { $url = 'file:///Users/Shared/video-overlay-repro.html?pulse=' + $PulseMs }
 # -PauseMs parks the clip: the shot is a 27 MB copy and needs the scanout to hold still for ~35 ms, which it never does while
 # a video flips every 8 ms. A parked clip still puts the video layer on the panel, so the box still sits over video content;
 # the round without -PauseMs is the one that asks about a moving scanout, and it reports how many tries each shot cost.
@@ -73,7 +76,7 @@ L ('pulled: ' + (PullDir ("root@${Board}:$dir/*.png") $OutDir))
 $local = @(Get-ChildItem (Join-Path $OutDir "$Tag-*.png") -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { $_.FullName })
 L ('shots on disk: ' + $local.Count + ' of $Shots asked for')
 if ($local.Count -eq 0) { L 'verdict: FAIL - gop-shot took nothing, so the panel could not be read this round'; exit 1 }
-L (Str (& python 'tooling\native\pulse-controls.py' $local 2>&1))
+L (Str (& python 'tooling\native\pulse-controls.py' $(if ($Ramp) { '--ramp' }) $local 2>&1))
 L ('dpu at the end: ' + ((Board 'sysctl -n machdep.piano_dpu_snapshot 2>&1 | head -3') -join ' '))
 
 if ($GlassOff) {

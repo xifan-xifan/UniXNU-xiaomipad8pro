@@ -95,3 +95,52 @@ class PulseReader(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class RampTest(unittest.TestCase):
+    """?ramp=1 asks what coverage the panel really puts up for a layer alpha. The reader is only worth running if it
+    separates a compositor that blends as asked from one that applies the alpha twice, which is the shape that would turn
+    bilibili's 0.6-white icons into the smudge the owner describes."""
+
+    BG = (90, 90, 106)
+
+    def shot(self, exponent, path):
+        im = Image.new('RGB', (1100, 700), self.BG)
+        d = ImageDraw.Draw(im)
+        d.rectangle([WRAP_LEFT, WRAP_TOP + pc.ANCHOR_TOP, WRAP_LEFT + pc.ANCHOR_W, WRAP_TOP + pc.ANCHOR_TOP + pc.ANCHOR_H],
+                    fill=(0, 255, 255))
+        for (asked, left, top) in pc.RAMP:
+            a = asked ** exponent
+            colour = tuple(round(a * 255 + (1 - a) * bg) for bg in self.BG)
+            d.rectangle([WRAP_LEFT + left, WRAP_TOP + top, WRAP_LEFT + left + pc.RAMP_W, WRAP_TOP + top + pc.RAMP_H],
+                        fill=colour)
+        im.save(path)
+
+    def ramp_code(self, exponent, tmp, name):
+        paths = []
+        for k in range(3):
+            path = str(Path(tmp) / ('%s-%d.png' % (name, k)))
+            self.shot(exponent, path)
+            paths.append(path)
+        shots = [pc.grade_ramp_shot(Image.open(path).convert('RGB')) for path in paths]
+        self.assertTrue(all(shots), 'the reader could not find the anchor in a synthetic ramp shot')
+        return pc.grade_ramp(shots)
+
+    def test_blends_as_asked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, lines = self.ramp_code(1.0, tmp, 'plain')
+        self.assertEqual(code, 0, '\n'.join(lines))
+
+    def test_double_alpha_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, lines = self.ramp_code(2.0, tmp, 'twice')
+        self.assertEqual(code, 1, '\n'.join(lines))
+        self.assertTrue(any('alpha^' in line or 'coverage is off' in line for line in lines), '\n'.join(lines))
+
+    def test_unlit_anchor_is_unknown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / 'dark.png')
+            Image.new('RGB', (1100, 700), self.BG).save(path)
+            shots = [pc.grade_ramp_shot(Image.open(path).convert('RGB')) for _ in range(3)]
+            code, lines = pc.grade_ramp(shots)
+        self.assertEqual(code, 2, '\n'.join(lines))

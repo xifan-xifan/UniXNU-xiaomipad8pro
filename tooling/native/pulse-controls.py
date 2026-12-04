@@ -15,6 +15,7 @@ Each shot says which phase the panel was in (the anchor) and what the three boxe
 held up in every on-phase shot but the panel never showed is the reported bug, stated in pixels.
 """
 import argparse
+import math
 import sys
 
 from PIL import Image
@@ -28,6 +29,14 @@ ANCHOR_W, ANCHOR_H, ANCHOR_TOP = 180, 36, 524
 MAGENTA = 'magenta'
 WHITE = 'white'
 TREATMENT = {PAGE[0][0]: WHITE, PAGE[1][0]: MAGENTA, PAGE[2][0]: MAGENTA}
+
+# Alpha ramp (?ramp=1): six boxes of solid white over the page's own flat #5a5a6a strip at asked alpha 0, .2, .4, .6, .8, 1.
+# The owner's report of 2026-12-04 says bilibili's icons, which the page draws at about 0.6 white, reach the glass as nothing
+# and turn white when hovered. A pulse cannot see that: a translucent box that arrives dark still arrives. This reads the
+# panel's numbers instead. The background and the full white are two of the six boxes, so the coverage the panel actually used
+# comes out of the measurement without knowing anything about the display's transfer function.
+RAMP = [(0.0, 220, 528), (0.2, 330, 528), (0.4, 440, 528), (0.6, 550, 528), (0.8, 660, 528), (1.0, 770, 528)]
+RAMP_W, RAMP_H = 90, 40
 
 
 def cyan(r, g, b):
@@ -149,10 +158,79 @@ def grade(shots, min_on=2):
     return code, lines, results
 
 
+def grade_ramp_shot(im):
+    """One shot: the anchor's mapping, then the average colour inside each ramp box."""
+    small = im.resize((max(1, im.size[0] // 2), max(1, im.size[1] // 2)))
+    anchor = find_anchor(small)
+    if anchor is None:
+        return None
+    ax0, ay0, ax1, ay1 = anchor
+    unit = (ax1 - ax0) / (ANCHOR_W / 2.0)
+    out = []
+    for (asked, pleft, ptop) in RAMP:
+        x0 = 2 * ax0 + pleft * unit
+        y0 = 2 * ay0 - (ANCHOR_TOP - ptop) * unit
+        wide, high = RAMP_W * unit, RAMP_H * unit
+        inset = max(3.0, 0.15 * min(wide, high))
+        out.append((asked, sample(im, x0 + inset, y0 + inset, x0 + wide - inset, y0 + high - inset)))
+    return out
+
+
+def grade_ramp(shots):
+    """Fold the per-shot readings into asked alpha against the coverage the panel shows."""
+    read = [s for s in shots if s]
+    lines = ['shots: %d read, %d with the anchor lit' % (len(shots), len(read))]
+    if len(read) < 2:
+        lines.append('verdict: UNKNOWN - the ramp page was not on the panel with its anchor lit')
+        return 2, lines
+    med = {}
+    for i, (asked, _left, _top) in enumerate(RAMP):
+        vals = [s[i][1] for s in read if s[i][1] is not None]
+        if vals:
+            med[asked] = tuple(sorted(v[c] for v in vals)[len(vals) // 2] for c in range(3))
+    if 0.0 not in med or 1.0 not in med:
+        lines.append('verdict: UNKNOWN - the background box or the full-white box was unreadable')
+        return 2, lines
+    def lum(t):
+        return sum(t) / 3.0
+    bg, white = lum(med[0.0]), lum(med[1.0])
+    lines.append('background box %.0f, full white %.0f, so coverage is read on a span of %.0f levels' % (bg, white, white - bg))
+    if white - bg < 60:
+        lines.append('verdict: UNKNOWN - the ramp spans so little that the anchor mapping is suspect')
+        return 2, lines
+    exponents, worst = [], 0.0
+    for asked in sorted(med):
+        rgb = med[asked]
+        if asked == 0.0 or asked == 1.0:
+            lines.append('alpha %.1f          rgb %s (level %.0f)' % (asked, rgb, lum(rgb)))
+            continue
+        a_eff = (lum(rgb) - bg) / (white - bg)
+        delta = a_eff - asked
+        worst = max(worst, abs(delta))
+        if a_eff > 0:
+            exponents.append(math.log(a_eff) / math.log(asked))
+        lines.append('alpha %.1f  panel %.2f  rgb %s  %+.2f%s' % (
+            asked, a_eff, rgb, delta, '   <- the panel put up far less of the white than the page asked' if delta <= -0.15 else ''))
+    if not exponents:
+        lines.append('verdict: UNKNOWN - no intermediate box was readable')
+        return 2, lines
+    k = sorted(exponents)[len(exponents) // 2]
+    if worst <= 0.07:
+        lines.append('verdict: PASS - the panel shows the coverage the page asked for (worst %.2f, exponent %.2f)' % (worst, k))
+        return 0, lines
+    if worst <= 0.15:
+        lines.append('verdict: PARTIAL - coverage is off by up to %.2f (exponent %.2f), which a translucent control shows as a dim icon' % (worst, k))
+        return 1, lines
+    lines.append('verdict: FAIL - coverage is off by up to %.2f, so the panel composites layer alpha as about alpha^%.2f:' % (worst, k))
+    lines.append('which is how a control drawn at 0.6 white arrives as a faint smudge and turns white only when the page raises it to 1.0')
+    return 1, lines
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('shots', nargs='+', help='panel shots taken while the page pulsed (gop-shot PNGs)')
     ap.add_argument('--min-on', type=int, default=2, help='how many on-phase shots a control needs to be judged')
+    ap.add_argument('--ramp', action='store_true', help='grade the ?ramp=1 alpha ramp instead of the pulsing controls')
     args = ap.parse_args()
     shots = []
     for path in args.shots:
@@ -161,13 +239,20 @@ def main():
         except Exception as exc:                     # noqa: BLE001 - an unreadable shot is a reading, not a crash
             print('%-42s unreadable: %s' % (path, exc))
             continue
-        shot = grade_shot(im)
+        shot = grade_ramp_shot(im) if args.ramp else grade_shot(im)
         shots.append(shot)
+        if args.ramp:
+            print('%-42s ramp %s' % (path, ' '.join('a%.1f=%s' % (a, r if r else '-') for (a, r) in (shot or []))))
+            continue
         detail = ' '.join('%s=%s%s' % (p[0].split(' ')[0],
                                        shot['boxes'].get(p[0], {}).get('rgb') or '-',
                                        '!' if shot['boxes'].get(p[0], {}) and not shot['boxes'][p[0]]['present'] else '')
                           for p in PAGE)
         print('%-42s phase %-3s anchor %s  %s' % (path, shot['phase'], shot['anchor'], detail))
+    if args.ramp:
+        code, lines = grade_ramp(shots)
+        print('\n'.join(lines))
+        return code
     code, lines, _results = grade(shots, args.min_on)
     print('\n'.join(lines))
     return code

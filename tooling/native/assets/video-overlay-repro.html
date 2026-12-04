@@ -18,6 +18,12 @@ video{width:900px;display:block;background:#000}
 #w1{top:200px;background:rgb(255,255,255)}
 #w2{top:280px;background:rgba(255,0,255,.55)}
 #w3{top:360px;background:rgba(255,0,255,.55);backdrop-filter:blur(14px)}
+/* Alpha ramp (?ramp=1): solid white at six asked alphas over the page's own flat #5a5a6a strip, in the same band as the cyan
+   anchor, so the reader maps them the way it maps the pulse boxes. The report of 2026-12-04 is that bilibili's icons, drawn at
+   about 0.6 white, arrive at the glass as nothing; that is a coverage question, and coverage is a number. tooling/native/
+   pulse-controls.py --ramp reads what the panel put up against what the page asked for. */
+#rampwrap{position:absolute;left:0;top:0;width:900px;height:600px;display:none}
+.rbox{position:absolute;top:528px;width:90px;height:40px;background:rgb(255,255,255);opacity:0}
 </style></head><body>
 <div class="wrap">
  <video src="piano-1080p30.mp4" autoplay loop playsinline muted></video>
@@ -28,6 +34,9 @@ video{width:900px;display:block;background:#000}
  <div class="pbox" id="w1"></div>
  <div class="pbox" id="w2"></div>
  <div class="pbox" id="w3"></div>
+ <div id="rampwrap"><div class="rbox" id="r0" style="left:220px"></div><div class="rbox" id="r2" style="left:330px;opacity:.2"></div>
+  <div class="rbox" id="r4" style="left:440px;opacity:.4"></div><div class="rbox" id="r6" style="left:550px;opacity:.6"></div>
+  <div class="rbox" id="r8" style="left:660px;opacity:.8"></div><div class="rbox" id="rf" style="left:770px;opacity:1"></div></div>
 </div>
 <div id="glass"></div>
 <div id="state">idle</div>
@@ -44,6 +53,7 @@ video{width:900px;display:block;background:#000}
 //   ?audio=FILE                  a looping <audio> of FILE (same directory) that needs no gesture: the sound that the
 //                                owner heard die after a few bilibili fullscreen toggles, drawn as a status line the
 //                                panel can show and machdep.piano_audio_ledger can confirm.
+//   ?ramp=1                      hold the six-box alpha ramp up over the flat strip and light the anchor (tooling/native/pulse-controls.py --ramp)
 //   ?pulse=<ms>                  show three controls over the clip for <ms>, hide them for <ms>, and light the cyan
 //                                anchor strip for as long as they are shown. The owner's report of 2026-12-04 is that
 //                                bilibili's white controls stay invisible until the pointer is moved onto them; this
@@ -81,6 +91,7 @@ if(toggle){let on=false;const step=()=>{
 };setTimeout(step,toggle)}
 const audioFile=q.get("audio");let au=null;
 if(audioFile){au=new Audio(audioFile);au.loop=true;au.volume=1;au.play().then(()=>say("audio playing")).catch(e=>say("audio refused "+e.name));setInterval(()=>{if(au)st.textContent="aud paused="+(au.paused?1:0)+" t="+Math.round(au.currentTime)+" step="+n+" t="+Math.round(performance.now())},1000)}
+if(q.get("ramp")==="1"){document.getElementById("rampwrap").style.display="block";document.getElementById("anchor").style.background="rgb(0,255,255)";say("ramp shown: white at 0 .2 .4 .6 .8 1 over the flat strip")}
 const pulseMs=+(q.get("pulse")||0);let pulseOn=false;
 if(pulseMs){
   const boxes=["w1","w2","w3"].map(i=>document.getElementById(i)), an=document.getElementById("anchor");
