@@ -1099,3 +1099,17 @@ Neither is installed: ul97-failover (`8a398af6...`) is still the set whose accep
 | Artifact | Size | SHA-256 | Note |
 |---|---|---|---|
 | `kernel-k273-0081-s0001-native.macho` | 27671936 | `c81abfbde0b6eeda4b36be7e5f4cc62ea117e64216e972f4b93759c31762c971` | k27 0081 on 0080's base (`machdep.piano_restart_started` writable from the kernel and claiming the restart word, so `reset fastboot` keeps ABL fastboot). Built on the Mac in `~/Codex/upstream-tip/out/k273/k27-tree` (`/tmp/k27-0081-build.log`, relink clean), copied by hand from `mach.development.bcm2837.unstripped` as 0078-0080 were. Host test `tooling/k27/piano-halt/test_piano_halt_policy.c` on the same host: all checks passed (PSCI mapping, restart word sequences, the reason taken and claimed, 20000 races). **Built, to be run**: no ESP carries it yet, and an ESP write needs ABL, which is the very thing this patch repairs. |
+
+
+## 2026-12-04 10:5x ul99-ablentry (k27 0081): the set the burnt retry budget is buying a door for
+
+| file | bytes | sha256 | what it is |
+| --- | --- | --- | --- |
+| `out/persistent/ul99-ablentry.img` | 1073741824 | `0096b4dfe6bf73412291a43796e1245809323e05ce4b4591f1bddb179d227eb8` | base `ul97-failover.img`, the `macos` entry's 700-byte line byte for byte (so the boot arguments are identical to the set that has never been flashed, `piano-restart-failover=120` and `piano-touch-flip=2` included), payload `Payloads/` carried, store bound at `linux_data` LBA 117735999-124027647 with seed `b2583ea517732505`, dropped 0 files of the base, trust cache byte for byte ul97's `688a1a9b35b5` (the same kext set). What changed is the kernel collection: the 0081 kernel `c81abfbde0b6eeda` into `out/k27/kc-k27-native.bin` (`a7bd4f5b74ff5e3a605eed77`) with ADT `out/adt/piano-k27.adt` (`1ccd87ec54e96af34bece868`), built on the Mac (`logs/build-ul99-0081.log`, `logs/esp-ul99-ablentry.log`, esp exit=0) and the Windows copy hashing the same. |
+
+ul97 and ul98 were never flashed: the ABL door closed (`reset fastboot` loses the reason twice over,
+`docs/results-2026-12-04-the-console-reset-lost-its-reason-twice-over.md`) between their builds and their write. ul99 carries what
+both of them carried (0081 sits on 0080's base, which sits on 0079's), so it is the one set worth spending the door on: it is the
+only patch in the tree that repairs the door itself. The road in is `tooling/native/burn-retries-to-abl.ps1`, which spends
+`slot-retry-count:a` - `slot-successful:a` is `no` on this unit, so a native macOS boot spends one - until ABL gives up on the slot
+and waits for a host, and `esp-write-round.ps1 -FromAbl` then writes this image. **Built, not yet installed as of this entry.**

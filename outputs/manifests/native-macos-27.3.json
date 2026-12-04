@@ -1938,7 +1938,7 @@
     "note": "The version set in play on 2026-12-04, locked so a round cannot drift: one ESP, one kernel collection, one trust cache, one seed.",
     "upstream_tip": "lenzhang/main 5ba8df86 (fetched 06:5x; HEAD..lenzhang/main = 0, nothing to merge)",
     "plan_baseline": "2438556c77c90c22c7b76e57eb8b40c44b35f1af",
-    "device_repository_commit": "0907dfb0 (origin/main, this record included)",
+    "device_repository_commit": "dea8c9cb (origin/main)",
     "mac_build_checkout": "/Users/zhangqi/Codex/upstream-tip on 85b25742, with patches/k27 0079 and 0080 applied in out/k273/k27-tree (prepare-k27-tree.sh refuses to re-run on that clone: 0067 does not reverse-apply over later patches, so the kernel is built by K27_VARIANT=native build-k27-piano.sh and named by hand)",
     "metal_plugin": "0021 acbc2022 (unchanged since ul88; trust cache byte for byte 688a1a9b35b5 across ul96/ul97/ul98, which is what proves the kext set did not move)",
     "installed_now": {
@@ -1994,6 +1994,24 @@
       "build": "OS3.0.309.0.WPYCNXM",
       "slot": "a",
       "note": "userdata factory-reset by the owner before this task; nothing to back up, and the switch rounds overwrite /data/local/tmp markers only"
-    }
+    },
+    "not_installed": {
+      "ul97-failover.img": "8a398af62f94ee6eddc70a685f85ec78ffcd3dee472fb8c1c3195be27ba71501 (k27 0079, built 05:0x, never flashed: the ABL door closed first)",
+      "ul98-haltwatch.img": "bf40bbb14de3e38ac3ad699a42aa4f890e31a7f8cc213d956f74cf0d4ca71abc (k27 0080, built 06:4x, never flashed for the same reason)"
+    },
+    "set_to_install": {
+      "esp": "out/persistent/ul99-ablentry.img",
+      "sha256": "0096b4dfe6bf73412291a43796e1245809323e05ce4b4591f1bddb179d227eb8",
+      "base": "ul97-failover.img (the macos line byte for byte, so the boot arguments did not move)",
+      "kernel": "kernel-k273-0081-s0001-native.macho c81abfbde0b6eeda4b36be7e5f4cc62ea117e64216e972f4b93759c31762c971 (k27 0081: the restarter mark claims the restart word and the kernel may write it)",
+      "kernel_collection": "a7bd4f5b74ff5e3a605eed77",
+      "adt": "1ccd87ec54e96af34bece868",
+      "trust": "688a1a9b35b521de (the base's, byte for byte: the same kext set)",
+      "seed": "b2583ea517732505 (unchanged; the store stays on linux_data at LBA 117735999-124027647)",
+      "k27_series_through": "0081",
+      "built": "2026-12-04 10:4x on the Mac, logs/esp-ul99-ablentry.log, and the Windows copy hashes the same",
+      "written": "not yet - this is the set the burnt retry budget is buying an ABL door for"
+    },
+    "door": "tooling/native/burn-retries-to-abl.ps1 spends slot-retry-count:a (successful:a is no on this unit, so a native macOS boot spends one) until ABL gives up on the slot and waits for a host; that visit writes ul99, and 0081 is what makes the next reset fastboot reach ABL without anyone."
   }
 }
