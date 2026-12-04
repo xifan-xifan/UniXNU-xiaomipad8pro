@@ -3,7 +3,7 @@
 <!-- UniXNU-piano development tablets only: an unauthenticated root shell on PianoDwc3's USB port 1 (/dev/pianousb, kernel
      boot argument piano-usb-shell=1). Install as /Library/LaunchDaemons/com.unixnu.pianousb-shell.plist (root:wheel 644) with
      the binary at /usr/local/libexec/pianousb-shell (docs/drivers/usb-device-debug.md section 6; configs/userland.toml installs
-     both). Without piano-usb-shell=1 the helper exits at once with status 0 and launchd leaves it stopped (SuccessfulExit false). -->
+     both). Without piano-usb-shell=1 the helper exits at once with status 0 and launchd leaves it stopped (SuccessfulExit false). Any other way out of the helper leaves a nonzero status on purpose: a signal is not a voluntary stop, and a helper that reported 0 there was never started again, which is how the USB channel died for the rest of the ul102 acceptance pass of 2026-12-04. Stop it on purpose with launchctl bootout or disable. -->
 <plist version="1.0">
 <dict>
   <key>Label</key><string>com.unixnu.pianousb-shell</string>

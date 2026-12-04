@@ -9,7 +9,9 @@
 // installed profile without the argument has no shell and no polling for the node. Another DEVICE (a test pty) skips the check.
 // Waits with select(), never poll(): XNU's poll() is kqueue underneath, and a character device's knote attaches only when its
 // cdevsw is marked kqueue-capable (spec_kqfilter, filt_specattach: EINVAL otherwise) or the caller asks NOTE_LOWAT 1, which poll()
-// never does; so poll() on /dev/pianousb as k27 built it returns POLLNVAL at once, every time. The helper of 2026-11-12 polled and
+// never does; so poll() on /dev/pianousb as k27 built it returns POLLNVAL at once, every time. Status 0 is reserved for that
+// inert exit: any other way out (a signal, a device that would not stay) leaves a nonzero status so launchd brings the
+// shell back within its ThrottleInterval. The helper of 2026-11-12 polled and
 // took only POLLIN/POLLHUP/POLLERR: it spun at full CPU ("pianousb-shell caught burning CPU", desk-dev 17:27) and never read a byte
 // the Mac sent, so the shell got no input and sent nothing back. select() goes to the cdevsw's d_select (selscan, fo_select) for
 // any device; PianoDwc3 now also marks its cdevsw kqueue-capable. Host test: test_pianousb_shell.py (a device whose poll() answers
@@ -192,5 +194,12 @@ int main(int argc, char **argv)
     closeRelayFd(&deviceFd);
     if (!stopping) sleep(1);
   }
-  return 0;
+  /*
+   * Only the early exit above may look voluntary. Falling out of these loops while the boot argument is set means either a
+   * signal (SIGTERM reaches us at sleep, at a transition, from anything) or a device we could not hold, and launchd restarts a
+   * job only when its exit was unsuccessful: leaving status 0 here is what left the USB shell dead for the whole ul102
+   * acceptance pass of 2026-12-04, in the same boot that lost sshd the same way. A deliberate stop is launchctl bootout or
+   * disable; a signal is a reason to come back.
+   */
+  return 1;
 }

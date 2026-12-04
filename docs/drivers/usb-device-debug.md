@@ -215,6 +215,14 @@ signed, at `/usr/local/libexec/pianousb-shell` with `com.unixnu.pianousb-shell.p
 at once with status 0 and launchd leaves it stopped. Without the helper, `/dev/pianousb` still carries anything a LaunchDaemon
 writes to it (e.g. `log stream --style compact`).
 
+`status 0` is reserved for that inert exit (2026-12-04): every other way out of the helper leaves 1. The job is kept alive only for an
+unsuccessful exit - `SuccessfulExit=false`, so a tablet booted without the argument is not restarted every `ThrottleInterval` - which also
+means a helper that reports success after a `SIGTERM` is never started again. That is how the USB channel stayed dead for the rest of the
+`ul102` acceptance pass of 2026-12-04, in the same boot that lost sshd the same way (`tooling/native/refresh-sshd-job.ps1` grades and fixes
+that one). A deliberate stop is `launchctl bootout` or `disable`; a signal is now a reason to come back, within `ThrottleInterval` (5 s).
+The fix reaches Data with the next userland stage (`configs/userland.toml` builds the source at stage time), not through the targeted
+refresh that carries the sshd pair.
+
 **The deaf shell of desk-dev (2026-11-12 17:27), and its fix.** The job ran (launchd: running, never exited), `/dev/pianousb`
 existed, but `usb-console.py --port 1 --send 'echo HELLO'` got no byte back, and the console said
 `process pianousb-shell[450] ... caught burning CPU! It used more than 50% CPU over 180 seconds`. The cause is XNU's `poll()`, which

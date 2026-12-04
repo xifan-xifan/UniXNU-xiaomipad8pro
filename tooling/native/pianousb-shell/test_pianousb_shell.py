@@ -303,7 +303,7 @@ class PianoUsbShellTest(unittest.TestCase):
         self.assertIsNone(self.proc.poll(), 'the helper exited')
         before = child_cpu_seconds()
         self.proc.terminate()
-        self.assertEqual(self.proc.wait(timeout=5), 0)
+        self.assertNotEqual(self.proc.wait(timeout=5), 0, 'a stop by signal must not read as a voluntary exit: launchd only restarts an unsuccessful one')
         self.assertLess(child_cpu_seconds() - before, 0.5, 'the helper spins while idle')
 
     def test_device_can_reuse_closed_stdin(self):
@@ -347,9 +347,31 @@ class PianoUsbShellTest(unittest.TestCase):
             new_pid = int(match[1])
             self.assertNotEqual(old_pid, new_pid)
             self.proc.send_signal(signal.SIGTERM)
-            self.assertEqual(self.proc.wait(timeout=5), 0)
+            self.assertNotEqual(self.proc.wait(timeout=5), 0, 'a stop by signal must not read as a voluntary exit: launchd only restarts an unsuccessful one')
             with self.assertRaises(ProcessLookupError):
                 os.kill(new_pid, 0)
+
+
+    def test_a_stopped_helper_exits_so_launchd_brings_it_back(self):
+        # KeepAlive is SuccessfulExit=false on purpose: a tablet booted without piano-usb-shell=1 has to stay inert instead of
+        # being restarted every ThrottleInterval. The same rule made a signal fatal for good. The helper of 2026-11-12 left on
+        # SIGTERM with status 0, launchd read that as a voluntary stop and never started it again, which is one of the two
+        # channels the ul102 acceptance pass of 2026-12-04 lost for its whole run.
+        self.start(self.device)
+        self.assertIn(b'a new shell', self.read_until(b'(exit starts another)', 5))
+        self.proc.terminate()
+        _, stderr = self.proc.communicate(timeout=10)
+        self.assertNotEqual(self.proc.returncode, 0,
+                            'a helper that leaves on a signal has to leave unsuccessfully, or launchd never starts it again')
+        self.assertNotIn(b'Sanitizer', stderr)
+
+    def test_only_the_inert_exit_may_report_success(self):
+        # The test above is only true until someone adds a second success exit to main(), so pin the shape of main() itself.
+        # The boot-argument parser returning 0 is a different function and stays allowed.
+        source = (Path(__file__).resolve().parent / 'pianousb-shell.c').read_text()
+        main = source[source.index('int main('):]
+        self.assertEqual([line for line in (l.strip() for l in main.splitlines()) if line.startswith('return 0')], ['return 0;'],
+                         'main() gained a second success exit: a voluntary-looking stop would silence the USB channel again')
 
 
 if __name__ == '__main__':
