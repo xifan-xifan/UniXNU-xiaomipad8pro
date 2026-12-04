@@ -54,4 +54,10 @@ foreach ($line in ($chain -split "`n")) {
 }
 if ($lines -lt 2) { throw ('the damage chain has ' + $lines + ' log reads, and it lost the composition line that explains a miss') }
 if ($chain -notmatch 'sh -s') { throw 'the damage chain has no stdin transport, so a quoted predicate cannot reach the board intact' }
+# 5. The boot-log carriers prefer the PC's own capture of the boot console: `log show --last boot` mixes older boots into the
+#    window (the clock jumps whenever the RTC is re-read), so an older boot's line can be read as an installed fix. The capture
+#    reader is graded by the selftest, and the suite only forwards a capture its caller named.
+if ($car -notmatch 'function Get-ConsoleRead') { throw 'the ledger no longer reads a boot console capture, so it is back to trusting the board log store alone' }
+if ($car -notmatch '\[string\]\$ConsoleLog') { throw 'the capture cannot be named to the ledger, so every boot-log verdict is asked of the board again' }
+if ($suite -notmatch '\$ConsoleLog') { throw 'the nightly suite drops the capture, so a cold boot grades its own carriers off the log store' }
 Write-Output 'set carriers: all checks passed'

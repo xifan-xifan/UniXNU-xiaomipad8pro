@@ -13,20 +13,49 @@
 # logs\<Tag>-carriers.log, which is where tooling/native/acceptance-summary.ps1 reads them from.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222,
       [string]$Key = 'retained\backups\usb-dev-key\dev2',
-      [string]$Tag = 'carriers', [switch]$SelfTest)
+      [string]$Tag = 'carriers', [string]$ConsoleLog = '', [switch]$SelfTest)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
-$UKH = '-oUserKnownHostsFile=' + (Join-Path $env:TEMP 'piano-known-hosts')
-$SSH = @('-p', "$SshPort", '-i', $Key, '-o', 'StrictHostKeyChecking=no', $UKH, '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR', '-o', 'ConnectTimeout=8')
-function Board([string]$c) { (((ssh @SSH ('root@' + $Board) $c 2>&1) | Out-String) -replace "`r", '') }
+# Each ssh option is spelled out rather than splatted from an array: with a redirected stdin the joined
+# `-oUserKnownHostsFile=<path>` element reaches ssh as `-o UserKnownHostsFile` with no value, and every read through it then
+# dies with "no argument after keyword" while looking like a board that says nothing.
+$KH = Join-Path $env:TEMP 'piano-known-hosts'
+function Board([string]$c) { (((ssh -p $SshPort -i $Key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$KH -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=8 ('root@' + $Board) $c 2>&1) | Out-String) -replace "`r", '') }
 
 # A remote command that carries double quotes does not survive the trip as an argument: the board's shell re-splits it and the
 # grep silently reads nothing, which is indistinguishable from a fix that is not on the unit. A script like that goes through
 # stdin instead (`sh -s`), where the quoting is the file's own.
-function BoardIn([string]$script) { (((($script | ssh @SSH ('root@' + $Board) 'sh -s' 2>&1)) | Out-String) -replace "`r", '') }
+function BoardIn([string]$script) { (((((($script -replace "`r", '')) | ssh -p $SshPort -i $Key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$KH -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=8 ('root@' + $Board) 'sh -s' 2>&1)) | Out-String) -replace "`r", '') }
 
 # Did the log we just grepped exist at all? The count of a line the kext prints unconditionally at load is the control: zero or
 # missing means the read reached no log, and only a log that demonstrably held the driver can say a fix is absent from it.
+# Build the two lines the board runs for a boot-log carrier. The predicate is `'eventMessage CONTAINS "<line>"'`, so the text is
+# assembled from named quote characters: the same sentence written with PowerShell quote-doubling produced a predicate whose
+# shell quote never closed, and `sh` answered with a syntax error instead of a log - which the control line then called an
+# empty boot log, the one thing the control exists to refuse.
+function New-BootLogAsk([string]$control, [string]$find) {
+  $q = [char]39      # the single quotes that wrap the predicate
+  $d = [char]34      # the double quotes the predicate itself needs
+  $what = if ($control) { $control } else { 'Piano' }
+  $ask = 'echo CONTROL=$(log show --style compact --last boot 2>&1 | grep -a -c ' + $what + ')'
+  $ask += [char]10 + 'log show --style compact --last boot --predicate ' + $q + 'eventMessage CONTAINS ' + $d + $find + $d + $q + ' 2>&1 | grep -a -m2 ' + $d + $find + $d
+  return $ask
+}
+
+# The PC's own capture of the boot console is the boot log that matters here: it holds exactly the boot the cable was open for,
+# while the board's `log show --last boot` mixes in entries from earlier boots (the clock jumps on every RTC change) and its
+# CONTAINS predicate answers nothing for some phrases. With a capture, grade from it; without one, ask the board.
+function Get-ConsoleRead([string]$text, [string]$find, [string]$control) {
+  if (-not $text) { return '' }
+  if ($control -and -not $text.Contains($control)) { return '' }
+  $hits = @()
+  foreach ($line in ($text -split "`n")) {
+    if ($line.Contains($find)) { $hits += $line.Trim() }
+    if ($hits.Count -ge 2) { break }
+  }
+  return ($hits -join "`n")
+}
+
 function Test-Control([string]$read, [string]$control) {
   if (-not $control) { return $true }
   $m = [regex]::Match($read, 'CONTROL=(\d+)')
@@ -68,9 +97,12 @@ function Grade-Carrier($entry, [string]$argsLine, [string]$read, [bool]$up) {
   if ($proof -and -not $read.Contains($proof)) {
     return [pscustomobject]@{ State = 'READ FAILED'; Why = ('the read came back without ' + $proof + ', so a verdict here would rest on nothing') }
   }
+  # The argument view is kern.bootargs, and this kernel has no merged view (kern.piano_bootargs is no such oid), so an argument
+  # carried in the ADT tail is invisible there. A driver that prints the argument on its own line is better evidence than the
+  # sysctl, so the line can arm the entry too; only when neither names it is the boot running without the fix.
   $arg = [string]$entry.boot_arg
-  if ($arg -and -not ($argsLine -match ('(^| )' + [regex]::Escape($arg) + '($| )'))) {
-    return [pscustomobject]@{ State = 'NOT ARMED'; Why = ($arg + ' is not in kern.bootargs, so this boot runs without the fix whatever the code says') }
+  if ($arg -and -not ($argsLine -match ('(^| )' + [regex]::Escape($arg) + '($| )')) -and -not $read.Contains($arg)) {
+    return [pscustomobject]@{ State = 'NOT ARMED'; Why = ($arg + ' is in neither the boot-argument view nor the line the driver printed, so this boot runs without the fix whatever the code says') }
   }
   if ($read.Contains($find)) { return [pscustomobject]@{ State = 'PRESENT'; Why = ('the driver printed ' + $find) } }
   $tail = if ($arg) { $arg + ' is on the line but' } else { 'the property is there and' }
@@ -81,7 +113,27 @@ if ($SelfTest) {
   $bad = 0
   # The control is what tells an empty log from an absent fix, so the parser is graded with the rest: a counted control passes,
   # a zero count and a missing count both refuse the verdict rather than let it call a fix absent.
+  # The capture reader decides a PRESENT without the board ever being asked, so it is graded with the rest: the driver must be
+  # in the capture at all (control), and the driver line must then be found in it.
+  $capHit = (Get-ConsoleRead ("PianoAudio: a" + "`n" + 'PianoAudio: dsp: a charger blip holds the stream' + "`n") 'charger blip holds the stream' 'PianoAudio')
+  $capNoLine = (Get-ConsoleRead 'PianoAudio: other line' 'charger blip holds the stream' 'PianoAudio')
+  $capNoCtl = (Get-ConsoleRead 'SomeOther: charger blip holds the stream' 'charger blip holds the stream' 'PianoAudio')
+  Write-Output ('console read: hit=' + ($capHit.Contains('charger blip')) + ' noline=' + ($capNoLine.Length -eq 0) + ' nocontrol=' + ($capNoCtl.Length -eq 0))
+  if (-not $capHit.Contains('charger blip') -or [bool]$capNoLine -or [bool]$capNoCtl) { $bad++ }
   $ctl = @((Test-Control ("CONTROL=7" + "`n" + 'PianoAudio: dsp up') 'PianoAudio'), (Test-Control 'CONTROL=0' 'PianoAudio'), (Test-Control 'log show: command not found' 'PianoAudio'))
+  # The predicate carries the whole boot-log read, so its quoting is graded here: two single quotes wrapping one predicate,
+  # four double quotes, and the driver line inside them. An unbalanced ask reaches sh as a syntax error and reads as no log.
+  $ask = (New-BootLogAsk 'PianoAudio' 'a charger blip holds the stream')
+  $single = ([regex]::Matches($ask, [string][char]39)).Count
+  $double = ([regex]::Matches($ask, [string][char]34)).Count
+  $wrapped = $ask.Contains([string][char]39 + 'eventMessage CONTAINS ' + [string][char]34 + 'a charger blip holds the stream' + [string][char]34 + [string][char]39)
+  $lines = ($ask -split [char]10).Count
+  Write-Output ('boot-log ask: singles=' + $single + ' doubles=' + $double + ' wrapped=' + $wrapped + ' lines=' + $lines)
+  $open = ([regex]::Matches($ask, '\(')).Count
+  $close = ([regex]::Matches($ask, '\)')).Count
+  Write-Output ('boot-log ask: parens=' + $open + '/' + $close)
+  if ($open -ne $close) { $bad++ }
+  if ($single -ne 2 -or $double -ne 4 -or -not $wrapped -or $lines -ne 2) { $bad++ }
   Write-Output ('control read: counted=' + $ctl[0] + ' zero=' + $ctl[1] + ' missing=' + $ctl[2])
   if (-not $ctl[0] -or $ctl[1] -or $ctl[2]) { $bad++ }
   foreach ($e in $CARRIERS) {
@@ -90,22 +142,33 @@ if ($SelfTest) {
     $empty = if ([string]$e.proof) { '' } else { ([string]$e.absent) }
     $s1 = (Grade-Carrier $e $armedLine $real $true).State
     $s2 = (Grade-Carrier $e $armedLine ([string]$e.absent) $true).State
-    $s3 = (Grade-Carrier $e 'smp=1 piano-wifi=8' $real $true).State
+    # The unarmed case has to be read without the argument in either place: a line that prints its own argument is the
+    # stronger proof, so the argument view alone no longer decides it (docs/boot-args-length.md: no merged view on this kernel).
+    $s3read = if ([string]$e.boot_arg) { ([string]$e.present) -replace [regex]::Escape([string]$e.boot_arg), 'the argument' } else { $real }
+    $s3 = (Grade-Carrier $e 'smp=1 piano-wifi=8' $s3read $true).State
     $s4 = (Grade-Carrier $e 'x' '' $false).State
     $s5 = (Grade-Carrier $e $armedLine '' $true).State
+    # A line that names its own argument arms the entry even when the boot-argument view is the truncated one.
+    $s6 = (Grade-Carrier $e '' $real $true).State
     $wantArmed = if ([string]$e.boot_arg) { 'NOT ARMED' } else { 'PRESENT' }
     $wantEmpty = if ([string]$e.proof) { 'READ FAILED' } else { 'NOT CARRIED' }
-    Write-Output ($e.id + ': present=' + $s1 + ' absent=' + $s2 + ' unarmed=' + $s3 + ' offline=' + $s4 + ' emptyread=' + $s5)
+    Write-Output ($e.id + ': present=' + $s1 + ' absent=' + $s2 + ' unarmed=' + $s3 + ' offline=' + $s4 + ' emptyread=' + $s5 + ' armed-by-line=' + $s6)
     if ($s1 -ne 'PRESENT') { $bad++ }
     if ($s2 -ne 'NOT CARRIED') { $bad++ }
     if ($s3 -ne $wantArmed) { $bad++ }
     if ($s4 -ne 'UNREACHABLE') { $bad++ }
     if ($s5 -ne $wantEmpty) { $bad++ }
+    if ($s6 -ne 'PRESENT') { $bad++ }
   }
   if ($bad) { Write-Output ('selftest: FAIL - ' + $bad + ' wrong verdict(s)'); exit 1 }
   Write-Output ('selftest: PASS - ' + $CARRIERS.Count + ' carriers graded, five verdicts each'); exit 0
 }
 
+$ConsoleFile = ''
+if ($ConsoleLog) {
+  if (-not (Test-Path $ConsoleLog)) { L ('no capture at ' + $ConsoleLog + ': the boot-log carriers will be asked of the board instead'); }
+  else { $ConsoleFile = [IO.File]::ReadAllText($ConsoleLog) -replace "`r", '' ; L ('console capture ' + $ConsoleLog + ' read: ' + $ConsoleFile.Length + ' characters') }
+}
 $up = ((Board 'echo UP') -match 'UP')
 $argsLine = ''
 if ($up) {
@@ -121,12 +184,25 @@ foreach ($e in $CARRIERS) {
     if ($e.how -eq 'live') { $read = Board ('ioreg -l -n PianoAudio 2>&1 | grep -a -m1 piano-audio-live') }
     else {
       $control = [string]$e.control
-      $ask = 'echo CONTROL=$(log show --style compact --last boot 2>&1 | grep -a -c ' + $control
-      $ask += "`n" + ('log show --style compact --last boot --predicate ''eventMessage CONTAINS "' + $find + '"'' 2>&1 | grep -a -m2 "' + $find + '"')
-      $read = BoardIn $ask
-      if ($control -and -not (Test-Control $read $control)) {
-        L ('carrier ' + $e.id + ': READ FAILED | the boot log held no ' + $control + ' line at all, so a grep that misses ' + $find + ' would be grading an empty log, not a missing fix')
-        continue
+      # Two sources, one shape of answer: the capture if we have this boot's capture, the board's own log store otherwise. A
+      # source that does not hold the driver at all grades READ FAILED; a source that holds the driver but not the line is the
+      # ledger's business, and says the fix is not in what is running.
+      if ($ConsoleFile) {
+        if ($control -and -not $ConsoleFile.Contains($control)) {
+          L ('carrier ' + $e.id + ': READ FAILED | the capture of this boot holds no ' + $control + ' line, so it says nothing about that driver')
+          continue
+        }
+        $read = Get-ConsoleRead $ConsoleFile ([string]$e.find) $control
+      }
+      else {
+        $read = BoardIn (New-BootLogAsk $control $find)
+        if ($control -and -not (Test-Control $read $control)) {
+          $said = ($read -replace '\s+', ' ').Trim()
+          if ($said.Length -gt 180) { $said = ($said.Substring(0, 180) + '...') }
+          L ('carrier ' + $e.id + ': READ FAILED | the boot log held no ' + $control + ' line at all, so a grep that misses ' + $find + ' would be grading an empty log, not a missing fix')
+          L ('  the read said: ' + $said)
+          continue
+        }
       }
     }
   }

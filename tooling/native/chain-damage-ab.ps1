@@ -25,8 +25,11 @@ $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $started = Get-Date
 $PS = 'C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe'
-$UKH = '-oUserKnownHostsFile=' + (Join-Path $env:TEMP 'piano-known-hosts')
-$SSH = @('-n', '-p', "$SshPort", '-i', $Key, '-o', 'StrictHostKeyChecking=no', $UKH, '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR', '-o', 'ConnectTimeout=8')
+# Each ssh option is spelled out rather than splatted from an array: with a redirected stdin the joined
+# `-oUserKnownHostsFile=<path>` element reaches ssh as `-o UserKnownHostsFile` with no value, and every read through it then
+# dies with "no argument after keyword" while looking like a board that says nothing.
+$KH = Join-Path $env:TEMP 'piano-known-hosts'
+$SSH = @('-n', '-p', "$SshPort", '-i', $Key, '-o', 'StrictHostKeyChecking=no', ('-oUserKnownHostsFile=' + $KH), '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR', '-o', 'ConnectTimeout=8')
 $log = 'logs\ul109-chain.log'
 function L([string]$m) { $line = (Get-Date -Format 'MM-dd HH:mm:ss') + ' | ' + $m; Add-Content -Path $log -Value $line; $line }
 function Board([string]$c) { (((ssh @SSH ('root@' + $Board) $c 2>&1) | Out-String) -replace "`r", '') }
@@ -35,7 +38,7 @@ function Up { ((Board 'echo UP') -match 'UP') }
 # The predicate carries double quotes; as one ssh argument they arrive doubled-escaped and the predicate then matches nothing,
 # which this leg would read as "the arm did not land". A quoted script goes through stdin, with -n off so the pipe stays open.
 $SSHin = @($SSH | Where-Object { $_ -ne '-n' })
-function BoardIn([string]$script) { (((($script | ssh @SSHin ('root@' + $Board) 'sh -s' 2>&1)) | Out-String) -replace "`r", '') }
+function BoardIn([string]$script) { (((((($script -replace "`r", '')) | ssh -p $SshPort -i $Key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$KH -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=8 ('root@' + $Board) 'sh -s' 2>&1)) | Out-String) -replace "`r", '') }
 
 if (-not (Test-Path $Esp)) { L ('the arm image is not here: ' + $Esp); exit 2 }
 # The digest is read through .NET on purpose: a powershell.exe started as a child of this one answers Get-FileHash with
