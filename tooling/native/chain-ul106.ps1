@@ -39,13 +39,17 @@ L ('acceptance record is in: ' + (((Get-Content $record | Select-String -Pattern
 # The press point is in panel pixels and this unit's glass is mounted with Y reversed, so guessing wrong presses the mirrored
 # row. The grep below looks for what PianoTouch prints ("orientation: flip X 0, Y 1"); when no capture covers the
 # boot, the build-time truth is used instead of a coin flip: PIANO_TOUCH_INVERT_Y=1, and flip Y 1 in every log.
-$flip = $true; $flipLine = ''
+# Injection is not a finger on the sensor: machdep.piano_touch_inject takes contacts in panel pixels and plays them as decoded
+# panel frames (package/PianoTouch/TouchInject.h:9-11, PianoTouch::playInject), which is the same space the pointer ends
+# up in. The boot's flipY corrects sensor rows into panel rows, so mirroring a scripted contact a second time would press the
+# mirrored row. The orientation line below is read as evidence and printed, never used to mirror.
+$flip = $false; $flipLine = ''
 $cons = Get-ChildItem logs\usb-console -Filter '*.log' -Recurse -EA SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 3
 foreach ($c in $cons) {
   $m = (Select-String -Path $c.FullName -Pattern 'orientation: flip X (0|1), Y (0|1)' | Select-Object -Last 1)
   if ($m) { $flipLine = ($m.Line -replace '\s+', ' '); $flip = ($m.Matches[0].Groups[2].Value -eq '1'); break }
 }
-L ('flip read from the console: ' + $(if ($flipLine) { $flipLine + ' -> -FlipY ' + $flip } else { 'no orientation line in the captured console, so this unit''s build-time truth stands (PianoTouch is built with PIANO_TOUCH_INVERT_Y=1 and every boot log reads flip X 0, Y 1) -> -FlipY True' }))
+L ('orientation on the glass: ' + $(if ($flipLine) { $flipLine } else { 'no orientation line in the captured console' }) + '; scripted contacts are panel pixels, so the round presses without mirroring either way')
 if (-not $NoWrite) {
   L ('writing the injection set: ' + $Esp)
   & $PS -NoProfile -ExecutionPolicy Bypass -File tooling\native\esp-write-round.ps1 -ESP $Esp -Expect $Expect -Tag ul106inj -FromAbl 2>&1 |
@@ -63,7 +67,7 @@ while ($true) {
   L ('quiet hours: hour ' + $h + ', the element round makes sound through the page'); Start-Sleep -Seconds 600
 }
 $a = @('-Tag', 'ul106efs', '-Url', $Url, '-Toggles', 6, '-PeriodMs', 6000)
-if ($flip) { $a += '-FlipY' }
+# (no -FlipY: see the note above - panel-pixel contacts already arrive where the pointer goes)
 L ('running: element-fullscreen-round ' + ($a -join ' '))
 & $PS -NoProfile -ExecutionPolicy Bypass -File tooling\native\element-fullscreen-round.ps1 @a 2>&1 |
   ForEach-Object { Add-Content -Path $log -Value ('    ' + ($_ -replace '\s+', ' ')) }
