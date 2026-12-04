@@ -1,0 +1,49 @@
+# Spend the A/B retry budget on purpose, so ABL hands us a fastboot door with nobody at the tablet.
+#
+# Why this is the door: `reset fastboot` is broken on the installed set until k27 0081 is installed (the OID lacks
+# CTLFLAG_KERN and the mark does not claim the restart word, docs/results-2026-12-04-the-console-reset-lost-its-reason-twice-over.md),
+# an early restart no longer parks since 0078 (measured: a restart inside the guard's 180 s window comes back by itself), and the
+# selector's other road to ABL is a held volume-down key. What is left is ABL's own budget: `slot-successful:a` is no on this
+# unit, so every native macOS boot spends one `slot-retry-count:a` (measured 7 -> 6 across one boot after --set-active=a, and
+# the 12-03 chain spent the whole budget mid-run), and at zero ABL gives up on the slot and waits for a host.
+#
+#   tooling/native/burn-retries-to-abl.ps1 [-MaxCycles 9] [-WaitBootS 420]
+# It only reboots macOS and watches for the fastboot device; it writes nothing itself. Stop conditions: the board answers in
+# fastboot (exit 0), the budget is spent but the board is not on the wire (exit 2), or the cycles ran out (exit 3).
+param([string]$Board = '192.168.31.98', [int]$MaxCycles = 9, [int]$WaitBootS = 420)
+$ErrorActionPreference = 'Continue'
+Set-Location (Join-Path $PSScriptRoot '..\..')
+$KEY = 'retained\backups\usb-dev-key\dev2'
+$F = 'out\pt33\platform-tools\fastboot.exe'
+$ID = '7ccdd855'
+$log = 'logs\burn-retries.log'
+function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $log -Value $line; $line }
+function Str($b) { ($b | ForEach-Object { "$_" }) -join ' ' }
+function Board([string]$c) { (Str (& ssh -n -p 2222 -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=12 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "root@$Board" $c 2>&1)) }
+function MacUp([int]$lim) { $e = (Get-Date).AddSeconds($lim); while ((Get-Date) -lt $e) { if ((Board 'echo up') -match 'up') { return $true }; if (InAbl) { return $false }; Start-Sleep 5 }; return $false }
+function InAbl { (((& $F devices 2>&1) | Out-String) -match $ID) }
+if (-not (Test-Path $F)) { Write-Output 'no fastboot.exe where the rounds expect it (out\pt33\platform-tools)'; exit 4 }
+Remove-Item $log -ErrorAction SilentlyContinue
+L "=== spending the A/B retry budget on $Board (up to $MaxCycles macOS boots, $WaitBootS s of patience each) ==="
+if (InAbl) { L 'already in ABL fastboot, nothing to spend'; exit 0 }
+if (-not (MacUp 240)) { L 'no macOS shell to ask and no fastboot device: the board is neither'; exit 2 }
+L ('starting point: ' + ((Board 'sysctl -n kern.boottime machdep.piano_boot_guard 2>&1 | tr -s "\n" " "') -replace '\s+', ' '))
+for ($i = 1; $i -le $MaxCycles; $i++) {
+  L ("cycle ${i}: asking macOS for a restart")
+  Board 'nohup sh -c "sleep 1; reboot" >/dev/null 2>&1 &' | Out-Null
+  $e = (Get-Date).AddSeconds($WaitBootS)
+  $back = $false
+  while ((Get-Date) -lt $e) {
+    if (InAbl) { L "cycle ${i}: the board is in ABL fastboot - the budget is spent, and this is the door"; exit 0 }
+    if ((Board 'echo up') -match 'up') { $back = $true; break }
+    Start-Sleep 5
+  }
+  if (-not $back) {
+    if (InAbl) { L "cycle ${i}: in ABL fastboot after the wait"; exit 0 }
+    L "cycle ${i}: no macOS and no fastboot device after ${WaitBootS}s; the board is parked somewhere else - stopping, not rebooting blind"
+    exit 2
+  }
+  L ("cycle ${i}: macOS is back, " + ((Board 'sysctl -n machdep.piano_boot_guard 2>&1 | tr -s "\n" " "') -replace '\s+', ' '))
+}
+L "spent $MaxCycles cycles and ABL still booted macOS; the budget reading needs a fastboot visit to confirm"
+exit 3
