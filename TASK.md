@@ -14,7 +14,7 @@ parked：一次 shutdown 重启把内核留在「活着但没有用户态」的�
 
 ## 未完成任务（按能独立验收排）
 1. 板子回来 → 刷 ul105 → `overnight-suite`（三次冷启动 / 两轮往返 / 写盘中硬复位 / 正常重启自愈）。停住时应看到 `piano-halt: begin <stage>` 后 32 s 自动复位回到装机系统；这就是 0082 的验收。
-2. 掉声回归：`fullscreen-audio-round.ps1` + `fullscreen-leg.ps1` 在真 B 站页复现「切几次全屏后没声」，读 `machdep.piano_audio_ledger` 的 start/stop 对；判决进 `acceptance-summary`。
+2. 掉声回归：`fullscreen-audio-round.ps1` + `fullscreen-leg.ps1` 在真 B 站页复现「切几次全屏后没声」，读 `machdep.piano_audio_ledger`（事件 1 Refill、2 Start、3 Stop、4 Park、5 Rearm、6 Prime、7 Lead）。读法：`park`/`rearm` 只在系统睡眠那条路上发生（`audio_live_sleep` → `parked`），所以播放中变静音而账本没有新的 3，就是我们这侧的功放/mute 卡住；有 3 没有第二个 2，是 CoreAudio/页面侧自己停了没重开。判决进 `acceptance-summary`。
 3. `-Ramp` 一轮：若覆盖率≈alpha（斜率 1）→ 白色控件不是合成问题，转去查页面状态/事件；若斜率≈2 → 合成端 alpha 被乘两次，改 NativeGopDisplay/WindowServer 那条混合路径。
 4. GPU 池「会涨只还一部分」归因（`logs/gpu-leak-ratchet.log`）。
 5. 真人项：触摸上下/左右、ABL 菜单条目、听感（音频只在 09:00-22:00）。
