@@ -729,6 +729,12 @@ int queue(Session *s,const uint8_t *m,uint32_t n,uint64_t request,contract::Inpu
   IOLog("PianoVideoVT V6: accepted session %u token %llu flags %u normalized-bytes %u SHA256 %s pending %u SW-cap 8388608\n",s->native,uint64_t(r.token),r.flags,normalized,digest,pending);
   droidvm_vthost_frames_in=droidvm_vthost_frames_in+1;return 0;
 }
+// A qualification round asks for what has not been qualified, and says so on the console: piano-hevc-webkit=1 offers the HEVC
+// entry to a WebKit GPU process (LT-B5 keeps it AVC only without that argument), and piano-hevc-max-level=N moves the level
+// half of the native envelope so a 1080p60 stream - level 4.1, 123 - is admitted while the 1920x1080 geometry gate stays
+// exactly where it is. Both default off, so the installed behaviour is unchanged until a round asks for it by name.
+static bool hevcForWebKit(){static int b=-1;if(b<0){uint32_t v=0;PE_parse_boot_argn("piano-hevc-webkit",&v,sizeof v);b=int(v?1:0);}return b==1;}
+static void hevcLevelFromBootArg(){static bool read=false;if(read)return;read=true;uint32_t v=0;if(PE_parse_boot_argn("piano-hevc-max-level",&v,sizeof v)&&v)pianovideo::codec::hevcLevelOverride()=v;}
 void inventory(Client *c,const Header &h) {
   Plist *p=new Plist();if(!p){status(c,h,kNoMemory);return;}uint8_t b[4096];int entries[2]={};
   const bool ready=piano_video_native_ready();
@@ -736,23 +742,25 @@ void inventory(Client *c,const Header &h) {
   // entry VT in the GPU process picks it for every HEVC stream and has no in-process fallback when the native envelope (1080p) declines a
   // 4K one (Safari hevc 2160p: code 4; it plays in software through VTDecoderXPCService on the installed y12h). Without the entry, HEVC
   // stays on that path exactly as before the grant; AVC above 1080p already falls back (its VTMaxDecodeLevel 42).
+  hevcLevelFromBootArg();
   char who[32]={};proc_name(c->pid,who,sizeof who);const bool webkit=!strncmp(who,"com.apple.WebKit",16);
   unsigned n=0;
-  if(h.type==cc("decs")&&ready){entries[n++]=contract::inventoryEntry(*p,false);if(!webkit)entries[n++]=contract::inventoryEntry(*p,true);}
+  if(h.type==cc("decs")&&ready){entries[n++]=contract::inventoryEntry(*p,false);if(!webkit||hevcForWebKit())entries[n++]=contract::inventoryEntry(*p,true);}
   const int list=p->array(entries,n);
   Writer w(b,sizeof b);w.header(h.type,FlagReply,h.uuid,h.request);w.plist(h.type==cc("decs")?cc(",dec"):cc(",enc"),*p,list);w.u32(cc(",ver"),6);send(c,w,b);delete p;
-  IOLog("PianoVideoVT V9: inventory version6 avc1%s ready %u encoders0 rating400 (pid %d)\n",webkit?"":" hvc1",unsigned(ready),c->pid);
+  IOLog("PianoVideoVT V9: inventory version6 avc1%s ready %u encoders0 rating400 (pid %d)\n",(webkit&&!hevcForWebKit())?"":" hvc1",unsigned(ready),c->pid);
 }
 void capabilities(Client *c,const Header &h,const uint8_t *m,uint32_t n){
   int32_t codec=0,version=0;
   const bool supported=paramS32(m,n,cc(",cod"),codec)&&(uint32_t(codec)==cc("avc1")||uint32_t(codec)==cc("hvc1"))&&
     paramS32(m,n,cc(",ver"),version)&&version==6&&piano_video_native_ready()&&
-    !(uint32_t(codec)==cc("hvc1")&&[&]{char who[32]={};proc_name(c->pid,who,sizeof who);return !strncmp(who,"com.apple.WebKit",16);}());
+    !(uint32_t(codec)==cc("hvc1")&&[&]{char who[32]={};proc_name(c->pid,who,sizeof who);return !strncmp(who,"com.apple.WebKit",16)&&!hevcForWebKit();}());
   if(!supported){status(c,h,kUnsupported);return;}
   Plist *p=new Plist();if(!p){status(c,h,kNoMemory);return;}uint8_t b[2048];
   const int root=contract::capabilities(*p,uint32_t(codec)==cc("hvc1"));Writer w(b,sizeof b);
   w.header(h.type,FlagReply,h.uuid,h.request);w.s32(cc(",err"),0);w.u32(cc(",ver"),6);w.plist(cc(",dca"),*p,root);send(c,w,b);delete p;
-  IOLog("PianoVideoVT V9d: dcap codec %08x version6 metadata-only native-owner-unchanged 1 HEVC-admission-level120 geometry1920x1080 runtime-unqualified 1\n",uint32_t(codec));
+  hevcLevelFromBootArg();
+  IOLog("PianoVideoVT V9d: dcap codec %08x version6 metadata-only native-owner-unchanged 1 HEVC-admission-level%u geometry1920x1080 %s\n",uint32_t(codec),pianovideo::codec::hevcLevelCap(),hevcForWebKit()?"webkit-offered qualified-ask":"runtime-unqualified");
 }
 void properties(Client *c,const Header &h,bool value) {
   Plist *p=new Plist();if(!p){status(c,h,kNoMemory);return;}uint8_t b[512];int root;

@@ -1,3 +1,11 @@
+## 2026-12-05 08:2x HEVC 资格给了两个可命名的开关：piano-hevc-webkit 与 piano-hevc-max-level；host 全绿且与基线日志逐字节相同，等上机
+
+- 先确认整套无人值守链路本来就覆盖验收清单：`overnight-suite` 的 `-Legs all` 依次是三次冷启动（三种门，`-ColdModes`）、两轮 mac↔hyper 的电脑侧切换（带 `slot a: successful=` 槽位读数）、平板菜单一往返、写入中途硬复位、`slot-rearm`（槽成功位+重试次数补回），最后 daily-checks 带 09:00–22:00 静音门；`acceptance-summary` 里 cold boot 1..3、switch to … (sw1/sw2)、switch to … on the tablet menu、HyperOS still boots、Data read-back、hard reset during a live write 各行都在。**验收表不缺行，缺的是板子。**
+- 卡顿的解码侧根因量清了：LT-B5 只给 WebKit AVC inventory，而原生资格上限是 `kHevcMaxLevel=120`（level 4.0，约 1080p30），1080p60 是 level 4.1=123，被拦得和 4K 一样死，两条路最后都落在 `VTDecoderXPCService` 软解。
+- 新增两个默认关掉的开关（`built, to be run`）：`piano-hevc-webkit=1` 才把 HEVC inventory/dcap 也发给 `com.apple.WebKit`；`piano-hevc-max-level=N` 只挪 level 这一半，几何那一半（1920x1080/coded1088）不动，且 override 只有一个持有者 `codec::hevcLevelOverride()`，防止"inventory 放行、session 重开时拒绝"。dcap 那行现在把真实上限与 `webkit-offered qualified-ask` 打出来，不再写死 level120。
+- 主机判决：Mac 上 `run-bringup-host.sh` **exit=0**，日志与未打补丁的基线日志逐字节相同；`vt_contract_host` 里新增 6 条钉住边界（1080p60 默认拒、点名 123 后放行、抬级别时 4K 仍 `hevc-native-envelope`、清回默认又拒）。中途踩到两个真错：`codec::` 在别的 TU 里要写全 `pianovideo::codec::`，以及 `capabilities()` 里局部变量 `codec` 会遮蔽命名空间。
+- 顺序按机主的意思来：**ul122 不带这两个参数**，先让 `video codec path:` 量出现装行为，下一发再决定要不要抬资格；文档见 `docs/results-2026-12-05-two-arguments-let-a-round-ask-for-hevc-qualification…`。
+
 ## 2026-12-05 07:5x 全屏切换为什么卡，源码里已经写着答案：WebKit 只被允许 AVC，HEVC 全走 VTDecoderXPCService 软解；这轮把它变成校验行
 
 - 上游、Mac 构建树、开关工具链先体检：`upstream/main` 就是我们的 merge-base（`5ba8df86`），没有待合改动；Mac 那 13 行比 HEAD 旧的工具文本确认无需捞回；`tooling/switch` 在两台机器上与 HEAD 逐字节相同，`bash tooling/switch/run-tests.sh` 在 Mac 上 **ALL SWITCH HOST TESTS PASS**（bootflag 29 项、sign-props、sysctl 后端、SDAM 1558 项）——双向切换的软件那一半现在是绿的。

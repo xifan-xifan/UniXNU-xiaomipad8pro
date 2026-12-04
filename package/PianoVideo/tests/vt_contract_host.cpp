@@ -175,6 +175,22 @@ static void hevcContractTests() {
       CHECK(!vtcontract::format(large,&report,&parsed)&&!strcmp(report.decision,"hevc-native-envelope"));
     }
     CHECK(codec::nativeAdmitted(cfg));
+    // 1080p60 is level 4.1 (123): outside the qualified envelope, and the reason a web page that picks HEVC ends up on the
+    // software decoder. A qualification round names the cap and only the cap - the geometry gate still declines 4K.
+    hevcfixture::Fixture highframe(depth,true,1920,1080,123);
+    codec::Config sixty;CHECK(codec::parseHevc(highframe.hvcc.data(),uint32_t(highframe.hvcc.size()),sixty));
+    CHECK(!codec::nativeAdmitted(sixty));
+    codec::hevcLevelOverride()=123;
+    CHECK(codec::nativeAdmitted(sixty));
+    std::vector<uint8_t> ext60;appendAtom(ext60,cc("hvcC"),highframe.hvcc.data(),uint32_t(highframe.hvcc.size()));
+    ImageDescription d60;d60.codec=cc("hvc1");d60.width=1920;d60.height=1080;d60.extensions=ext60.data();d60.extensionsSize=uint32_t(ext60.size());
+    CHECK(vtcontract::format(d60,&report,&parsed)&&!strcmp(report.decision,"accept"));
+    hevcfixture::Fixture stillwide(depth,true,3840,2160,120);
+    std::vector<uint8_t> ext4k;appendAtom(ext4k,cc("hvcC"),stillwide.hvcc.data(),uint32_t(stillwide.hvcc.size()));
+    ImageDescription d4k;d4k.codec=cc("hvc1");d4k.width=3840;d4k.height=2160;d4k.extensions=ext4k.data();d4k.extensionsSize=uint32_t(ext4k.size());
+    CHECK(!vtcontract::format(d4k,&report,&parsed)&&!strcmp(report.decision,"hevc-native-envelope"));
+    codec::hevcLevelOverride()=0;
+    CHECK(!codec::nativeAdmitted(sixty));
   }
 }
 // Independent reader for the bplist object graph emitted to Apple. Check the

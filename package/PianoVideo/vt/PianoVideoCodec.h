@@ -20,10 +20,16 @@ struct Config {
   uint32_t format() const { return hevcMode ? 0x68766331u : 0x61766331u; } // hvc1 / avc1
   uint32_t pixelFormat() const { return depth == 10 ? 0x78343230u : 0x34323076u; } // x420 / 420v
 };
-inline bool nativeAdmitted(const Config &c) {
+// One holder for the level part of the envelope, because a qualification round has to move the same question at every
+// admission site: the inventory, the format gate and the session reopen all decline on this value, and a cap that moved in
+// only one of them would admit a stream the hardware lease then refuses. Zero keeps the qualified envelope above.
+inline uint32_t &hevcLevelOverride() { static uint32_t v = 0; return v; }
+inline uint32_t hevcLevelCap() { const uint32_t o = hevcLevelOverride(); return o ? o : kHevcMaxLevel; }
+inline bool nativeAdmitted(const Config &c, uint32_t levelCap) {
   return c.valid() && (!c.isHevc() || (c.s.width <= kHevcMaxWidth && c.s.height <= kHevcMaxHeight &&
-    c.s.codedWidth <= kHevcMaxWidth && c.s.codedHeight <= kHevcMaxCodedHeight && c.s.level <= kHevcMaxLevel));
+    c.s.codedWidth <= kHevcMaxWidth && c.s.codedHeight <= kHevcMaxCodedHeight && c.s.level <= levelCap));
 }
+inline bool nativeAdmitted(const Config &c) { return nativeAdmitted(c, hevcLevelCap()); }
 inline bool parseAvc(const uint8_t *p, uint32_t n, Config &c) {
   memset(&c, 0, sizeof(c)); c.depth = 8;
   if (!avc::config(p, n, c.avc)) return false; c.s = c.avc.s; return true;
