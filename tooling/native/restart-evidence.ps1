@@ -12,11 +12,11 @@
 #
 # A round that sees the opt-0 line and no handler line cannot become a boot, so it should say PARK and stop rather than
 # sit out its healthy window and let every later leg read "board unreachable".
-# The restart budget of k27 0080-0083 prints its own story, and two of its lines matter here. The arm line is the only
-# on-device proof that piano-restart-failover reached PE_parse_boot_argn: the argument can sit in the ADT tail, past the
-# 1023-byte kern.bootargs clip, and arm nothing at all - the park of 2026-12-05 02:15 read exactly like that. A bite is the
-# safety net, not the door: the board comes back on its own, but the restart itself never finished, so it cannot be graded
-# as the clean restart the acceptance pass asks for.
+# The restart budget of k27 0080-0083 prints its own story, and two of its lines matter here. The arm line is the proof that
+# *this* restart got a watchdog: the boot echo only says the argument was parsed (ul113 printed the echo and still parked at
+# 02:15 without a single arm line, which is why the round has to read the restart's own lines rather than the boot's). A bite
+# is the safety net, not the door: the board comes back on its own, but the restart itself never finished, so it cannot be
+# graded as the clean restart the acceptance pass asks for.
 function Grade-Restart([string]$text) {
   $t = if ($text) { $text } else { '' }
   $ms = [regex]::Match($t, 'Userspace teardown took: (\d+) ms').Groups[1].Value

@@ -124,10 +124,11 @@ foreach ($n in 1..3) {
   else { Add ('cold boot ' + $n) 'missing' $null }
 }
 
-# Whether the restart budget actually reached the kernel. The argument can be in the image, in the record, in the ADT tail and
-# still be unread: PE_parse_boot_argn only sees the first 1023 bytes of the merged line, and ul113 carried
-# piano-restart-failover at merged offset ~1194, so every restart since k27 0082 was protected by nothing while the ledger said
-# the budget was set. The cold legs print the kernel''s own line (cold-boot-round.ps1), and a missing one is a claim, not a gap.
+# Whether the restart this round asked for actually took its watchdog. The argument being in the image, the record and the
+# kernel is not enough: ul113 printed the boot echo `piano-restart-failover: a restart that is still here 120 s later` and then
+# parked at 02:15 without a single arm line, so the only evidence that counts is the restart printing `armed for the ...`
+# (docs/results-2026-12-05-ul113-did-read-its-restart-budget-and-still-parked-without-an-arm-line-what-the-console-actually-says.md).
+# The cold legs print what the console said (cold-boot-round.ps1), and a MISSING there is a claim, not a gap.
 $budgetRows = GrabFiles ('logs\*' + $Stem + '*.log') 'restart budget: '
 $blast = $budgetRows | Select-Object -Last 1
 $bst = 'missing'

@@ -198,7 +198,7 @@ if (-not $healthy) {
 "armed:   $armed"
 "store:   $(if($store){ ($store -replace '^.*Data store state','Data store state').Substring(0,[Math]::Min(150,$store.Length)) }else{'MISSING'})"
 "launchd: $launchd"
-"restart budget: $(if($budget){ ($budget -replace '^.*piano-restart-failover','piano-restart-failover').Substring(0,[Math]::Min(150,$budget.Length)) }else'MISSING - the budget argument never reached PE_parse_boot_argn')"
+"restart budget: $(if($budget){ ($budget -replace '^.*piano-restart-failover','piano-restart-failover').Substring(0,[Math]::Min(150,$budget.Length)) }else'MISSING - this restart never printed its own arm line: arm() declined or was already armed earlier in this boot')"
 "healthy: $(if($healthy){$healthy}else{'MISSING'})"
 $r = SshRemote "date '+%F %T'; sysctl kern.boottime; sysctl -n machdep.piano_boot_guard; uptime; cd /Users/piano/Desktop; md5 $Marker.txt; ls | wc -l" 12
 if(-not $r.ok){ "READBACK FAILED after retries: $($r.text.Trim())"; "### round $Name FAIL no ssh read-back $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"; exit 1 }
