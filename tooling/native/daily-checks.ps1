@@ -394,6 +394,11 @@ if ($Fullscreen) {
     # line above says the stream stopped; this one says whose side of the wire it stopped on.
     $fd = ((Get-Content $fsLog -ErrorAction SilentlyContinue | Select-String -Pattern 'audio feed: ' | Select-Object -Last 1) -join '')
     L ('fullscreen leg feed: ' + $(if ($fd) { ($fd -replace '^.*\| ', '') -replace '^\s*', '' } else { 'UNKNOWN (the leg never printed its feed line, so it is older than the feed rule)' }))
+
+    # And the same round's one-line answer to which side went quiet, so the table can fail a churn that lost the sound without
+    # anybody reading the leg file.
+    $sc = ((Get-Content $fsLog -ErrorAction SilentlyContinue | Select-String -Pattern 'silence cause: ' | Select-Object -Last 1) -join '')
+    L ('fullscreen leg silence cause: ' + $(if ($sc) { ($sc -replace '^.*\| ', '') -replace '^\s*', '' } else { 'UNKNOWN (the leg printed no cause line, so it predates the cause rule)' }))
     # The owner twice suggested the glass effect as the reason the page's white bar stays invisible. Only a second arm can
     # answer that, and the suite used to ask for the churn without ever asking for the pair, so the table's glass row could
     # only read `missing` on a night nobody was at the panel. It makes sound, so it inherits the same quiet-hours gate.

@@ -386,6 +386,15 @@ $fds = 'missing'
 if ($fdlast -match 'audio feed: PASS') { $fds = 'PASS' } elseif ($fdlast -match 'audio feed: FAIL') { $fds = 'FAIL' }
 Add 'the driver keeps feeding the speaker through the churn' $fds @($fdrun | Select-Object -Last 2)
 
+# ... and when the churn does lose the sound, the leg has to name the side instead of leaving it to the ear: the driver's own
+# stop reason, and whether a brand-new stream can still start. A churn that never lost the sound passes this row; a silence
+# whose cause never arrived is `missing`, because no fix can be judged from it.
+$sc = @(GrabFiles ('logs\' + $Stem + '*-daily.log') 'fullscreen leg silence cause: ')
+$sclast = $sc | Select-Object -Last 1
+$scs = 'missing'
+if ($sclast -match 'silence cause: none') { $scs = 'PASS' } elseif ($sclast -match 'silence cause: FAIL') { $scs = 'FAIL' }
+Add 'a silence names the side that went quiet' $scs @($sc | Select-Object -Last 2)
+
 # --- the guard verdict verdict ---
 # Which side a silence sits on, in the driver's own words. liveSummary appends the guard's state, adg_reason's text when the
 # guard is off, how many charger blips were held and the sleep-contract flag (package/PianoAudio/AudioDsp.cpp), and the rounds

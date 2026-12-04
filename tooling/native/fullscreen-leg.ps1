@@ -97,6 +97,22 @@ function PoolText { ((Board 'sysctl -n machdep.piano_gpu_paged 2>&1 | head -2') 
 function LiveText { (((Board 'ioreg -l -n PianoAudio 2>&1 | grep -a piano-audio-live') -join ' ') -replace '\s+', ' ') }
 function LastMs { $max = 0; foreach ($tok in ((LedgerText) -split '\s+')) { if ($tok -match '^[0-9]+,[0-9]+,(?<ms>[0-9]+),') { $v = [long] $Matches['ms']; if ($v -gt $max) { $max = $v } } }; return $max }
 function Rows([long]$after) { @(((LedgerText) -split '\s+') | Where-Object { $_ -match '^[0-9]+,[0-9]+,' } | Where-Object { [long] ($_ -split ',')[2] -gt $after }) }
+
+# The driver's own words about the stop. AudioLive names why it took the speaker down and whether it latched the path off for
+# the rest of the boot (package/PianoAudio/AudioLive.c:1466), and that difference decides whose fix this is: a stream the page
+# never reopened, or a guard that stopped answering. oslog is the only place those lines land.
+# Can a new stream still start? A fresh sample that earns a start record says this side is answering, so the silence belongs to
+# whoever let go of the old stream; a fresh sample with no start record says the path is latched off on this side.
+function DriverReason { (((Board 'log show --style compact --last 3m --predicate ''eventMessage CONTAINS \"live: speaker\"'' 2>&1 | grep -aEi \"OFF for this boot|late stop|stopped by|faded to silence|comes back with the next sound\" | tail -3') -join ' ') -replace '\s+', ' ').Trim() }
+function Probe-FreshStream([long]$afterMs) {
+  Board 'test -s /tmp/aleg.aiff || say -o /tmp/aleg.aiff audio-leg-probe; rm -f /tmp/afresh.log; afplay -v 0.9 /tmp/aleg.aiff >/tmp/afresh.log 2>&1 & echo started' | Out-Null
+  $t0 = Get-Date
+  while (((Get-Date) - $t0).TotalSeconds -lt 12) {
+    Start-Sleep -Seconds 3
+    if (@(Rows $afterMs | Where-Object { ($_ -split ',')[1] -eq '2' }).Count) { return ('a fresh stream started in ' + [int]((Get-Date) - $t0).TotalSeconds + ' s') }
+  }
+  return ('no start record in 12 s; speaker ' + (((Board 'sysctl -n machdep.piano_audio_spk_state 2>&1 | tail -1') -join '') -replace '\s+', ' ').Trim() + ' and afplay said ' + (((Board 'tail -1 /tmp/afresh.log 2>&1') -join '') -replace '\s+', ' ').Trim())
+}
 # --- the audio rule (host-tested: tooling/native/tests/test-fsleg-grader.ps1 feeds it fixtures) ---
 # The ledger stamps 2 for a stream start and 3 for a stop, both on the kernel clock. A stop is the owner's bug only when
 # three things hold: it is later than this round's first start, this round really started, and the harness was still
@@ -111,6 +127,7 @@ function AudioGrade([string]$harnessText, [string[]]$rows) {
     return $out
   }
   $stopMs = [long] (($sp | Select-Object -Last 1) -split ',')[2]
+  $out['StopMs'] = $stopMs
   $startMs = 0
   foreach ($x in $st) { $v = [long] (($x -split ',')[2]); if ($startMs -eq 0 -or $v -lt $startMs) { $startMs = $v } }
   if ($startMs -eq 0 -or $stopMs -le $startMs) {
@@ -313,6 +330,8 @@ while (((Get-Date) - $started).TotalSeconds -lt ($deadline + 40)) {
     # between "the page released its stream" and "our side lost the graph". It has to be taken before the break,
     # because the moment the stop lands is the only moment any of it is readable.
     $named = $true
+  $stopMs = $ag.StopMs
+  if (-not $stopMs) { $stopMs = LastMs }
     L ('the audio stream died (' + $ag.Reason + ') while the window was still churning at [' + $mark + ']: this is the reported bug')
     L ('at the stop: ' + ((Board 'sysctl -n machdep.piano_audio_ledger 2>&1 | tail -4') -replace '\s+', ' '))
     L ('coreaudiod around the stop: ' + ((Board 'log show --last 2m --style compact --predicate ''process == "coreaudiod"'' 2>&1 | tail -25') -replace '\s+', ' '))
@@ -330,6 +349,25 @@ if ($verdict -eq 'PENDING') { $verdict = 'INCONCLUSIVE (no fs: done within the w
 # so the round that loses the sound also says whether our worker was still filling it.
 $feed = FeedGrade $feed0 (AudioFeed (LiveText))
 L ('audio feed: ' + $feed.State + ' (' + $feed.Why + ')')
+
+# A silence that lands during the churn has to say which side went quiet, in one machine-readable line: the driver's own stop
+# reason plus whether a brand-new stream can still start. Without the second half the two candidate fixes - a stream nobody
+# reopened, or a speaker path latched off for the boot - read the same out of the ledger.
+$reason = ''
+$fresh = ''
+if ($verdict -eq 'FAIL' -and $stopMs) {
+  $reason = DriverReason
+  $fresh = Probe-FreshStream $stopMs
+  L ('driver reason at the silence: ' + $(if ($reason) { $reason } else { 'no stop line in oslog for the last 3 min (log show found no live: speaker line)' }))
+  L ('a fresh stream after the silence: ' + $fresh)
+}
+$cause = if ($reason -match 'OFF for this boot') { ('FAIL (the driver latched the speaker path off for this boot: ' + $reason + ')') }
+elseif ($reason -match 'late stop') { ('FAIL (late stop(s) of the output pump: ' + $reason + ')') }
+elseif ($fresh -like 'a fresh stream started*') { ('FAIL (this side still starts a new stream, so the silence is the old stream nobody reopened: ' + $fresh + ')') }
+elseif ($fresh -like 'no start record*') { ('FAIL (this side will not start a new stream either: ' + $fresh + ')') }
+elseif ($verdict -eq 'FAIL') { 'UNKNOWN (the churn lost the sound and neither the driver line nor the fresh stream answered)' }
+else { 'none (this churn never lost the sound, so there was no silence to name)' }
+L ('silence cause: ' + $cause)
 # The sound, stated once in the leg's own words, because the acceptance table reads this line and not the churn: a stop of
 # our own stream that lands while the window is still toggling is the owner's mute, and anything else is a teardown.
 $sound = if (-not $lastAg) { 'PENDING (the ledger was never read, so this round graded no stream at all)' }
