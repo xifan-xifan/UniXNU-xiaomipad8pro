@@ -21,13 +21,15 @@ if ($GlassAB) {
   # The owner's guess of 2026-12-04 was the glass effect. Two arms, one variable: the same churn with Reduce Transparency
   # off and on, and the two profiles compared bucket by bucket. A glass pass that costs frames shows up here and nowhere else.
   foreach ($arm in @(@('glasson', $false), @('glassoff', $true))) {
-    $args2 = @('-Board', $Board, '-SshPort', $SshPort, '-Tag', ($Tag + '-' + $arm[0]), '-Toggles', $Toggles, '-PeriodMs', $PeriodMs,
-               '-PollS', $PollS, '-OutDir', $OutDir)
-    if ($PageUrl) { $args2 += @('-PageUrl', $PageUrl) }
-    if ($ClickFx -ge 0) { $args2 += @('-ClickFx', $ClickFx, '-ClickFy', $ClickFy) }
-    if ($arm[1]) { $args2 += '-GlassOff' }
-    if ($HarnessSha) { $args2 += @('-HarnessSha', $HarnessSha) }
-    & (Join-Path $PSScriptRoot 'fullscreen-leg.ps1') @args2 | Out-Null
+    # A hashtable, not an array of '-Name', value pairs: splatting an array binds positionally, so an array here would hand
+    # this script's own -Board value to the child's second parameter and the arm would measure nothing while still printing.
+    $splat2 = @{ Board = $Board; SshPort = $SshPort; Tag = ($Tag + '-' + $arm[0]); Toggles = $Toggles; PeriodMs = $PeriodMs;
+                 PollS = $PollS; OutDir = $OutDir }
+    if ($PageUrl) { $splat2.PageUrl = $PageUrl }
+    if ($ClickFx -ge 0) { $splat2.ClickFx = $ClickFx; $splat2.ClickFy = $ClickFy }
+    if ($arm[1]) { $splat2.GlassOff = $true }
+    if ($HarnessSha) { $splat2.HarnessSha = $HarnessSha }
+    & (Join-Path $PSScriptRoot 'fullscreen-leg.ps1') @splat2 | Out-Null
   }
   foreach ($arm in @('glasson', 'glassoff')) {
     $t = 'logs\' + $Tag + '-' + $arm + '-fsleg.log'
@@ -60,18 +62,18 @@ if ($FenceAB) {
   # is the queue in front of a frame, and how promptly the display thread comes back after the GPU retires is exactly the
   # difference the two arms take. A boot without the OID refuses inside each arm rather than printing two identical profiles.
   foreach ($arm in @(@('fencelegacy', 0), @('fencedeadline', 1))) {
-    $args3 = @('-Board', $Board, '-SshPort', $SshPort, '-Tag', ($Tag + '-' + $arm[0]), '-Toggles', $Toggles, '-PeriodMs', $PeriodMs,
-               '-PollS', $PollS, '-OutDir', $OutDir, '-FenceMode', $arm[1])
-    if ($PageUrl) { $args3 += @('-PageUrl', $PageUrl) }
-    if ($ClickFx -ge 0) { $args3 += @('-ClickFx', $ClickFx, '-ClickFy', $ClickFy) }
-    if ($HarnessSha) { $args3 += @('-HarnessSha', $HarnessSha) }
-    & (Join-Path $PSScriptRoot 'fullscreen-leg.ps1') @args3 | Out-Null
+    $splat3 = @{ Board = $Board; SshPort = $SshPort; Tag = ($Tag + '-' + $arm[0]); Toggles = $Toggles; PeriodMs = $PeriodMs;
+                 PollS = $PollS; OutDir = $OutDir; FenceMode = $arm[1] }
+    if ($PageUrl) { $splat3.PageUrl = $PageUrl }
+    if ($ClickFx -ge 0) { $splat3.ClickFx = $ClickFx; $splat3.ClickFy = $ClickFy }
+    if ($HarnessSha) { $splat3.HarnessSha = $HarnessSha }
+    & (Join-Path $PSScriptRoot 'fullscreen-leg.ps1') @splat3 | Out-Null
   }
   foreach ($arm in @('fencelegacy', 'fencedeadline')) {
-    $t3 = 'logs' + $Tag + '-' + $arm + '-fsleg.log'
+    $t3 = 'logs\' + $Tag + '-' + $arm + '-fsleg.log'
     if (-not (Test-Path $t3)) { Write-Output ($arm + ': no log at ' + $t3); continue }
     $stall3 = @(Select-String -Path $t3 -Pattern 'fence arm refused').Count
-    $set3 = ((Select-String -Path $t3 -Pattern 'fence arm: ') | Select-Object -First 1).Line
+    $set3 = ((Select-String -Path $t3 -Pattern 'fence arm: |fence arm refused') | Select-Object -First 1).Line
     $line3 = ((Select-String -Path $t3 -Pattern 'animation: ') | Select-Object -Last 1).Line
     Write-Output ($arm + ' -> ' + (($set3 -replace '\s+', ' ').Trim()) + ' ;; ' + (($line3 -replace '\s+', ' ').Trim()) + $(if ($stall3) { ' ;; REFUSED' } else { '' }))
   }

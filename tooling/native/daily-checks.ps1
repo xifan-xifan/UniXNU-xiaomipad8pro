@@ -434,9 +434,11 @@ if ($Pulse) {
 
     $pLog = 'logs\' + $pTag + '-pulse.log'
     Remove-Item $pLog -ErrorAction SilentlyContinue
-    $args = @('-Board', $Board, '-SshPort', $SshPort, '-Tag', $pTag)
-    if ($shape -eq 'fullscreen') { $args += '-Fullscreen' }
-    & tooling\native\pulse-controls-check.ps1 @args | Out-Null
+    # A hashtable: splatting an array of '-Name', value pairs binds positionally, so the child took '-Board' as its own
+    # -Board and the port string as its port, and this leg has been printing nothing while looking like a measured verdict.
+    $pargs = @{ Board = $Board; SshPort = $SshPort; Tag = $pTag }
+    if ($shape -eq 'fullscreen') { $pargs.Fullscreen = $true }
+    & tooling\native\pulse-controls-check.ps1 @pargs | Out-Null
     $pv = ((Get-Content $pLog -ErrorAction SilentlyContinue | Select-String -Pattern 'verdict: ' | Select-Object -Last 1) -join '')
     $per = ((Get-Content $pLog -ErrorAction SilentlyContinue | Select-String -Pattern '^(white control|translucent control)' | ForEach-Object { ($_.Line -replace '\s+', ' ') }) -join '; ')
     L ('controls over the clip (' + $shape + '): ' + ($pv -replace '^\s*', '') + ' | ' + $per)
@@ -468,8 +470,8 @@ if ($Controls) {
     $cTag = $Tag + $(if ($arm[1]) { $arm[1] } else { '-ctlw' })
     $cLog = 'logs\' + $cTag + '-ctlpanel.log'
     Remove-Item $cLog -ErrorAction SilentlyContinue
-    $cargs = @('-Board', $Board, '-SshPort', "$SshPort", '-Tag', $cTag)
-    if ($arm[2]) { $cargs += '-Fullscreen' }
+    $cargs = @{ Board = $Board; SshPort = $SshPort; Tag = $cTag }
+    if ($arm[2]) { $cargs.Fullscreen = $true }
     & tooling\native\control-on-panel-check.ps1 @cargs | Out-Null
     $cl = (Get-Content $cLog -ErrorAction SilentlyContinue | Select-String -Pattern 'bar on the panel: ' | Select-Object -Last 1)
     $cd = (Get-Content $cLog -ErrorAction SilentlyContinue | Select-String -Pattern 'frame moved |white in the control box' | ForEach-Object { ($_.Line -replace '^\s*', '') }) -join '; '

@@ -24,7 +24,7 @@ $start = $legText.IndexOf('if ($FenceAB)')
 $stop = $legText.IndexOf("`n  exit 0", $start)
 if ($start -lt 0 -or $stop -le $start) { throw 'the fence pair block cannot be found, so its contents cannot be checked' }
 $ab = $legText.Substring($start, $stop - $start)
-if ($ab -notmatch '-FenceMode') { throw 'the pair no longer sets one arm each' }
+if (-not $ab.Contains('FenceMode = $arm[1]')) { throw 'the pair no longer hands each arm its own fence setting' }
 if ($ab -match "'-FenceAB'") { throw 'the pair re-passes -FenceAB, which would recurse instead of running two arms' }
 
 if ($daily -notmatch 'fullscreen-leg\.ps1[^\r\n]*-FenceAB') { throw 'the daily round no longer runs the fence pair' }

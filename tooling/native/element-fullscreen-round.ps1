@@ -35,11 +35,13 @@ if ($GlassAB) {
   # The owner's guess of 2026-12-04 was the glass effect, so it gets an arm and not an opinion: the same presses with Reduce
   # Transparency off and on, and the two rounds' presentation minima compared.
   foreach ($arm in @(@('glasson', $false), @('glassoff', $true))) {
-    $a = @('-Board', $Board, '-SshPort', $SshPort, '-Tag', ($Tag + '-' + $arm[0]), '-Url', $Url, '-Fx', $Fx, '-Fy', $Fy,
-           '-Toggles', $Toggles, '-PeriodMs', $PeriodMs, '-SampleS', $SampleS, '-OutDir', $OutDir)
-    if ($FlipY) { $a += '-FlipY' }
-    if ($arm[1]) { $a += '-GlassOff' }
-    & $PSCommandPath @a | Out-Null
+    # A hashtable, because splatting an array of '-Name', value pairs binds positionally: the child would take this script's
+    # -Board as its first parameter and the second arm would be a different script run, not the same round with one switch moved.
+    $splat = @{ Board = $Board; SshPort = $SshPort; Tag = ($Tag + '-' + $arm[0]); Url = $Url; Fx = $Fx; Fy = $Fy;
+                Toggles = $Toggles; PeriodMs = $PeriodMs; SampleS = $SampleS; OutDir = $OutDir }
+    if ($FlipY) { $splat.FlipY = $true }
+    if ($arm[1]) { $splat.GlassOff = $true }
+    & $PSCommandPath @splat | Out-Null
   }
   foreach ($arm in @('glasson', 'glassoff')) {
     $t = 'logs\' + $Tag + '-' + $arm + '-efsround.log'

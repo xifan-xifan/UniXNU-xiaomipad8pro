@@ -112,3 +112,15 @@ is now wired - `fullscreen-leg -FenceAB` (refuses when the OID is missing or the
 `daily-checks -FenceAB`, asked for by `overnight-suite`, rowed in `acceptance-summary`, pinned by
 `tooling/native/tests/test-fence-arm.ps1`. Full write-up:
 `docs/results-2026-12-04-the-installed-set-does-register-the-fence-deadline-oid-so-the-choppiness-has-a-runtime-arm.md`.
+
+## 2026-12-04 21:5x in-process calls that splatted an array were binding positionally
+
+Found while running the new fence arm against a dead board: `& some.ps1 @('-Board', $Board, '-SshPort', $SshPort)` does **not**
+bind by name - array splatting is positional, so the child's first parameter took the string `-Board` and its second took the
+board address. Four sites were built that way and all four are legs the owner's two reports depend on:
+`fullscreen-leg -GlassAB`, `element-fullscreen-round -GlassAB`, `daily-checks -Pulse` and `daily-checks -Controls` (the two
+"controls invisible until hover" legs). `switch-round`'s python calls are fine - a native command really does take argv - and
+`switch-round`'s wifi-verify call already used a hashtable, with a comment recording the earlier accident where a round read
+PASS because the marker never reached the verifier. All four now splat hashtables; `test-splat-binding.ps1` scans every leg for
+an in-process `.ps1` call that splats an array (mutation-checked on two of the four), and the fence summary line now carries a
+refusal instead of a blank. The `logs\` prefix lost in the fence summary by the same patch is back.
