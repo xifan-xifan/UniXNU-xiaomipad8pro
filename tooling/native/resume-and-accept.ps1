@@ -6,7 +6,7 @@
 param([Parameter(Mandatory=$true)][string]$Tag,[string]$ESP = '',[string]$Expect = '',
       [string]$Serial = '7ccdd855',[string]$Key = 'retained\backups\usb-dev-key\dev2',[int]$SshPort = 2222,
       [int]$WaitMinutes = 360,[ValidateSet('all','colds','switches','hard','none')][string]$Legs = 'all',
-      [string]$MonitorPort = 'COM5',[switch]$SkipFlash,[switch]$SkipReArm,[string]$RestartTag = '',[switch]$QuietColds)
+      [string]$MonitorPort = 'COM5',[switch]$SkipFlash,[switch]$SkipReArm,[string]$RestartTag = '',[switch]$QuietColds,[string]$ColdModes = 'shutdown,console,abl')
 . (Join-Path $PSScriptRoot 'board-up.ps1')
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -123,6 +123,7 @@ L ('normal-restart-round exit=' + $rc + ' (0 clean, 2 parked, 3 back only at the
 if ($Legs -ne 'none') {
   $coldargv = @('-Prefix', $Tag, '-Note', ($Tag + ' resumed'), '-Board', $addr, '-SshPort', "$SshPort", '-Legs', $Legs)
   if ($QuietColds) { $coldargv += '-QuietColds' }
+  if ($ColdModes) { $coldargv += @('-ColdModes', $ColdModes) }
   $rc = One 'tooling\native\overnight-suite.ps1' $coldargv
   L ('overnight-suite exit=' + $rc)
 if ($Legs -ne 'none') {

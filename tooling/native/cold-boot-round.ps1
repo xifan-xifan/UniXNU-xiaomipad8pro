@@ -1,7 +1,8 @@
 # One unattended cold-boot round on the installed daily set: marker, reboot, own console capture, read-back.
 #   tooling/native/cold-boot-round.ps1 -Marker ul14-cold2 -Mode shutdown -Name ul14-cold2
 # Modes: shutdown (ssh /sbin/shutdown -r +1), shell (the same line typed at the USB console's root shell, so sshd is not the one
-# being torn down while it asks), console (COM5 line 'reset'), abl (COM5 'reset fastboot', then fastboot reboot).
+# being torn down while it asks), detached (the same request handed to launchd with launchctl submit, so the requester
+# is not inside the session sshd is tearing down), console (COM5 line 'reset'), abl (COM5 'reset fastboot', then fastboot reboot).
 # Nothing here waits for a person: the console trigger needs COM5 free, so it fires before the capture opens the ports.
 # -Board pins the address; left empty the round asks find-tablet.py each time it cannot connect, because the address comes from
 # the router's DHCP and moves, and because after `fastboot reboot` the link-local 169.254.80.2 stops answering for minutes while
@@ -92,6 +93,17 @@ if ($Quiet) {
   Start-Sleep -Seconds 12
 }
 switch($Mode){
+  'detached' {
+    # Ask launchd itself to run the shutdown, so the requester is not a descendant of the sshd that shutdown goes on to kill:
+    # an ssh-issued /sbin/shutdown -r +1 has now stalled twice (ul2 on 2026-11-28 and ul113acc-cold1 tonight, both stopped at
+    # WAITING_ON_COALITIONS), and a stalled teardown is what ends in the opts-0 reboot(2) that parks the board. The label
+    # carries the round name because a label that is already registered makes submit fail while doing nothing at all.
+    $label = 'com.unixnu.restart.' + (($Name -replace '[^A-Za-z0-9._-]', '-') -replace '^-+', '')
+    $d = SshRemote ('launchctl submit -l ' + $label + ' -- /sbin/shutdown -r +1 round-' + $Name)
+    "detached: submitted $label, answer was: $(($d.text -replace '\s+',' ').Trim())"
+    $p2 = SshRemote ('launchctl list ' + $label + ' 2>&1 | tail -2')
+    "detached: launchd says $(($p2.text -replace '\s+',' ').Trim())"
+  }
   'shell'   { & (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line ('/sbin/shutdown -r +1 round-' + $Name) -WaitSeconds 6 | Out-Null; "console shell asked for the restart at $(Get-Date -Format HH:mm:ss)" }
   'console' { & (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line 'reset' -WaitSeconds 3 | Out-Null; "console reset sent $(Get-Date -Format HH:mm:ss)" }
   'abl'     { & (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line 'reset fastboot' -WaitSeconds 25 | Out-Null; "ABL requested $(Get-Date -Format HH:mm:ss)" }
@@ -105,7 +117,7 @@ if($Mode -eq 'abl'){
   if(-not $seen){ "fastboot device not seen; leaving the tablet in ABL"; exit 1 }
   & $fastboot -s $Serial reboot 2>&1 | Out-String | ForEach-Object { "fastboot reboot: $($_.Trim())" }
 }
-if($Mode -eq 'shutdown' -or $Mode -eq 'shell'){ Start-Sleep -Seconds 70 }   # both ask launchd for the restart a minute
+if($Mode -in @('shutdown','shell','detached')){ Start-Sleep -Seconds 70 }   # both ask launchd for the restart a minute
 # out, so both are read after it has had its chance to stall
 # Early slot refresh. A retry budget of zero makes ABL refuse boot_a within seconds of the reset, and the wait below would then sit
 # out its whole HealthySeconds before the rescue at the bottom runs - thirteen minutes per leg for a two-second condition. Ask once,

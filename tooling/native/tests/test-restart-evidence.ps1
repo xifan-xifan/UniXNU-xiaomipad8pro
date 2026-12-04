@@ -68,7 +68,20 @@ if ($cbr -notmatch "'shell'") { Write-Output '  FAIL the round cannot ask for a 
 else { Write-Output '  ok   the round can ask for a restart over the USB console shell' }
 if ($cbr -notmatch "/sbin/shutdown -r \+1 round-") { Write-Output '  FAIL the console-shell form does not name its round, so a replay of the retained boot log could be read as this restart'; $fail++ }
 else { Write-Output '  ok   the console-shell form names its round' }
-if ($cbr -notmatch "Mode -eq 'shutdown' -or .Mode -eq 'shell'") { Write-Output '  FAIL the shell form is not given the stall window the ssh form gets'; $fail++ }
-else { Write-Output '  ok   both launchers are read after the stall window' }
+if ($cbr -notmatch "Mode -in @\('shutdown','shell','detached'\)") { Write-Output '  FAIL a launcher is not given the stall window the ssh form gets'; $fail++ }
+else { Write-Output '  ok   every launchd-side launcher is read after the stall window' }
+# A detached request is the one launcher that is not inside the session shutdown tears down, so its label has to be one
+# launchd accepts and the request has to reach launchd with its own argument rather than through a quoting layer.
+if ($cbr -notmatch "com\.unixnu\.restart\.") { Write-Output '  FAIL the detached label is not a dotted launchd label'; $fail++ }
+else { Write-Output '  ok   the detached label is a dotted launchd label' }
+if ($cbr -notmatch '-- /sbin/shutdown -r \+1 round-') { Write-Output '  FAIL the detached request does not carry its round name to launchd'; $fail++ }
+else { Write-Output '  ok   the detached request carries its round name to launchd' }
+if ($cbr -notmatch 'launchctl list ') { Write-Output '  FAIL nobody checks that launchd took the job, so a refused submit reads as a requested restart'; $fail++ }
+else { Write-Output '  ok   launchd is asked whether it took the job' }
+$suiteModes = [IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot -Parent) 'overnight-suite.ps1'))
+if ($suiteModes -notmatch 'ColdModes' -or $suiteModes -notmatch '-split') { Write-Output '  FAIL the cold doors are fixed in the file, so a measured door cannot be chosen without editing the suite'; $fail++ }
+else { Write-Output '  ok   the cold doors are chosen and split per run' }
+if ($suiteModes.IndexOf("'shutdown','detached'") -lt 0) { Write-Output '  FAIL an unknown door name would reach the tablet instead of stopping the run'; $fail++ }
+else { Write-Output '  ok   an unknown door name stops the run before the tablet' }
 if ($fail) { throw ('restart evidence: ' + $fail + ' check(s) failed') }
 Write-Output 'restart evidence: all checks passed'

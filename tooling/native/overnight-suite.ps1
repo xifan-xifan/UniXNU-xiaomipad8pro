@@ -6,7 +6,7 @@
 #   tooling/native/overnight-suite.ps1 -Prefix ul34 -Note "ul34-wb 38c38b91 (120 Hz, clean-skip, touch 19200, write-back)"
 param([string]$ConsoleLog = '',[Parameter(Mandatory=$true)][string]$Prefix,[string]$Note = "",[string]$Board = "",[int]$SshPort = 2222,
       [ValidateSet('yes','no')][string]$HardReset = 'yes',
-      [ValidateSet('all','colds','switches','hard')][string]$Legs = 'all', [switch]$NoReArm, [switch]$QuietColds)
+      [ValidateSet('all','colds','switches','hard')][string]$Legs = 'all', [switch]$NoReArm, [switch]$QuietColds, [string]$ColdModes = 'shutdown,console,abl')
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $D
@@ -23,7 +23,12 @@ $fail = 0
 # then dies on MissingArgument without touching the tablet. The set name is the note a reader wants anyway.
 if (-not $Note) { $Note = $Prefix }
 L ("=== suite on $Prefix :: $Note (legs $Legs)")
-$modes = @('shutdown', 'console', 'abl')
+# The cold legs are three different doors on purpose, and which door works is a measured question, not a constant: an
+# ssh-issued shutdown has stalled twice (ul2, then ul113acc-cold1), so the order is a knob. The default keeps the three
+# distinct paths the acceptance list asks for.
+$modes = @(($ColdModes -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }))
+$bad = @($modes | Where-Object { $_.Trim() -notin @('shutdown','detached','shell','console','abl') })
+if ($bad.Count -or $modes.Count -ne 3) { L ('ColdModes must be three of shutdown,detached,shell,console,abl and got: ' + $ColdModes); exit 2 }
 for ($n = 1; $n -le 3 -and $Legs -in @('all','colds'); $n++) {
   $argv_ = @("-Marker", "$Prefix-cold$n", "-Name", "$Prefix-cold$n", "-Mode", $modes[$n - 1], "-SshPort", "$SshPort", "-HealthySeconds", "900")
   if ($Board) { $argv_ += @("-Board", $Board) }

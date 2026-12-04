@@ -1,3 +1,27 @@
+## 2026-12-05 02:5x 板子 park 的根因找到了：launchd 兜底那次 reboot(2) 的 opts 是 0（只 sync），软件已无门
+
+- 证据（`logs/usb-console/ul113acc-cold1-com.log`）：`WAITING_ON_SHUTDOWN_STALL_REPORT -> TIMEOUT`、`Userspace teardown took: 71007 ms`、
+  `Will be calling reboot(2) with flags: 0x0`、`reboot: pid 1 launchd opt 0 error 0`；内核之后一直打 PianoPower（02:37 uptime 2220 s），
+  ssh/adb 死、串口 `reset` 无人应答（pianousb-shell 是用户态）。0082/0083 的 failover 与预算必须由 `reboot_kernel`/`piano_restart_begin`
+  触发，opts=0 的 reboot(2) 根本不进重启路径，所以狗一直被喂、32 s 咬不来。全文见
+  `docs/results-2026-12-05-launchd-forced-reboot2-with-opts-0-and-the-board-parked-alive-without-userspace.md`。
+- 发起方是头号嫌疑：ssh 发的 shutdown 已卡两次（11-28 ul2 的 `shutdown -r now`、今晚 ul113acc-cold1），而 11-28 同一句在串口 root shell
+  里 25 s 内就复位。`shutdown` 会杀掉自己父进程所在的 sshd，launchd 的 `WAITING_ON_COALITIONS` 于是可能在自己人身上等满 60 s。
+- 因此新增三条门与一个旋钮（6d3584b2、5c136f74、423a1f93、b5577660、2955186a，加本轮 detached/ColdModes 提交）：
+  `cold-boot-round -Mode detached`（`launchctl submit -l com.unixnu.restart.<round> -- /sbin/shutdown -r +1 round-<round>`，发起方不在被拆的会话里）、
+  `-Mode shell`（串口 root shell 里敲同一句，且带 round 名字防止旧日志被读成本轮）、`-Quiet`（请求重启前先 `pkill -TERM -u piano`）、
+  `overnight-suite -ColdModes a,b,c`（默认 `shutdown,console,abl`，非法名字 exit 2 且不碰板子）、`resume-and-accept -ColdModes` 转发；
+  判据是 `tooling/native/restart-evidence.ps1` 的 `Grade-Restart`（RESET/PARK/STALL/TEARING-DOWN/NOT-STARTED/BLIND + `Userspace teardown took:`），
+  PARK 时 cold 腿 exit 3、整套停，不再让后面十几条腿各写一句「board unreachable」。主机测试 `tests/test-restart-evidence.ps1` 全绿。
+- 正在等的东西：`resume-and-accept -Tag ul115resume -Legs all -SkipFlash -ColdModes shell,detached,abl`（日志 `logs/ul115resume-resume.log`），
+  顺序刻意把「失败也无害」的串口门放第一（串口没人应答就只是 NOT-STARTED，板子不受影响），detached 放第二（若仍 stall 就会再 park 一次）。
+  等板子的手段有两层：内核 monitor 令牌探针（`monitor-door.ps1`，12-04 见过它活着也见过它哑），以及最多 420 分钟的人工长按电源。
+- 用户报的两条仍未测（板子不在）：B 站全屏切换动画卡 + 切几次掉声；白色控件要指针指上去才显示。玻璃臂已按用户猜测做成
+  `reduceTransparency` A/B 且必须用像素差证明「这一臂真的动了面板」；掉声由 `piano-audio-live` 前后括住来分辨是哪一侧饿死；
+  「12-04 那个修复复发」这个解释已排除（带 guard 的镜像 12-04 23:06 才第一次上板）。注入集 ul114 的元素全屏轮排在日常腿之后单独跑。
+- 不要做：不要再把 cold 腿的 healthy MISSING 当启动失败查 bootloader；不要对 park 的板子反复发 `reset`；不要用 `-Quiet` 的新读数缺失
+  当作「已经修好」；每次 park 都要一次人工长按电源，所以冷腿顺序宁可先试无害的那条门。
+
 ## 2026-12-05 02:0x 注入集重建成 ul114（带音频保护的那份 payload），chain-ul106 的两个集都换了
 
 - `out/persistent/ul114-touchinject.img` sha `7cc00e8af2e1d9e3ea8c5ed1af2630b55810eac0793bcf5018d9d9aac406a839`：基 ul113-budget，
