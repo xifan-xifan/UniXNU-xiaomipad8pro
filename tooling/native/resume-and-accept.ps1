@@ -108,6 +108,12 @@ L ('normal-restart-round exit=' + $rc + ' (0 clean, 2 parked, 3 back only at the
 if ($Legs -ne 'none') {
   $rc = One 'tooling\native\overnight-suite.ps1' @('-Prefix', $Tag, '-Note', ($Tag + ' resumed'), '-Board', $addr, '-SshPort', "$SshPort", '-Legs', $Legs)
   L ('overnight-suite exit=' + $rc)
+if ($Legs -ne 'none') {
+  # Three times now the owner has found the glass decoded upside down, and the finger leg cannot run with nobody at the panel, so
+  # ask the driver itself what it thinks this unit is (tooling/native/touch-flip-check.ps1). The summary gives it its own row.
+  $rc = One 'tooling\native\touch-flip-check.ps1' @('-Board', $addr, '-SshPort', "$SshPort", '-Key', $Key, '-Tag', $Tag)
+  L ('touch flip check exit=' + $rc + ' (0 as this unit is mounted, 3 decoded otherwise; logs\' + $Tag + '-flipcheck.log)')
+}
 }
 foreach ($p in @(& Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -EA SilentlyContinue | Where-Object { $_.CommandLine -match 'capture-com\.ps1' -and $_.CommandLine -match '-Resident' })) { Stop-Process -Id $p.ProcessId -Force -EA SilentlyContinue }
 L 'resident console capture stopped: the ports are free for the next round'

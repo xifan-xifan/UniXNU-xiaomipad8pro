@@ -226,6 +226,15 @@ foreach ($ax in 'ud', 'lr') {
   if ($astate -in @('missing', 'PASS')) { $astate = 'PASS' }
 }
 Add 'touch axes match the picture (ud and lr, on the configured flip)' $astate (@($av) + @($axis) + @($cfgline))
+# The axes need a finger and scripted frames cannot stand in for one, so this is the unattended half of the same complaint: what
+# the driver itself said about how it decodes this unit's glass (tooling/native/touch-flip-check.ps1). It does not replace the
+# finger row above, but "the touch is upside down again" - which the owner has reported three times - becomes a named FAIL here
+# without anyone standing at the panel.
+$fc = GrabFiles ('logs\' + $Stem + '*-flipcheck.log') 'FLIPCHECK: (PASS|FAIL)'
+$fcf = @($fc | Where-Object { $_ -match 'FLIPCHECK: FAIL' })
+if ($fcf) { Add 'the glass decodes Y reversed, as this unit is mounted' 'FAIL' (@($fcf) + @($fc | Select-Object -Last 1)) }
+elseif ($fc) { Add 'the glass decodes Y reversed, as this unit is mounted' 'PASS' ($fc | Select-Object -Last 2) }
+else { Add 'the glass decodes Y reversed, as this unit is mounted' 'missing' @('run tooling/native/touch-flip-check.ps1 -Tag ' + $Prefixes[0]) }
 # Whether the driver got to the glass at all. The stage line is the machine-readable half of the touch row: a collection linked
 # without the pinned panel images stops the driver at step 5, and the axis row above stayed 'missing' instead of saying so.
 # Only the driver legs count here. The axis rows print their own touch: FAIL lines, and a left/right measurement
