@@ -384,7 +384,7 @@ if ($Fullscreen) {
     L ('fullscreen leg ' + ($cad -replace '^\s*', ''))
     # The animation's own numbers, beside the verdict, so a choppiness regression is visible in the daily log and not only
     # in the leg's file: 100 ms buckets of the panel's cadence against its median, and a stall/gap count.
-    foreach ($an in (Get-Content $fsLog -ErrorAction SilentlyContinue | Select-String -Pattern 'animation: |animation buckets: ' | Select-Object -Last 2)) {
+    foreach ($an in (Get-Content $fsLog -ErrorAction SilentlyContinue | Select-String -Pattern 'animation: |animation buckets: |hops over ' | Select-Object -Last 3)) {
       L ('fullscreen leg ' + ($an.Line -replace '^\s*', ''))
     }
     # And the sound on its own line, so a mute that comes back is in the daily record and not only in the leg file.

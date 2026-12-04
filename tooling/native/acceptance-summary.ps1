@@ -257,7 +257,7 @@ foreach ($one in @(@('single-frame hardware decode', 'decode:'), @('continuous o
 # The animation the owner called choppy, as frames rather than an impression: the harness's 100 ms buckets against the
 # machine's own refresh (so 12 at 120 Hz, 6 on the build Mac) and the ask-to-notification span of each transition. A bucket
 # at zero is a tenth of a second in which the panel showed nothing, which is the thing being complained about.
-$anim = @(GrabFiles ('logs\' + $Stem + '*fsleg*.log') 'animation buckets:|^.*animation: |page took fullscreen')
+$anim = @(GrabFiles ('logs\' + $Stem + '*fsleg*.log') 'animation buckets:|^.*animation: |page took fullscreen|hops over ')
 $agood = @($anim | Where-Object { $_ -match 'animation buckets: \d+ profiles, \d+ with a stall, 0 blanked the panel' })
 $abad = @($anim | Where-Object { $_ -match 'animation buckets: .* [1-9]\d* blanked the panel' })
 if ($abad) { Add 'the fullscreen animation never blanks the panel' 'FAIL' (@($agood) + $abad) }

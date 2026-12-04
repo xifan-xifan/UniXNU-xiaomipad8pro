@@ -79,6 +79,38 @@ function AudioGrade([string]$harnessText, [string[]]$rows) {
   return $out
 }
 # --- end of the audio rule ---
+# --- the hop rule (host-tested: tooling/native/tests/test-fsleg-grader.ps1 feeds it the driver's own words) ---
+# Every ten seconds of activity the driver prints the four hops of its swaps: programmed to the copy thread taking the job, to
+# the GPU fence passing, to the flip latched, and to jobDoneAction running
+# (package/NativeGopDisplay/NativeGopDisplay.cpp:1496-1502). The flip pipeline is one deep - waitLatch() in
+# package/PianoDpu/DpuFlip.h is paid in whole 8333 ns periods - so the hop that eats a period is the choppiness the owner
+# watches, and which of the four it is decides whether the fix belongs to the compositor, the GPU or our own flip queue.
+function HopRule([string[]]$lines) {
+  $rows = @()
+  foreach ($ln in $lines) {
+    if ($ln -match 'four hops of those swaps \(mean over (\d+).*copy thread (\d+) us \((\d+)\).*GPU fence (\d+) us \((\d+)\).*flip latched (\d+) us \((\d+)\).*jobDoneAction running (\d+) us \((\d+)\)') {
+      $rows += [pscustomobject]@{ N = [long]$Matches[1]; Take = [long]$Matches[2]; Fence = [long]$Matches[4]; Flip = [long]$Matches[6]; Run = [long]$Matches[8] }
+    }
+  }
+  if ($rows.Count -eq 0) { return @{ Count = 0; Text = 'hops: nothing to attribute - no four-hops line in the captured console, so the ten-second report never reached logs/usb-console (tooling/native/capture-com.ps1 -Resident writes it)'; Why = '' } }
+  $n = $rows.Count
+  $take = [long](($rows | Measure-Object -Property Take -Average).Average)
+  $fence = [long](($rows | Measure-Object -Property Fence -Average).Average)
+  $flip = [long](($rows | Measure-Object -Property Flip -Average).Average)
+  $run = [long](($rows | Measure-Object -Property Run -Average).Average)
+  $swaps = [long](($rows | Measure-Object -Property N -Sum).Sum)
+  $sum = [math]::Max(1, ($take + $fence + $flip + $run))
+  $worst = @(@('the copy thread taking it', $take), @('the GPU fence', $fence), @('the wait for the flip latching', $flip), @('jobDoneAction running', $run)) | Sort-Object -Property @{e = { $_[1] }} -Descending | Select-Object -First 1
+  $why = if ($worst[0] -eq 'the GPU fence') { 'the GPU fence is what holds a frame past its deadline, so the animation waits on the GPU rather than on the panel' }
+  elseif ($worst[0] -eq 'the wait for the flip latching') { 'the wait for the latch owns the period, which is the 2026-12-02 shape (latch p50 5.75 ms of an 8.33 ms period): a flush that misses the imminent vsync waits a whole period and the queue behind it inherits the loss, so the fix belongs to the flip path' }
+  elseif ($worst[0] -eq 'the copy thread taking it') { 'the copy thread is slow to pick up a swap that is already programmed, which is a WindowServer-side schedule and not our panel path' }
+  else { 'the swap is latched on time and only jobDoneAction runs late, so a completion is reported after the fact rather than a frame being held' }
+  @{ Count = $n; Swaps = $swaps; Take = $take; Fence = $fence; Flip = $flip; Run = $run;
+     Text = ('hops over ' + $n + ' reports, ' + $swaps + ' swaps (mean us): take ' + $take + ' fence ' + $fence + ' flip ' + $flip + ' run ' + $run +
+             '; the biggest is ' + $worst[0] + ' at ' + [math]::Round(100.0 * $worst[1] / $sum) + ' % of the four, against one period of 8333 us at 119.997 Hz')
+     Why = $why }
+}
+# --- end of the hop rule ---
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Remove-Item $log -ErrorAction SilentlyContinue
 $deadline = [int](($Toggles * $PeriodMs / 1000.0) + 30)
@@ -213,6 +245,14 @@ if ($a0 -ge 0 -and $a2 -ge 0) {
   if ($kept -gt 64) { L ('the round kept ' + $kept + ' MiB of pool after a minute of quiet (start ' + $a0 + 'M, now ' + $a2 + 'M): that floor is what ratchets toward the wall, and the holder line above names who kept it') }
   else { L ('pool floor after the round: ' + $a2 + 'M against ' + $a0 + 'M before, so nothing meaningful was kept') }
 }
+# Which of the four hops held a frame during this churn. The driver reports every ten seconds of activity, so the last few
+# reports are this round's, and the console capture is the only place the line exists until something reads it.
+$hopFiles = @(Get-ChildItem 'logs\usb-console' -Filter '*.log' -Recurse -EA SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 3)
+$hopLines = @($hopFiles | ForEach-Object { @((Select-String -Path $_.FullName -Pattern 'four hops of those swaps' -EA SilentlyContinue | Select-Object -Last 4)).Line })
+$hop = HopRule ([string[]]$hopLines)
+L ($hop.Text + $(if ($hop.Why) { '; ' + $hop.Why } else { '' }))
+$deferLine = @($hopFiles | ForEach-Object { @((Select-String -Path $_.FullName -Pattern 'swaps completed once the copy thread was done' -EA SilentlyContinue | Select-Object -Last 1)).Line }) | Select-Object -Last 1
+if ($deferLine) { $t = ($deferLine -replace '\s+', ' '); L ('deferred swaps: ' + $t.Substring([Math]::Max(0, $t.Length - 260))) }
 L ('harness finished: ' + $done)
 # How long each transition actually took, read from the harness's own marks: a fullscreen animation AppKit animates in
 # about 0.4 s reads as "choppy" when the window arrives late, so every toggle-issued to did-enter/did-exit pair is a number

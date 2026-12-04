@@ -53,4 +53,21 @@ if (-not $settled.Reason) { throw 'a round that passes on that reasoning has to 
 if ((AudioGrade 'fs: start clip=x' @('1,3,500,0', '2,2,1000,0')).Verdict -ne 'PREV') { throw 'a stop before this round start is another player teardown' }
 $quiet = AudioGrade 'fs: start clip=x' @()
 if ($quiet.Verdict -ne 'PENDING' -or -not $quiet.Reason) { throw 'a round with no start record has to say the sample has not reached the DSP' }
+# The four hops, sliced the same way. These are the driver's own words (package/NativeGopDisplay/NativeGopDisplay.cpp:1496-1502
+# with the GOPLOG format applied), so a regex that stops matching the printed line fails here rather than quietly reporting
+# "nothing to attribute" on the board.
+$hk = $leg.IndexOf('# --- the hop rule'); $hz = $leg.IndexOf('# --- end of the hop rule ---')
+if ($hk -lt 0 -or $hz -le $hk) { throw 'the hop rule is no longer marked in fullscreen-leg.ps1' }
+. ([scriptblock]::Create($leg.Substring($hk, $hz - $hk)))
+$flipArm = @('and the four hops of those swaps (mean over 214, then max): programmed to the copy thread 3200 us (9000), to the GPU fence 1200 us (5000), to the flip latched 6100 us (8300), to jobDoneAction running 400 us (1500)')
+$fenceArm = @('and the four hops of those swaps (mean over 90, then max): programmed to the copy thread 900 us (2000), to the GPU fence 7400 us (12000), to the flip latched 300 us (900), to jobDoneAction running 200 us (600)')
+$hf = HopRule $flipArm
+if ($hf.Count -ne 1 -or $hf.Flip -ne 6100 -or $hf.Take -ne 3200) { throw ('the four means are not read out of the printed line: ' + $hf.Text) }
+if ($hf.Why -notmatch 'the wait for the latch owns the period') { throw ('a latch-heavy round must be attributed to the flip path: ' + $hf.Why) }
+$hg = HopRule $fenceArm
+if ($hg.Why -notmatch 'holds a frame past its deadline') { throw ('a fence-heavy round must be attributed to the GPU: ' + $hg.Why) }
+$two = HopRule ($flipArm + $fenceArm)
+if ($two.Count -ne 2 -or $two.Swaps -ne 304) { throw ('two reports must average over their own swap counts: ' + $two.Text) }
+$none = HopRule @('period 10000 ms: 1200 VBL ticks')
+if ($none.Count -ne 0 -or $none.Text -notmatch 'capture-com') { throw 'a missing console has to name the capture that would have held it' }
 Write-Output 'fsleg grader: all checks passed'
