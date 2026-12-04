@@ -168,6 +168,7 @@ if ($PageUrl) {
 $started = Get-Date
 L ('starting: ' + (Board ("cd /tmp; rm -f /Users/Shared/$Tag-fs.txt; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-fs.txt -w ""$url"" $harnessArgs </dev/null > /Users/Shared/$Tag-fs.txt 2>&1 &)' ; echo started") + ' (as the console user, so the window belongs to WindowServer; cd /tmp first, so sudo does not inherit a home the console user cannot read)'))
 $shotTaken = $false; $shot = Join-Path $OutDir "$Tag-fs-fullscreen.png"; $verdict = 'PENDING'
+$gpuSamples = @()   # age, the level line, and whether a transition was in flight when it was read
 $stopsSeen = 0; $startsSeen = 0; $dl = @(); $marks = ''
 $named = $false
 $noted = $false
@@ -194,6 +195,7 @@ while (((Get-Date) - $started).TotalSeconds -lt ($deadline + 40)) {
   L ("t+${age}s: [$mark] ledger starts=$startsSeen stops=$stopsSeen dl=" + (($dl | Select-Object -Last 3) -join '/'))
   $gpuNow = ((Board 'sysctl -n machdep.piano_gpu_state 2>&1 | head -1') -join '')
   if ($gpuNow -match '(lvl=\d+ mhz=\d+ \S* why=\w+)') { $gpuNow = $Matches[1] }
+  if ($gpuNow -match 'lvl=\d+') { $gpuSamples += ,@($age, ($gpuNow -replace '\s+', ' '), $(if ($h -match 'fs: transition') { 1 } else { 0 })) }
   if (-not $shotTaken -and $h -match 'entered fullscreen' -and $age -gt 6) {
     $shotTaken = $true
     L ('gpu during the churn: ' + ($gpuNow -replace '\s+', ' '))
@@ -279,6 +281,18 @@ foreach ($ln in ($full -split "`n")) {
 }
 if ($pairs.Count) { $durs = @($pairs | ForEach-Object { [double](($_ -split ' ')[2]) }); L ('transition durations: ' + ($pairs -join '; ') + ' (median ' + [int](($durs | Sort-Object)[[int]($durs.Count/2)]) + ' ms)') } else { L 'transition durations: no fullscreen notification paired with a toggle' }
 
+# The fence hop is where a fullscreen animation loses its period, and there are only two reasons for it to outlast one: the
+# work in front of this frame, or the clock the GPU is on. One submit measured 3.13 ms of GPU work on 2026-12-02, and the
+# level trace has been reading lvl=2 mhz=222 on a board whose top level is 872 - at 222 MHz that same frame costs four
+# periods, so the level samples say which of the two the owner is watching.
+if ($gpuSamples.Count) {
+  $levels = (($gpuSamples | ForEach-Object { $_[1] }) | Sort-Object -Unique)
+  $low = @($gpuSamples | Where-Object { $_[1] -match 'lvl=[12]\s' })
+  $during = @($gpuSamples | Where-Object { $_[2] -eq 1 })
+  L ('gpu levels across the churn: ' + $gpuSamples.Count + ' samples, ' + $levels.Count + ' distinct (' + (($levels | Select-Object -First 4) -join ' ;; ') + ')')
+  L ('samples taken while a transition was in flight: ' + $(if ($during.Count) { (($during | ForEach-Object { $_[1] }) | Select-Object -First 5) -join ' ;; ' } else { 'none - the polls and the transitions never overlapped' }))
+  L ('' + $low.Count + ' of ' + $gpuSamples.Count + ' samples at level 2 or below (222 MHz): ' + $(if ($low.Count * 2 -gt $gpuSamples.Count) { 'the clock, not the queue, is what makes the fence outlast a period' } else { 'the clock was mostly up, so the wait is the queue in front of the frame' }))
+}
 L ('presentation cadence seen by the client: ' + $(if ($dl.Count) { 'min ' + (($dl | Measure-Object -Minimum).Minimum) + ' median ' + [int](($dl | Sort-Object)[[int]($dl.Count/2)]) + ' max ' + (($dl | Measure-Object -Maximum).Maximum) + ' over ' + $dl.Count + ' beats' } else { 'no beats' }))
 if ($GlassOff) { L ('glass restored: ' + (Board 'launchctl asuser 501 sudo -u piano defaults delete com.apple.universalaccess reduceTransparency 2>&1 | tail -1')) }
 if ($shotTaken -and (Test-Path $shot)) { L ('bars: ' + ((python tooling\native\overlay-pixels.py $shot 2>&1) -join ' ')) }
