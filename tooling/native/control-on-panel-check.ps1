@@ -1,0 +1,123 @@
+# Does the real page raise its own bar on the panel? The owner's report of 2026-12-04: bilibili's white controls (volume, settings,
+# fullscreen, wide) stay invisible until the pointer is moved onto them. Our repro page already answers this for controls we draw
+# (pulse-controls-check.ps1: opaque, alpha .55, and alpha .55 + blur all reach the panel, in a window and in real fullscreen), so
+# what is left is the path the real page takes: its own element fullscreen, its own SVG icons, the video layer owned by the GPU
+# path. This round drives that page with the page's own control and grades the panel.
+#
+#   tooling/native/control-on-panel-check.ps1 [-Tag ctl01] [-Url <video page>] [-Control volume] [-Fullscreen] [-Cycles 4]
+#
+# How a phase is known without anyone pressing anything: piano-fs-loop clicks the page with -C, which pauses the clip and raises
+# the bar, and the bar hides again on the page's own timer. Both the click and the shot carry the board's own clock (the harness
+# prints `epoch=` on every click, the burst prints `date +%s` per shot), so a shot is shown-phase when it lands 1-3 s after the
+# latest click and hidden-phase when it lands 5-7 s after it, with the clip parked in between so the video cannot change.
+# tooling/native/control-box.py then grades the reported control against its own peers on the same bar, in pixels: a bar that
+# arrives without the reported icon is a different bug from a bar that never arrives, and the two need different fixes.
+#
+# -Fullscreen points the click at the page's own fullscreen button and holds (piano-fs-loop -H), so the differential is taken
+# inside element fullscreen, which is where the owner saw the icons missing. Without it the same differential is taken in an
+# ordinary window, which is the control condition.
+param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'ctlpanel',
+      [string]$Url = 'https://www.bilibili.com/video/BV1GJ411x7h7/', [string]$Control = 'volume',
+      [switch]$Fullscreen, [int]$Cycles = 4, [int]$PeriodMs = 8000, [int]$ShotGapMs = 800, [int]$SettleS = 16,
+      [int]$LayoutWaitS = 12, [string]$HarnessSha = '', [string]$OutDir = 'out\shots')
+$ErrorActionPreference = 'Continue'
+Set-Location (Join-Path $PSScriptRoot '..\..')
+if (-not $HarnessSha) { $HarnessSha = (Get-Content 'out\fs-loop\piano-fs-loop.sha256' -EA SilentlyContinue).Trim() }
+$KEY = 'retained\backups\usb-dev-key\dev2'
+$UKH = Join-Path $env:TEMP 'piano-known-hosts'
+$log = "logs\$Tag-ctlpanel.log"
+function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $log -Value $line; $line }
+function Str($b) { ($b | ForEach-Object { "$_" }) -join ' ' }
+$SSH = @('-n', '-p', "$SshPort", '-i', $KEY, '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=' + $UKH, '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=5', '-o', 'ServerAliveCountMax=3')
+function Board([string]$c) { (Str (& ssh @SSH ('root@' + $Board) $c 2>&1)) }
+function BoardFile([string]$src, [string]$dst) { (& scp -P $SshPort -i $KEY -o 'StrictHostKeyChecking=no' -o ('UserKnownHostsFile=' + $UKH) -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=15 $src ('root@' + $Board + ':' + $dst) 2>&1) -join ' ' }
+function PullDir([string]$src, [string]$dst) { (& scp -P $SshPort -i $KEY -o 'StrictHostKeyChecking=no' -o ('UserKnownHostsFile=' + $UKH) -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=25 $src $dst 2>&1) -join ' ' }
+New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+Remove-Item $log -ErrorAction SilentlyContinue
+$dir = '/Users/Shared/' + $Tag + '-ctl'
+L ('=== control-on-panel ' + $Tag + ' on ' + $Board + ': ' + $Url + ' (control "' + $Control + '", fullscreen ' + $Fullscreen + ', ' + $Cycles + ' cycles every ' + $PeriodMs + ' ms, shot every ' + $ShotGapMs + ' ms) ===')
+
+$have = ((Board '/usr/bin/shasum -a 256 /Users/Shared/piano-fs-loop 2>/dev/null || echo missing') -split ' ')[0]
+if ($have -ne $HarnessSha) { L ('deploying the harness (the unit has ' + $have + '): ' + (BoardFile 'out\fs-loop\piano-fs-loop' '/Users/Shared/piano-fs-loop') + '; ' + (Board 'chmod 755 /Users/Shared/piano-fs-loop')) }
+L ('staged probe: ' + (BoardFile 'tooling\native\assets\control-rect-probe.js' '/Users/Shared/control-rect-probe.js'))
+L ('clearing strays: ' + (Board ('mkdir -p ' + $dir + '; pkill -f ''[p]iano-fs-loop'' 2>/dev/null; sleep 3; echo cleared')))
+
+# The layout pass answers what the round cannot assume: where the page's controls sit, and where the harness's own view sits.
+$layoutTxt = Board ("cd /tmp; rm -f /Users/Shared/$Tag-layout.txt; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-layout.txt -w ""$Url"" -n 0 -p 100000 -d " + ($LayoutWaitS + 40) + " -T $LayoutWaitS -E ""`$(cat /Users/Shared/control-rect-probe.js)"" > /Users/Shared/$Tag-layout.txt 2>&1 &)'; echo launched")
+L ('layout pass: ' + $layoutTxt)
+Start-Sleep -Seconds ($LayoutWaitS + 6)
+$lay = Board "cat /Users/Shared/$Tag-layout.txt 2>/dev/null"
+$probeLine = (($lay -split "`n") | Where-Object { $_ -match 'BAND ' } | Select-Object -Last 1)
+$viewLine = (($lay -split "`n") | Where-Object { $_ -match 'fs: view backing' } | Select-Object -Last 1)
+L ('layout: ' + ($probeLine -replace '\s+', ' '))
+L ('view:   ' + ($viewLine -replace '\s+', ' '))
+if (-not $probeLine -or -not $viewLine) { L 'verdict: FAIL - the layout pass came back without the page controls or without the view line, so nothing can be graded'; Board 'pkill -f ''[p]iano-fs-loop'' 2>/dev/null; echo stopped' | Out-Null; exit 1 }
+$viewArgs = ($viewLine -replace '.*fs: view backing ', '') -replace ' at [0-9.]+.*', ''
+$btns = @{}
+foreach ($m in [regex]::Matches($probeLine, 'BTN (\S+) css=([0-9]+,[0-9]+,[0-9]+x[0-9]+)')) { $btns[$m.Groups[1].Value] = $m.Groups[2].Value }
+$clickFrac = ''
+if ($probeLine -match 'CLICK ([0-9.]+,[0-9.]+)') { $clickFrac = $Matches[1] }
+$name = ($btns.Keys | Where-Object { $_ -match $Control } | Select-Object -First 1)
+L ('controls read: ' + ($btns.Keys -join ', ') + '; named "' + $Control + '" as ' + $(if ($name) { $name } else { 'NONE' }) + '; video centre at ' + $clickFrac)
+if (-not $name) { L 'bar on the panel: FAIL - the page reported no control matching "' + $Control + '", so this round has nothing to point at'; Board 'pkill -f ''[p]iano-fs-loop'' 2>/dev/null; echo stopped' | Out-Null; exit 1 }
+$css = $btns[$name]
+$peers = (@($btns.Keys | Where-Object { $_ -ne $name } | ForEach-Object { $btns[$_] }) -join ';')
+$target = $clickFrac
+if ($Fullscreen) {
+  $fsName = ($btns.Keys | Where-Object { $_ -match 'full|web' } | Select-Object -First 1)
+  if ($fsName) {
+    $p = ($btns[$fsName] -split '[,x]')
+    if ($probeLine -match 'VIEW ([0-9]+)x([0-9]+)') {
+      $vw = [double]$Matches[1]; $vh = [double]$Matches[2]
+      $target = ([Math]::Round(([double]$p[0] + [double]$p[2] / 2) / $vw, 2).ToString([System.Globalization.CultureInfo]::InvariantCulture)) + ',' + ([Math]::Round(([double]$p[1] + [double]$p[3] / 2) / $vh, 2).ToString([System.Globalization.CultureInfo]::InvariantCulture))
+      L ('fullscreen arm: the click aims at ' + $fsName + ' at fraction ' + $target)
+    }
+  } else { L 'fullscreen arm: the page reported no fullscreen button, so this round stays in a window' }
+}
+# One click is enough inside element fullscreen (-H holds the page there), and it has to land while the burst is still
+# shooting, so that arm clicks at 6 s and starts shooting at 3 s; the windowed arm keeps clicking every -PeriodMs so several
+# independent shown/hidden pairs come out of one pass.
+$period = $PeriodMs
+$hold = ''
+$launchN = $Cycles + 1
+$settle = $SettleS
+if ($Fullscreen) { $hold = '-H'; $launchN = 1; $period = 6000; $settle = 3 }
+$deadline = [int]($settle + ($Cycles * ($period / 1000.0)) + 90)
+Board 'pkill -f ''[p]iano-fs-loop'' 2>/dev/null; sleep 2; echo cleared' | Out-Null
+L ('starting the graded pass: ' + (Board ("cd /tmp; rm -f /Users/Shared/$Tag-run.txt; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-run.txt -w ""$Url"" $hold -n $launchN -p $period -d $deadline -C $target -T 4 -E ""`$(cat /Users/Shared/control-rect-probe.js)"" > /Users/Shared/$Tag-run.txt 2>&1 &)'; echo launched")))
+Start-Sleep -Seconds $settle
+
+# The burst belongs on the unit: gop-shot is a 20 MB copy per frame and the phase windows are a couple of seconds wide, so
+# neither the count nor the spacing should depend on ssh latency. Seconds are enough: clicks and shots share this clock.
+$gap = [Math]::Round($ShotGapMs / 1000.0, 2)
+$shots = [int]([Math]::Ceiling(($Cycles * $period / 1000.0) / $gap)) + 4
+$burst = Board ('(caffeinate -u -t ' + [int]($shots * ($gap + 2) + 20) + ' >/dev/null 2>&1 &); for k in $(seq 1 ' + $shots + '); do t=1; while [ $t -le 25 ]; do /usr/local/bin/gop-shot ' + $dir + '/' + $Tag + '-$k.png >/dev/null 2>&1 && break; t=$(($t+1)); sleep 0.1; done; echo shot-$k-' + '$(date +%s) >> ' + $dir + '/attempts.txt; sleep ' + $gap + '; done; cat ' + $dir + '/attempts.txt | tr "\n" " " ')
+L ('burst: ' + ($burst -replace '\s+', ' '))
+$runTxt = Board "cat /Users/Shared/$Tag-run.txt 2>/dev/null"
+Board 'pkill -f ''[p]iano-fs-loop'' 2>/dev/null; echo stopped' | Out-Null
+$clicks = @([regex]::Matches($runTxt, 'fs: click issued at [0-9.]+ epoch=([0-9]+)') | ForEach-Object { [long]$_.Groups[1].Value })
+L ('clicks: ' + $clicks.Count + ' issued; run says: ' + ((($runTxt -split "`n") | Where-Object { $_ -match 'done toggles|element fullscreen|fs: eval' } | Select-Object -Last 2) -join ' ;; '))
+L ('pulled: ' + (PullDir ('root@' + $Board + ':' + $dir + '/*.png') $OutDir))
+$attempts = ($burst -split 'shot-') | Where-Object { $_ -match '^\d+-(\d+)' } | ForEach-Object { $bits = ($_ -split '-'); [pscustomobject]@{ file = (Join-Path $OutDir ($Tag + '-' + $bits[0] + '.png')); at = [long]$bits[1] } }
+$shown = @(); $hidden = @()
+foreach ($a in $attempts) {
+  if (-not (Test-Path $a.file)) { continue }
+  $prev = @($clicks | Where-Object { $_ -le $a.at } | Select-Object -Last 1)
+  if (-not $prev) { continue }
+  $dt = $a.at - $prev[0]
+  if ($dt -ge 1 -and $dt -le 3) { $shown += $a.file }
+  elseif ($dt -ge 5 -and $dt -le 7) { $hidden += $a.file }
+}
+L ('phases: ' + $shown.Count + ' shown shot(s), ' + $hidden.Count + ' hidden shot(s) of ' + $attempts.Count + ' taken')
+if ($shown.Count -lt 1 -or $hidden.Count -lt 1) { L 'verdict: FAIL - the burst did not cover both phases, so the panel cannot be graded this round'; exit 1 }
+$grade = Str (& python 'tooling\native\control-box.py' '--view' $viewArgs '--css' $css '--peers' $peers '--shown' ($shown | Select-Object -First 4) '--hidden' ($hidden | Select-Object -First 4) 2>&1)
+L ('control box: ' + $name + ' css ' + $css + '; peers ' + (@($peers -split ';').Count) + ' box(es)')
+foreach ($ln in ($grade -split "`n")) { if ($ln.Trim()) { L ('  ' + $ln) } }
+$state = 'UNKNOWN'
+if ($grade -match 'verdict: PASS') { $state = 'PASS' } elseif ($grade -match 'verdict: FAIL') { $state = 'FAIL' }
+$where = 'a windowed page'
+if ($Fullscreen) { $where = 'element fullscreen' }
+L ('bar on the panel: ' + $state + ' - ' + $name + ' graded over ' + $where)
+L '=== control-on-panel done ==='
+if ($grade -match 'verdict: PASS') { exit 0 }
+exit 1

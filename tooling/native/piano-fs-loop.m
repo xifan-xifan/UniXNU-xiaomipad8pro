@@ -49,6 +49,8 @@ static double nowMs(void) {
   return ([[NSDate date] timeIntervalSince1970] - startedAt) * 1000.0;
 }
 
+static double epochMs(void) { return [[NSDate date] timeIntervalSince1970] * 1000.0; }
+
 static void say(NSString *fmt, ...) {
   va_list ap; va_start(ap, fmt);
   NSString *line = [[NSString alloc] initWithFormat:fmt arguments:ap];
@@ -138,13 +140,31 @@ static CVReturn linkCallback(CVDisplayLinkRef link, const CVTimeStamp *now, cons
   [v mouseMoved:move];
   [v mouseDown:down];
   [v mouseUp:up];
-  say(@"fs: click issued at %.0f fx=%.2f fy=%.2f point=%.0f,%.0f view=%.0fx%.0f", nowMs(), self.clickFx, self.clickFy,
+  say(@"fs: click issued at %.0f epoch=%.0f fx=%.2f fy=%.2f point=%.0f,%.0f view=%.0fx%.0f", nowMs(), epochMs(), self.clickFx, self.clickFy,
       loc.x, loc.y, b.size.width, b.size.height);
   [self openMark:@"click"];
   if (self.profileOn) [self startProfile:@"click"];
 }
+// Where the web view really is, in the units a panel shot uses. A CSS rect read out of the page is only usable once the
+// window's own screen rect, its backing scale and the main screen's height in device pixels are known too, and the
+// fullscreen transition changes all three, so this is printed next to every eval rather than once at start-up.
+- (void)printViewFrame {
+  if (!self.web) return;
+  NSWindow *win = self.web.window;
+  if (!win) return;
+  NSRect scr = [win convertRectToScreen:self.web.frame];
+  NSScreen *main = [NSScreen screens].firstObject;
+  NSRect mainBack = main ? [main convertRectToBacking:main.frame] : NSMakeRect(0, 0, 1, 1);
+  NSRect back = [win convertRectToBacking:scr];
+  CGFloat top = NSMaxY(mainBack) - NSMaxY(back);   // a panel shot is measured from the top edge
+  say(@"fs: view backing x=%.0f y=%.0f w=%.0f h=%.0f top=%.0f scale=%.2f screen=%.0fx%.0f at %.0f",
+      back.origin.x, back.origin.y, back.size.width, back.size.height, top, win.backingScaleFactor,
+      mainBack.size.width, mainBack.size.height, nowMs());
+}
+
 - (void)evalJs {
   if (!self.web || !self.evalJs.length) return;
+  [self printViewFrame];
   [self.web evaluateJavaScript:self.evalJs completionHandler:^(id result, NSError *error) {
     say(@"fs: eval at %.0f -> %@%@", nowMs(), result ? result : @"(nil)",
         error ? [NSString stringWithFormat:@" error=%@", error.localizedDescription] : @"");
@@ -233,6 +253,7 @@ static CVReturn linkCallback(CVDisplayLinkRef link, const CVTimeStamp *now, cons
   NSDictionary *task = obj;
   NSString *js = task[@"js"];
   if (!self.web || !js.length) return;
+  [self printViewFrame];
   [self.web evaluateJavaScript:js completionHandler:^(id result, NSError *error) {
     say(@"fs: eval at %.0f -> %@%@", nowMs(), result ? result : @"(nil)",
         error ? [NSString stringWithFormat:@" error=%@", error.localizedDescription] : @"");
@@ -368,8 +389,8 @@ int main(int argc, const char *argv[]) {
     [w makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
     [loop startLink];
-    say(@"fs: start clip=%s page=%s toggles=%ld period=%.0f ms sound=%d window=%.0fx%.0f",
-        [clip UTF8String], page ? [page UTF8String] : "-", toggles, periodMs, sound ? 1 : 0,
+    say(@"fs: start epoch=%.0f clip=%s page=%s toggles=%ld period=%.0f ms sound=%d window=%.0fx%.0f",
+        epochMs(), [clip UTF8String], page ? [page UTF8String] : "-", toggles, periodMs, sound ? 1 : 0,
         rect.size.width, rect.size.height);
     loop.toggler = [NSTimer scheduledTimerWithTimeInterval:periodMs / 1000.0 target:loop
                                                   selector:@selector(toggle:) userInfo:@(toggles) repeats:YES];

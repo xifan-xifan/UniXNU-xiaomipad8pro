@@ -5,7 +5,7 @@
 # -Audio picks the two legs that make sound; the owner's quiet hours still hold them. -NowAudio is the owner saying out loud
 # that sound is fine right now, and it is the only way to run them outside 09:00-22:00.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'daily', [switch]$Audio, [switch]$NowAudio,
-      [switch]$Fullscreen, [switch]$Pulse, [switch]$Ramp, [int]$Toggles = 6)
+      [switch]$Fullscreen, [switch]$Pulse, [switch]$Ramp, [switch]$Controls, [int]$Toggles = 6)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
@@ -428,5 +428,26 @@ if ($Ramp) {
   $rcov = ((Get-Content $rLog -ErrorAction SilentlyContinue | Select-String -Pattern 'coverage is read|exponent' | ForEach-Object { ($_.Line -replace '\s+', ' ') }) -join '; ')
   L ('control alpha coverage: ' + ($rv -replace '^\s*', '') + ' | ' + $rcov)
 }
+
+# 13c. Whether the page's own bar reaches the panel at all. This is the reported bug (bilibili's white controls invisible until
+# the pointer is on them) driven on the real page: the harness clicks the player, the clip parks, the bar goes up on the page's own
+# click handler and down on its own timer, and tooling/native/control-box.py grades the reported control against the other controls
+# of the same bar. Two arms, because the owner sees it in element fullscreen and the windowed arm is what tells a layer-order
+# problem from a page-state problem. Silent (the clip is paused and no audio is asked for), so the quiet hours do not bind it.
+if ($Controls) {
+  foreach ($arm in @(@('window', '', ''), @('element fullscreen', '-ctlf', '-Fullscreen'))) {
+    $cTag = $Tag + $(if ($arm[1]) { $arm[1] } else { '-ctlw' })
+    $cLog = 'logs\' + $cTag + '-ctlpanel.log'
+    Remove-Item $cLog -ErrorAction SilentlyContinue
+    $cargs = @('-Board', $Board, '-SshPort', "$SshPort", '-Tag', $cTag)
+    if ($arm[2]) { $cargs += '-Fullscreen' }
+    & tooling\native\control-on-panel-check.ps1 @cargs | Out-Null
+    $cl = (Get-Content $cLog -ErrorAction SilentlyContinue | Select-String -Pattern 'bar on the panel: ' | Select-Object -Last 1)
+    $cd = (Get-Content $cLog -ErrorAction SilentlyContinue | Select-String -Pattern 'frame moved |white in the control box' | ForEach-Object { ($_.Line -replace '^\s*', '') }) -join '; '
+    $cs = 'UNKNOWN'
+    if ($cl -and ($cl.Line -match 'bar on the panel: PASS')) { $cs = 'PASS' } elseif ($cl -and ($cl.Line -match 'bar on the panel: FAIL')) { $cs = 'FAIL' }
+    L ('page bar on the panel (' + $arm[0] + '): ' + $cs + ' | ' + $cd)
+  }
+} else { L 'real-page bar round: not asked for (-Controls)' }
 
 L '=== daily checks done ==='

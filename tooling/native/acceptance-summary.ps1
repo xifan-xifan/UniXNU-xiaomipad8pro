@@ -250,6 +250,18 @@ $rs = 'missing'
 if ($rlast -match 'verdict: PASS') { $rs = 'PASS' } elseif ($rlast -match 'verdict: (PARTIAL|FAIL)') { $rs = 'FAIL' }
 Add 'a control shows the alpha the page asked for' $rs @($rc | Select-Object -Last 2)
 
+# The reported page, its own bar, its own fullscreen: the round drives bilibili's player with the page's own control and grades the
+# panel where the page says its icon is, against the other icons of the same bar. A bar that arrives without the reported icon and
+# a bar that never arrives at all are different bugs, and the two arms (a window, and element fullscreen) say which one this is.
+foreach ($arm in @('window', 'element fullscreen')) {
+  $pb = @(GrabFiles ('logs\' + $Stem + '*-daily.log') ('page bar on the panel \(' + [regex]::Escape($arm) + '\): '))
+  $plast2 = $pb | Select-Object -Last 1
+  $pstate2 = 'missing'
+  if ($plast2 -match [regex]::Escape('page bar on the panel (' + $arm + '): PASS')) { $pstate2 = 'PASS' }
+  elseif ($plast2 -match [regex]::Escape('page bar on the panel (' + $arm + '): FAIL')) { $pstate2 = 'FAIL' }
+  Add ('the page raises its own bar on the panel (' + $arm + ')') $pstate2 @($pb | Select-Object -Last 2)
+}
+
 $al = @(GrabFiles ('logs\' + $Stem + '*-daily.log') 'fullscreen leg sound: ')
 $arun = @($al | Where-Object { $_ -notmatch 'not asked for|SKIPPED|never read' })
 $alast = $arun | Select-Object -Last 1

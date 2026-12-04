@@ -184,3 +184,20 @@ four-hop split at the end. A stage writes live `machdep` values and the last sta
 diagnostic to run between passes, never inside one - it would contaminate the very settings the acceptance record describes.
 The options a latch-heavy attribution opens up, and what each one risks, are in
 [display-flip-animation-fix-options.md](display-flip-animation-fix-options.md).
+
+## The real page's own bar: `control-on-panel-check.ps1` (built 2026-12-04, to be run on the tablet)
+
+The repro page answers "does a translucent control over video reach the panel" (it does, opaque, alpha .55 and alpha .55 + blur,
+in a window and in real fullscreen). It cannot answer what bilibili actually does, so this round drives the real page with the
+page's own control: `piano-fs-loop -C` clicks the player, the clip parks, the bar goes up on the page's own click handler and
+down on its own timer, and the panel is shot in between. `tooling/native/control-box.py` grades the reported control against the
+other controls of the same bar (that page draws no bar background at all - measured `background: rgba(0,0,0,0)`,
+`backdrop-filter: none` - so comparing an icon against empty space would prove nothing).
+
+    tooling/native/control-on-panel-check.ps1 -Tag ctl01                 # windowed arm, the control condition
+    tooling/native/control-on-panel-check.ps1 -Tag ctl01f -Fullscreen    # the arm the owner sees: inside element fullscreen
+
+Read the four printed numbers together: `frame moved` says the two phases really are two phases, `peers moved` says the bar
+arrives, `control moved` says the reported icon arrives, and `white in the control box` is the same claim in absolute levels.
+`daily-checks.ps1 -Controls` runs both arms and writes `page bar on the panel (window|element fullscreen): PASS|FAIL`, which is
+what the acceptance rows `the page raises its own bar on the panel (...)` read.
