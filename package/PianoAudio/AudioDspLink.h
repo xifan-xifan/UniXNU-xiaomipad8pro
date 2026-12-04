@@ -34,15 +34,24 @@ typedef struct {
 typedef struct {
     uint32_t settle_ms;
     int state, reason;
-    int started;                         /* AdgRun reached once: from then on any change of generation is trouble */
+    int started;                         /* AdgRun reached once: from then on a change of generation is trouble, with the
+                                            one exception below (recover_left) */
     int up_seen;
     uint32_t up_since;
     int have_base;
     uint32_t fatal0, link0, charger0;    /* at the first observation / when started */
     uint32_t observations, holds;
+    uint32_t recover_left;               /* charger blips this boot may ride out (piano-audio-guard-recover), 0 = never */
+    uint32_t recovers;                   /* blips ridden out: each held the stream and settled it again */
+    uint32_t recover_since;              /* when the hold being ridden through began */
+    int recover_wait;                    /* a hold is in progress (0 after it was settled or refused) */
 } AudioDspGuard;
 void adg_init(AudioDspGuard *g, uint32_t settle_ms);
 int adg_observe(AudioDspGuard *g, const AdgObservation *o, uint32_t now_ms);
+/* Once started, a charger domain that goes down or comes back in a new generation ends the boot's audio - unless this guard was
+   given recover_left blips and our link to the DSP is still standing: then the stream is held (AdgWait, the same hold a quiet
+   request already applies) and re-settled when the domain returns, and the hold itself must end within three settle windows.
+   A DSP link that went down is never held: that is the trouble the guard was written for. */
 /* An error of ours (a refused command, a late period, a DSP that stopped answering): off for the rest of the boot. */
 void adg_trip(AudioDspGuard *g, int reason);
 const char *adg_reason(int reason);

@@ -199,6 +199,7 @@ is selectable. The Mic still receives mono with the first 100 ms silenced.
 | `piano-audio-dsp=0` | 1 | level >= 2 without the DSP link (e.g. to look at the macOS devices alone) |
 | `piano-audio-dsp-wait=S` | 300 | give the DSP link up after S seconds without an answer |
 | `piano-audio-settle=S` | 20 | the charger domain up this long (in its current generation) before audio's first packet |
+| `piano-audio-guard-recover=N` | 0 | the first N charger-domain blips whose channel to the DSP is still up hold the stream (AdgWait) and settle again when the domain returns, instead of muting for the rest of the boot; the hold itself must end within three settle windows, and a channel that went down is never held (AudioDspLink.h adg_observe) |
 | `piano-audio-device=0` | 1 | level >= 3 without the macOS devices |
 
 The DSP link needs `piano-power=2` in the same boot (PianoPower starts the DSP; PianoAudio never starts or stops it): without it the

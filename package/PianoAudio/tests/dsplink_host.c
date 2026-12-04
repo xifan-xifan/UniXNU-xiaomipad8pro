@@ -105,6 +105,40 @@ static void testGuardOff(void)
     CHECK(g.reason == AdgReasonError && !strcmp(adg_reason(99), "?"));
 }
 
+static void testGuardRecovers(void)
+{
+    // With a budget, a charger domain that restarts while our channel to the DSP stands holds the stream and settles it again -
+    // the hold a quiet request already applies - instead of muting the amplifiers for the rest of the boot.
+    AudioDspGuard g;
+    AdgObservation o;
+    adg_init(&g, 20000); g.recover_left = 1;
+    o = healthy();
+    CHECK(adg_observe(&g, &o, 0) == AdgWait);                                    // settling from 0
+    CHECK(adg_observe(&g, &o, 20000) == AdgRun && g.started);
+    o.charger_generation = 2;                                                    // back, in a new generation
+    CHECK(adg_observe(&g, &o, 20001) == AdgWait && g.recovers == 1 && g.recover_left == 0 && !g.started);
+    CHECK(adg_observe(&g, &o, 40000) == AdgWait);                                // 20 s of settling from 20001
+    CHECK(adg_observe(&g, &o, 40001) == AdgRun && g.started);
+    // the domain goes down and does not come back: held while it is down, off when the hold runs out
+    adg_init(&g, 1000); g.recover_left = 1;
+    o = healthy();
+    CHECK(adg_observe(&g, &o, 0) == AdgWait);                                    // the settling runs from the first look
+    CHECK(adg_observe(&g, &o, 1000) == AdgRun);
+    o.charger_pd = 0;
+    CHECK(adg_observe(&g, &o, 1100) == AdgWait && g.recovers == 1);
+    CHECK(adg_observe(&g, &o, 4100) == AdgWait);                                 // three settle windows
+    CHECK(adg_observe(&g, &o, 4101) == AdgOff && g.reason == AdgReasonCharger);
+    // no budget, or the channel down as well: off at once, exactly as before the arm existed
+    adg_init(&g, 0); o = healthy();
+    CHECK(adg_observe(&g, &o, 0) == AdgRun);
+    o.charger_generation = 5;
+    CHECK(adg_observe(&g, &o, 1) == AdgOff && g.reason == AdgReasonCharger);
+    adg_init(&g, 0); g.recover_left = 3; o = healthy();
+    CHECK(adg_observe(&g, &o, 0) == AdgRun);
+    o.dsp_up = 0; o.charger_generation = 6;
+    CHECK(adg_observe(&g, &o, 1) == AdgOff && g.reason == AdgReasonCharger);
+}
+
 static void testInbox(void)
 {
     static AudioInbox b;
@@ -248,6 +282,7 @@ int main(void)
 {
     testGuardWaits();
     testGuardOff();
+    testGuardRecovers();
     testInbox();
     testLink();
     testPorts();

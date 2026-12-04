@@ -6,8 +6,10 @@
 
 extern "C" void piano_audio_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 // AudioDsp.cpp: level 2 (the DSP link) from the GPR port set `ports` (AudioDspLink.h audio_ports; try_ports: walk the others while
-// nobody answers); 0 when the APM answered ready.
-extern "C" int piano_audio_dsp_link(uint32_t wait_s, uint32_t settle_ms, int ports, int try_ports, char *summary, size_t size);
+// nobody answers); 0 when the APM answered ready. charger_recover is this boot's budget of held-and-re-settled charger blips
+// (piano-audio-guard-recover, AudioDspLink.h), and it is where the live path's guard comes from, so 0 keeps today's behaviour.
+extern "C" int piano_audio_dsp_link(uint32_t wait_s, uint32_t settle_ms, int ports, int try_ports, uint32_t charger_recover,
+                                    char *summary, size_t size);
 
 // AudioDsp.cpp: levels 4-7 (AudioSession.h) after level 2, or level 5 alone without the DSP (dsp 0); then, from piano-audio=8,
 // levels 8-10 (AudioLive.h) for the rest of the boot when levels 4-6 passed. The arguments as parsed.

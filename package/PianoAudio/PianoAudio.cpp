@@ -34,7 +34,8 @@
 // devices), piano-audio-ports=N (the GPR port set: 0 Ubuntu's, 1 sheng's, 2 SunUEFI's; AudioDspLink.h), piano-audio-ports-try=1
 // (walk the other sets while nobody answers), piano-audio-lpass-read=0, piano-audio-preset-any=1, piano-audio-i2c-swap=0|1|2 (2),
 // piano-audio-i2c-half=US (5), piano-audio-mic=0, piano-audio-silence=MS (2000), piano-audio-tone-mask=M (0xf),
-// piano-audio-tone-ms=MS (600), piano-audio-tone-gap=MS (150), piano-audio-tone-gain=G (160, never more), piano-audio-idle=MS (3000).
+// piano-audio-tone-ms=MS (600), piano-audio-tone-gap=MS (150), piano-audio-tone-gain=G (160, never more), piano-audio-idle=MS (3000), piano-audio-guard-recover=N (0: the first N charger-domain blips whose channel to the DSP is still up
+// hold the stream and settle again instead of muting for the rest of the boot; AudioDspLink.h).
 // docs/drivers/audio.md section 6 has them all. Without piano-audio the driver declines in probe() and maps nothing.
 #include <IOKit/IOService.h>
 #include <IOKit/IOPlatformExpert.h>
@@ -64,7 +65,7 @@ namespace {
 
 struct Args {
   uint32_t level, smmu, delay, repeat, samples, dsp, dspWait, settle, device, power, volume;
-  uint32_t ports, portsTry, sleep;
+  uint32_t ports, portsTry, sleep, chargerRecover;
   PianoAudioLevelArgs levels;
 };
 Args gArgs;
@@ -92,6 +93,8 @@ void readArgs()
   if (gArgs.dspWait > 3600) gArgs.dspWait = 3600;
   gArgs.settle = bootArg("piano-audio-settle", 20);
   if (gArgs.settle > 600) gArgs.settle = 600;
+  gArgs.chargerRecover = bootArg("piano-audio-guard-recover", 0);   // 0: a charger blip still ends the boot's audio
+  if (gArgs.chargerRecover > 8) gArgs.chargerRecover = 8;
   gArgs.device = bootArg("piano-audio-device", 1);
   gArgs.power = bootArg("piano-power", 0);   // PianoPower's level: the DSP runs only with 2 or more
   gArgs.ports = bootArg("piano-audio-ports", 0);
@@ -507,7 +510,8 @@ void PianoAudio::run()
   } else {
     stage(5, "the DSP link: adsp_apps, PianoPower's health, the APM readiness query (nothing else is sent)");
     char summary[200];
-    const int r = piano_audio_dsp_link(gArgs.dspWait, gArgs.settle * 1000, int(gArgs.ports), int(gArgs.portsTry), summary, sizeof summary);
+    const int r = piano_audio_dsp_link(gArgs.dspWait, gArgs.settle * 1000, int(gArgs.ports), int(gArgs.portsTry),
+                                       gArgs.chargerRecover, summary, sizeof summary);
     setProperty("piano-audio-dsp", summary);
     stage(r ? -5 : 6, r ? "the DSP link did not reach APM ready" : "the DSP link: APM ready");
     ready = r == 0;

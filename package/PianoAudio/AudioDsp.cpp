@@ -70,10 +70,15 @@ void observe(AdgObservation &o, const PianoAdspHealth &h)
 }  // namespace
 
 // Runs on PianoAudio's thread until the exchange ends (ready, gave up, off) or wait_s pass; the summary for the log and ioreg.
-extern "C" int piano_audio_dsp_link(uint32_t wait_s, uint32_t settle_ms, int ports, int try_ports, char *summary, size_t size)
+extern "C" int piano_audio_dsp_link(uint32_t wait_s, uint32_t settle_ms, int ports, int try_ports, uint32_t charger_recover,
+                                    char *summary, size_t size)
 {
     audio_inbox_init(&gInbox);
     audio_link_init_ports(&gLink, ports, try_ports ? (1u << AUDIO_PORT_SETS) - 1u : 0u, 10, settle_ms);
+    gLink.guard.recover_left = charger_recover;   // the live path's guard is this one (AudioLive.c: l->guard = s->guard)
+    if (charger_recover)
+        piano_audio_log("dsp: a charger blip with the channel still up holds the stream and settles again, %u time(s) this boot "
+                        "(piano-audio-guard-recover=%u)", charger_recover, charger_recover);
     const AudioPorts *set = audio_ports(gLink.set);
     piano_audio_log("dsp: GPR ports: set %d (%s: %s): APM from %#x, PRM from %#x, data from %#x%s", gLink.set, set->name, set->source,
                     set->apm, set->prm, set->data, try_ports ? "; the others are tried while nobody answers" : "");
@@ -305,9 +310,11 @@ void liveSummary(const AudioLive &l, char *line, size_t size)
     const AudioDspGuard *g = l.guard;
     const char *state = !g ? "none" : g->state == AdgRun ? "run" : g->state == AdgWait ? "wait" : "off";
     const char *why = (g && g->state == AdgOff) ? adg_reason(g->reason) : "";
+    char ridden[32] = "";
+    if (g && g->recovers) snprintf(ridden, sizeof ridden, ", charger blips held %u", g->recovers);
     if (used > 0 && used < (int)size - 1)
-        snprintf(line + used, size - (size_t)used, "; guard %s%s%s, quiet holds %u%s", state, *why ? ": " : "", why,
-                 g ? g->holds : 0u, l.sleep_failed ? ", the sleep contract failed" : "");
+        snprintf(line + used, size - (size_t)used, "; guard %s%s%s, quiet holds %u%s%s", state, *why ? ": " : "", why,
+                 g ? g->holds : 0u, ridden, l.sleep_failed ? ", the sleep contract failed" : "");
 }
 
 uint32_t liveWord(const AudioLive &l)

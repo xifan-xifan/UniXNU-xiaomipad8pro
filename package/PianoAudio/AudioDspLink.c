@@ -27,7 +27,23 @@ int adg_observe(AudioDspGuard *g, const AdgObservation *o, uint32_t now_ms)
     if (o->crash && o->crash[0]) {adg_trip(g, AdgReasonCrash); return AdgOff;}
     if (g->started) {
         if (o->link_generation != g->link0) {adg_trip(g, AdgReasonLink); return AdgOff;}
-        if (o->charger_generation != g->charger0 || o->charger_pd != ADG_CHARGER_UP) {adg_trip(g, AdgReasonCharger); return AdgOff;}
+        if (o->charger_generation != g->charger0 || o->charger_pd != ADG_CHARGER_UP) {
+            /* The charger's PD domain restarting takes the rails' votes with it, but our channel to the DSP is another service:
+               while that channel is up the graph is intact, and the safe move is the hold PianoPower's quiet request already
+               applies - stop sending, settle, carry on - rather than muting the amplifiers for the rest of the boot. Bounded
+               twice over: at most recover_left blips, and the hold must end within three settle windows. */
+            /* The budget is spent when a hold begins, so the hold itself must be allowed to continue on a spent budget: what
+               ends it is the deadline below, or a channel that went down with the domain. */
+            if (!o->dsp_up || !o->channel_up || (!g->recover_wait && !g->recover_left)) {adg_trip(g, AdgReasonCharger); return AdgOff;}
+            if (!g->recover_wait) {g->recover_wait = 1; g->recover_since = now_ms; g->recover_left--; g->recovers++;}
+            const uint32_t limit = g->settle_ms ? g->settle_ms * 3u : 60000u;
+            if (now_ms - g->recover_since > limit) {adg_trip(g, AdgReasonCharger); return AdgOff;}
+            if (o->charger_pd == ADG_CHARGER_UP) {   /* back in a new generation: through the settling the boot went through */
+                g->recover_wait = 0; g->charger0 = o->charger_generation; g->link0 = o->link_generation;
+                g->started = 0; g->up_seen = 1; g->up_since = now_ms; g->holds++;
+            }
+            g->state = AdgWait; return AdgWait;
+        }
         if (!o->dsp_up || !o->channel_up) {adg_trip(g, AdgReasonLink); return AdgOff;}
         if (o->quiet) {g->holds++; g->state = AdgWait; return AdgWait;}
         g->state = AdgRun;

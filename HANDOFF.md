@@ -1,3 +1,9 @@
+## 2026-12-04 20:3x 掉声的第二只手：充电器域抖动现在可以被预算按住一次（默认关），主机侧 431 条全绿
+
+- 上一条读数只回答“哪一侧”，这一条给“驱动这一侧”备好可 A/B 的臂：`piano-audio-guard-recover=N`（默认 0＝今天的行为，`PianoAudio.cpp` 解析并夹到 8）。语义在 `AudioDspLink.c` 的 started 分支：充电器域掉下 `ADG_CHARGER_UP` 或换了代际、而 `adsp_apps` 通道和 DSP 都还在，就走 quiet 请求已经在用的那条 hold（AdgWait）按住；域回来后代际重基线、`started=0` 重新过一遍开机那套 settle 再放行。预算在按住那一刻扣一次，按住期间不再扣，hold 本身超过三个 settle 窗（`settle_ms*3`）照旧 `AdgOff`；通道跟着域一起掉的，从来不走这条路。
+- 为什么值得这一条：`go_off` 的原文是“no DSP command goes out any more in this boot；功放静音、断电、保持复位”（`AudioLive.c:1843`），和机主“画面在动、声音到重启为止”逐字对得上。装上新集合后先看 `piano-audio-live` 有没有 `guard off: the charger domain restarted or went down` 或 `charger blips held N`：出现了就在下一发的 ADT 上加 `piano-audio-guard-recover=3` 做单变量 A/B；没出现说明是页面/CoreAudio 没重开，这条臂一行都不用动。
+- 主机侧：mac-lan 上 `build-native-piano-audio.sh` 全绿，`PASS dsplink: 431 checks`（比上一发多 14 条，全在新臂上——其中两条当场抓出“预算扣完后 hold 被立刻判死”这个错），PianoAudio 25 个 object 重编（`piano_audio_dsp_link(..., charger_recover, ...)` 连 `AudioLog.h` 一起改）。**没上机**：ul105/ul106/ul109 都在这之前封好了，`built, to be run:`；mac-lan 的构建树已还原原样（`git status` 里 PianoAudio 干净），要把它装进集合，先把 `main` 同步过去再出 ESP。
+
 ## 2026-12-04 20:0x 这次监视器在停车态不应人：长按电源还是唯一人工动作；验收改挂一个看守，板子一回来就全自动
 
 - 现场：`ping` 通（ARP `02-50-49-41-4e-01`，gadget 自己的 MAC）、2222 关、`fastboot`/`adb` 全空。19:2x 从 COM5 发 `reset` 时内核还在打计数器（`uptime 25634`→`25909 s`），随后控制台**整条断流**；19:36 再直连 COM5 发 `help`/`live off`/`uptime`，每个 4 s 窗口**零字节**，COM6 无应答（那是 `/dev/pianousb` 用户管道，要有用户态在读才有回音），COM7 回 `err verb`——那是 HID 注入口的解析器在拒绝不认识的词（`HidInput.h` + `PianoDwc3.cpp:2607` 的 `hidReply`），三个口只有 COM5 有 `reset` 词。所以 `burn-retries-to-abl.ps1` 的 console 退路在这台机器这一版上是空操作——它日志里那行 `monitor: ` 后面就是空的。逐条读数见 `docs/results-2026-12-04-the-console-monitor-goes-silent-in-the-parked-restart-so-the-unattended-door-needs-the-power-key.md`。
