@@ -34,7 +34,7 @@ if ((Get-Item $record).LastWriteTime -lt $started.AddMinutes(-5)) {
     Start-Sleep -Seconds 180
   }
 }
-L ('acceptance record is in: ' + (((Get-Content $record | Select-String -Pattern '^OPEN: ' | Select-Object -First 6) -join ' ;; ') -replace '\s+', ' '))
+L ('acceptance record is in: ' + (((Get-Content $record | Select-String -Pattern '^ACCEPTANCE: |^OPEN: ' | Select-Object -First 6) -join ' ;; ') -replace '\s+', ' '))
 # Which way the glass maps, read off the driver's own line, because the press point has to agree with it.
 # The press point is in panel pixels and this unit's glass is mounted with Y reversed, so guessing wrong presses the mirrored
 # row. The grep below looks for what PianoTouch prints ("orientation: flip X 0, Y 1"); when no capture covers the

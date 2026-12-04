@@ -30,3 +30,5 @@ parked：一次 shutdown 重启把内核留在「活着但没有用户态」的�
 8. 上游三条 open PR（FairPlay 0x899 / 软件 AppleKeyStore / 逗号分隔 NativeSandboxGrantProcess，后者要占 0078 槽，而我们 0078 是 restart-word，系列已到 0082）不并入装机集，ul105 验收出来以后再评。见 `docs/results-2026-12-04-upstream-main-is-ours-and-three-open-prs-are-not-for-this-set.md`。
 
 9. 卡顿归因量法已就位（`a02ffff5`）：NativeGopDisplay 每 10 s 打的 four hops（take / fence / flip latched / jobDoneAction 的均值与 max）以前没人读；leg 收尾会从 `logs/usb-console` 取最近几份、算出吃掉周期的是哪一跳并给出归属结论（fixture 直接照 GOPLOG 原格式写，措辞一改先在主机红）。前提是会话期间 `capture-com.ps1 -Resident` 在跑，否则那一行会直说没有 console。2026-12-02 的实测摆在那儿：latch p50 5.75-7.0 ms，一个周期才 8.33 ms，flip 队列只有一格深。
+
+10. 验收表自己下结论了（本轮）：`acceptance-summary.ps1` 生成一行 `ACCEPTANCE: PASS` 或 `ACCEPTANCE: OPEN (k/N 行没绿：点名前 8 条)`，写进 .md 表头也打到 stdout；状态列才算数（旧扫描看整行，PASS 行的证据里带个 missing 字样的会被误报成未绿）；`-RequireGreen` 时不绿就 exit 4，默认仍退 0 免得打断链子；`tooling/native/tests/test-acceptance-verdict.ps1` 钉住这些语义。ul102acc 现在的真实读数：32 行里 31 行未绿（cold boot 1 FAIL、hard reset FAIL、触摸轴 FAIL，其余 missing），ul105 那趟就是去补这些。

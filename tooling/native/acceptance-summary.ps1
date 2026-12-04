@@ -1,7 +1,7 @@
 # Build the acceptance record for one installed set out of the logs the legs already wrote, so the requirement table is
 # produced from evidence rather than from memory. Read-only: it opens logs and writes one markdown file.
 #   tooling/native/acceptance-summary.ps1 -Prefix ul39 [-Set ul39-120] [-Out logs\ul39-acceptance.md]
-param([Parameter(Mandatory=$true)][string]$Prefix, [string]$Set = '', [string]$Out = '')
+param([Parameter(Mandatory=$true)][string]$Prefix, [string]$Set = '', [string]$Out = '', [switch]$RequireGreen)
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $D
@@ -38,6 +38,26 @@ function ParkLine($filter, [string]$round) {
   }
   return ''
 }
+# --- the acceptance verdict (host-tested: tooling/native/tests/test-acceptance-verdict.ps1) ---
+# The table's own states are PASS, FAIL, missing, not run, evidence and see quotes. Counting an open row means counting the
+# STATE column: the old `missing|FAIL` scan looked at the whole row, so a PASS row whose quoted evidence happened to contain
+# the word (a leg that logged "no missing frames") was reported as open, and a row that only quotes evidence was neither
+# open nor green. Green is a row whose state is PASS, none (nothing bad was found) or evidence (a measurement, not a gate).
+function AcceptanceVerdict([string[]]$rows) {
+  $open = @(); $info = 0; $green = 0
+  foreach ($r in $rows) {
+    $cells = @($r -split ' \| ')
+    $state = if ($cells.Count -ge 2) { $cells[1].Trim() } else { '' }
+    if ($state -in @('PASS', 'none')) { $green++ }
+    elseif ($state -in @('evidence')) { $info++ }
+    else { $open += , @(($cells[0] -replace '^\|\s*', '').Trim(), $state) }
+  }
+  $line = if ($open.Count -eq 0) { 'ACCEPTANCE: PASS (' + $green + ' green rows' + $(if ($info) { ', ' + $info + ' measurement rows' }) + ')' }
+  else { 'ACCEPTANCE: OPEN (' + $open.Count + ' of ' + $rows.Count + ' rows not green: ' + (($open | Select-Object -First 8 | ForEach-Object { $_[0] + '=' + $_[1] }) -join '; ') + $(if ($open.Count -gt 8) { '; +' + ($open.Count - 8) + ' more' }) + ')' }
+  @{ Open = $open.Count; Green = $green; Info = $info; Total = $rows.Count; Line = $line }
+}
+# --- end of the acceptance verdict ---
+
 function Add($req, $state, $evidence) {
   $short = if ($evidence) { ($evidence | Select-Object -First 3) -join ' ;; ' } else { '(none)' }
   if ($short.Length -gt 300) { $short = $short.Substring(0, 300) + '...' }
@@ -271,8 +291,12 @@ Add 'the same churn with the glass effect on and off' $(if ($gArm) { 'evidence' 
 # Legs that ended non-zero, whatever they were.
 $bad = GrabFiles ('logs\' + $Stem + '-suite.log') 'exit=1|failures=[1-9]'
 if ($bad) { Add 'legs that ended non-zero' 'see quotes' $bad } else { Add 'legs that ended non-zero' 'none' $null }
+$v = AcceptanceVerdict $row
+$L = @($L[0..3]) + @($v.Line, '') + @($L[4..($L.Count - 1)])
 $L += $row
 $L += ''
 Set-Content -Path $Out -Value $L -Encoding UTF8
+Write-Output ($v.Line)
 Write-Output ('wrote ' + $Out + ' (' + $row.Count + ' rows)')
-$row | Where-Object { $_ -match 'missing|FAIL' } | ForEach-Object { 'OPEN: ' + $_ }
+$row | Where-Object { $c = @($_ -split ' \| '); $c.Count -ge 2 -and $c[1].Trim() -notin @('PASS', 'none', 'evidence') } | ForEach-Object { 'OPEN: ' + $_ }
+if ($RequireGreen -and $v.Open -gt 0) { exit 4 }
