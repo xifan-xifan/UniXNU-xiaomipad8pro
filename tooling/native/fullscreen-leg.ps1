@@ -10,7 +10,7 @@
 # tooling/native/overlay-pixels.py: a red bar (no backdrop-filter), a green bar (with it), and magenta for the page being there.
 # -GlassOff repeats the run with Reduce Transparency on, which is the owner's suggested control for the invisible controls.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'fsleg', [int]$Toggles = 8, [int]$PeriodMs = 4000,
-       [int]$PollS = 4, [switch]$GlassOff, [string]$HarnessSha = '36eca7f05d3976b6fadf093cd40bf33c4822064db52be1e5c69c1ea7af4578a2',
+       [int]$PollS = 4, [switch]$GlassOff, [string]$HarnessSha = '6ca2fe787a60e2ec65045b86b60046beca3fc549a3e24c4006ff01c92e295443',
        [string]$OutDir = 'out\shots')
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
@@ -29,13 +29,17 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Remove-Item $log -ErrorAction SilentlyContinue
 $deadline = [int](($Toggles * $PeriodMs / 1000.0) + 30)
 L "=== fullscreen leg $Tag on ${Board}: $Toggles toggles every $PeriodMs ms, deadline ${deadline}s, glass off: $GlassOff ==="
-if ((Board 'test -x /Users/Shared/piano-fs-loop') -notmatch 'piano-fs-loop') { L ('deployed harness: ' + (BoardFile 'out\fs-loop\piano-fs-loop' '/Users/Shared/piano-fs-loop') + '; ' + (Board 'chmod 755 /Users/Shared/piano-fs-loop; shasum -a 256 /Users/Shared/piano-fs-loop 2>/dev/null || /usr/bin/shasum -a 256 /Users/Shared/piano-fs-loop 2>/dev/null || true')) }
+$haveNow = ((Board '/usr/bin/shasum -a 256 /Users/Shared/piano-fs-loop 2>/dev/null || echo missing') -split ' ')[0]
+if ($haveNow -ne $HarnessSha) { L ('deploying the harness (the unit has ' + $haveNow + '): ' + (BoardFile 'out\fs-loop\piano-fs-loop' '/Users/Shared/piano-fs-loop') + '; ' + (Board 'chmod 755 /Users/Shared/piano-fs-loop')) }
 $haveSha = ((Board '/usr/bin/shasum -a 256 /Users/Shared/piano-fs-loop 2>/dev/null || true') -split ' ')[0]
 L ('harness on the board: ' + $haveSha + $(if ($haveSha -eq $HarnessSha) { ' (the recorded build)' } else { ' (NOT the recorded build ' + $HarnessSha.Substring(0,12) + ')' }))
 L ('staged page: ' + (BoardFile 'tooling\native\assets\video-overlay-repro.html' '/Users/Shared/video-overlay-repro.html'))
 $words = ('one, two, three, four, five, six, seven, eight, nine, ten. ' * 12).Trim()
 L ('audio sample: ' + (Board ('say -r 90 -o /tmp/along.aiff "' + $words + '" 2>&1 | head -1; afconvert -f m4af -d aac /tmp/along.aiff /Users/Shared/piano-long.m4a 2>&1 | head -1; ls -l /Users/Shared/piano-long.m4a | tail -1')))
-L ('clearing stray players: ' + (Board 'pkill -f piano-fs-loop 2>/dev/null; pkill -f afplay 2>/dev/null; sleep 1; echo cleared'))
+L ('clearing stray players: ' + (Board 'pkill -f piano-fs-loop 2>/dev/null; pkill -f afplay 2>/dev/null; sleep 6; echo cleared'))
+# The teardown of a previous round's stream lands in the ledger a few seconds after the kill, so the baseline is taken once
+# the wire is quiet: a start record after it is this round's audio, and only a stop after that start is a real regression.
+Start-Sleep -Seconds 6
 $base = LastMs
 L ('ledger clock at the start: newest record at ' + $base + ' ms')
 if ($GlassOff) {
@@ -44,7 +48,7 @@ if ($GlassOff) {
 }
 $fh = $false
 $url = 'file:///Users/Shared/video-overlay-repro.html?audio=piano-long.m4a&pause=' + [Math]::Min(9000, [int]($PeriodMs / 2))   # the clip parks so gop-shot takes a frame; the looping audio element keeps playing
-L ('starting: ' + (Board ("rm -f /Users/Shared/$Tag-fs.txt; launchctl asuser 501 sudo -u piano sh -c 'nohup /Users/Shared/piano-fs-loop -w ""$url"" -n $Toggles -p $PeriodMs -d $deadline > /Users/Shared/$Tag-fs.txt 2>&1 &' ; echo started") + ' (as the console user, so the window belongs to WindowServer)'))
+L ('starting: ' + (Board ("rm -f /Users/Shared/$Tag-fs.txt; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-fs.txt -w ""$url"" -n $Toggles -p $PeriodMs -d $deadline > /Users/Shared/$Tag-fs.txt 2>&1 &' ; echo started") + ' (as the console user, so the window belongs to WindowServer)'))
 $started = Get-Date
 $shotTaken = $false; $shot = Join-Path $OutDir "$Tag-fs-fullscreen.png"; $verdict = 'PENDING'
 $stopsSeen = 0; $startsSeen = 0; $dl = @(); $marks = ''
@@ -67,12 +71,18 @@ while (((Get-Date) - $started).TotalSeconds -lt ($deadline + 40)) {
     Board 'rm -f /Users/Shared/q-fs.png; caffeinate -u -t 6 >/dev/null 2>&1; sleep 2; /usr/local/bin/gop-shot /Users/Shared/q-fs.png 2>&1 | tail -1' | Out-Null
     L ("shot in fullscreen: " + (PullFile '/Users/Shared/q-fs.png' $shot) + ' bytes=' + ((Board 'stat -f%z /Users/Shared/q-fs.png 2>/dev/null') -join ''))
   }
-  if ($stopsSeen -gt 0 -and $h -notmatch 'fs: done') { L ("the audio stream was taken down (stop record $(($sp | Select-Object -Last 1))) while the window was still churning at [$mark]: this is the reported bug"); $verdict = 'FAIL'; break }
+  $running = ($done -notmatch 'fs: done') -and ($h -notmatch 'fs: done')
+  if ($stopsSeen -gt 0 -and $running) {
+    $stopMs = [long] ((($sp | Select-Object -Last 1) -split ',')[2])
+    $startMs = 0; foreach ($r in $st) { $v = [long] (($r -split ',')[2]); if ($startMs -eq 0 -or $v -lt $startMs) { $startMs = $v } }
+    if ($startMs -gt 0 -and $stopMs -gt $startMs) { L ("the audio stream died (stop at $stopMs ms, this round started it at $startMs ms) while the window was still churning at [$mark]: this is the reported bug"); $verdict = 'FAIL'; break }
+    L ("a stop record at $stopMs ms predates this round's start ($startMs ms): the previous round's teardown, not a regression")
+  }
   if ($h -match 'fs: done') { $verdict = 'PASS'; break }
   if ($h -match 'fullscreen refused|display link refused') { L ("the harness could not do its job: " + ($h -replace '\s+',' ')) }
 }
 if ($verdict -eq 'PENDING') { $verdict = 'INCONCLUSIVE (no fs: done within the window)' }
-$done = (Board "tail -3 /Users/Shared/$Tag-fs.txt 2>/dev/null") -replace '\s+',' '
+$done = (Board "tail -3 '/Users/Shared/$Tag-fs.txt'" 2>&1) -replace '\s+',' '
 L ('harness finished: ' + $done)
 L ('presentation cadence seen by the client: ' + $(if ($dl.Count) { 'min ' + (($dl | Measure-Object -Minimum).Minimum) + ' median ' + [int](($dl | Sort-Object)[[int]($dl.Count/2)]) + ' max ' + (($dl | Measure-Object -Maximum).Maximum) + ' over ' + $dl.Count + ' beats' } else { 'no beats' }))
 if ($GlassOff) { L ('glass restored: ' + (Board 'launchctl asuser 501 sudo -u piano defaults delete com.apple.universalaccess reduceTransparency 2>&1 | tail -1')) }

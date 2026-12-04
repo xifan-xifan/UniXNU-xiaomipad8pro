@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // The fullscreen leg, without a finger.
 //
-//   piano-fs-loop [-f clip] [-n toggles] [-p period-ms] [-w page-url] [-s] [-d seconds]
+//   piano-fs-loop [-f clip] [-n toggles] [-p period-ms] [-w page-url] [-o log-path] [-s] [-d seconds]
 //
 // The owner's bilibili report of 2026-12-04 is about what a window does when it goes in and out of real fullscreen:
 // the animation is slow, the page's own white controls stay invisible until the pointer is over them, and after a few
@@ -34,6 +34,8 @@
 #include <stdatomic.h>
 
 static double startedAt = 0.0;
+static FILE *runLog = NULL;   // -o: the run writes its own log, because a redirect through ssh + sudo + launchd is a
+                            // chain of working directories that a detached job does not always own
 static _Atomic long dlFrames = 0;
 
 static double nowMs(void) {
@@ -45,6 +47,7 @@ static void say(NSString *fmt, ...) {
   NSString *line = [[NSString alloc] initWithFormat:fmt arguments:ap];
   va_end(ap);
   printf("%s\n", [line UTF8String]); fflush(stdout);
+  if (runLog) { fprintf(runLog, "%s\n", [line UTF8String]); fflush(runLog); }
 }
 
 static void gpuState(char *out, size_t len) {
@@ -132,8 +135,9 @@ int main(int argc, const char *argv[]) {
       else if (!strcmp(argv[i], "-n") && i + 1 < argc) toggles = atol(argv[++i]);
       else if (!strcmp(argv[i], "-p") && i + 1 < argc) periodMs = atof(argv[++i]);
       else if (!strcmp(argv[i], "-d") && i + 1 < argc) deadline = atof(argv[++i]);
+      else if (!strcmp(argv[i], "-o") && i + 1 < argc) { runLog = fopen(argv[++i], "a"); if (!runLog) printf("fs: cannot write %s\n", argv[i]); }
       else if (!strcmp(argv[i], "-s")) sound = true;
-      else { printf("usage: piano-fs-loop [-f clip] [-w page-url] [-n toggles] [-p period-ms] [-d seconds] [-s]\n"); return 2; }
+      else { printf("usage: piano-fs-loop [-f clip] [-w page-url] [-n toggles] [-p period-ms] [-o log] [-d seconds] [-s]\n"); return 2; }
     }
     @autoreleasepool {
       [NSApplication sharedApplication];
@@ -151,7 +155,6 @@ int main(int argc, const char *argv[]) {
     if (page) {
       WKWebViewConfiguration *cfg = [WKWebViewConfiguration new];
       cfg.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;
-      cfg.allowsInlineMediaPlayback = YES;
       WKWebView *web = [[WKWebView alloc] initWithFrame:rect configuration:cfg];
       [w setContentView:web];
       [web loadRequest:[NSURLRequest requestWithURL:[page hasPrefix:@"/"] ? [NSURL fileURLWithPath:page]
