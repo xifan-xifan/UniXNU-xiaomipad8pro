@@ -1,3 +1,29 @@
+## 2026-12-05 04:5x 玻璃那一臂压根没落到面板上，而报"没差别"的仪器把自己的返回值扔了
+
+- 装机集是从板子上读回来的（`ioreg -p IODeviceTree -n /`）：`native-gop-display-damage=0 piano-audio-guard-recover=3
+  piano-restart-failover=120` 都在 macOS 启动行里，装它们的集合也确实带 guard 的 needle（`kc-ul113a.bin`：`charger blips held`
+  1 次、`piano-audio-guard-recover` 1 次、`live: speaker: STOPPED:` 1 次）——掉声不是"修复没编进去"。但 `piano-touch-inject`
+  不在这条线上（它在 ul114），所以凡是要按页面自己那个全屏键的真页面腿，一条也跑不动。
+- 机主那句"关掉玻璃特效试试"当轮就上了面板：`reduceTransparency` 写 1 读回 1，面板这一对帧
+  `img-diff-bbox` = `3200x2136 changed=6 bbox=(3144,20)-(3156,36)`（只有菜单栏时钟在跳），两张 grading 逐字相同
+  （red 16112 / green 16960，glyphs 40570 / 22534）。所以这对既不能说玻璃无罪也不能说它有罪——面板根本没动；而机制上
+  `reduceTransparency` 管的是 WindowServer 的磨砂材质，管不到网页自己画的控件条。CSS 那一侧另算：`bf=none` 与 `-Backdrop`。
+- 老 restore 在"会话本来没这个键"时把 1 留在机器上，本轮手工清掉，restore 现在改成 `defaults delete`。
+- `Take-Shot` 把日志行写进管道，返回值成了"几行日志 + 路径"，`overlay-controls-check.ps1:64` 把整个数组当参数喂给
+  `overlay-pixels.py`（`unrecognized arguments`），`GlassPixelDiff` 拿到同一个数组于是报"no pair of shots to compare"：那轮
+  每条判决都是用法错误。PNG 是好的，手工 grading 两条 bar 都在 clip 上（16112 / 16960）。backdrop 臂的
+  `$thinShot`/`$thinrefShot` 同一处已修。
+- 于是这条猜测剩下的合法出路是视频通路：fixture 的 bar 在普通 `<video src>` 上能上屏，机主的页面在 MediaSource 喂的 clip 上
+  看不见。轮子多了第三条臂 `-Mse`（`out/native-tools/piano-1080p30.m4s`，1018940 B，sha256 `7327026b41...`，同帧同流
+  h264 High@4.0、无音轨），`daily-checks -Mse`（13d）、`overnight-suite`、验收表
+  `a bar over a streamed clip reaches the panel too` 全部接上；主机测试 `test-glass-arm`、`test-acceptance-verdict` 全绿，
+  三个脚本 parse 0 错。这一臂 `built, to be run:`。
+- 04:14 起走无人值守的门（boot flag→HyperOS→`adb reboot bootloader`→从 ABL 写 ESP，把带注入的 ul114 装进去）。此后 Windows
+  上没有任何 USB 功能面：fastboot、adb、ssh 全无，20 分钟内没有一次 PnP 到达。串口更早在 04:03 就哑了——三份 resident 抢
+  COM5/COM6/COM7，控制台那时已经在 COM6，03:53 那句 `no fastboot device after the console reset` 就是这么来的（已把那三例
+  杀掉，只留一份 supervised resident）。`logs/door-watch-ul114.ps1`（4 h）盯门：任何一门开了就写 ESP，macOS 自己应答就收手
+  不碰机器。板子若一直不吭，唯一没有软件门的动作还是长按电源 15-20 s 后短按。
+
 ## 2026-12-05 03:5x ???ul113 ???????????park ??????arm() ???????????ul115 ??
 
 - ? 03:4x ???failover=120 ? ADT ????? 1023 ????????? 0???????k27 0066 ?????? boot-args?

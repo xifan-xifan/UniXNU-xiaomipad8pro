@@ -1193,3 +1193,10 @@ k27 0066 ? ADT ????? boot-args?`PE_parse_boot_argn` ???????? `MERGED_MAX` 4095??
 | File | Size | SHA-256 | Notes |
 |---|---|---|---|
 | `out/persistent/ul115-failover.img` | 1,073,741,824 | `dd60b0af88e1710f2d60ddd0c07d7a5ae719d0a14d9eee121e97858fde21ac76` | ? `ul113-budget.img`?`9f0af4137cecd1c2...`?? `macos` ?????? `mac-lan:~/Codex/upstream-tip`????? `--arg`?`PIANO_UNIT_PROFILE=out/unit-profile/piano-7ccdd855-shim.json python3 tooling/k273/build-k273-esp.py --base out/persistent/ul115 ???? ul113-budget.json ... --name ul115-failover`???? `logs/esp-ul115-failover.log` ??????exit 0?builder ? payload `Payloads/` ?????????????????loader ? 700?727 B??? 1018?991 B????? 1697 B?`piano-restart-failover=120` ????????? 1194??? loader ??? 618???????`check-daily-args.py` PASS?`check-image-carriers.py` ?? CARRIED?scp ? Windows ? `Get-FileHash` ???`dd60b0af88e1710f2d60ddd0c07d7a5ae719d0a14d9eee121e97858fde21ac76`??`NOT_FOR_INSTALL`? |
+
+
+## 2026-12-05 04:5x 流式 clip：给“白色控件”这一条准备的第二份 fixture 素材
+
+| File | Size | SHA-256 | Notes |
+|---|---|---|---|
+| `out/native-tools/piano-1080p30.m4s` | 1,018,940 | `7327026b413bb4d2c383b7917031e554c8be7fb17c6074cbff73b26fa6562fcc` | 由 `out/native-tools/piano-1080p30.mp4`（1,019,562 B）在 `mac-lan:~/Codex/upstream-tip/out/native-tools` 上 `ffmpeg -v error -y -i piano-1080p30.mp4 -c copy -an -movflags frag_keyframe+empty_moov+default_base_moof -f mp4 piano-1080p30.m4s` 出，同帧同流（`h264 High@4.0`，无音轨），只换容器形状。用途：`tooling/native/assets/video-overlay-repro.html?mse=1` 用 MediaSource 喂同一段画面，`overlay-controls-check.ps1 -Mse` 把两条 bar 的像素和 `<video src>` 那一臂对比，判决“控件没上屏”是视频通路还是 alpha。构建产物，不进 git；板端落 `/Users/Shared/piano-1080p30.m4s`，由脚本一次 scp。`OFFLINE_BUILD_NOT_DEVICE_TESTED`。 |
