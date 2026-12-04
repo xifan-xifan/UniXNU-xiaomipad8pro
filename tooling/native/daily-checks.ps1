@@ -382,6 +382,11 @@ if ($Fullscreen) {
     L ('fullscreen leg: ' + ($verdict -replace '^\s*', '') + '; ' + ($bars -replace '^\s*', ''))
     $cad = ((Get-Content $fsLog -ErrorAction SilentlyContinue | Select-String -Pattern 'cadence seen by the client: ' | Select-Object -Last 1) -join '')
     L ('fullscreen leg ' + ($cad -replace '^\s*', ''))
+    # The animation's own numbers, beside the verdict, so a choppiness regression is visible in the daily log and not only
+    # in the leg's file: 100 ms buckets of the panel's cadence against its median, and a stall/gap count.
+    foreach ($an in (Get-Content $fsLog -ErrorAction SilentlyContinue | Select-String -Pattern 'animation: |animation buckets: ' | Select-Object -Last 2)) {
+      L ('fullscreen leg ' + ($an.Line -replace '^\s*', ''))
+    }
   }
 } else { L 'fullscreen leg: not asked for (-Fullscreen)' }
 
@@ -391,8 +396,10 @@ if ($Fullscreen) {
 # ordinary window and again in real fullscreen. It makes no sound, so the quiet hours do not hold it.
 if ($Pulse) {
   foreach ($shape in @('windowed', 'fullscreen')) {
-    $suffix = 'wd'; if ($shape -eq 'fullscreen') { $suffix = 'fs' }
-    $pTag = $Tag + '-pl' + $suffix
+    $suffix = 'wd'; if ($shape -eq 'fullscreen') { $suffix = 'fs' }
+
+    $pTag = $Tag + '-pl' + $suffix
+
     $pLog = 'logs\' + $pTag + '-pulse.log'
     Remove-Item $pLog -ErrorAction SilentlyContinue
     $args = @('-Board', $Board, '-SshPort', $SshPort, '-Tag', $pTag)

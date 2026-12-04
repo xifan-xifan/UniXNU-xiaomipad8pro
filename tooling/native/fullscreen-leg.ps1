@@ -134,6 +134,9 @@ while (((Get-Date) - $started).TotalSeconds -lt ($deadline + 40)) {
     $named = $true
     L ('at the stop: ' + ((Board 'sysctl -n machdep.piano_audio_ledger 2>&1 | tail -4') -replace '\s+', ' '))
     L ('coreaudiod around the stop: ' + ((Board 'log show --last 2m --style compact --predicate ''process == "coreaudiod"'' 2>&1 | tail -25') -replace '\s+', ' '))
+    # Whether the amplifiers were still being driven is the difference between "the page released its stream" and
+    # "our side lost the graph", and it is only readable at the moment the stop lands.
+    L ('amps at the stop: ' + ((Board 'sysctl -n machdep.piano_audio_spk_state machdep.piano_audio_spk_live machdep.piano_audio_age 2>&1 | head -3') -replace '\s+', ' '))
     L ('media processes at the stop: ' + ((Board 'ps -Ao pid,rss,comm 2>/dev/null | grep -iE ''WebContent|com.apple.CoreMedia|piano-fs-loop|afplay'' | head -8') -replace '\s+', ' '))
   }
 if ($h -match 'fs: done') { $verdict = 'PASS'; break }
@@ -174,17 +177,22 @@ $trans = @(); $profiles = @(); $stallProfiles = 0; $zeroProfiles = 0
 foreach ($ln in ($anim -split "`n")) {
   if ($ln -match 'fs: transition (\w+) ([0-9.]+) ms frames (\d+) of (\d+)') { $trans += ('{0} {1} ms {2}/{3} frames' -f $Matches[1], [int]$Matches[2], $Matches[3], $Matches[4]) }
   if ($ln -match 'fs: profile (\w+) 100ms min (-?\d+) med (\d+):(.*)') {
-    $med = [int]$Matches[3]; $b = @((($Matches[4]).Trim() -split '\s+' | Where-Object { $_ -match '^-?\d+$' } | ForEach-Object { [int]$_ }))
+    # Read every group before the next -match: a nested match clobbers $Matches, and a silently empty kind is a
+    # log line nobody can attribute to a transition.
+    $pkind = $Matches[1]; $pmed = [int]$Matches[3]; $prow = $Matches[4]
+    $med = $pmed; $b = @((($prow).Trim() -split '\s+' | Where-Object { $_ -match '^-?\d+$' } | ForEach-Object { [int]$_ }))
     $bad = @($b | Where-Object { $_ -lt [Math]::Ceiling($med * 0.5) }); $zeros = @($b | Where-Object { $_ -le 0 })
     if ($bad.Count) { $stallProfiles++ }; if ($zeros.Count) { $zeroProfiles++ }
-    $profiles += ('{0} med {1} stall-buckets {2} of {3}:{4}' -f $Matches[1], $med, $bad.Count, $b.Count, (($b | ForEach-Object { $_ }) -join ' '))
+    $profiles += ('{0} med {1} stall-buckets {2} of {3}:{4}' -f $pkind, $med, $bad.Count, $b.Count, (($b | ForEach-Object { $_ }) -join ' '))
   }
 }
 foreach ($pl in $profiles) { L ('profile ' + $pl) }
 if ($trans.Count) {
   $ds = @($trans | ForEach-Object { [double](($_ -split ' ')[1]) })
   L ('animation: ' + ($trans -join '; ') + ' (median ' + [int](($ds | Sort-Object)[[int]($ds.Count/2)]) + ' ms)')
-  if ($profiles.Count) { L ('animation buckets: ' + $profiles.Count + ' profiles, ' + $stallProfiles + ' with a stall, ' + $zeroProfiles + ' with a gap of a whole 100 ms') }
+  # Say the count and the consequence in one line, and never a sentence that reads like a fault when nothing blanked:
+  # "0 with a gap of a whole 100 ms" once passed for a complaint, and the acceptance row keyed off the wording.
+  if ($profiles.Count) { L ('animation buckets: ' + $profiles.Count + ' profiles, ' + $stallProfiles + ' with a stall, ' + $zeroProfiles + ' blanked the panel' + $(if ($zeroProfiles -eq 1) { '' } else { 's' })) }
   if ($zeroProfiles -gt 0) { L 'the panel showed nothing for a whole 100 ms during a transition: that is the reported choppiness, measured'; if ($verdict -eq 'PASS') { $verdict = 'FAIL' } }
 } else { L 'animation: no fs: transition line, so this round measured no window-fullscreen animation' }
 $pageFull = @(((Board ("cat /Users/Shared/" + $Tag + "-fs.txt") 2>&1) -match 'fs: page fullscreen') | ForEach-Object { ($_ -replace '^.*fs: page fullscreen ', '') })
