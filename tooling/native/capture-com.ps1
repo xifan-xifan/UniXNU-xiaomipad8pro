@@ -4,7 +4,7 @@
 #   by touching logs\usb-console\.busy for the duration. A spontaneous reboot is exactly the thing a round cannot catch, so
 #   between rounds run one resident capture: -Resident holds the port indefinitely, rotates the file every $RotateMinutes,
 #   and hands the ports back within a second while a foreground capture wants them.
-param([string]$OutFile='ufs227-com.log',[int]$Seconds=200,[string[]]$ExcludePorts=@(),[switch]$Resident,[int]$RotateMinutes=30,[int]$HeartbeatSeconds=30)
+param([string]$OutFile='ufs227-com.log',[int]$Seconds=200,[string[]]$ExcludePorts=@(),[switch]$Resident,[int]$RotateMinutes=30,[int]$HeartbeatSeconds=30,[switch]$Supervised,[int]$StallSeconds=240,[int]$WatchSeconds=20)
 $ErrorActionPreference='Continue'
 # Anchored on this script's own directory rather than the caller's working directory, so the marker is the same file the
 # resident capture watches even when a round is started from somewhere else.
@@ -83,7 +83,63 @@ function Segment([string]$path, [int]$secs) {
   Log 'capture end'
   $sw.Close()
 }
-if ($Resident) {
+# Pure, so a host test can grade the watchdog without a serial port: the supervisor has to tell "the child has not opened a
+# segment yet" from "the child opened one and has gone silent". `unborn` and `stalled` are the two states that mean kill.
+function Test-ResidentStall($lastWrite, $now, $limitSeconds, $began) {
+  # Untyped on purpose: a [Nullable[datetime]] parameter does not arrive as a Nullable here, so `.HasValue` answered nothing
+  # and every state came out 'starting' - a watchdog that can only say 'starting' never kills anything.
+  if ($null -eq $lastWrite) {
+    if ($null -ne $began -and (($now - $began).TotalSeconds -gt $limitSeconds)) { return 'unborn' }
+    return 'starting'
+  }
+  if (($now - $lastWrite).TotalSeconds -gt $limitSeconds) { return 'stalled' }
+  return 'ok'
+}
+
+if ($Resident -and -not $Supervised) {
+  # A resident capture can wedge inside the serial driver with the handle held: the segment stops beating, the next round's
+  # piano-console.ps1 gets "Access to the path 'COM5' is denied", and the round that needed the console has no idea the
+  # capture is gone. Measured on this host on 2026-12-05: the resident segment com-1205-0111.log held zero bytes from 01:11
+  # to ~01:24 with a 30 s heartbeat configured, then resumed on its own. Nothing inside a wedged process can unwind it, which
+  # is why the foreground branch already has an outside guard; this branch gets the same idea, one process level out. The
+  # supervisor never touches a port, so it cannot wedge, and it starts a fresh child per segment.
+  $dir = Join-Path (Get-Location).Path 'logs\usb-console\resident'
+  if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+  $slog = Join-Path $dir 'supervisor.log'
+  function SupLog([string]$m) { $line = (Get-Date -Format 'MM-dd HH:mm:ss') + ' | ' + $m; Add-Content -Path $slog -Value $line; $line }
+  $exe = (Get-Process -Id $PID).Path
+  $silenceLimit = [math]::Max(90, 3 * $HeartbeatSeconds)
+  SupLog ('supervisor start, child ' + $exe + ', stall after ' + $StallSeconds + ' s without a write, watching every ' + $WatchSeconds + ' s')
+  $killed = 0
+  while ($true) {
+    while (Pause-Wanted) { Start-Sleep -Seconds 2 }                      # a round owns the console; stay off it
+    $began = Get-Date
+    $child = Start-Process $exe -ArgumentList @('-NoProfile', '-File', $PSCommandPath, '-OutFile', "$OutFile", '-Resident', '-Supervised', '-RotateMinutes', "$RotateMinutes", '-HeartbeatSeconds', "$HeartbeatSeconds") -WindowStyle Hidden -WorkingDirectory (Get-Location).Path -PassThru
+    SupLog ('child ' + $child.Id + ' started')
+    $stop = $null
+    while (-not $child.HasExited) {
+      Start-Sleep -Seconds $WatchSeconds
+      # Identify the child's own segment by when it was created, not by when it was last written: a child that opens a
+      # segment and then says nothing is exactly the state being watched for, and a LastWriteTime filter cannot see it.
+      $seg = @(Get-ChildItem (Join-Path $dir 'com-*.log') -ErrorAction SilentlyContinue | Where-Object { $_.CreationTime -ge $began.AddSeconds(-5) }) | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+      # Bound through variables: an empty subexpression in argument position can drop the argument and shift the rest.
+      $last = if ($seg) { $seg.LastWriteTime } else { $null }
+      $limit = if ($seg) { $StallSeconds } else { $silenceLimit }
+      $state = Test-ResidentStall $last (Get-Date) $limit $began
+      if ($state -eq 'stalled') { $stop = ('silent since ' + $seg.LastWriteTime.ToString('HH:mm:ss') + ' (' + $seg.Name + '), limit ' + $StallSeconds + ' s') }
+      if ($state -eq 'unborn') { $stop = 'opened no segment within ' + [int]($silenceLimit / 60) + ' min' }
+      if ($stop) {
+        $killed++
+        SupLog ('child ' + $child.Id + ' stopped by the supervisor: ' + $stop)
+        Stop-Process -Id $child.Id -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 3
+        break
+      }
+    }
+    if (-not $stop -and $child.HasExited) { SupLog ('child ' + $child.Id + ' exited with ' + $child.ExitCode) }
+    Start-Sleep -Seconds 2
+  }
+} elseif ($Resident) {
   $dir = Join-Path (Get-Location).Path 'logs\usb-console\resident'
   if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
   while ($true) {

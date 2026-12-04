@@ -1,3 +1,20 @@
+## 2026-12-05 01:4x 常驻串口抓取会自己哑掉十三分钟，而 resident 分支一直没有看门狗
+
+- 观察：`logs/usb-console/resident/com-1205-0111.log` 从 01:11:53 起 0 字节直到约 01:24，心跳配的是 30 s；上一段每 30 s 一跳连续了 40 分钟。
+  重启进程后恢复。前台分支早就写着「串口调用会带着句柄卡死」并配了外部 guard，resident 分支一条都没有。
+- 后果：全屏腿靠读 `logs/usb-console` 里 NativeGopDisplay 的四跳行做归因，`set-carriers -ConsoleLog` 也从同一批文件判驱动行；
+  哑掉的抓取等于早上一整段没有 console，而且下一轮的 `piano-console.ps1` 会拿到 "Access to the path 'COM5' is denied"。
+- 修法（`tooling/native/capture-com.ps1`）：看护挪到上一层进程。父进程不碰串口，所以它自己不会卡；子进程跑原来的 resident 循环（新 `-Supervised`）。
+  判据 `Test-ResidentStall` 四态 `ok / starting / unborn / stalled`，看护日志 `logs/usb-console/resident/supervisor.log`。
+- 三个只有实跑才会露出来的坑：辅助函数原本叫 `SL`，PowerShell 名字不分大小写而 `sl` 是 `Set-Location` 的别名，于是每条日志都在跑
+  `Set-Location 'supervisor start, child C'` 并报 "Cannot find drive"（隐藏窗口看不见，日志文件一直没出现）；改名 `SupLog`。
+  判据原本写 `[Nullable[datetime]]` 形参，实参不会以 Nullable 传进来，`.HasValue` 什么都没答，所有状态都成 `starting`，
+  看门狗因此永远杀不掉任何东西；改成不分类型、只比 `$null`，并且参数先用变量绑定（空子表达式在参数位置会把后面的参数顶掉）。
+  子进程段文件按 `CreationTime` 认，不按 `LastWriteTime`：「开了段然后不说话」正是被抓的状态，按最后写入时间看不见它。
+- 证据：`tooling/native/tests/test-capture-watchdog.ps1` 十条全绿（只 dot 判据、不开串口；钉住只看护一层、子进程继承心跳、按创建时间认段）。
+  实跑（故意 `-HeartbeatSeconds 999 -StallSeconds 25 -WatchSeconds 5`）九十秒内连杀两任沉默子进程并续上；
+  生产参数（`-RotateMinutes 40`、默认 30 s 心跳、240 s 停摆阈值、20 s 轮询）下每 30 s 一跳，supervisor.log 记着这一对。
+
 ## 2026-12-05 01:4x 「板子回答了」是 PowerShell 自己念出来的：18 个脚本的上机等待与 carriers 的 UNREACHABLE 从来没有生效过
 
 - 判决与证据：`docs/results-2026-12-05-a-board-that-timed-out-read-as-answering-because-powershell-quotes-the-line-that-failed.md`。

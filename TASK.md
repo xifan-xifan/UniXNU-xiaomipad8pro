@@ -203,3 +203,15 @@ ul102 两枚 needle 全缺，ul103/105/106/109 也缺 charger-hold，ul110/112/1
 2) 白天窗口看 -GlassAB 是否 `glass arm landed`、damage=0 臂的白控件、`fs: transition` 的空桶、`sound:` 那一行；
 3) Mac 上把注入 ADT 做出来（只在注入轮用），再谈 chain-ul106。
 不要做：不要给 chain-ul106 直接传 ul113（它要的是带注入 OID 的 ADT）；不要把 `-AllowCarrier` 当默认值。
+
+## 2026-12-05 01:45x 快照（压缩后先读这段）
+板子仍不在线（用 board-up 的判据实测 answering=False；fastboot 空；resident 抓取 0 端口）。
+无人值守链路现状：`flash-on-arrival`(pid 113156) → `chain-after-write -Tag ul113 -Prefix ul113acc`(pid 124756) →
+overnight-suite(legs all) → acceptance-summary → daytime-audio-legs；串口常驻抓取改由带看门狗的 supervisor 跑
+（pid 105940 父，子进程每 30 s 一跳，`logs/usb-console/resident/supervisor.log`）。
+本轮新增：`capture-com.ps1` 的 resident 看护（父进程不碰串口，子进程 `-Supervised`；`Test-ResidentStall` 四态；
+`SupLog` 不再撞 `sl` 别名；段文件按 CreationTime 认）+ `tooling/native/tests/test-capture-watchdog.ps1` 十条全绿
++ 实跑杀掉并续上任沉默子进程两次。证据 `docs/results-2026-12-05-the-resident-capture-went-silent-for-thirteen-minutes-and-nothing-was-watching-it.md`。
+下一步不变：1) ul113 的 fastboot 窗口（新的 FAIL-0b/FAIL-0d 门它都过）；2) 白天看 glass 臂是否 landed、damage=0 白控件、
+`fs: transition` 空桶、`sound:`；3) 注入集要在 ul113 payload 上重建带 `piano-touch-inject=1` 的 ADT 才能跑 chain-ul106。
+不要做：不要在早上把常驻抓取再开一份（两轮会抢 COM5）；不要把 `SL` 这种两字母函数名当安全名字。
