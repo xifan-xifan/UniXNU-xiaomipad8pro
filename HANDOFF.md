@@ -1,3 +1,11 @@
+## 2026-12-05 06:0x ul121-resetdoor 建好并回传，装机顺序改成 ul121 先上；停车态的检测/结束与镜像字节证明一起落地
+
+- `PIANO_KC_ONLY=1` 的集合建好：`out/k27/kc-ul121-resetdoor.bin` `8413ac8a…`，与 ul120 同树同内核（0084），只多 PianoDwc3 的 reset 兜底；`usb-console reset` 在集合里命中 1 处 → `piano_watchdog_*` / `piano_restart_failover_arm` **KC 链接期解析成功**（这是 door 唯一的硬风险，已消）。ESP `out/persistent/ul121-resetdoor.img` `39984e1a…`（配方与 ul120 逐字相同、只换 kc；Windows 侧回传同 sha）。carrier：五枚全 CARRIED，同一检查在 ul120 上对 `console-reset-door` 如实 MISSING。
+- 为什么这次不发 ul120 而发 ul121：door 只在 reset 动词这条路上生效，不参与 0084 那些行的产生，也不会自己动健康启动的看门狗；同一发既拿到 park 诊断又拿到出口，省一次长按。ul120 留作回退。
+- 新 `tooling/native/park-exit.ps1`：四门分类（abl / macos / android / parked-alive / dark），parked-alive 才考虑发 reset，而且**先用镜像字节证明 door 在里面**（`console-reset-door` needle，`-ImageLeaf`），没证明就拒绝发（04:46 就是对着没 door 的集合发 reset 才停的车）；`-SelfTest` 绿。`configs/image-carriers.json` 加 `console-reset-door`。`overnight-suite.ps1 -ImageLeaf` 在冷启腿 rc=3 时自动走这道门；`suite-on-board.ps1` 把 leaf 转下去。
+- 现场：flash-on-arrival（PID 91424，预算到 ~11:15）盯 ABL 写 ul121；suite-on-board（PID 见 `logs/ul121-waitboard.log`，到 ~11:25）等 ssh 应答后自动跑 overnight-suite（`-ImageLeaf ul121-resetdoor.img`）；resident 串口抓取在跑。板子仍是 04:14 停车态，等人长按电源 15-20 s 后短按，之后全自动。
+- 提交已 push（main）：`1d3033cf`（park-exit + needle + suite 接线）、`322a3c95`（door）、`79e3c9dc`/`f19aa2c6`（记录）。
+
 ## 2026-12-05 05:5x 控制台 reset 那条门现在必须结束它自己启动的重启（ul121 的候选改动，未上机）；ul120 仍然先上
 
 - 找到 04:46 那次停车的下游原因：`logs/monitor-reset-0450.log` 里 `machdep.piano_restart_started: SDAM restart reason 0x00 -> 0x00 (APID 586)` + `piano-restart-word: ... carries normal (0)` —— 控制台的 `reset fastboot` **进内核了**，PianoDwc3 随后调 `PEHaltRestart(kPERestartCPU)`，平台没重启，后面没有任何东西结束这次启动。

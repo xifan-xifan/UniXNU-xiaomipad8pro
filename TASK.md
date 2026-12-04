@@ -279,3 +279,4 @@ teardown ??? 71007 ms?5) ?? 09:00-22:00 ? daytime-audio-legs??????? chain-ul106?
 - 2026-12-05 04:5x 本轮做完：玻璃臂实测（面板 `changed=6`，只有时钟，证明这一臂没落地，且机制上管不到网页像素）、`Take-Shot` 丢返回值导致所有 grading 变用法错误（已修）、新增 `-Mse` 流式 clip 臂并接进 `daily-checks 13d`/`overnight-suite`/验收表。下一步：1) 板子回来后由 `flash-on-arrival`（PID 70488）把 ul114 注入集写进去；2) 注入活了就跑 `-Mse` 与真页面两臂（window / element fullscreen）；3) 09:00 后才跑掉声腿（`fullscreen-audio-round -HealS`）；4) park 的读数等 0084 那发内核。
 - 2026-12-05 05:2x: 掉声那一轮加了两条判决（驱动原话 + 停声后能否再起流）并接进验收表；重启一律走 launchd 定时门（restart-door.ps1 + test-restart-door.ps1 绿）；suite-on-board 已挂，板子一进 macOS 自动跑 overnight-suite。板子仍是 04:14 停车态，等人长按电源 15-20 s 后短按。提交 9133e677 e31f6b56 d09f4a00 19726052。
 - 2026-12-05 05:5x: 控制台 reset 现在自带兜底（ResetDoor.h + host test 绿，322a3c95）；ul120 仍先上，door 是下一发 ul121。
+- 2026-12-05 06:0x: ul121-resetdoor.img `39984e1a…` 建好并回传（kc `8413ac8a…`，door 链接成功）；装机顺序改为 ul121 先上、ul120 回退；park-exit + carrier needle + suite 接线落地，两个 watcher 已重挂（到 ~11:15/~11:25）。
