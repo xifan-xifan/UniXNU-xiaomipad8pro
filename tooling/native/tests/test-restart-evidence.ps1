@@ -61,5 +61,14 @@ else { Write-Output '  ok   the suite can ask its cold legs to go quiet' }
 $resume = [IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot -Parent) 'resume-and-accept.ps1'))
 if ($resume -notmatch 'QuietColds') { Write-Output '  FAIL the resume chain drops the quiet switch, so the morning run would repeat the stalled teardown'; $fail++ }
 else { Write-Output '  ok   the resume chain forwards the quiet switch' }
+# Two launchers, one request: the ssh-launched shutdown has now stalled twice (`shutdown -r now` on ul2, 2026-11-28, and
+# `/sbin/shutdown -r +1` tonight), and the console-shell form is the one that reset within 25 s that same morning. The round
+# has to be able to ask over the console without anyone editing it, and the wait for the stall window belongs to both.
+if ($cbr -notmatch "'shell'") { Write-Output '  FAIL the round cannot ask for a restart over the USB console shell'; $fail++ }
+else { Write-Output '  ok   the round can ask for a restart over the USB console shell' }
+if ($cbr -notmatch "/sbin/shutdown -r \+1 round-") { Write-Output '  FAIL the console-shell form does not name its round, so a replay of the retained boot log could be read as this restart'; $fail++ }
+else { Write-Output '  ok   the console-shell form names its round' }
+if ($cbr -notmatch "Mode -eq 'shutdown' -or .Mode -eq 'shell'") { Write-Output '  FAIL the shell form is not given the stall window the ssh form gets'; $fail++ }
+else { Write-Output '  ok   both launchers are read after the stall window' }
 if ($fail) { throw ('restart evidence: ' + $fail + ' check(s) failed') }
 Write-Output 'restart evidence: all checks passed'

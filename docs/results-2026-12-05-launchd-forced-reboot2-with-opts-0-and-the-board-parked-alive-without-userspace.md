@@ -79,3 +79,25 @@ It waits for the board, takes it to macOS, checks the command channel, then runs
 71007 ms above: anything inside launchd's stall window ends in `piano-psci-halt: PE_halt_restart(1)`, and anything that
 still times out is a stalled driver rather than a busy desktop - the first candidate being the audio guard this image is
 the first to carry.
+
+
+## Correction while writing this down: ssh is the launcher that has stalled twice
+
+Point 1 above said the stall was the new thing. Checking the older record first, it is not the stall that is new - it is the
+launcher:
+
+| date | how the restart was asked for | result |
+|---|---|---|
+| 2026-11-28 05:42 | `/sbin/shutdown -r +1 unattended-reboot-test` typed at the **USB console root shell** | reset, back at 05:43 (`docs/results-2026-11-28-normal-reboot-and-data-readback.md`) |
+| 2026-11-28 earlier | `shutdown -r now` asked of the board over **ssh** | "no restart action within ~170 s, PianoPower's uptime did not move" - the same疑点 this night explains |
+| 2026-12-05 02:15 | `/sbin/shutdown -r +1` asked of the board over **ssh** | 71 s stall, opts-0 `reboot(2)`, park |
+
+That is two ssh-launched stalls and one console-launched success, which makes the launcher the first suspect rather than the
+desktop. The plausible mechanism is that `shutdown` kills `sshd` while it is itself a descendant of that sshd, and launchd's
+`WAITING_ON_COALITIONS` then waits on the very coalition the requester belongs to. Nothing here is proven beyond the
+pattern, so `cold-boot-round.ps1` grew `-Mode shell`: it types `/sbin/shutdown -r +1 round-<name>` at the console's root
+shell and grades the result with the same `Grade-Restart`, so the A/B is one command each way and the console decides it.
+
+Order of experiments on the board, cheapest first: (1) `-Mode shell` on a busy desktop; (2) `-Mode shutdown -Quiet`;
+(3) both together. The reading to compare is `Userspace teardown took:` against 71007 ms, and a `RESET` from
+`Grade-Restart` is the pass condition.

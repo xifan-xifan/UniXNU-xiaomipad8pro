@@ -1,12 +1,13 @@
 # One unattended cold-boot round on the installed daily set: marker, reboot, own console capture, read-back.
 #   tooling/native/cold-boot-round.ps1 -Marker ul14-cold2 -Mode shutdown -Name ul14-cold2
-# Modes: shutdown (ssh /sbin/shutdown -r +1), console (COM5 line 'reset'), abl (COM5 'reset fastboot', then fastboot reboot).
+# Modes: shutdown (ssh /sbin/shutdown -r +1), shell (the same line typed at the USB console's root shell, so sshd is not the one
+# being torn down while it asks), console (COM5 line 'reset'), abl (COM5 'reset fastboot', then fastboot reboot).
 # Nothing here waits for a person: the console trigger needs COM5 free, so it fires before the capture opens the ports.
 # -Board pins the address; left empty the round asks find-tablet.py each time it cannot connect, because the address comes from
 # the router's DHCP and moves, and because after `fastboot reboot` the link-local 169.254.80.2 stops answering for minutes while
 # the Wi-Fi one keeps working. -SshPort is the root SSH port (2222 on the daily set, 22 on a plain macOS install).
 param([Parameter(Mandatory=$true)][string]$Marker,[Parameter(Mandatory=$true)][string]$Name,
-      [ValidateSet('shutdown','console','abl')][string]$Mode='shutdown',[int]$CaptureSeconds=900,
+      [ValidateSet('shutdown','shell','console','abl')][string]$Mode='shutdown',[int]$CaptureSeconds=900,
       [string]$Port='COM5',[string]$Serial='7ccdd855',[string]$Board='',[int]$SshPort=2222,[int]$HealthySeconds=900,[switch]$Quiet)
 $ErrorActionPreference='Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent   # tooling/native -> repo root
@@ -91,6 +92,7 @@ if ($Quiet) {
   Start-Sleep -Seconds 12
 }
 switch($Mode){
+  'shell'   { & (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line ('/sbin/shutdown -r +1 round-' + $Name) -WaitSeconds 6 | Out-Null; "console shell asked for the restart at $(Get-Date -Format HH:mm:ss)" }
   'console' { & (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line 'reset' -WaitSeconds 3 | Out-Null; "console reset sent $(Get-Date -Format HH:mm:ss)" }
   'abl'     { & (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line 'reset fastboot' -WaitSeconds 25 | Out-Null; "ABL requested $(Get-Date -Format HH:mm:ss)" }
   default   { $r = SshRemote '/sbin/shutdown -r +1'; "shutdown: $($r.text.Trim() -replace '\s+',' ')" }
@@ -103,7 +105,8 @@ if($Mode -eq 'abl'){
   if(-not $seen){ "fastboot device not seen; leaving the tablet in ABL"; exit 1 }
   & $fastboot -s $Serial reboot 2>&1 | Out-String | ForEach-Object { "fastboot reboot: $($_.Trim())" }
 }
-if($Mode -eq 'shutdown'){ Start-Sleep -Seconds 70 }
+if($Mode -eq 'shutdown' -or $Mode -eq 'shell'){ Start-Sleep -Seconds 70 }   # both ask launchd for the restart a minute
+# out, so both are read after it has had its chance to stall
 # Early slot refresh. A retry budget of zero makes ABL refuse boot_a within seconds of the reset, and the wait below would then sit
 # out its whole HealthySeconds before the rescue at the bottom runs - thirteen minutes per leg for a two-second condition. Ask once,
 # a minute after the reset: a tablet that answers in fastboot then was refused by ABL, so refresh the budget and reboot now. The
