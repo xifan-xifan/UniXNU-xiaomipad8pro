@@ -26,3 +26,5 @@ parked：一次 shutdown 重启把内核留在「活着但没有用户态」的�
 5. 真人项：触摸上下/左右、ABL 菜单条目、听感（音频只在 09:00-22:00）。
 6. 诊断集 `ul106-touchinject` 已构建（`4024e9077b92ae94…`；与 ul105 逐字段只差 `kernel.macho.adt` `ece24fd1…`→`8043b44e…`，启动词尾 962→983 B；见 `artifacts/ARTIFACTS.md` 末节），未刷。装完后用新工具 `tooling/native/hid-tap.ps1`（把屏幕分数换成面板像素、带 -FlipY、没有 OID 就 REFUSE、`-Probe` 可离板验算数）写 `machdep.piano_touch_inject`，在 Safari 里按 B 站自己的全屏键，把「切几次全屏后没声」与「白控件不悬停不显示」变成机器腿。注意 daily-checks 见到注入活着会把触摸判据作废，所以这一集只做诊断，日常集仍不带 `piano-touch-inject`。
 7. `-GlassAB` 一轮（同一轮改动只有 reduceTransparency）：两臂的 `fs: profile` 分桶直接对比，把毛玻璃这条猜测关在数字里。
+
+8. 上游三条 open PR（FairPlay 0x899 / 软件 AppleKeyStore / 逗号分隔 NativeSandboxGrantProcess，后者要占 0078 槽，而我们 0078 是 restart-word，系列已到 0082）不并入装机集，ul105 验收出来以后再评。见 `docs/results-2026-12-04-upstream-main-is-ours-and-three-open-prs-are-not-for-this-set.md`。
