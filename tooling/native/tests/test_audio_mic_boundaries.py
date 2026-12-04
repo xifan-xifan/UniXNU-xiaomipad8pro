@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import hostgate
 
 NATIVE = Path(__file__).resolve().parents[1]
 
@@ -105,6 +106,7 @@ class PythonBoundaries(unittest.TestCase):
 class NativeBoundaries(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        hostgate.skip_class_unless(hostgate.has_xcrun(), "xcrun and the macOS SDK")
         scratch = tempfile.TemporaryDirectory()
         cls.addClassCleanup(scratch.cleanup)
         cls.folder = Path(scratch.name)

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import hostgate
 
 NATIVE = Path(__file__).resolve().parents[1]
 
@@ -194,6 +195,7 @@ class Graders(unittest.TestCase):
                 result = run('check-mic-diag', 'windows', measure, root / 'pcm', timeline, report)
                 self.assertEqual(result.returncode, wanted, result.stdout + result.stderr)
 
+    @hostgate.POSIX_ONLY
     def test_boot_timeline_empty_and_mixed_timestamps(self):
         with tempfile.TemporaryDirectory() as tmp:
             capture = Path(tmp) / 'capture'
@@ -231,6 +233,7 @@ class Graders(unittest.TestCase):
         self.assertEqual(run('halt-trace-verdict', '--self-test').returncode, 0)
 
 
+@hostgate.FCNTL
 class RootManifest(unittest.TestCase):
     def test_output_failure_keeps_previous_layout(self):
         with tempfile.TemporaryDirectory() as tmp:

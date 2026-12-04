@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+import hostgate
 
 W = Path(__file__).resolve().parents[3]
 CLEAR_AND_SUBMIT = ['key cmd+a', 'key backspace', 'type --stdin --enter']
@@ -26,6 +27,7 @@ source "$0"
 '''
 
 
+@hostgate.BASH
 class LoginTests(unittest.TestCase):
     def run_case(self, mode, expected, transactions, frame=None, console_line=True, extra=()):
         out = W / 'out'

@@ -6,12 +6,14 @@ import os
 import subprocess
 import tempfile
 import unittest
+import hostgate
 from pathlib import Path
 
 W = Path(__file__).resolve().parents[3]
 HOST_FLAGS = ['-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
 
 class BootJoinTests(unittest.TestCase):
+    @hostgate.POSIX_SHELL
     def test_airportd_kick_starts_fallback_once(self):
         source = (W / 'tooling/userland/piano-airportd-kick/piano-airportd-kick.sh').read_text()
         with tempfile.TemporaryDirectory() as d:
@@ -100,6 +102,7 @@ esac""",
             self.assertIn('kickstart system/com.apple.airportd', calls.read_text())
             self.assertNotIn('kickstart -k', calls.read_text())
 
+    @hostgate.MACOS_ONLY
     def test_native_profile_idempotence(self):
         # A real CoreWiFi external-form round trip backed by a synthetic store.
         # The test never opens the host's Keychain or sends airportd a write.
@@ -247,6 +250,7 @@ int main(void) {
                            check=True, capture_output=True)
             subprocess.run([str(path / 'test')], check=True, capture_output=True)
 
+    @hostgate.MACOS_ONLY
     def test_real_owner_and_one_shot_transport(self):
         source = r'''
 #include "package/PianoWifi/WifiUserControl.h"
@@ -286,6 +290,7 @@ int main() {
             subprocess.run(['c++','-std=c++17',*HOST_FLAGS,'-I',str(W),str(path/'test.cpp'),'-o',str(path/'test')],check=True,capture_output=True)
             subprocess.run([str(path/'test')],check=True,capture_output=True)
 
+    @hostgate.MACOS_ONLY
     def test_actual_profile_safety(self):
         # Ownership and boot UUID are synthesized. The open and validation paths are real.
         source = r'''
@@ -333,6 +338,7 @@ int main(int argc,char **argv) {
                             '-o',str(path/'test')],check=True,capture_output=True)
             subprocess.run([str(path/'test'),str(profile),str(path/'missing'),str(path/'link'),str(path/'fifo')],check=True,timeout=15,capture_output=True)
 
+    @hostgate.MACOS_ONLY
     def test_fallback_receipt_sequences(self):
         source = r'''
 #import <Foundation/Foundation.h>

@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+import hostgate
 from pathlib import Path
 
 NATIVE = Path(__file__).resolve().parents[1]
@@ -137,6 +138,7 @@ def mock_ssh():
     return 7 if mode == "ssh-error" and full else result.returncode
 
 
+@hostgate.BASH
 class PreflightTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="bt-preflight-")

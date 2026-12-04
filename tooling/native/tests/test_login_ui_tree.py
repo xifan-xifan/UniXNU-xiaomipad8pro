@@ -6,7 +6,9 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+import hostgate
 W=Path(__file__).resolve().parents[3]
+@hostgate.MACOS_ONLY
 class TreeTests(unittest.TestCase):
     def test_native_proof_rejects_unrelated_account_list_and_window(self):
         source=r'''
