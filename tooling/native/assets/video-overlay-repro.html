@@ -77,6 +77,25 @@ const q=new URLSearchParams(location.search.slice(1)+"&"+location.hash.replace(/
 let n=0; const say=t=>{st.textContent=t+" step="+n+" t="+Math.round(performance.now())};
 if(q.get("sound")==="1"){v.muted=false;v.volume=1}
 if(q.get("bars")==="0"){document.querySelectorAll(".bar,#glass").forEach(e=>{e.style.display="none"});say("fixture bars off")}
+if(q.get("mse")==="1"){
+  // The reported page streams its clip through MediaSource; the default arm here hands the same file to <video src>. A
+  // streamed clip is what a real site gives Safari's video stack, so the two arms can put different pixels on our panel for
+  // a reason that has nothing to do with a control's alpha. piano-1080p30.m4s is that mp4 repacked as fragments, same frames.
+  const mime='video/mp4; codecs="avc1.640028"';
+  if(!window.MediaSource||!MediaSource.isTypeSupported(mime)){say("mse unsupported "+mime)}
+  else{
+    v.removeAttribute("src");v.load();
+    const ms=new MediaSource();v.src=URL.createObjectURL(ms);
+    ms.addEventListener("sourceopen",async()=>{
+      try{
+        const sb=ms.addSourceBuffer(mime);sb.mode="sequence";
+        const buf=await (await fetch("piano-1080p30.m4s")).arrayBuffer();
+        sb.addEventListener("updateend",()=>{try{ms.endOfStream()}catch(e){}say("mse appended "+buf.byteLength+" dur="+v.duration)},{once:true});
+        sb.appendBuffer(buf);
+      }catch(e){say("mse failed "+e)}
+    },{once:true});
+  }
+}
 if(q.get("thin")==="1"){document.getElementById("t1").style.display="block";document.getElementById("t2").style.display="block";say("thin pair on")}
 if(q.get("fullscreen")==="1"){setTimeout(()=>{const p=v.requestFullscreen?v.requestFullscreen():document.documentElement.requestFullscreen();p.then(()=>say("fullscreen held")).catch(e=>say("fullscreen refused "+e.name))},1200)}
 const fsBox=q.get("fsbox")==="1";

@@ -5,7 +5,7 @@
 # -Audio picks the two legs that make sound; the owner's quiet hours still hold them. -NowAudio is the owner saying out loud
 # that sound is fine right now, and it is the only way to run them outside 09:00-22:00.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'daily', [switch]$Audio, [switch]$NowAudio,
-      [switch]$Fullscreen, [switch]$Pulse, [switch]$Ramp, [switch]$Controls, [switch]$FlipAB, [switch]$GlassAB, [switch]$Backdrop, [switch]$FenceAB, [int]$Toggles = 6)
+      [switch]$Fullscreen, [switch]$Pulse, [switch]$Ramp, [switch]$Controls, [switch]$FlipAB, [switch]$GlassAB, [switch]$Backdrop, [switch]$Mse, [switch]$FenceAB, [int]$Toggles = 6)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
@@ -496,6 +496,19 @@ if ($Backdrop) {
   if ($bdl) { L ('backdrop arm: ' + (($bdl -replace '^\s*', '') -replace '^.*\| ', '')) }
   else { L 'backdrop arm: UNKNOWN - the round wrote no backdrop line, so the pair of shots was not graded' }
 } else { L 'backdrop arm: not asked for (-Backdrop)' }
+
+# 13d. Whether the same bar survives a clip that arrives the way a streaming site sends one. The owner's page is fed to the
+# video stack through MediaSource and this fixture's default arm is a plain <video src>; the gap between those two arms is the
+# one place where "the icon is invisible until the pointer is on it" stops being an opinion about alpha. Silent (paused clip).
+if ($Mse) {
+  $mseTag = $Tag + '-mse'
+  $mseLog = 'logs\' + $mseTag + '-overlay.log'
+  Remove-Item $mseLog -ErrorAction SilentlyContinue
+  & tooling\native\overlay-controls-check.ps1 -Board $Board -SshPort $SshPort -Tag $mseTag -Mse | Out-Null
+  $msel = ((Get-Content $mseLog -ErrorAction SilentlyContinue | Select-String -Pattern 'bars over a streamed clip: ' | Select-Object -Last 1) -join '')
+  if ($msel) { L ('streamed clip arm: ' + (($msel -replace '^\s*', '') -replace '^.*\| ', '')) }
+  else { L 'streamed clip arm: UNKNOWN - the round wrote no streamed-clip line, so the pair of shots was not graded' }
+} else { L 'streamed clip arm: not asked for (-Mse)' }
 # 13d. The owner's bar is invisible until the pointer is on it, and flip mode turns every flip into a
 # copy for as long as a cursor is on the panel - the period line counts exactly that (fFlipCopies with
 # "a cursor was on the panel: %llu", NativeGopDisplay.cpp:1488-1490, counted at :2325). The two paths

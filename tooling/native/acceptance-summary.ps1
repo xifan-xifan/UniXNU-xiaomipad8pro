@@ -346,6 +346,15 @@ $rs = 'missing'
 if ($rlast -match 'verdict: PASS') { $rs = 'PASS' } elseif ($rlast -match 'verdict: (PARTIAL|FAIL)') { $rs = 'FAIL' }
 Add 'a control shows the alpha the page asked for' $rs @($rc | Select-Object -Last 2)
 
+# And whether a bar survives the shape the reported page actually uses: a clip handed to the video stack through MediaSource.
+# A bar that lives over a plain file and dies over a stream is the video path taking the panel, not a control that asked for
+# alpha 0 and got it, so the two rows together say which of the two the owner is looking at.
+$sc = @(GrabFiles ('logs\' + $Stem + '*-daily.log') 'streamed clip arm: ')
+$slast = $sc | Select-Object -Last 1
+$ss = 'missing'
+if ($slast -match 'streamed clip: PASS') { $ss = 'PASS' } elseif ($slast -match 'streamed clip: FAIL') { $ss = 'FAIL' }
+Add 'a bar over a streamed clip reaches the panel too' $ss @($sc | Select-Object -Last 2)
+
 # The reported page, its own bar, its own fullscreen: the round drives bilibili's player with the page's own control and grades the
 # panel where the page says its icon is, against the other icons of the same bar. A bar that arrives without the reported icon and
 # a bar that never arrives at all are different bugs, and the two arms (a window, and element fullscreen) say which one this is.
