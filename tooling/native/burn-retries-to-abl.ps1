@@ -10,7 +10,7 @@
 #   tooling/native/burn-retries-to-abl.ps1 [-MaxCycles 9] [-WaitBootS 420]
 # It only reboots macOS and watches for the fastboot device; it writes nothing itself. Stop conditions: the board answers in
 # fastboot (exit 0), the budget is spent but the board is not on the wire (exit 2), or the cycles ran out (exit 3).
-param([string]$Board = '192.168.31.98', [int]$MaxCycles = 9, [int]$WaitBootS = 420)
+param([string]$Board = '192.168.31.98', [int]$MaxCycles = 9, [int]$WaitBootS = 600, [string]$ConsolePort = 'COM5')
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
@@ -26,16 +26,30 @@ if (-not (Test-Path $F)) { Write-Output 'no fastboot.exe where the rounds expect
 Remove-Item $log -ErrorAction SilentlyContinue
 L "=== spending the A/B retry budget on $Board (up to $MaxCycles macOS boots, $WaitBootS s of patience each) ==="
 if (InAbl) { L 'already in ABL fastboot, nothing to spend'; exit 0 }
-if (-not (MacUp 240)) { L 'no macOS shell to ask and no fastboot device: the board is neither'; exit 2 }
+if (-not (MacUp 240)) {
+  L 'no shell and no fastboot device: finishing the restart the installed set left parked, through the console monitor'
+  L ('monitor: ' + ((& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'piano-console.ps1') -Port $ConsolePort -Line 'reset' -WaitSeconds 20 2>&1 | Select-Object -Last 1) -replace '\s+', ' '))
+  if (-not (MacUp 360)) { L 'still neither a shell nor a fastboot device; stopping rather than poking a board I cannot read'; exit 2 }
+}
 L ('starting point: ' + ((Board 'sysctl -n kern.boottime machdep.piano_boot_guard 2>&1 | tr -s "\n" " "') -replace '\s+', ' '))
 for ($i = 1; $i -le $MaxCycles; $i++) {
   L ("cycle ${i}: asking macOS for a restart")
+  $asked = Get-Date
+  $askedForReset = $asked.AddDays(-1)
   Board 'nohup sh -c "sleep 1; reboot" >/dev/null 2>&1 &' | Out-Null
   $e = (Get-Date).AddSeconds($WaitBootS)
   $back = $false
   while ((Get-Date) -lt $e) {
     if (InAbl) { L "cycle ${i}: the board is in ABL fastboot - the budget is spent, and this is the door"; exit 0 }
     if ((Board 'echo up') -match 'up') { $back = $true; break }
+    # A restart asked of the installed set (k27 0078, no piano-restart-failover on its line) stops after the processes are
+    # killed: the network stack still answers, sshd does not, and only the monitor's reset - PEHaltRestart(kPERestartCPU),
+    # 0069's native PSCI SYSTEM_RESET - finishes it (docs/results-2026-12-04-a-restart-asked-for-from-macos-stops-after-the-processes-are-killed-and-the-usb-monitor-finishes-it.md).
+    if (((Get-Date) - $asked).TotalSeconds -gt 120 -and ((Get-Date) - $askedForReset).TotalSeconds -gt 90) {
+      $askedForReset = Get-Date
+      L ("cycle ${i}: no shell after " + [int] ((Get-Date) - $asked).TotalSeconds + " s, asking the console monitor for its reset")
+      L ('monitor: ' + ((& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'piano-console.ps1') -Port $ConsolePort -Line 'reset' -WaitSeconds 12 2>&1 | Select-Object -Last 1) -replace '\s+', ' '))
+    }
     Start-Sleep 5
   }
   if (-not $back) {
