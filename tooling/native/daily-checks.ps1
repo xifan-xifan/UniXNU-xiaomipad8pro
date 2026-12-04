@@ -387,6 +387,9 @@ if ($Fullscreen) {
     foreach ($an in (Get-Content $fsLog -ErrorAction SilentlyContinue | Select-String -Pattern 'animation: |animation buckets: ' | Select-Object -Last 2)) {
       L ('fullscreen leg ' + ($an.Line -replace '^\s*', ''))
     }
+    # And the sound on its own line, so a mute that comes back is in the daily record and not only in the leg file.
+    $snd = ((Get-Content $fsLog -ErrorAction SilentlyContinue | Select-String -Pattern 'sound: ' | Select-Object -Last 1) -join '')
+    L ('fullscreen leg sound: ' + (($snd -replace '^.*\| ', '') -replace '^\s*', ''))
   }
 } else { L 'fullscreen leg: not asked for (-Fullscreen)' }
 

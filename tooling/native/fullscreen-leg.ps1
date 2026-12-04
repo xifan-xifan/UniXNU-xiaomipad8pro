@@ -129,6 +129,7 @@ $shotTaken = $false; $shot = Join-Path $OutDir "$Tag-fs-fullscreen.png"; $verdic
 $stopsSeen = 0; $startsSeen = 0; $dl = @(); $marks = ''
 $named = $false
 $noted = $false
+$lastAg = $null
 # Proof of life before attribution: the ledger clock and the harness clock are different clocks, and the launch call can
 # block for the whole churn. Nothing in the ledger is graded until the harness file says fs: start.
 $sawStart = $false
@@ -158,6 +159,7 @@ while (((Get-Date) - $started).TotalSeconds -lt ($deadline + 40)) {
     L ("shot in fullscreen: " + (PullFile '/Users/Shared/q-fs.png' $shot) + ' bytes=' + ((Board 'stat -f%z /Users/Shared/q-fs.png 2>/dev/null') -join ''))
   }
   $ag = AudioGrade $h $rows
+  $lastAg = $ag
   $startsSeen = $ag.Starts; $stopsSeen = $ag.Stops
   if ($ag.Verdict -eq 'FAIL' -and -not $named) {
     # Name whoever told the output to stop, from the same window the stop record covers, rather than leaving it as a
@@ -177,6 +179,14 @@ if ($h -match 'fs: done') { $verdict = 'PASS'; break }
   if ($h -match 'fullscreen refused|display link refused') { L ("the harness could not do its job: " + ($h -replace '\s+',' ')) }
 }
 if ($verdict -eq 'PENDING') { $verdict = 'INCONCLUSIVE (no fs: done within the window)' }
+# The sound, stated once in the leg's own words, because the acceptance table reads this line and not the churn: a stop of
+# our own stream that lands while the window is still toggling is the owner's mute, and anything else is a teardown.
+$sound = if (-not $lastAg) { 'PENDING (the ledger was never read, so this round graded no stream at all)' }
+elseif ($lastAg.Verdict -eq 'FAIL') { 'FAIL (' + $lastAg.Reason + ')' }
+elseif ($lastAg.Verdict -eq 'PREV') { 'PASS (' + $lastAg.Reason + ')' }
+elseif ($lastAg.Verdict -eq 'PENDING') { 'PENDING (' + $lastAg.Reason + ')' }
+else { 'PASS (' + $lastAg.Starts + ' start and ' + $lastAg.Stops + ' stop, in that order)' }
+L ('sound: ' + $sound)
 $done = (Board "tail -3 '/Users/Shared/$Tag-fs.txt'" 2>&1) -replace '\s+',' '
 $pool1 = PoolText
 L ('gpu pool at the end: ' + $pool1)

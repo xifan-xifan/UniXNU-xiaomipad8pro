@@ -229,11 +229,12 @@ $rlast = $rc | Select-Object -Last 1
 $rs = 'missing'
 if ($rlast -match 'verdict: PASS') { $rs = 'PASS' } elseif ($rlast -match 'verdict: (PARTIAL|FAIL)') { $rs = 'FAIL' }
 Add 'a control shows the alpha the page asked for' $rs @($rc | Select-Object -Last 2)
-$al = @(GrabFiles ('logs\' + $Stem + '*-daily.log') 'fullscreen leg: ')
-$arun = @($al | Where-Object { $_ -notmatch 'not asked for|SKIPPED' })
+
+$al = @(GrabFiles ('logs\' + $Stem + '*-daily.log') 'fullscreen leg sound: ')
+$arun = @($al | Where-Object { $_ -notmatch 'not asked for|SKIPPED|never read' })
 $alast = $arun | Select-Object -Last 1
 $aus = 'missing'
-if ($alast -match 'done: PASS') { $aus = 'PASS' } elseif ($alast -match 'done: FAIL') { $aus = 'FAIL' }
+if ($alast -match 'sound: PASS') { $aus = 'PASS' } elseif ($alast -match 'sound: FAIL') { $aus = 'FAIL' }
 Add 'sound survives the real fullscreen churn' $aus @($arun | Select-Object -Last 2)
 
 foreach ($one in @(@('single-frame hardware decode', 'decode:'), @('continuous on-screen playback', 'playback:'), @('class A / passd policy', 'class A'), @('audio state', 'audio spk|audio after loop'), @('presented cadence while animating', 'presented cadence:|cadence: FAIL'))) {
