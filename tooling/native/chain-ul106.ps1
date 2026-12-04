@@ -1,0 +1,77 @@
+# The chain that runs after ul105's acceptance pass, with nobody in front of the tablet.
+#
+#   tooling/native/chain-ul106.ps1                      # waits, then writes the injection set and runs the round it unlocks
+#   tooling/native/chain-ul106.ps1 -Url <page> [-NoWrite] [-MaxHours 26]
+#
+# Why it exists: the two things the owner reported on 2026-12-04 (the fullscreen animation is choppy and after a few
+# transitions the sound is gone, plus controls that stay invisible until hovered) live on a page's own element fullscreen,
+# and this WebKit cannot be taken there from a scripted client at all
+# (docs/results-2026-12-04-a-wkwebview-hands-out-no-requestfullscreen-for-a-div-so-element-fullscreen-needs-the-glass.md).
+# The only unattended way is the panel's own frame injection, which exists only on a boot carrying piano-touch-inject=1.
+# The order matters: the acceptance pass runs on the locked set (ul105, k27 0082) so its touch verdicts mean something, and
+# only afterwards does the diagnostic set go on, because daily-checks voids a touch axis verdict while injection is live.
+param([string]$WaitTag = 'ul105wdt', [string]$Esp = 'out/persistent/ul106-touchinject.img',
+      [string]$Expect = '4024e9077b92ae94b594b6f29265e7133c0bbad921202665b56351d2519f3383',
+      [string]$Url = 'https://www.bilibili.com', [int]$MaxHours = 26, [switch]$NoWrite)
+$ErrorActionPreference = 'Continue'
+Set-Location (Join-Path $PSScriptRoot '..\..')
+$started = Get-Date
+$log = 'logs\ul106-chain.log'
+function L([string]$m) { $line = (Get-Date -Format 'MM-dd HH:mm:ss') + ' | ' + $m; Add-Content -Path $log -Value $line; $line }
+$PS = 'C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe'
+$record = 'logs\' + $WaitTag + '-acceptance.md'
+L ('=== chain: waiting for ' + $record + ' (the acceptance pass on the locked set), then ' + $Esp)
+$deadline = $started.AddHours($MaxHours)
+while (-not (Test-Path $record)) {
+  if ((Get-Date) -gt $deadline) { L ('give up: ' + $record + ' never appeared within ' + $MaxHours + ' h'); exit 4 }
+  Start-Sleep -Seconds 180
+}
+if ((Get-Item $record).LastWriteTime -lt $started.AddMinutes(-5)) {
+  L ($record + ' predates this chain (written ' + (Get-Item $record).LastWriteTime + '): the pass it describes is not this one, so waiting for a newer one')
+  $mark = (Get-Item $record).LastWriteTime
+  while ((Get-Item $record).LastWriteTime -le $mark) {
+    if ((Get-Date) -gt $deadline) { L 'give up: the acceptance record never refreshed'; exit 4 }
+    Start-Sleep -Seconds 180
+  }
+}
+L ('acceptance record is in: ' + (((Get-Content $record | Select-String -Pattern '^OPEN: ' | Select-Object -First 6) -join ' ;; ') -replace '\s+', ' '))
+# Which way the glass maps, read off the driver's own line, because the press point has to agree with it.
+$flip = $false; $flipLine = ''
+$cons = Get-ChildItem logs\usb-console -Filter '*.log' -Recurse -EA SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 3
+foreach ($c in $cons) {
+  $m = (Select-String -Path $c.FullName -Pattern 'piano-touch-flip X (0|1), Y (0|1)' | Select-Object -Last 1)
+  if ($m) { $flipLine = ($m.Line -replace '\s+', ' '); $flip = ($m.Matches[0].Groups[2].Value -eq '1'); break }
+}
+L ('flip read from the console: ' + $(if ($flipLine) { $flipLine + ' -> -FlipY ' + $flip } else { 'nothing found, the round will log its own press point' }))
+if (-not $NoWrite) {
+  L ('writing the injection set: ' + $Esp)
+  & $PS -NoProfile -ExecutionPolicy Bypass -File tooling\native\esp-write-round.ps1 -ESP $Esp -Expect $Expect -Tag ul106inj -FromAbl 2>&1 |
+    ForEach-Object { Add-Content -Path $log -Value ('    ' + ($_ -replace '\s+', ' ')) }
+  $rc = $LASTEXITCODE
+  L ('esp-write-round exit=' + $rc)
+  if ($rc -ne 0) { L 'the write did not prove itself: stopping, because the round would run on a set nobody installed'; exit 8 }
+  Start-Sleep -Seconds 150
+}
+# The page makes sound, so the owner's 09:00-22:00 window binds this round exactly as it binds the audio legs.
+while ($true) {
+  $h = (Get-Date).Hour
+  if ($h -ge 9 -and $h -lt 22) { break }
+  if ((Get-Date) -gt $deadline) { L 'give up waiting for the audio window'; exit 4 }
+  L ('quiet hours: hour ' + $h + ', the element round makes sound through the page'); Start-Sleep -Seconds 600
+}
+$a = @('-Tag', 'ul106efs', '-Url', $Url, '-Toggles', 6, '-PeriodMs', 6000)
+if ($flip) { $a += '-FlipY' }
+L ('running: element-fullscreen-round ' + ($a -join ' '))
+& $PS -NoProfile -ExecutionPolicy Bypass -File tooling\native\element-fullscreen-round.ps1 @a 2>&1 |
+  ForEach-Object { Add-Content -Path $log -Value ('    ' + ($_ -replace '\s+', ' ')) }
+L ('element round exit=' + $LASTEXITCODE + ' -> logs\ul106efs-efsround.log')
+L 'note: the touch axis legs are void on this set by design (daily-checks refuses a verdict while injection is live), so no acceptance record is built for the ul106inj prefix'
+if (-not $NoWrite) {
+  # The machine has to end on the daily set: the injection argument is TEST-ONLY and it voids a touch verdict, so a unit left
+  # on ul106 is a unit nobody can certify. Back to the set the acceptance record was taken on, same proof as the first write.
+  L ('writing the locked set back: ul105-restartwdt.img (the set ' + $record + ' was graded on)')
+  & $PS -NoProfile -ExecutionPolicy Bypass -File tooling\native\esp-write-round.ps1 -ESP out/persistent/ul105-restartwdt.img -Expect 1536c2cce9ba4d98d2fceb4bf7504fc5d85e5cea05d19a09bcd84362418a079f -Tag ul105back -FromAbl 2>&1 |
+    ForEach-Object { Add-Content -Path $log -Value ('    ' + ($_ -replace '\s+', ' ')) }
+  L ('write back exit=' + $LASTEXITCODE)
+}
+L 'chain done'
