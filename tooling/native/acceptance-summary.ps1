@@ -71,6 +71,43 @@ $L += ''
 $L += '| requirement | state | quoted evidence |'
 $L += '|---|---|---|'
 
+# A command channel that died mid-pass blinds legs without failing them: thirteen rows read missing on 2026-12-04 and the pass
+# looked like thirteen hardware failures (docs/results-2026-12-04-the-acceptance-table-was-blind-and-the-four-hops-added-an-age-of-hours.md).
+# resume-and-accept probes the channel before every step and keeps logs\<tag>-channel.log, so this reads the measurement rather
+# than guessing; a pass from before that ledger falls back to the ssh words the leg logs happen to carry.
+$chLed = @(Get-ChildItem -Path ('logs\' + $Stem + '*-channel.log') -ErrorAction SilentlyContinue)
+$chDown = @(); $chUp = 0
+foreach ($f in $chLed) {
+  foreach ($m in @(Select-String -Path $f.FullName -Pattern '^(\d\d-\d\d \d\d:\d\d:\d\d) \| ([^|]+) \| (UP|DOWN)')) {
+    if ($m.Matches[0].Groups[3].Value -eq 'UP') { $chUp++ } else { $chDown += , @($m.Matches[0].Groups[1].Value, ($m.Matches[0].Groups[2].Value -replace '\s+',' ').Trim(), ($m.Line.Trim())) }
+  }
+}
+if ($chLed.Count) {
+  $chHits = @($chDown)
+  $chTimes = @($chDown | ForEach-Object { $_[0] } | Sort-Object)
+  $chSpan = if ($chTimes.Count) { ' between ' + $chTimes[0] + ' and ' + $chTimes[-1] } else { '' }
+  if ($chDown.Count -eq 0) {
+    Add 'command channel during the pass' 'none' (@($chUp.ToString() + ' probes answered before the ' + ($chUp + $chDown.Count) + ' steps of ' + $chLed[0].Name))
+  } else {
+    $steps = @($chDown | ForEach-Object { $_[1] } | Select-Object -Unique)
+    Add 'command channel during the pass' 'FAIL' (@($chDown.Count.ToString() + ' of ' + ($chUp + $chDown.Count) + ' probes blind' + $chSpan + '; steps: ' + (($steps | Select-Object -First 6) -join ', ')) + @($chDown | Select-Object -First 2 | ForEach-Object { $_[2] }))
+  }
+} else {
+  $chHits = @()
+  foreach ($f in @(Get-ChildItem -Path ('logs\' + $Stem + '*.log') -ErrorAction SilentlyContinue)) {
+    foreach ($m in @(Select-String -Path $f.FullName -Pattern 'Connection refused|banner exchange|REFUSE: nothing answers|No route to host|Connection timed out')) {
+      $mm = [regex]::Match($m.Line, '(\d{2}:\d{2}:\d{2})')
+      $chHits += , @($f.Name, $(if ($mm.Success) { $mm.Groups[1].Value } else { '' }))
+    }
+  }
+  $chTimes = @($chHits | ForEach-Object { $_[1] } | Where-Object { $_ } | Sort-Object)
+  $chSpan = if ($chTimes.Count) { ' between ' + $chTimes[0] + ' and ' + $chTimes[-1] } else { '' }
+  if ($chHits.Count -eq 0) {
+    Add 'command channel during the pass' 'missing' @('no channel ledger and no ssh refusal in ' + @(Get-ChildItem -Path ('logs\' + $Stem + '*.log') -ErrorAction SilentlyContinue).Count + ' control logs: this pass predates the per-step probe')
+  } else {
+    Add 'command channel during the pass' 'FAIL' (@($chHits.Count + ' ssh refusals' + $chSpan) + @($chHits | Select-Object -First 2 | ForEach-Object { $_[0] + ' ' + $_[1] }))
+  }
+}
 # Installed-set identity: boot_a pin seen in the switch legs, Data store binding from the daily pass.
 $idn = GrabFiles ('logs\switch-rounds\*' + $Stem + '*.md') 'image .+ sha256=[0-9a-f]{64}'
 $store = GrabFiles ('logs\' + $Stem + '*-daily.log') 'lba=\d+ .*generation=\d+'
@@ -306,6 +343,12 @@ if ($bad) { Add 'legs that ended non-zero' 'see quotes' $bad } else { Add 'legs 
 $v = AcceptanceVerdict $row
 $L = @($L[0..3]) + @($v.Line, '') + @($L[4..($L.Count - 1)])
 $L += $row
+if ($chHits.Count -gt 0) {
+  $miss = @($row | Where-Object { $_ -match ' \| missing \|' })
+  $L += ('**blindness**: ' + $chHits.Count + ' blind channel probes' + $chSpan + '; ' + $miss.Count + ' row(s) read missing. A row inside that window ' +
+         'was not measured, and is not a verdict on the tablet. Fix the channel (tooling/native/refresh-sshd-job.ps1) and re-run the pass.')
+  $L += ''
+}
 $L += ''
 Set-Content -Path $Out -Value $L -Encoding UTF8
 Write-Output ($v.Line)

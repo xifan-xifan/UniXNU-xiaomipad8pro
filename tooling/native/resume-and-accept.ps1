@@ -16,7 +16,21 @@ $PS = 'C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe'
 $LOG = 'logs\' + $Tag + '-resume.log'
 $UKH = '-oUserKnownHostsFile=' + (Join-Path $env:TEMP 'piano-known-hosts')
 function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $LOG -Encoding ascii -Value $line; Write-Host $line }
+$CHLOG = 'logs\' + $Tag + '-channel.log'
+# A leg whose board stopped answering does not fail: it prints nothing, and thirteen "nothing" rows read as thirteen hardware
+# verdicts (2026-12-04). Record, next to every step, whether the board answered and the raw ssh words when it did not, so the
+# summary can name the blind window instead of grading it.
+function Channel-Probe([string]$before) {
+  $what = ($before -replace '.*\\', '' -replace '\.ps1$', '')
+  $addr = Board-Address
+  if (-not $addr) { $line = 'DOWN | no address from find-tablet.py'; Add-Content -Path $CHLOG -Value ((Get-Date -Format 'MM-dd HH:mm:ss') + ' | ' + $what + ' | ' + $line); return }
+  $S = @('-n', '-p', "$SshPort", '-i', $Key, '-o', 'StrictHostKeyChecking=no', $UKH, '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR', '-o', 'ConnectTimeout=6')
+  $out = (((ssh @S ('root@' + $addr) 'echo CHANNEL_UP' 2>&1) | Out-String) -replace '\s+', ' ').Trim()
+  $line = if ($out -match 'CHANNEL_UP') { 'UP | ' + $addr } else { 'DOWN | ' + $addr + ' | ' + $out }
+  Add-Content -Path $CHLOG -Value ((Get-Date -Format 'MM-dd HH:mm:ss') + ' | ' + $what + ' | ' + $line)
+}
 function One([string]$file, [string[]]$argv_) {
+  Channel-Probe $file
   & $PS -NoProfile -ExecutionPolicy Bypass -File $file @argv_ 2>&1 |
     ForEach-Object { Add-Content -Path $LOG -Encoding ascii -Value ('    ' + (($_ -replace '\s+', ' '))) }
   return $LASTEXITCODE
