@@ -2,11 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- Unconditional, not SuccessfulExit=false: sshd -D leaves by signal and returns 0, and a job kept alive only
+	     for an unsuccessful exit stops for good the moment something terminates it, which is what silenced the
+	     command channel for the whole ul102 acceptance pass on 2026-12-04 (13 legs reported missing). -->
 	<key>KeepAlive</key>
-	<dict>
-		<key>SuccessfulExit</key>
-		<false/>
-	</dict>
+	<true/>
 	<key>Label</key>
 	<string>com.unixnu.piano-sshd</string>
 	<key>ProgramArguments</key>

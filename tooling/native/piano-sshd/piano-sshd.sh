@@ -43,5 +43,15 @@ fi
 [ -s /etc/ssh/ssh_host_rsa_key ] || ( /usr/sbin/ssh-keygen -A > /dev/null 2>&1 ) &
 
 [ "${PIANO_SSHD_NOW:-0}" = 1 ] && { say "check only (PIANO_SSHD_NOW=1): key present, sshd present, host key $hostkey present"; exit 0; }
-say "exec /usr/sbin/sshd -D -p $port -h $hostkey -o UsePAM=no -o PermitRootLogin=yes"
-exec /usr/sbin/sshd -D -p "$port" -h "$hostkey" -o UsePAM=no -o PermitRootLogin=yes -o PidFile=/var/run/piano-sshd.pid
+started=$(date +%s)
+say "supervising /usr/sbin/sshd -D -p $port -h $hostkey -o UsePAM=no -o PermitRootLogin=yes"
+# Supervised, not exec: a wrapper that steps aside cannot be restarted by launchd when sshd leaves cleanly (a
+# SIGTERM makes sshd -D exit 0), and the acceptance harness then spends every remaining leg talking to a board whose
+# GUI still works. The loop stays in the foreground so launchd still owns the job, and one line per exit says which
+# kind of death it was when the log is read back hours later.
+while :; do
+  /usr/sbin/sshd -D -p "$port" -h "$hostkey" -o UsePAM=no -o PermitRootLogin=yes -o PidFile=/var/run/piano-sshd.pid
+  rc=$?
+  say "sshd left with rc $rc after $(( $(date +%s) - started )) s: coming back in 3 s"
+  sleep 3
+done
