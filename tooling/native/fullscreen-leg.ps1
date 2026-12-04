@@ -368,8 +368,9 @@ if ($verdict -eq 'FAIL' -and $stopMs) {
   L ('driver reason at the silence: ' + $(if ($reason) { $reason } else { 'no stop line in oslog for the last 3 min (log show found no live: speaker line)' }))
   L ('a fresh stream after the silence: ' + $fresh)
 }
-$cause = if ($reason -match 'OFF for this boot') { ('FAIL (the driver latched the speaker path off for this boot: ' + $reason + ')') }
-elseif ($reason -match 'late stop') { ('FAIL (late stop(s) of the output pump: ' + $reason + ')') }
+$cause = if ($reason -match 'late stops in a row') { ('FAIL (the run latch: three streams in a row never reached health, so the path waits for a restart: ' + $reason + ')') }
+elseif ($reason -match 'OFF for this boot') { ('FAIL (the driver latched the speaker path off for this boot: ' + $reason + ')') }
+elseif ($reason -match 'late stop') { ('FAIL (late stop(s) of the output pump' + $(if ($fresh -like 'a fresh stream started*') { '; the path answered the next stream, so the sound comes back' } else { '; a fresh stream says whether it is off' }) + ': ' + $reason + ')') }
 elseif ($fresh -like 'a fresh stream started*') { ('FAIL (this side still starts a new stream, so the silence is the old stream nobody reopened: ' + $fresh + ')') }
 elseif ($fresh -like 'no start record*') { ('FAIL (this side will not start a new stream either: ' + $fresh + ')') }
 elseif ($verdict -eq 'FAIL') { 'UNKNOWN (the churn lost the sound and neither the driver line nor the fresh stream answered)' }
