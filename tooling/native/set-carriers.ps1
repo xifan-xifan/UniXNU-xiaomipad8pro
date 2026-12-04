@@ -46,6 +46,24 @@ function New-BootLogAsk([string]$control, [string]$find) {
 # The PC's own capture of the boot console is the boot log that matters here: it holds exactly the boot the cable was open for,
 # while the board's `log show --last boot` mixes in entries from earlier boots (the clock jumps on every RTC change) and its
 # CONTAINS predicate answers nothing for some phrases. With a capture, grade from it; without one, ask the board.
+# Reading the PC's own capture of the boot console has to work while the capture is still being written, because the resident
+# capture (tooling/native/capture-com.ps1 -Resident under its supervisor) is the file a caller names, and it holds the file open
+# for the whole boot. ReadAllText asks for a share the writer does not grant and throws, which is how every boot-log carrier on
+# the ul113 boot read NOT ARMED against a driver line the same console had printed.
+function Get-CaptureText([string]$path) {
+  if (-not $path -or -not (Test-Path $path)) { return '' }
+  # Ask for a share that matches what the capture's own writer declared. ReadAllText opens with share=Read, which refuses a file
+  # whose writer still holds Write: measured on the live capture, ReadAllText and Open(share=Read) both say "used by another
+  # process" while Open(access=Read, share=ReadWrite) returns the whole 1.5 MB boot. Retry in case the supervisor is mid-rotation.
+  for ($try = 0; $try -lt 10; $try++) {
+    try {
+      $fs = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+      try { $sr = New-Object IO.StreamReader($fs, [Text.Encoding]::UTF8); return $sr.ReadToEnd() } finally { $fs.Dispose() }
+    } catch { Start-Sleep -Milliseconds 300 }
+  }
+  return ''
+}
+
 function Get-ConsoleRead([string]$text, [string]$find, [string]$control) {
   if (-not $text) { return '' }
   if ($control -and -not $text.Contains($control)) { return '' }
@@ -168,7 +186,7 @@ if ($SelfTest) {
 $ConsoleFile = ''
 if ($ConsoleLog) {
   if (-not (Test-Path $ConsoleLog)) { L ('no capture at ' + $ConsoleLog + ': the boot-log carriers will be asked of the board instead'); }
-  else { $ConsoleFile = [IO.File]::ReadAllText($ConsoleLog) -replace "`r", '' ; L ('console capture ' + $ConsoleLog + ' read: ' + $ConsoleFile.Length + ' characters') }
+  else { $ConsoleFile = (Get-CaptureText $ConsoleLog) -replace "`r", '' ; L ('console capture ' + $ConsoleLog + ' read: ' + $ConsoleFile.Length + ' characters' + $(if ($ConsoleFile.Length -eq 0) { ' - the file is there and nothing could be read from it' } else { '' })) }
 }
 $up = ((Board $script:UpMarkerAsk) -match $script:UpPattern)
 $argsLine = ''

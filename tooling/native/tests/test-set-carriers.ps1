@@ -57,6 +57,36 @@ if ($chain -notmatch 'sh -s') { throw 'the damage chain has no stdin transport, 
 # 5. The boot-log carriers prefer the PC's own capture of the boot console: `log show --last boot` mixes older boots into the
 #    window (the clock jumps whenever the RTC is re-read), so an older boot's line can be read as an installed fix. The capture
 #    reader is graded by the selftest, and the suite only forwards a capture its caller named.
+# 6. The capture is the resident file, so the reader has to read a log another process is holding open. Slice the reader out and
+#    hand it a file with an exclusive writer, which is the state the ul113 carriers met at 02:13.
+$ck = $car.IndexOf('function Get-CaptureText')
+$cz = $car.IndexOf('function Get-ConsoleRead')
+if ($ck -lt 0 -or $cz -le $ck) { throw 'the capture reader is no longer marked in set-carriers.ps1' }
+. ([scriptblock]::Create($car.Substring($ck, $cz - $ck)))
+$lock = Join-Path $env:TEMP ('piano-capture-' + $PID + '.log')
+[PscustomObject]@{} | Out-Null
+try {
+  [IO.File]::WriteAllText($lock, 'PianoAudio: dsp: a charger blip holds the stream' + [Environment]::NewLine)
+  # The resident writer's own sharing: it keeps Write and grants ReadWrite, so share=Read (what ReadAllText asks for) is refused
+  # while a reader that asks for ReadWrite is let straight in. Measured against the live capture on 2026-12-05.
+  $holder = Join-Path $env:TEMP ('piano-capture-holder-' + $PID + '.ps1')
+  # The body is built from single quotes on purpose: the writer's own variable name must reach the child shell intact.
+  $body = '$f = [IO.File]::Open(@P@, ''Append'', ''Write'', ''ReadWrite''); $w = New-Object IO.StreamWriter($f)' + [Environment]::NewLine +
+         '$w.WriteLine(''held''); $w.Flush(); Start-Sleep -Milliseconds 4000; $w.Dispose()'
+  [IO.File]::WriteAllText($holder, $body.Replace('@P@', ('"' + $lock + '"')))
+  $h = Start-Process (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File', $holder) -WindowStyle Hidden -PassThru
+  $before = (Get-Item $lock).Length
+  $t0 = (Get-Date)
+  while ((Get-Item $lock).Length -le $before -and ((Get-Date) - $t0).TotalSeconds -lt 8) { Start-Sleep -Milliseconds 50 }
+  if ((Get-Item $lock).Length -le $before) { throw 'the holder never wrote, so this test is not exercising a locked capture' }
+  $got = Get-CaptureText $lock
+  if ($got -notmatch 'charger blip') { throw ('a capture held by its writer still has to be read, got ' + $got.Length + ' characters') }
+  $plain = ''
+  try { $plain = [IO.File]::ReadAllText($lock) } catch { }   # the shape the reader exists to survive
+  if ($plain.Length -gt 0) { throw 'the fixture no longer reproduces the locked capture, so this test would pass without the reader' }
+  if ((Get-CaptureText (Join-Path $env:TEMP 'piano-capture-does-not-exist')) -ne '') { throw 'a missing capture is an empty read, not an exception' }
+} finally { Remove-Item $lock, $holder -Force -ErrorAction SilentlyContinue }
+
 if ($car -notmatch 'function Get-ConsoleRead') { throw 'the ledger no longer reads a boot console capture, so it is back to trusting the board log store alone' }
 if ($car -notmatch '\[string\]\$ConsoleLog') { throw 'the capture cannot be named to the ledger, so every boot-log verdict is asked of the board again' }
 if ($suite -notmatch '\$ConsoleLog') { throw 'the nightly suite drops the capture, so a cold boot grades its own carriers off the log store' }
