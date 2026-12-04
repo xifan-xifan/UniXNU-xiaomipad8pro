@@ -33,7 +33,10 @@ function Board([string]$c) { (((ssh @SSH ('root@' + $Board) $c 2>&1) | Out-Strin
 function Up { ((Board 'echo UP') -match 'UP') }
 
 if (-not (Test-Path $Esp)) { L ('the arm image is not here: ' + $Esp); exit 2 }
-$have = (Get-FileHash $Esp -Algorithm SHA256).Hash.ToLower()
+# The digest is read through .NET on purpose: a powershell.exe started as a child of this one answers Get-FileHash with
+# 'not recognized as a cmdlet', and an empty digest must never be what stops (or lets) a write.
+$have = ''
+$have = ''; try { $fs = [IO.File]::OpenRead((Resolve-Path $Esp)); try { $have = (([Security.Cryptography.SHA256]::Create().ComputeHash($fs) | ForEach-Object { $_.ToString('x2') }) -join '') } finally { $fs.Dispose() } } catch { L ('the hash could not be read: ' + $_.Exception.Message + ' (cwd ' + (Get-Location) + ')') }
 if ($have -ne $Expect) { L ('refusing to flash ' + $Esp + ': ' + $have + ' is not the recorded ' + $Expect); exit 2 }
 L ('=== damage arm: ' + $Esp + ' ' + $have.Substring(0, 8) + ', waiting for ' + $WaitLog + ' to finish its own round first')
 $deadline = $started.AddHours($MaxHours)
