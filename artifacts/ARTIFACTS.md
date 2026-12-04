@@ -1113,3 +1113,10 @@ both of them carried (0081 sits on 0080's base, which sits on 0079's), so it is 
 only patch in the tree that repairs the door itself. The road in is `tooling/native/burn-retries-to-abl.ps1`, which spends
 `slot-retry-count:a` - `slot-successful:a` is `no` on this unit, so a native macOS boot spends one - until ABL gives up on the slot
 and waits for a host, and `esp-write-round.ps1 -FromAbl` then writes this image. **Built, not yet installed as of this entry.**
+
+## 2026-12-04 12:1x ul102-rootuuid, and the harness that churns fullscreen without a hand
+
+| file | bytes | sha256 | what it is |
+| --- | --- | --- | --- |
+| `out/persistent/ul102-rootuuid.img` | 1073741824 | `fbd8683f353d893fef8f855ce79929a5ca69ffd600e89326ed4b070228324b9e` | ul99-ablentry's 0081 kernel collection with ul96's ADT, so `/chosen/root-matching` and `/chosen/owner-systemos-uuid` answer for this unit rather than for the author's machine (`docs/results-2026-12-04-the-adt-generated-from-the-stock-config-asked-for-another-machines-volumes.md`), on ul99's boot line; built with exit 0 (`logs/esp-ul102-rootuuid.log`) and the Windows copy hashing the same. The locked set from this entry on; `ul99-ablentry` and `ul100-gpuboost` are void for booting. |
+| `out/fs-loop/piano-fs-loop` | (see below) | `6ca2fe787a60e2ec65045b86b60046beca3fc549a3e24c4006ff01c92e295443` | the fullscreen harness built from `tooling/native/piano-fs-loop.m`: it owns the window, asks AppKit for real fullscreen every `-p` ms `-n` times, beats out the client-side presentation cadence from a `CVDisplayLink`, plays a looping audio element with `-s`, and writes its own `-o` log because a redirect through ssh + sudo + launchd loses the output. Runs as the console user (`launchctl asuser 501 sudo -u piano`). |

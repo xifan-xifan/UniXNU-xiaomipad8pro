@@ -118,3 +118,43 @@ with an Apple event timeout (-1712):
   the icon rows in both bars are visible with the clip playing, and whether the `-GlassOff` run looks different.
 * Open bilibili, play with sound, and toggle fullscreen six times: say the exact toggle count at which the sound stops. Run
   `tooling/native/fullscreen-audio-round.ps1` at the same time and its ledger lines will show whether the kernel was told to stop.
+
+## Real fullscreen without a hand (the bilibili report of 2026-12-04)
+
+`tooling/native/daily-checks.ps1 -Tag <set> -Audio -Fullscreen` runs the leg; on its own it is
+`tooling/native/fullscreen-leg.ps1 -Tag <set>fs [-GlassOff] [-Toggles 6] [-PeriodMs 6000]`. What it settles, per run:
+
+- the window really went in and out of fullscreen (`fs: entered fullscreen ... 1600x1068` / `exited ... 1100x732`,
+  `fs: done toggles=N entered=N/2 exited=N/2`) - `piano-fs-loop` asks AppKit, so WebKit's no-gesture rule is out of the way;
+- the sound survives the churn: the loop is graded by `machdep.piano_audio_ledger` - one start for this round, and no stop
+  before the harness is done. A stop while the window is still churning is the reported bug and it prints the toggle it
+  happened at (`this is the reported bug`);
+- the presentation cadence a client sees through the transitions (`dl=`, the display link): a dip over the transition frame
+  is normal (107-110 against 120-127 at rest), a collapse is the compositor or the panel, not bilibili;
+- the page's own chrome over the clip in fullscreen: the shot is graded by `tooling/native/overlay-pixels.py` - red bar with
+  no `backdrop-filter`, green bar with it, magenta for the page being present. `-GlassOff` repeats the pair with Reduce
+  Transparency on, which is the owner's suggested control for the white controls that only appear under the pointer.
+
+The owner's ear still decides the last question (does the animation *feel* like 120 Hz), but "the sound died at the nth
+toggle" and "the bars never reached the panel" are read off the log now, so a set that regresses cannot pass unnoticed.
+
+
+## A control that is only there sometimes (the pulse leg, 2026-12-04)
+
+"Invisible until the pointer is over them" is a claim about time, not about one frame, so the round is a burst of shots and not a
+screenshot. `tooling/native/pulse-controls-check.ps1 -Tag pulseNN [-Fullscreen] [-GlassOff] [-PulseMs 2200] [-Shots 12]` shows three
+controls over the playing clip for `PulseMs`, hides them for the same, and lights a solid cyan anchor while they are up; `gop-shot`
+takes the burst on the board itself (so phase coverage does not depend on ssh latency) and `tooling/native/pulse-controls.py` folds
+the shots into one verdict per treatment:
+
+- **white control (opaque)** - no alpha and no filter, so it answers "does a control the page toggles reach the panel at all";
+- **translucent control (alpha .55)** - the same fill through alpha blending, which is how bilibili's bar is painted;
+- **translucent control (alpha .55 + blur)** - the glass variant, the owner's suggested suspect.
+
+Each shot's phase comes from the anchor rather than from a timer, and the box positions come off the anchor's own size, so neither
+the window's position nor the panel scale has to be assumed. Per treatment the verdict is `OK` (shown in at least 7 of 10 on-phase
+shots), `PARTIAL` (in between: it reaches the panel only sometimes, which is a defect and exits non-zero), `FAIL` (the page holds it
+up and the panel does not show it) or `UNKNOWN` (too few on-phase shots, so retune `-PulseMs`). `-Fullscreen` runs the same burst with
+the window in real fullscreen, which is where bilibili draws its bar; `-GlassOff` runs it again with Reduce Transparency on and puts
+the old value back. The reader has its own host test (`python -m unittest discover -s tooling/native/tests -p test_pulse_controls.py`),
+so a broken reader cannot let a real round pass.

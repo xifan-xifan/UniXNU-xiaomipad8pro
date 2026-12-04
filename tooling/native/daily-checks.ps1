@@ -4,7 +4,8 @@
 #   tooling/native/daily-checks.ps1 -Tag ul36 [-Audio] [-Board 192.168.31.98]
 # -Audio picks the two legs that make sound; the owner's quiet hours still hold them. -NowAudio is the owner saying out loud
 # that sound is fine right now, and it is the only way to run them outside 09:00-22:00.
-param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'daily', [switch]$Audio, [switch]$NowAudio)
+param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'daily', [switch]$Audio, [switch]$NowAudio,
+      [switch]$Fullscreen, [switch]$Pulse, [int]$Toggles = 6)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
@@ -362,5 +363,45 @@ if ($probe -match 'PROBE_PRESENT') {
 } else {
   L ('presented cadence: no probe on the unit (' + $probe + '); build tooling/native/piano-frametime on the Mac and copy it to /Users/Shared')
 }
+
+# 12. Real fullscreen, in and out, without a finger (the owner's bilibili report of 2026-12-04: the animation is choppy,
+# the page's own white controls stay invisible until the pointer is over them, and after a few toggles the sound is gone -
+# so the pair that has to be graded is a page over a clip across fullscreen transitions, with the audio ledger beside it).
+# tooling/native/fullscreen-leg.ps1 owns the window (piano-fs-loop), so Safari's gesture rule and the missing touch-injection
+# OID are no longer a reason to wait for a hand. It makes sound, so the quiet hours hold it like every other audio leg.
+if ($Fullscreen) {
+  $h4 = (Get-Date).Hour
+  if (-not ($NowAudio -or ($h4 -ge 9 -and $h4 -lt 22))) { L ('fullscreen leg: SKIPPED outside 09:00-22:00 (hour ' + $h4 + ')') }
+  else {
+    $fsTag = $Tag + '-fs'
+    $fsLog = 'logs\' + $fsTag + '-fsleg.log'
+    Remove-Item $fsLog -ErrorAction SilentlyContinue
+    & tooling\native\fullscreen-leg.ps1 -Board $Board -SshPort $SshPort -Tag $fsTag -Toggles $Toggles -PeriodMs 6000 | Out-Null
+    $verdict = ((Get-Content $fsLog -ErrorAction SilentlyContinue | Select-String -Pattern 'done: ' | Select-Object -Last 1) -join '')
+    $bars = ((Get-Content $fsLog -ErrorAction SilentlyContinue | Select-String -Pattern 'bars: ' | Select-Object -Last 1) -join '')
+    L ('fullscreen leg: ' + ($verdict -replace '^\s*', '') + '; ' + ($bars -replace '^\s*', ''))
+    $cad = ((Get-Content $fsLog -ErrorAction SilentlyContinue | Select-String -Pattern 'cadence seen by the client: ' | Select-Object -Last 1) -join '')
+    L ('fullscreen leg ' + ($cad -replace '^\s*', ''))
+  }
+} else { L 'fullscreen leg: not asked for (-Fullscreen)' }
+
+# 13. The page's own controls over a playing clip, pulsed, so "invisible until the pointer is over them" is a reading and
+# not an opinion. tooling/native/pulse-controls-check.ps1 shows three treatments over the clip (opaque white, translucent,
+# translucent plus blur) and lights a cyan anchor while they are shown; a burst of panel shots decides per treatment, in an
+# ordinary window and again in real fullscreen. It makes no sound, so the quiet hours do not hold it.
+if ($Pulse) {
+  foreach ($shape in @('windowed', 'fullscreen')) {
+    $suffix = 'wd'; if ($shape -eq 'fullscreen') { $suffix = 'fs' }
+    $pTag = $Tag + '-pl' + $suffix
+    $pLog = 'logs\' + $pTag + '-pulse.log'
+    Remove-Item $pLog -ErrorAction SilentlyContinue
+    $args = @('-Board', $Board, '-SshPort', $SshPort, '-Tag', $pTag)
+    if ($shape -eq 'fullscreen') { $args += '-Fullscreen' }
+    & tooling\native\pulse-controls-check.ps1 @args | Out-Null
+    $pv = ((Get-Content $pLog -ErrorAction SilentlyContinue | Select-String -Pattern 'verdict: ' | Select-Object -Last 1) -join '')
+    $per = ((Get-Content $pLog -ErrorAction SilentlyContinue | Select-String -Pattern '^(white control|translucent control)' | ForEach-Object { ($_.Line -replace '\s+', ' ') }) -join '; ')
+    L ('controls over the clip (' + $shape + '): ' + ($pv -replace '^\s*', '') + ' | ' + $per)
+  }
+} else { L 'pulse leg: not asked for (-Pulse)' }
 
 L '=== daily checks done ==='

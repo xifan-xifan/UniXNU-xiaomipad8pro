@@ -9,11 +9,25 @@ video{width:900px;display:block;background:#000}
 .ico{font-size:26px;color:rgba(255,255,255,.9)}
 #glass{position:fixed;right:20px;top:20px;width:120px;height:60px;background:rgba(0,220,0,.75);backdrop-filter:blur(10px)}
 #state{position:fixed;left:10px;top:10px;font:16px -apple-system;color:#ff00ff;z-index:9}
+/* Pulse mode: a control that appears and disappears over a playing clip, which is what bilibili does with its
+   control bar. Three treatments at fixed offsets above the anchor strip, so a reader that finds the anchor knows
+   exactly where to look and does not have to guess the window position or the panel scale. */
+#under{position:absolute;left:0;top:514px;width:900px;height:60px;background:#5a5a6a}
+#anchor{position:absolute;left:0;top:524px;width:180px;height:36px;background:#5a5a6a}
+.pbox{position:absolute;left:40px;width:180px;height:56px;opacity:0}
+#w1{top:200px;background:rgb(255,255,255)}
+#w2{top:280px;background:rgba(255,0,255,.55)}
+#w3{top:360px;background:rgba(255,0,255,.55);backdrop-filter:blur(14px)}
 </style></head><body>
 <div class="wrap">
  <video src="piano-1080p30.mp4" autoplay loop playsinline muted></video>
  <div class="bar top"><div class="sw"></div><span class="ico">&#9654; &#128266; &#10530;</span><div>top bar: solid red, no backdrop-filter</div></div>
  <div class="bar bot"><div class="sw"></div><span class="ico">&#9654; &#128266; &#10530;</span><div>bottom bar: green + backdrop-filter</div></div>
+ <div id="under"></div>
+ <div id="anchor"></div>
+ <div class="pbox" id="w1"></div>
+ <div class="pbox" id="w2"></div>
+ <div class="pbox" id="w3"></div>
 </div>
 <div id="glass"></div>
 <div id="state">idle</div>
@@ -26,8 +40,12 @@ video{width:900px;display:block;background:#000}
 //   ?audio=FILE                  a looping <audio> of FILE (same directory) that needs no gesture: the sound that the
 //                                owner heard die after a few bilibili fullscreen toggles, drawn as a status line the
 //                                panel can show and machdep.piano_audio_ledger can confirm.
-// The three fiducials are read off the panel by tooling/native/overlay-pixels.py: the red bar over the top of the clip,
-// the green bar with backdrop-filter over its bottom, the magenta status line. Each answers a different question.
+//   ?pulse=<ms>                  show three controls over the clip for <ms>, hide them for <ms>, and light the cyan
+//                                anchor strip for as long as they are shown. The owner's report of 2026-12-04 is that
+//                                bilibili's white controls stay invisible until the pointer is moved onto them; this
+//                                turns that into a panel reading (tooling/native/pulse-controls.py) instead of an opinion.
+// The three bars are read off the panel by tooling/native/overlay-pixels.py: the red bar over the top of the clip, the
+// green bar with backdrop-filter over its bottom, the magenta status line. Each answers a different question.
 const q=new URLSearchParams(location.search), v=document.querySelector("video"), st=document.getElementById("state");
 let n=0; const say=t=>{st.textContent=t+" step="+n+" t="+Math.round(performance.now())};
 if(q.get("sound")==="1"){v.muted=false;v.volume=1}
@@ -46,5 +64,13 @@ if(toggle){let on=false;const step=()=>{
 };setTimeout(step,toggle)}
 const audioFile=q.get("audio");let au=null;
 if(audioFile){au=new Audio(audioFile);au.loop=true;au.volume=1;au.play().then(()=>say("audio playing")).catch(e=>say("audio refused "+e.name));setInterval(()=>{if(au)st.textContent="aud paused="+(au.paused?1:0)+" t="+Math.round(au.currentTime)+" step="+n+" t="+Math.round(performance.now())},1000)}
+const pulseMs=+(q.get("pulse")||0);let pulseOn=false;
+if(pulseMs){
+  const boxes=["w1","w2","w3"].map(i=>document.getElementById(i)), an=document.getElementById("anchor");
+  const step=()=>{pulseOn=!pulseOn;boxes.forEach(b=>{b.style.opacity=pulseOn?"1":"0"});an.style.background=pulseOn?"rgb(0,255,255)":"rgb(90,90,106)"};
+  step();setInterval(step,pulseMs);
+  setInterval(()=>{st.textContent="pulse on="+(pulseOn?1:0)+" t="+Math.round(performance.now())+" step="+n},1000);
+  say("pulse every "+pulseMs+"ms")
+}
 say("playing muted="+v.muted)
 </script></body></html>
