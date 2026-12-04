@@ -1,0 +1,98 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: UniXNU-piano
+Date: Fri, 5 Dec 2026 00:40:00 +0800
+Subject: [PATCH] k27: piano-restart-budget: a restart that outlives its own budget stops petting the watchdog
+
+0082 handed the watchdog to the restarting CPU and let it pet for as long as the halt stages kept advancing, and the two parks of 2026-12-04 measured what that costs: 23:30 parked 11 minutes and 23:46 parked 4, both with the console still printing PianoA830 and nothing else, ssh answering its TCP port without a banner, and no piano-halt line, deadline or panic anywhere. Neither park was a restart that stopped advancing in the sense 0082 means: proc_shutdown's SIGTERM and SIGKILL rounds and bufferclean's retry are loops that pet from the inside precisely because they may outlast a bite, and none of those rounds is bounded, so a restart waiting on a process that will not die feeds its own backstop forever.
+
+- piano-restart-failover=<s> is already the caller's promise about how long a restart may take, and piano_restart_failover_arm already computes that instant. piano_watchdog_ping_stage now refuses to pet once it has passed, so the deadline 0080 gave to a thread no restart can schedule is enforced instead by the one thing a restart cannot deschedule. The refusing line names the restart, the overrun in ms, the budget in s and the last stage completed, because "parked with no message" is what made those two evenings long.
+- piano-restart-wdt-budget=0 leaves 0082's unbounded petting for a diagnostic round that wants no backstop; piano-restart-wdt=0 keeps 0080's arrangement, unchanged.
+- The bite is the end, not a second reset path: 0078 already keeps a restart asked for with a normal reason, so the boot lands in the installed system rather than ABL fastboot.
+
+Kernel kernel-k273-0083-s0001-native.macho (docs/halt.md, docs/boot-guard.md)
+---
+
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -1058,10 +1058,20 @@
+  * call each time kern_shutdown.c advances. A restart that keeps advancing is never bitten; one that stops inside a stage stops
+  * petting and the bite ends the boot 32 s later, into the installed system, since k27 0078 already took the restart reason to
+  * normal. Deliberately blind to the freeze: the frozen pings are the healthy boot's keepers, not this CPU's report of progress.
++ */
++
++/* k27 0083: the budget check reads the restart's own state, which is further down this file, so it is declared here and
++ * defined there. It decides whether this ping is still a report of progress or the restarting CPU feeding its own backstop.
+  */
++static bool piano_restart_budget_spent(void);
++
+ void
+ piano_watchdog_ping_stage(void)
+ {
++	/* k27 0083: past the budget piano-restart-failover set, the pets stop and the 32 s bite ends this restart. */
++	if (piano_restart_budget_spent()) {
++		return;
++	}
+ 	if (os_atomic_load(&piano_wdt_on, relaxed) != 0) {
+ 		(void)piano_smc(GH_WDT_PING, 0, 0);
+ 	}
+@@ -1142,6 +1152,7 @@
+ static uint64_t piano_restart_failover_begun;
+ static bool piano_restart_failover_panic;               /* k27 0080: piano-restart-failover-panic=1 panics at the deadline */
+ static bool piano_restart_wdt = true;              /* k27 0082: piano-restart-wdt=0 leaves the watchdog to 0080's deadline */
++static bool piano_restart_budget = true;   /* k27 0083: piano-restart-wdt-budget=0 lets the restart pet forever, as 0082 did */
+ static const char *piano_restart_failover_who = "";
+ static const char *piano_reboot_last_stage = "none";
+ static SIMPLE_LOCK_DECLARE(piano_failover_lock, 0);
+@@ -1169,7 +1180,40 @@
+ 	printf("piano-halt: begin %s\n", stage);
+ 	piano_watchdog_ping_stage();            /* k27 0082: entering a stage is progress; the bite stays back while stages follow */
+ }
++
++/*
++ * k27 0083: the budget the caller already set, enforced by the thing that cannot be descheduled. 0082 gives the watchdog to the
++ * restarting CPU and lets it pet for as long as the stages keep advancing; the two parks of 2026-12-04 (23:30 for 11 min, 23:46
++ * for 4 min) show what that permits: a restart that stops inside proc_shutdown's or bufferclean's retry loop still advances by
++ * those loops' own definition, so it pets every round, the bite stays back, and the board sits unreachable with nothing printed.
++ * piano-restart-failover=<s> is the caller's promise about how long a restart may take; past that instant the restart's pets stop
++ * and the bite ends the boot into the installed system, which is what 0078 arranged for a restart's reason. The line names the
++ * stage and the overrun, because "parked with no message" is what made those two evenings long.
++ */
++static bool piano_restart_budget_reported;   /* printed once: the console keeps the reason instead of repeating it per round */
+ 
++static bool
++piano_restart_budget_spent(void)
++{
++	const uint64_t at = piano_restart_failover_at;
++	if (at == 0 || !piano_restart_wdt || !piano_restart_budget) {
++		return false;
++	}
++	const uint64_t now = piano_guard_uptime_ns();
++	if (now < at) {
++		return false;
++	}
++	if (!os_atomic_load(&piano_restart_budget_reported, relaxed)) {
++		os_atomic_store(&piano_restart_budget_reported, true, relaxed);
++		printf("piano-restart-budget: the %s restart begun at %llu ms is %llu ms past its %u s budget; last stage completed: %s\n",
++			piano_restart_failover_who, piano_restart_failover_begun / NSEC_PER_MSEC,
++			(now - piano_restart_failover_begun) / NSEC_PER_MSEC, piano_restart_failover_secs,
++			piano_reboot_last_stage);
++		printf("piano-restart-budget: the watchdog is not petted any more, so its 32 s bite ends this restart\n");
++	}
++	return true;
++}
++
+ static void
+ piano_restart_failover_thread(void *arg, wait_result_t wait)
+ {
+@@ -1535,6 +1579,11 @@
+ 	if (PE_parse_boot_argn("piano-restart-wdt", &wdt_flag, sizeof(wdt_flag))) {
+ 		piano_restart_wdt = wdt_flag != 0;
+ 	}
++	/* k27 0083: piano-restart-wdt-budget=0 leaves 0082's unbounded petting, for a round that wants no backstop. */
++	uint32_t budget_flag = 1;
++	if (PE_parse_boot_argn("piano-restart-wdt-budget", &budget_flag, sizeof(budget_flag))) {
++		piano_restart_budget = budget_flag != 0;
++	}
+ 	if (piano_restart_failover_secs != 0) {
+ 		printf("piano-restart-failover: a restart that is still here %u s later resets on its own (0: off)\n",
+ 		    piano_restart_failover_secs);

@@ -150,3 +150,13 @@ stage boundaries it already announces, plus inside the three waits that legitima
 in the installed system about 32 s later, because 0078 took the restart reason to normal. `piano-restart-wdt=0` returns to the
 arrangement above, and `piano-restart-failover-panic=1` hands the watchdog back before it prints the threads. Measured, built and
 to be run: `docs/results-2026-12-05-k27-0082-the-restart-holds-the-watchdog-from-its-own-start-and-pets-it-as-its-stages-adva.md`.
+
+## The restart's pets stop at its own budget (k27 0083)
+
+The arrangement above bounds nothing: `proc_shutdown`'s and `bufferclean`'s loops are rounds that may repeat forever, and each round
+pets, so the two parks of 2026-12-04 23:30 (11 min) and 23:46 (4 min) sat with a live console, a dead userspace and no message at
+all. 0083 spends the budget the caller already set: past `piano_restart_failover_arm`'s instant (`piano-restart-failover=<s>`) the
+restart's own `piano_watchdog_ping_stage()` refuses to pet, prints the restart, the overrun, the budget and the last stage completed
+once, and lets the 32 s bite end the boot into the installed system. `piano-restart-wdt-budget=0` keeps the unbounded petting of
+0082. Measured, built and to be run:
+`docs/results-2026-12-05-k27-0083-the-restarts-own-pets-stop-when-its-budget-is-spent-and-the-bite-ends-the-park.md`.
