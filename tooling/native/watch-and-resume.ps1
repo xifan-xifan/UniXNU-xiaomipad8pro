@@ -12,15 +12,22 @@
 #   tooling/native/watch-and-resume.ps1 -Tag ul97failover -ESP ul97-failover.img -Expect 8a398af6...
 param([Parameter(Mandatory=$true)][string]$Tag,[Parameter(Mandatory=$true)][string]$ESP,[Parameter(Mandatory=$true)][string]$Expect,
       [ValidateSet('all','colds','switches','hard','none')][string]$Legs = 'all',[int]$Attempts = 12,[int]$RetryMinutes = 20,
-      [int]$WaitMinutes = 300,[switch]$SkipReArm)
+      [int]$WaitMinutes = 300,[switch]$SkipReArm,[switch]$SkipFlash)
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $D
+# Inherit the module path the machine actually has. A wrapper started from a packaged pwsh brings a PSModulePath that the
+# desktop shell cannot resolve (it carried a newline and a path with spaces on 2026-12-05 03:36), and then Get-FileHash is
+# simply missing inside refresh-sshd-job.ps1 - which read as "the command channel is not sound" on a board that was answering.
+$machineModules = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
+$userModules = [Environment]::GetEnvironmentVariable('PSModulePath', 'User')
+if ($machineModules) { $env:PSModulePath = @($machineModules, $userModules | Where-Object { $_ }) -join [IO.Path]::PathSeparator }
 $PS = 'C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe'
 $LOG = 'logs\' + $Tag + '-watch.log'
 function L([string]$m) { $line = (Get-Date -Format 'MM-dd HH:mm:ss') + ' | ' + $m; Add-Content -Path $LOG -Encoding ascii -Value $line; Write-Host $line }
 $childArgs = @('-NoProfile','-ExecutionPolicy','Bypass','-File','tooling\native\resume-and-accept.ps1','-Tag',$Tag,'-ESP',$ESP,'-Expect',$Expect,'-Legs',$Legs,'-WaitMinutes',[string]$WaitMinutes)
 if ($SkipReArm) { $childArgs += '-SkipReArm' }
+if ($SkipFlash) { $childArgs += '-SkipFlash' }
 L ('=== watch ' + $Tag + ': up to ' + $Attempts + ' resume passes, each waiting ' + $WaitMinutes + ' min, ' + $RetryMinutes + ' min apart (ESP ' + $ESP + ')')
 for ($n = 1; $n -le $Attempts; $n++) {
   $t0 = Get-Date
