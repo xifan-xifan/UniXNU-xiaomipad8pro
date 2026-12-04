@@ -47,7 +47,10 @@ if ($Direction -eq 'android') {
   L ('guard: ' + $g)
   L ('flag still: ' + (Board 'PIANO_BOOTFLAG_BACKEND=sysctl sh /Users/Shared/bootflag.sh show 2>&1'))
   L 'rebooting macOS; the selector on the tablet decides'
-  & ssh -n -p 2222 -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=12 root@$Board 'shutdown -r now' 2>&1 | Out-Null
+  . (Join-Path $PSScriptRoot 'restart-door.ps1')
+  $asked = Ask-Restart -Tag ('switch-' + $Direction) -Send { param($c) Board $c }
+  L ('restart asked of launchd, answer: ' + ($asked -replace '\s+', ' '))
+  Start-Sleep -Seconds 75
   if (-not (AdbUp $WaitAndroid)) {
     if (InAbl) { L 'FAIL: the tablet sits in ABL fastboot, so the restart reason still said bootloader when the restart began'; & $F reboot 2>&1 | Out-Null; L 'self-heal: issued fastboot reboot so the tablet is not left stranded' }
     else { L 'FAIL: HyperOS did not come up, the flag did not reach the selector' }

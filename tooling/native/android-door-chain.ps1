@@ -16,14 +16,17 @@ function Board([string]$c) { (((ssh -p 2222 -i $KEY -o StrictHostKeyChecking=no 
 function L([string]$m) { $line = (Get-Date -Format 'MM-dd HH:mm:ss') + ' | ' + $m; Add-Content -Path $log -Value $line; $line }
 L 'phase A: restart with the flag already read as once-android'
 L ('flag reads ' + (Board 'sysctl -n machdep.piano_bootflag').Trim() + ' (161 = ours, once-android)')
-$null = Board 'sync; shutdown -r now'
+. (Join-Path $PSScriptRoot 'restart-door.ps1')
+$asked = Ask-Restart -Tag ($Tag + '-door') -Send { param($c) Board $c }
+L ('restart asked of launchd, answer: ' + (($asked -replace '\s+', ' ')))
 L 'phase B: wait for Android on adb'
 $d = ''; $end = (Get-Date).AddMinutes(10); $seen = $false
 while ((Get-Date) -lt $end) { $d = (& $ADB devices 2>&1 | Out-String); if ($d -match '\sdevice(\s|$)') { $seen = $true; break }; Start-Sleep 5 }
 if (-not $seen) {
   L ('FAIL-B no adb: ' + (($d -replace '\s+', ' ')))
   L 'putting the next boot back on macOS so the board is not left in Android'
-  $null = Board 'sysctl -w machdep.piano_bootflag=2; sync; shutdown -r now'
+  $null = Board 'sysctl -w machdep.piano_bootflag=2'
+  $null = Ask-Restart -Tag ($Tag + '-back-to-macos') -Send { param($c) Board $c }
   exit 3
 }
 L ('adb sees ' + (($d -split "`n" | Where-Object { $_ -match '\sdevice' } | Select-Object -First 1) -replace '\s+', ' '))
