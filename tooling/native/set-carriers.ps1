@@ -108,7 +108,7 @@ $CARRIERS = @(
 
 # Pure, so the host test can drive it: given what the boot was asked to print and what came back, name the state. An
 # argument-gated line cannot be absent twice, so the argument is read first and a missing argument is its own state.
-function Grade-Carrier($entry, [string]$argsLine, [string]$read, [bool]$up) {
+function Grade-Carrier($entry, [string]$argsLine, [string]$read, [bool]$up, [int]$argViewChars = 0, [int]$clipChars = 1015) {
   $find = [string]$entry.find
   if (-not $find) { return [pscustomobject]@{ State = 'LEDGER'; Why = 'the entry names no line for the driver to print, so it cannot be graded' } }
   if (-not $up) { return [pscustomobject]@{ State = 'UNREACHABLE'; Why = 'the board did not answer, so nothing about this boot is known' } }
@@ -121,6 +121,13 @@ function Grade-Carrier($entry, [string]$argsLine, [string]$read, [bool]$up) {
   # sysctl, so the line can arm the entry too; only when neither names it is the boot running without the fix.
   $arg = [string]$entry.boot_arg
   if ($arg -and -not ($argsLine -match ('(^| )' + [regex]::Escape($arg) + '($| )')) -and -not $read.Contains($arg)) {
+    # A full view is a clip, not a short answer. kern.bootargs is the legacy 1024-byte field and drops the ADT tail
+    # (docs/boot-args-length.md), so an argument past byte 1023 is missing from the view whether or not this boot has it.
+    # Absence in a clipped view proves nothing, and calling it NOT ARMED grades a fix the image carries as a fix that was
+    # never asked for. Say what was recorded, which is nothing, and name what would settle it.
+    if ($argViewChars -ge $clipChars) {
+      return [pscustomobject]@{ State = 'NOT RECORDED'; Why = ($arg + ' cannot be seen in a boot-argument view ' + $argViewChars + ' characters long, which is the clip: the argument may sit past it, and no driver line named it either, so this boot is unproven rather than unfixed (the boot console capture, or the driver printing the argument, settles it)') }
+    }
     return [pscustomobject]@{ State = 'NOT ARMED'; Why = ($arg + ' is in neither the boot-argument view nor the line the driver printed, so this boot runs without the fix whatever the code says') }
   }
   if ($read.Contains($find)) { return [pscustomobject]@{ State = 'PRESENT'; Why = ('the driver printed ' + $find) } }
@@ -169,18 +176,27 @@ if ($SelfTest) {
     $s5 = (Grade-Carrier $e $armedLine '' $true).State
     # A line that names its own argument arms the entry even when the boot-argument view is the truncated one.
     $s6 = (Grade-Carrier $e '' $real $true).State
+    # A clipped argument view cannot say NOT ARMED: the argument may be past the 1024-byte field. The same read against a
+    # short view still has to, or the clip becomes an excuse that grades every missing fix as merely unrecorded.
+    $noLine = ([string]$e.absent); if ([string]$e.proof) { $noLine = 'x ' + [string]$e.proof + ' x ' + $noLine }
+    $s7 = (Grade-Carrier $e '' $noLine $true 1021).State
+    $s8 = (Grade-Carrier $e '' $noLine $true 200).State
+    $wantClip = if ([string]$e.boot_arg) { 'NOT RECORDED' } else { 'NOT CARRIED' }
+    $wantShort = if ([string]$e.boot_arg) { 'NOT ARMED' } else { 'NOT CARRIED' }
     $wantArmed = if ([string]$e.boot_arg) { 'NOT ARMED' } else { 'PRESENT' }
     $wantEmpty = if ([string]$e.proof) { 'READ FAILED' } else { 'NOT CARRIED' }
-    Write-Output ($e.id + ': present=' + $s1 + ' absent=' + $s2 + ' unarmed=' + $s3 + ' offline=' + $s4 + ' emptyread=' + $s5 + ' armed-by-line=' + $s6)
+    Write-Output ($e.id + ': present=' + $s1 + ' absent=' + $s2 + ' unarmed=' + $s3 + ' offline=' + $s4 + ' emptyread=' + $s5 + ' armed-by-line=' + $s6 + ' clipped=' + $s7 + ' shortview=' + $s8)
     if ($s1 -ne 'PRESENT') { $bad++ }
     if ($s2 -ne 'NOT CARRIED') { $bad++ }
     if ($s3 -ne $wantArmed) { $bad++ }
     if ($s4 -ne 'UNREACHABLE') { $bad++ }
     if ($s5 -ne $wantEmpty) { $bad++ }
     if ($s6 -ne 'PRESENT') { $bad++ }
+    if ($s7 -ne $wantClip) { $bad++ }
+    if ($s8 -ne $wantShort) { $bad++ }
   }
   if ($bad) { Write-Output ('selftest: FAIL - ' + $bad + ' wrong verdict(s)'); exit 1 }
-  Write-Output ('selftest: PASS - ' + $CARRIERS.Count + ' carriers graded, five verdicts each'); exit 0
+  Write-Output ('selftest: PASS - ' + $CARRIERS.Count + ' carriers graded, eight verdicts each'); exit 0
 }
 
 $ConsoleFile = ''
@@ -225,7 +241,7 @@ foreach ($e in $CARRIERS) {
       }
     }
   }
-  $v = Grade-Carrier $e $argsLine $read $up
+  $v = Grade-Carrier $e $argsLine $read $up $argsLine.Length
   L ('carrier ' + $e.id + ': ' + $v.State + ' | ' + $v.Why)
 }
 Write-Output ('carriers read into ' + $log)

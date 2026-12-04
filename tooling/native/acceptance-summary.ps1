@@ -402,7 +402,7 @@ foreach ($cid in $carNames.Keys) {
   if (-not $cl) { Add $carNames[$cid] 'missing' @('run tooling/native/set-carriers.ps1 -Tag ' + $Prefixes[0]); continue }
   $last = ($cl | Select-Object -Last 1)
   $cst = ([regex]::Match($last, ('carrier ' + $cid + ': ([A-Z][A-Z ]*) \|'))).Groups[1].Value.Trim()
-  $map = @{ 'PRESENT' = 'PASS'; 'NOT ARMED' = 'not asked for'; 'NOT CARRIED' = 'FAIL'; 'READ FAILED' = 'FAIL'; 'UNREACHABLE' = 'missing' }
+  $map = @{ 'PRESENT' = 'PASS'; 'NOT ARMED' = 'not asked for'; 'NOT CARRIED' = 'FAIL'; 'READ FAILED' = 'FAIL'; 'UNREACHABLE' = 'missing'; 'NOT RECORDED' = 'weak (the argument sits past the clip)' }
   $rowState = if ($map.ContainsKey($cst)) { $map[$cst] } else { 'missing' }
   Add $carNames[$cid] $rowState @(($last -replace '\s+', ' '))
 }

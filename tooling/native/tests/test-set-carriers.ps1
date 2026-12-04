@@ -90,4 +90,25 @@ try {
 if ($car -notmatch 'function Get-ConsoleRead') { throw 'the ledger no longer reads a boot console capture, so it is back to trusting the board log store alone' }
 if ($car -notmatch '\[string\]\$ConsoleLog') { throw 'the capture cannot be named to the ledger, so every boot-log verdict is asked of the board again' }
 if ($suite -notmatch '\$ConsoleLog') { throw 'the nightly suite drops the capture, so a cold boot grades its own carriers off the log store' }
+# 7. The argument view has a clip, and the grader has to tell "past the clip" from "not armed". The ul113 boot showed a 1021-character
+#    view and graded piano-audio-guard-recover=3 as NOT ARMED, which is a verdict about the reader, not about the image.
+$gk = $car.IndexOf('function Grade-Carrier')
+$gz = $car.IndexOf('if ($SelfTest)')
+if ($gk -lt 0 -or $gz -le $gk) { throw 'the carrier grader is no longer marked in set-carriers.ps1' }
+. ([scriptblock]::Create($car.Substring($gk, $gz - $gk)))
+$clipEntry = [pscustomobject]@{ id = 'x'; find = 'the driver line'; boot_arg = 'piano-audio-guard-recover=3';
+  proof = ''; control = 'PianoAudio'; present = 'PianoAudio: the driver line'; absent = 'PianoAudio: mode: live' }
+$clipState = (Grade-Carrier $clipEntry '' ([string]$clipEntry.absent) $true 1021).State
+if ($clipState -ne 'NOT RECORDED') { throw ('a clipped argument view grades as ' + $clipState + ', which reads as a fix that was never asked for') }
+$shortState = (Grade-Carrier $clipEntry '' ([string]$clipEntry.absent) $true 200).State
+if ($shortState -ne 'NOT ARMED') { throw ('a short argument view grades as ' + $shortState + ', so the clip became an excuse for every missing fix') }
+$shownState = (Grade-Carrier $clipEntry '' ([string]$clipEntry.present) $true 1021).State
+if ($shownState -ne 'PRESENT') { throw ('a driver line that prints its own argument is still proof at a clip, got ' + $shownState) }
+$argv = (Select-String -Path 'tooling/native/set-carriers.ps1' -Pattern 'Grade-Carrier \$e \$argsLine')
+if (-not $argv) { throw 'the live grading loop does not pass the view length, so the clip rule only runs in the selftest' }
+
+# 8. The table has a place for NOT RECORDED, or a clipped view drops the row out of the acceptance summary altogether.
+$sum = [IO.File]::ReadAllText('tooling/native/acceptance-summary.ps1')
+if ($sum -notmatch "'NOT RECORDED'") { throw 'the acceptance table has no state for a fix that could not be recorded, so it lands in missing' }
+
 Write-Output 'set carriers: all checks passed'
