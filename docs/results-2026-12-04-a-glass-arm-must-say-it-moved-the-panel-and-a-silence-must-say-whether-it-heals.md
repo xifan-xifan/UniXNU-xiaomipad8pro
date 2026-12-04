@@ -34,3 +34,35 @@ the numbers the guard reads. Eight hours into this boot - the same boot the owne
 nothing ever happened to it. That does not grade the dropout - nothing was playing at the moment of the reading - but it
 closes the guesswork. What this file asks for is the heal stopwatch (`heal:`) and an arm that has to prove it landed, not
 another theory about `go_off`.
+
+
+## 4. The instrument the glass question actually needed: does `backdrop-filter` change anything behind the element?
+
+The fixture of 2026-12-04 asked whether a layer *involving* a backdrop-filter reaches the panel, and it does - at 75 % opacity,
+which is why its fill is easy to find and its frost is impossible to see. What the owner's bar needs is the frost itself: a
+`backdrop-filter` band is the only thing separating white glyphs from bright video. So the repro page gained a pair that
+answers that question alone, and the reference frame to judge it against:
+
+    ?thin=1     #t1 - rgba(0,120,255,.25) over the clip, no filter   (a tint scales the video and keeps its detail)
+                #t2 - the same tint 90 px lower with backdrop-filter: blur(16px) asked
+    ?bars=0     every fixture layer hidden, leaving the paused clip: the reference frame, same instant
+
+`tooling/native/backdrop-pixels.py` finds the two bands by how much they moved the reference (a tint takes a quarter of the red
+and adds blue, which reads the same whatever the clip shows), then for each band compares the edge energy inside it with the
+edge energy of the same rectangle in the unfiltered frame. A plain tint keeps roughly `(1-alpha)` of it; a blur that works keeps
+far less. The ratio of the two ratios needs no knowledge of the alpha, the clip, or the panel scale, and it prints one line:
+
+    backdrop boxes: plain tint at ... kept 0.7xx of the frame's edge energy, blur asked at ... kept 0.0xx; blur/plain = 0.0x
+    backdrop: PASS - the blur smoothed the backdrop ...        or
+    backdrop: FAIL - the box that asked for blur kept the same share of the clip's detail as the plain tint ...
+
+`tooling/native/overlay-controls-check.ps1 -Backdrop` takes the two shots and runs it; the table asks
+`backdrop-filter changes the pixels behind what asks for it`, and `FAIL` there is the mechanism behind the owner's sentence
+rather than another reading of identical pixels. `tooling/native/tests/test-backdrop-pixels.py` draws the frames itself: a real
+blur must read as PASS, the same pair with the blur removed must read as FAIL, and a flat reference, a single band, or two
+differently sized shots must stop the reading instead of producing a number. All four host suites pass
+(`test-backdrop-pixels`, `test-glass-arm`, `test-flip-arm`, `test-acceptance-verdict`).
+
+**Built, to be run:** the pair has not been on the panel. Nothing here needs a new image - `?thin=1` is a page parameter and
+Reduce Transparency is a preference - so the first round after the board comes back can grade both, before any further
+flashing.
