@@ -37,6 +37,10 @@ video{width:900px;display:block;background:#000}
 //   ?toggle=<ms>&cycles=<n>      enter and leave real fullscreen every <ms> for <n> steps (the bilibili gesture)
 //   ?sound=1                     try to unmute the clip (Safari may refuse without a gesture)
 //   ?fullscreen=1                enter fullscreen and stay there, which is where bilibili draws its controls
+//   ?fsbox=1                     click anywhere in the player box to enter and leave ELEMENT fullscreen (the container,
+//                                like bilibili's player area - not our window). WebKit only accepts that from a user
+//                                gesture, so the harness clicks for us: -C 0.5,0.5 in tooling/native/piano-fs-loop.m.
+//                                The box turns solid green while it holds element fullscreen and magenta if WebKit refused.
 //   ?audio=FILE                  a looping <audio> of FILE (same directory) that needs no gesture: the sound that the
 //                                owner heard die after a few bilibili fullscreen toggles, drawn as a status line the
 //                                panel can show and machdep.piano_audio_ledger can confirm.
@@ -51,6 +55,18 @@ const q=new URLSearchParams(location.search.slice(1)+"&"+location.hash.replace(/
 let n=0; const say=t=>{st.textContent=t+" step="+n+" t="+Math.round(performance.now())};
 if(q.get("sound")==="1"){v.muted=false;v.volume=1}
 if(q.get("fullscreen")==="1"){setTimeout(()=>{const p=v.requestFullscreen?v.requestFullscreen():document.documentElement.requestFullscreen();p.then(()=>say("fullscreen held")).catch(e=>say("fullscreen refused "+e.name))},1200)}
+const fsBox=q.get("fsbox")==="1";
+if(fsBox){
+  const wrap=document.querySelector(".wrap");
+  const mark=(ok)=>{wrap.style.background=ok?"#00ff00":"#ff00ff"};
+  mark(false);
+  wrap.addEventListener("click",()=>{
+    if(document.fullscreenElement){document.exitFullscreen();say("element fullscreen off");return}
+    const p=wrap.requestFullscreen?wrap.requestFullscreen():Promise.reject(new Error("no requestFullscreen"));
+    p.then(()=>{mark(true);say("element fullscreen HELD")}).catch(e=>{mark(false);say("element fullscreen refused "+e.name)});
+  });
+  say("click the box to toggle element fullscreen")
+}
 const pauseAt=+(q.get("pause")||0);
 if(pauseAt){setTimeout(()=>{v.pause();say("video paused at "+Math.round(v.currentTime*1000)+"ms")},pauseAt)}
 const churn=q.get("churn")==="1", period=+(q.get("period")||3000);

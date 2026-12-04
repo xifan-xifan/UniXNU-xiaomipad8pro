@@ -381,3 +381,12 @@ failures=0（三次冷启动、两轮往返、写盘中硬复位、槽位重新�
 - **`machdep.piano_gpu_input_floor=967` 实测无用**：86.4 Hz → 84.6 Hz，p99 26.88 → 22.45 ms，每次提交 3.13 → 2.93 ms（`logs/gpu-floor-ab.log`）；`piano_gpu_state` 平时永远停在 `lvl=2 mhz=222 why=demand`（`skin_ok=1`、`cap_mhz=967`，不是热限）。`ul103-gpuboost.img` 因此继续不刷；动画的瓶颈在合成路径。
 - 验收表多了三行：窗口态/全屏态"页面把控件送上面板"、以及"真全屏来回之后声音还在"（`tooling/native/acceptance-summary.ps1`，读 daily 日志里两条腿自己的判决）。
 - 待办：元素全屏那条路（诊断镜像 + inject 点击）、池的归因（谁在 1280M 里住下）、`-Audio` 与触摸轴仍需人。
+
+## 2026-12-04 21:5x ul102 的第一趟冷启动就停在重启半途：内核活着、用户态没了、COM5 监视器既不肯 reset 也不肯 panic（判决见 `docs/results-2026-12-04-a-shutdown-restart-left-the-kernel-alive-with-no-userspace-and-the-monitor-will-not-rea.md`）
+
+- `overnight-suite -Prefix ul102acc` 的 cold1（`shutdown -r +1`，21:13:39 写标记、21:14:42 下令）之后：console 心跳到 21:18:54 停，之后 40 分钟 `uptime` 还在涨、`status` 照常答、ping 7 ms 通、22/2222 关、`fastboot devices` 空。`piano-restart-failover=120` 在这套启动词里（`out/persistent/ul102-rootuuid.json`），到点没咬。
+- COM5 的 `reset` 只回一句 `machdep.piano_restart_started: SDAM restart reason 0x00 -> 0x00 (APID 586)` + `piano-restart-word: ...`——PMIC 重启原因字没写进去（0078/0081 那个字）；`panic` 连回显之外什么都没有，内核不 panic。这个状态**没有软件门**，只有机主的电源键长按能回来。
+- 缺的那道门其实已经有驱动：`PianoPower` 自己报 `[3900s] wdog: WD_CFG 0000 timeouts 0000 ... pets 0 (0 failed, not petting)`——PMIC 看门狗只读不装。下一步就是把它接到重启入口：进 `piano_restart_begin` 时装好并停止喂狗，重启走不完就由 PMIC 自己咬出一次硬复位；这条修完，`正常重启自愈`、硬复位、以及所有依赖重启的验收腿才真正无人值守。
+- `ul102acc` 这一趟没法给 cold1 记账，等板子回来重跑 `tooling/native/overnight-suite.ps1`；装机集没动（还是 `ul102-rootuuid.img` `fbd8683f...`）。
+- 顺带落地的工具：`piano-fs-loop` 多了 `-C fx,fy`（把带本窗口号的事件直接送进 WKWebView，绕开"post 到 HID 的指针事件到不了 WindowServer"）和 `-E js`；复现页多了 `?fsbox=1`（点盒子进/出**元素**全屏，进着的时候整块涂绿、被拒涂洋红）。这两个是为了 bilibili 那条 HTML5 元素全屏 + hover 显隐，Mac 上已编好待上板。
+- 全屏来回的耗时也进了 `fullscreen-leg`：每一对 toggle 到 did-enter/did-exit 的毫秒数和它们的中位数会打进日志，"动画卡"从此有数。

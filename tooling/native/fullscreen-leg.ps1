@@ -114,6 +114,20 @@ if ($pool1 -match 'fails=(\d+)') { $f1 = [long] $Matches[1] }
 if ($f0 -ge 0 -and $f1 -gt $f0) { L ('the churn cost ' + ($f1 - $f0) + ' refused GPU allocations (fails ' + $f0 + ' to ' + $f1 + '): the pool is the limit, as in docs/results-2026-11-30-fullscreen-video-loops-three-frames-because-the-gpu-pool-is-full.md') }
 elseif ($f0 -ge 0 -and $f1 -eq $f0) { L ('no new refused GPU allocations across the churn (fails held at ' + $f0 + ')') }
 L ('harness finished: ' + $done)
+# How long each transition actually took, read from the harness's own marks: a fullscreen animation AppKit animates in
+# about 0.4 s reads as "choppy" when the window arrives late, so every toggle-issued to did-enter/did-exit pair is a number
+# the owner's complaint can be graded against, without a stopwatch and without a finger.
+$full = ((Board ("cat /Users/Shared/" + $Tag + "-fs.txt") 2>&1) -join "`n")
+$pairs = @(); $pend = -1.0; $pkind = 'enter'
+foreach ($ln in ($full -split "`n")) {
+  if ($ln -match 'fs: toggle (\d+) issued at ([0-9.]+)(.*)') {
+    $pend = [double]$Matches[2]; $pkind = if ($Matches[3] -match 'leaving') { 'leaving' } else { 'entering' }
+  } elseif ($pend -gt 0 -and $ln -match 'fs: (entered|exited) fullscreen at ([0-9.]+)') {
+    $pairs += ('{0} {1} {2} ms' -f $Matches[1], $pkind, [math]::Round([double]$Matches[2] - $pend, 0)); $pend = -1.0
+  }
+}
+if ($pairs.Count) { $durs = @($pairs | ForEach-Object { [double](($_ -split ' ')[2]) }); L ('transition durations: ' + ($pairs -join '; ') + ' (median ' + [int](($durs | Sort-Object)[[int]($durs.Count/2)]) + ' ms)') } else { L 'transition durations: no fullscreen notification paired with a toggle' }
+
 L ('presentation cadence seen by the client: ' + $(if ($dl.Count) { 'min ' + (($dl | Measure-Object -Minimum).Minimum) + ' median ' + [int](($dl | Sort-Object)[[int]($dl.Count/2)]) + ' max ' + (($dl | Measure-Object -Maximum).Maximum) + ' over ' + $dl.Count + ' beats' } else { 'no beats' }))
 if ($GlassOff) { L ('glass restored: ' + (Board 'launchctl asuser 501 sudo -u piano defaults delete com.apple.universalaccess reduceTransparency 2>&1 | tail -1')) }
 if ($shotTaken -and (Test-Path $shot)) { L ('bars: ' + ((python tooling\native\overlay-pixels.py $shot 2>&1) -join ' ')) }

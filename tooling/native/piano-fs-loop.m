@@ -74,11 +74,14 @@ static CVReturn linkCallback(CVDisplayLinkRef link, const CVTimeStamp *now, cons
 }
 @property(strong) NSWindow *window;
 @property(strong) AVPlayer *player;
+@property(strong) WKWebView *web;   // -C clicks land here, so the page sees a gesture WebKit accepts
 @property(strong) NSTimer *toggler;
 @property(strong) NSTimer *beater;
 @property long issued, entered, exited;
 @property bool full;
 @property bool exitingFull;
+@property double clickFx, clickFy;   // -C fx,fy: click this fraction of the web view each tick instead of asking AppKit
+@property(copy) NSString *evalJs;    // -E js: run it and print what came back (to find a control's rect, for instance)
 @property bool hold;   // -H: enter fullscreen once and stay there, so the shots land inside that state
 @end
 
@@ -93,7 +96,38 @@ static CVReturn linkCallback(CVDisplayLinkRef link, const CVTimeStamp *now, cons
   NSRect f = self.window.frame;
   say(@"fs: exited fullscreen at %.0f %.0fx%.0f", nowMs(), f.size.width, f.size.height);
 }
+- (void)clickWeb {
+  // The page's own fullscreen button answers only to a gesture WebKit accepts. An event posted to the HID system never
+  // reaches WindowServer on this machine, and Apple events do not either, but an event carrying this window's number goes
+  // through AppKit straight into the web view - which is where the gesture flag is read. Element fullscreen (bilibili's
+  // player container, not our window) is otherwise unreachable without a finger on the glass.
+  NSView *v = self.web;
+  if (!v || !self.window) { say(@"fs: click refused (no web view yet)"); return; }
+  NSRect b = v.bounds;
+  NSPoint loc = NSMakePoint(b.origin.x + self.clickFx * b.size.width, b.origin.y + self.clickFy * b.size.height);
+  NSTimeInterval ts = [NSDate date].timeIntervalSinceReferenceDate;
+  NSEvent *move = [NSEvent mouseEventWithType:NSMouseMoved location:loc modifierFlags:NSMouseMovedMask timestamp:ts
+                                 windowNumber:self.window.windowNumber context:nil eventNumber:1 clickCount:0 pressure:0.0];
+  NSEvent *down = [NSEvent mouseEventWithType:NSLeftMouseDown location:loc modifierFlags:0 timestamp:ts
+                                 windowNumber:self.window.windowNumber context:nil eventNumber:2 clickCount:1 pressure:1.0];
+  NSEvent *up = [NSEvent mouseEventWithType:NSLeftMouseUp location:loc modifierFlags:0 timestamp:ts + 0.02
+                               windowNumber:self.window.windowNumber context:nil eventNumber:3 clickCount:1 pressure:0.0];
+  if (!move || !down || !up) { say(@"fs: click refused (no event)"); return; }
+  [v mouseMoved:move];
+  [v mouseDown:down];
+  [v mouseUp:up];
+  say(@"fs: click issued at %.0f fx=%.2f fy=%.2f point=%.0f,%.0f view=%.0fx%.0f", nowMs(), self.clickFx, self.clickFy,
+      loc.x, loc.y, b.size.width, b.size.height);
+}
+- (void)evalJs {
+  if (!self.web || !self.evalJs.length) return;
+  [self.web evaluateJavaScript:self.evalJs completionHandler:^(id result, NSError *error) {
+    say(@"fs: eval at %.0f -> %@%@", nowMs(), result ? result : @"(nil)",
+        error ? [NSString stringWithFormat:@" error=%@", error.localizedDescription] : @"");
+  }];
+}
 - (void)toggle:(NSTimer *)t {
+  if (self.clickFx >= 0) { [self clickWeb]; return; }
   if (self.hold) {
     // -H: enter fullscreen once and stay there. The round that asks whether the page keeps its own bars over the clip
     // in fullscreen has to survive the transition it just made, so the timer retires itself instead of counting down.
@@ -148,6 +182,8 @@ int main(int argc, const char *argv[]) {
     double periodMs = 4000.0;
     bool sound = false;
     bool hold = false;
+    double clickFx = -1, clickFy = -1;
+    NSString *evalJs = nil;
     double deadline = 0.0;
     for (int i = 1; i < argc; ++i) {
       if (!strcmp(argv[i], "-f") && i + 1 < argc) clip = [NSString stringWithUTF8String:argv[++i]];
@@ -158,14 +194,16 @@ int main(int argc, const char *argv[]) {
       else if (!strcmp(argv[i], "-o") && i + 1 < argc) { runLog = fopen(argv[++i], "a"); if (!runLog) printf("fs: cannot write %s\n", argv[i]); }
       else if (!strcmp(argv[i], "-s")) sound = true;
       else if (!strcmp(argv[i], "-H")) hold = true;
-      else { printf("usage: piano-fs-loop [-f clip] [-w page-url] [-n toggles] [-p period-ms] [-o log] [-d seconds] [-H] [-s]\n"); return 2; }
+      else if (!strcmp(argv[i], "-C") && i + 1 < argc) { double fx = -1, fy = -1; if (sscanf(argv[++i], "%lf,%lf", &fx, &fy) == 2 && fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1) { clickFx = fx; clickFy = fy; } else { printf("-C wants a fraction pair like -C 0.5,0.4\n"); return 2; } }
+      else if (!strcmp(argv[i], "-E") && i + 1 < argc) evalJs = [NSString stringWithUTF8String:argv[++i]];
+      else { printf("usage: piano-fs-loop [-f clip] [-w page-url] [-n toggles] [-p period-ms] [-o log] [-d seconds] [-H] [-C fx,fy] [-E js] [-s]\n"); return 2; }
     }
     @autoreleasepool {
       [NSApplication sharedApplication];
       [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
     }
     FsLoop *loop = [FsLoop new];
-    loop.hold = hold;
+    loop.hold = hold; loop.clickFx = clickFx; loop.clickFy = clickFy; loop.evalJs = evalJs;
     NSRect rect = NSMakeRect(200, 160, 1100, 700);
     NSWindow *w = [[NSWindow alloc] initWithContentRect:rect
                                               styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
@@ -181,6 +219,7 @@ int main(int argc, const char *argv[]) {
       [w setContentView:web];
       [web loadRequest:[NSURLRequest requestWithURL:[page hasPrefix:@"/"] ? [NSURL fileURLWithPath:page]
                                                    : [NSURL URLWithString:page]]];
+      loop.web = web;
     } else {
       AVURLAsset *asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:clip] options:nil];
       AVPlayerItem *item = [AVPlayerItem playerItemWithAsset:asset];
@@ -219,6 +258,7 @@ int main(int argc, const char *argv[]) {
       [NSTimer scheduledTimerWithTimeInterval:deadline target:loop selector:@selector(stop:)
                                      userInfo:nil repeats:NO];
     }
+    if (evalJs) { [loop performSelector:@selector(evalJs) withObject:nil afterDelay:6.0]; }
     [NSApp run];
     [loop stopLink];
   }
