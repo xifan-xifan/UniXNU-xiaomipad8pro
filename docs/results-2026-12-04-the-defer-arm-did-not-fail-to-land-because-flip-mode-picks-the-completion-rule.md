@@ -51,3 +51,10 @@ Nothing in this file was measured on the unit: the board is parked in a boot who
 one action that frees it is a long press of the power key. What the run has to show, in order: the driver's rule line for the
 arm, the control glyph row arriving at the panel with the pointer parked away from the bar (`damage: FAIL` versus `bars:` naming
 the icon row), and whether the sound still answers after the same number of fullscreen transitions on both arms.
+
+## 4. Correction, same evening: the arm image is `ul109-damage0`, because `damage=0` silently moves another knob
+
+`native-gop-display-vbl` defaults to `fDamageMode ? 2 : 1` (`NativeGopDisplay.cpp:972`), so asking for whole-frame copies also switched off the
+VBL tick's idle stop (`fVblIdleStop`, `:977`) - two variables at once, on the very arm meant to price the jank. The replacement set pins
+`native-gop-display-vbl=2` next to `native-gop-display-damage=0`, which leaves recomposition as the only difference from the injection set.
+`ul108-damage0` was never flashed and is withdrawn; see `artifacts/ARTIFACTS.md` for `ul109-damage0.img` `9b22e90c...`.

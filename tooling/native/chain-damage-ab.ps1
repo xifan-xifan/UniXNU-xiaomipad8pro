@@ -7,13 +7,13 @@
 # 0.8 white with no backdrop-filter, so the exponent arm (pulse-controls-check -Ramp) and the covering-layer arm (the element
 # round's chrome-band diff) are the two suspects already wired. Neither one can see a region that is never recomposed at all,
 # and damage copies (native-gop-display-damage, on by default since 2026-11-12, NativeGopDisplay.cpp:960) is exactly that rule.
-# ul108-damage0 is ul106's set plus native-gop-display-damage=0, so the single variable between the arms is recomposition.
+# ul109-damage0 is ul106's set plus native-gop-display-damage=0, so the single variable between the arms is recomposition.
 #
 # The ul49 lesson, honoured in code: an arm whose variable never landed scores nothing. The driver says which rule it is
 # running ("damage copies off (native-gop-display-damage=0)", NativeGopDisplay.cpp:1063), so that line is demanded before any
 # leg is timed, and a boot without it writes the daily set back instead of producing a number.
-param([string]$Esp = 'out/persistent/ul108-damage0.img',
-      [string]$Expect = '31f0d961cefb592f668c791c9eaa2a5cee7906ea12d3b0a7ba7061a7ca223a01',
+param([string]$Esp = 'out/persistent/ul109-damage0.img',
+      [string]$Expect = '9b22e90cd6352ebf7b898cec429a32327f4b3b5f1d12b874c2d54f5577b4454c',
       [string]$Url = 'https://www.bilibili.com',
       [string]$Board = '192.168.31.98', [int]$SshPort = 2222,
       [string]$Key = 'retained\backups\usb-dev-key\dev2',
@@ -27,7 +27,7 @@ $started = Get-Date
 $PS = 'C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe'
 $UKH = '-oUserKnownHostsFile=' + (Join-Path $env:TEMP 'piano-known-hosts')
 $SSH = @('-n', '-p', "$SshPort", '-i', $Key, '-o', 'StrictHostKeyChecking=no', $UKH, '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR', '-o', 'ConnectTimeout=8')
-$log = 'logs\ul108-chain.log'
+$log = 'logs\ul109-chain.log'
 function L([string]$m) { $line = (Get-Date -Format 'MM-dd HH:mm:ss') + ' | ' + $m; Add-Content -Path $log -Value $line; $line }
 function Board([string]$c) { (((ssh @SSH ('root@' + $Board) $c 2>&1) | Out-String) -replace "`r", '') }
 function Up { ((Board 'echo UP') -match 'UP') }
@@ -65,7 +65,7 @@ while ($true) {
 
 if (-not $NoWrite) {
   L ('writing the arm: ' + $Esp)
-  & $PS -NoProfile -ExecutionPolicy Bypass -File tooling\native\esp-write-round.ps1 -ESP $Esp -Expect $Expect -Tag ul108dmg -FromAbl 2>&1 |
+  & $PS -NoProfile -ExecutionPolicy Bypass -File tooling\native\esp-write-round.ps1 -ESP $Esp -Expect $Expect -Tag ul109dmg -FromAbl 2>&1 |
     ForEach-Object { Add-Content -Path $log -Value ('    ' + ($_ -replace '\s+', ' ')) }
   if ($LASTEXITCODE -ne 0) { L ('the write did not prove itself (exit ' + $LASTEXITCODE + '): stopping'); exit 8 }
   $until = (Get-Date).AddMinutes(25)
@@ -87,20 +87,20 @@ L ('the driver is running without damage copies: ' + (($Landed -replace '\s+', '
 $null = Start-Process $PS -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','tooling\native\capture-com.ps1','-Resident') -WindowStyle Hidden
 Start-Sleep -Seconds 6
 L 'resident console capture started for the arm'
-$a = @('-Tag', 'ul108dmg', '-Url', $Url, '-Toggles', 6, '-PeriodMs', 6000)
+$a = @('-Tag', 'ul109dmg', '-Url', $Url, '-Toggles', 6, '-PeriodMs', 6000)
 L ('running the same round arm A ran: element-fullscreen-round ' + ($a -join ' '))
 & $PS -NoProfile -ExecutionPolicy Bypass -File tooling\native\element-fullscreen-round.ps1 @a 2>&1 |
   ForEach-Object { Add-Content -Path $log -Value ('    ' + ($_ -replace '\s+', ' ')) }
-L ('element round (damage off) exit=' + $LASTEXITCODE + ' -> logs\ul108dmg-efsround.log')
-& $PS -NoProfile -ExecutionPolicy Bypass -File tooling\native\pulse-controls-check.ps1 -Tag ul108dmg -Board $Board -SshPort $SshPort -Ramp -Fullscreen 2>&1 |
+L ('element round (damage off) exit=' + $LASTEXITCODE + ' -> logs\ul109dmg-efsround.log')
+& $PS -NoProfile -ExecutionPolicy Bypass -File tooling\native\pulse-controls-check.ps1 -Tag ul109dmg -Board $Board -SshPort $SshPort -Ramp -Fullscreen 2>&1 |
   ForEach-Object { Add-Content -Path $log -Value ('    ' + ($_ -replace '\s+', ' ')) }
 L ('pulse controls (damage off) exit=' + $LASTEXITCODE)
-& $PS -NoProfile -ExecutionPolicy Bypass -File tooling\native\fullscreen-leg.ps1 -Tag ul108dmg -Board $Board -SshPort $SshPort -PageUrl $Url -Toggles 6 -PeriodMs 6000 2>&1 |
+& $PS -NoProfile -ExecutionPolicy Bypass -File tooling\native\fullscreen-leg.ps1 -Tag ul109dmg -Board $Board -SshPort $SshPort -PageUrl $Url -Toggles 6 -PeriodMs 6000 2>&1 |
   ForEach-Object { Add-Content -Path $log -Value ('    ' + ($_ -replace '\s+', ' ')) }
 L ('fullscreen leg (damage off) exit=' + $LASTEXITCODE)
 foreach ($p in @(& Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -EA SilentlyContinue | Where-Object { $_.CommandLine -match 'capture-com\.ps1' -and $_.CommandLine -match '-Resident' })) { Stop-Process -Id $p.ProcessId -Force -EA SilentlyContinue }
 
-foreach ($arm in @('ul106efs', 'ul108dmg')) {
+foreach ($arm in @('ul106efs', 'ul109dmg')) {
   $src = @(Get-ChildItem ('logs\' + $arm) -Filter '*.log' -EA SilentlyContinue) + @(Get-ChildItem 'logs' -Filter ($arm + '*.log') -EA SilentlyContinue)
   $lines = @($src | ForEach-Object { Select-String -Path $_.FullName -Pattern 'bars: |ramp|exponent|sound|band|glyph|audio|the driver at the stop:|verdict|FAIL|PASS' } | Select-Object -Last 4 | ForEach-Object { ($_.Line -replace '\s+', ' ') })
   Add-Content -Path 'logs\damage-ab.md' -Value ('- ' + $arm + ': ' + ($lines -join ' ;; '))
