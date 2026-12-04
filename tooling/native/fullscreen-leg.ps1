@@ -10,7 +10,7 @@
 # tooling/native/overlay-pixels.py: a red bar (no backdrop-filter), a green bar (with it), and magenta for the page being there.
 # -GlassOff repeats the run with Reduce Transparency on, which is the owner's suggested control for the invisible controls.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'fsleg', [int]$Toggles = 8, [int]$PeriodMs = 4000,
-       [int]$PollS = 4, [switch]$GlassOff, [string]$HarnessSha = '6ca2fe787a60e2ec65045b86b60046beca3fc549a3e24c4006ff01c92e295443',
+       [int]$PollS = 4, [switch]$GlassOff, [string]$PageUrl = '', [string]$HarnessSha = '6ca2fe787a60e2ec65045b86b60046beca3fc549a3e24c4006ff01c92e295443',
        [string]$OutDir = 'out\shots')
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
@@ -23,6 +23,9 @@ function Board([string]$c) { (Str (& ssh -n -p $SshPort -i $KEY -o StrictHostKey
 function BoardFile([string]$src, [string]$dst) { (& scp -P $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$UKH -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=15 $src "root@${Board}:$dst" 2>&1) -join ' ' }
 function PullFile([string]$src, [string]$dst) { (& scp -P $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$UKH -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=20 "root@${Board}:$src" $dst 2>&1) -join ' ' }
 function LedgerText { (Board 'sysctl -n machdep.piano_audio_ledger 2>&1 | tail -130') }
+# The pool the compositor allocates from, as the kernel counts it: a fullscreen transition that fills it is the same
+# shape as the 2026-11-30 loop, where the panel replayed three frames because BoAlloc returned NoMemory.
+function PoolText { ((Board 'sysctl -n machdep.piano_gpu_paged 2>&1 | head -2') -join ' ') -replace '\s+', ' ' }
 function LastMs { $max = 0; foreach ($tok in ((LedgerText) -split '\s+')) { if ($tok -match '^[0-9]+,[0-9]+,(?<ms>[0-9]+),') { $v = [long] $Matches['ms']; if ($v -gt $max) { $max = $v } } }; return $max }
 function Rows([long]$after) { @(((LedgerText) -split '\s+') | Where-Object { $_ -match '^[0-9]+,[0-9]+,' } | Where-Object { [long] ($_ -split ',')[2] -gt $after }) }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
@@ -42,16 +45,27 @@ L ('clearing stray players: ' + (Board 'pkill -f piano-fs-loop 2>/dev/null; pkil
 Start-Sleep -Seconds 6
 $base = LastMs
 L ('ledger clock at the start: newest record at ' + $base + ' ms')
+$pool0 = PoolText
+L ('gpu pool at the start: ' + $pool0)
 if ($GlassOff) {
   L ('glass before: ' + ((Board 'launchctl asuser 501 sudo -u piano defaults read com.apple.universalaccess reduceTransparency 2>&1 | tail -1') -join ''))
   L ('glass: ' + (Board 'launchctl asuser 501 sudo -u piano defaults write com.apple.universalaccess reduceTransparency -bool true'))
 }
 $fh = $false
-$url = 'file:///Users/Shared/video-overlay-repro.html?audio=piano-long.m4a&pause=' + [Math]::Min(9000, [int]($PeriodMs / 2))   # the clip parks so gop-shot takes a frame; the looping audio element keeps playing
+# By default the page is the repro: its clip parks so gop-shot will take a frame, and its looping audio element is the
+# sound the ledger grades. -PageUrl replaces it with something real (the owner's bilibili report is about a page that
+# streams over MSE, which no file in /Users/Shared is), in which case the page's own audio is the thing being graded and
+# reachability is checked first so a dead network is never read as a dead media stack.
+$url = 'file:///Users/Shared/video-overlay-repro.html?audio=piano-long.m4a&pause=' + [Math]::Min(9000, [int]($PeriodMs / 2))
+if ($PageUrl) {
+  $url = $PageUrl
+  L ('page: ' + $url + '; reachable: ' + ((Board ('curl -s -o /dev/null -m 12 -w "%{http_code} in %{time_total}s" "' + $url + '"')) -join ''))
+}
 L ('starting: ' + (Board ("rm -f /Users/Shared/$Tag-fs.txt; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-fs.txt -w ""$url"" -n $Toggles -p $PeriodMs -d $deadline > /Users/Shared/$Tag-fs.txt 2>&1 &' ; echo started") + ' (as the console user, so the window belongs to WindowServer)'))
 $started = Get-Date
 $shotTaken = $false; $shot = Join-Path $OutDir "$Tag-fs-fullscreen.png"; $verdict = 'PENDING'
 $stopsSeen = 0; $startsSeen = 0; $dl = @(); $marks = ''
+$named = $false
 while (((Get-Date) - $started).TotalSeconds -lt ($deadline + 40)) {
   Start-Sleep -Seconds $PollS
   $h = (Board "tail -6 /Users/Shared/$Tag-fs.txt 2>/dev/null") -replace '\s+', ' '
@@ -78,11 +92,27 @@ while (((Get-Date) - $started).TotalSeconds -lt ($deadline + 40)) {
     if ($startMs -gt 0 -and $stopMs -gt $startMs) { L ("the audio stream died (stop at $stopMs ms, this round started it at $startMs ms) while the window was still churning at [$mark]: this is the reported bug"); $verdict = 'FAIL'; break }
     L ("a stop record at $stopMs ms predates this round's start ($startMs ms): the previous round's teardown, not a regression")
   }
-  if ($h -match 'fs: done') { $verdict = 'PASS'; break }
+    if ($stopsSeen -gt 0 -and $running -and -not $named) {
+    # Name whoever told the output to stop, from the same window the stop record covers, rather than leaving it as a
+    # number in a ring buffer: coreaudiod's own lines and the media processes at that moment are the two that differ
+    # between "the page released its stream" and "the driver lost the graph".
+    $named = $true
+    L ('at the stop: ' + ((Board 'sysctl -n machdep.piano_audio_ledger 2>&1 | tail -4') -replace '\s+', ' '))
+    L ('coreaudiod around the stop: ' + ((Board 'log show --last 2m --style compact --predicate ''process == "coreaudiod"'' 2>&1 | tail -25') -replace '\s+', ' '))
+    L ('media processes at the stop: ' + ((Board 'ps -Ao pid,rss,comm 2>/dev/null | grep -iE ''WebContent|com.apple.CoreMedia|piano-fs-loop|afplay'' | head -8') -replace '\s+', ' '))
+  }
+if ($h -match 'fs: done') { $verdict = 'PASS'; break }
   if ($h -match 'fullscreen refused|display link refused') { L ("the harness could not do its job: " + ($h -replace '\s+',' ')) }
 }
 if ($verdict -eq 'PENDING') { $verdict = 'INCONCLUSIVE (no fs: done within the window)' }
 $done = (Board "tail -3 '/Users/Shared/$Tag-fs.txt'" 2>&1) -replace '\s+',' '
+$pool1 = PoolText
+L ('gpu pool at the end: ' + $pool1)
+$f0 = -1; $f1 = -1
+if ($pool0 -match 'fails=(\d+)') { $f0 = [long] $Matches[1] }
+if ($pool1 -match 'fails=(\d+)') { $f1 = [long] $Matches[1] }
+if ($f0 -ge 0 -and $f1 -gt $f0) { L ('the churn cost ' + ($f1 - $f0) + ' refused GPU allocations (fails ' + $f0 + ' to ' + $f1 + '): the pool is the limit, as in docs/results-2026-11-30-fullscreen-video-loops-three-frames-because-the-gpu-pool-is-full.md') }
+elseif ($f0 -ge 0 -and $f1 -eq $f0) { L ('no new refused GPU allocations across the churn (fails held at ' + $f0 + ')') }
 L ('harness finished: ' + $done)
 L ('presentation cadence seen by the client: ' + $(if ($dl.Count) { 'min ' + (($dl | Measure-Object -Minimum).Minimum) + ' median ' + [int](($dl | Sort-Object)[[int]($dl.Count/2)]) + ' max ' + (($dl | Measure-Object -Maximum).Maximum) + ' over ' + $dl.Count + ' beats' } else { 'no beats' }))
 if ($GlassOff) { L ('glass restored: ' + (Board 'launchctl asuser 501 sudo -u piano defaults delete com.apple.universalaccess reduceTransparency 2>&1 | tail -1')) }
