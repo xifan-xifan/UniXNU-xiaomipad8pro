@@ -69,6 +69,7 @@
 #include "ByteRing.h"
 #include "HidInput.h"
 #include "HidDescriptors.h"   // package/PianoKeyboard: the keyboard (+ consumer) and pointer report descriptors, shared
+#include "ResetDoor.h"   // the console reset's backstop decision, host-tested in tests/reset_door_host.cpp
 #include "UsbNet.h"           // the network function's macOS side (PianoUsbNet.cpp)
 #include "PianoBacklightClient.h"   // package/PianoBacklight: brightness keys to the backlight (piano-backlight-keys=1)
 #include "UsbIdle.h"          // the USB thread's wait tiers
@@ -106,6 +107,17 @@ int cdevsw_setkqueueok(int, const struct cdevsw *, int);
 // The kernel's sysctl by name (bsd/kern/kern_newsysctl.c), as PianoPolicy uses it: k27 0069's machdep.piano_restart_started, by name,
 // so this kext still links and runs with a kernel that lacks it.
 int kernel_sysctlbyname(const char *name, void *oldp, size_t *oldlenp, void *newp, size_t newlen);
+
+// The Gunyah watchdog's owner (k27 0063, osfmk/arm64/piano_pm.h) and the freeze that keeps every other keeper off it
+// (k27 0080), plus the restart's failover clock (k27 0079-0084). The KC builder resolves these by name, which is how
+// PianoTouch calls the idle latency hold; unlike the sysctl above they are not looked up at run time, so this kext now
+// needs a kernel with 0079 or newer, which is what the 27.3 line boots.
+bool piano_watchdog_hold(uint32_t who);
+void piano_watchdog_ping(void);
+bool piano_watchdog_enabled(void);
+uint32_t piano_watchdog_holders(void);
+void piano_watchdog_freeze_pings(bool freeze);
+void piano_restart_failover_arm(const char *who);
 }
 
 class PianoUsbHID;   // the HID input devices (piano-usb-hid=1), below
@@ -859,6 +871,10 @@ void execute(const char *line)
       if (err) { cprintf("reset fastboot: SDAM write failed (%d); not restarting\n", err); return; }
       cprintf("restart reason: bootloader (ABL fastboot after this reset)\n");
     }
+    /* Ask the kernel for its own failover clock before the platform is asked: it holds the watchdog, freezes every keeper
+       and prints its reason, including the three ways it declines (0084). A restart the platform does take never waits on
+       that clock, because the watchdog counts 32 s from the last pet and this line is the last pet. */
+    piano_restart_failover_arm("usb-console reset");
     cprintf("restarting\n");
     IOSleep(200);
     // Every reboot of the 27.3 line ends in IOPlatformExpert's "Halt/Restart Timed Out" panic 30 s later, and PianoWifi's halt
@@ -868,6 +884,18 @@ void execute(const char *line)
     const int rc = PEHaltRestart(kPERestartCPU);
     IOLog("PianoDwc3: reset: PEHaltRestart returned %d after %llu ms: the shutdown notifications are done and the platform did "
           "not restart\n", rc, (unsigned long long)((nowNs() - began) / 1000000ull));
+    /* Reaching here is the refusal: a restart the platform took never comes back. Take the watchdog the kernel's clock
+       could not (its clock is armed once per boot, and an arm that declines leaves no deadline), freeze every keeper so a
+       periodic ping cannot hide the stall, and say on the console what now owns this boot's last 32 s. */
+    const resetdoor::Decision backstop = resetdoor::decide(piano_watchdog_enabled(), piano_watchdog_holders(), true);
+    cprintf("reset backstop: %s\n", backstop.why);
+    if (backstop.action == resetdoor::Action::take) {
+      piano_watchdog_hold(resetdoor::kRestartHolder);
+      piano_watchdog_freeze_pings(true);
+      if (backstop.ping) piano_watchdog_ping();
+      cprintf("reset backstop: watchdog %s with holders %#x: the bite ends this boot 32 s after the last pet at the latest\n",
+              piano_watchdog_enabled() ? "held" : "unavailable", piano_watchdog_holders());
+    }
   } else if (word(s, "panic")) {
     panic("PianoDwc3: panic requested on the USB console");
   } else if (*s) {
