@@ -389,6 +389,11 @@ $gArm = @(GrabFiles ('logs\' + $Stem + '*-glass*-fsleg.log') 'animation buckets:
 $gstill = @(GrabFiles ('logs\' + $Stem + '*-glass*-fsleg.log') 'glass arm did not land')
 $gland = @(GrabFiles ('logs\' + $Stem + '*-glass*-fsleg.log') 'glass arm landed')
 Add 'the same churn with the glass effect on and off' $(if ($gstill) { 'missing' } elseif ($gland) { 'evidence' } elseif ($gArm) { 'evidence' } else { 'missing' }) ((@($gArm | Select-Object -Last 3) + $gstill + $gland) | Select-Object -Last 4)
+# The fence wait's own arm, because it is the one knob on the flip path a host can move without a reflash: legacy sleep versus
+# the system-critical deadline sleep, same churn. A refused arm (no OID on this boot) is not evidence either way.
+$fArm = @(GrabFiles ('logs\' + $Stem + '*-fence*-fsleg.log') 'animation: |animation buckets: ')
+$fRef = @(GrabFiles ('logs\' + $Stem + '*-fence*-fsleg.log') 'fence arm refused')
+Add 'the churn with the fence wait legacy and deadline-based' $(if ($fRef) { 'missing' } elseif ($fArm) { 'evidence' } else { 'missing' }) ((@($fArm | Select-Object -Last 2) + $fRef) | Select-Object -Last 3)
 # 2026-12-04: the bar that only shows under the pointer has two delivery paths behind it, and the flip
 # A/B says which one loses it. Correct pixels cannot depend on whether PianoDpu or the copier put the
 # frame up, so both arms passing is the row and one arm failing names the path instead of the mood.

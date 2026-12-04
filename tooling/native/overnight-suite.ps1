@@ -61,7 +61,7 @@ if ($Legs -in @('all')) {
   # -Ramp), the fullscreen animation's frames beside the audio ledger. Leaving them out of the suite is how a choppiness or a
   # mute regression came to be something only the owner noticed. daily-checks keeps the 09:00-22:00 gate on the legs that
   # make sound, so a suite that runs past ten simply logs them as skipped.
-  $argv_ = @('-Tag', ($Prefix + '-daily'), '-SshPort', "$SshPort", '-Audio', '-Pulse', '-Fullscreen', '-Ramp', '-Controls', '-FlipAB', '-GlassAB', '-Backdrop')
+  $argv_ = @('-Tag', ($Prefix + '-daily'), '-SshPort', "$SshPort", '-Audio', '-Pulse', '-Fullscreen', '-Ramp', '-Controls', '-FlipAB', '-GlassAB', '-Backdrop', '-FenceAB')
   if ($Board) { $argv_ += @('-Board', $Board) }
   L 'daily instruments start'
   $rc = OneLeg (Join-Path $D 'tooling\native\daily-checks.ps1') $argv_

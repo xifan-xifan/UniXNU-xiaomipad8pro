@@ -5,7 +5,7 @@
 # -Audio picks the two legs that make sound; the owner's quiet hours still hold them. -NowAudio is the owner saying out loud
 # that sound is fine right now, and it is the only way to run them outside 09:00-22:00.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'daily', [switch]$Audio, [switch]$NowAudio,
-      [switch]$Fullscreen, [switch]$Pulse, [switch]$Ramp, [switch]$Controls, [switch]$FlipAB, [switch]$GlassAB, [switch]$Backdrop, [int]$Toggles = 6)
+      [switch]$Fullscreen, [switch]$Pulse, [switch]$Ramp, [switch]$Controls, [switch]$FlipAB, [switch]$GlassAB, [switch]$Backdrop, [switch]$FenceAB, [int]$Toggles = 6)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
@@ -407,6 +407,18 @@ if ($Fullscreen) {
           '; sound ' + (($aSound -replace '^.*\| ', '') -replace '^\s*', '') + '; ' + (($aLand -replace '^\s*', '') -replace '^.*\| ', ''))
       }
     } else { L 'glass A/B: not asked for (-GlassAB)' }
+    # The fence wait is the flip path's one runtime knob, so this arm costs no reflash and changes one thing: the legacy sleep
+    # versus the system-critical deadline sleep while the same churn runs. The choppiness the owner reports is a queue, and how
+    # fast the display thread comes back after the GPU retires is what the two arms separate. It makes sound like the churn does,
+    # so it stays inside the same quiet-hours gate.
+    if ($FenceAB) {
+      $nTag = $Tag + '-fence'
+      Remove-Item ('logs\' + $nTag + '-fence*-fsleg.log') -ErrorAction SilentlyContinue
+      $fout = @((& tooling\native\fullscreen-leg.ps1 -Board $Board -SshPort $SshPort -Tag $nTag -Toggles $Toggles -PeriodMs 6000 -FenceAB 2>&1))
+      $hits = @($fout | Where-Object { ($_ -join '') -match 'fencelegacy|fencedeadline|refused' })
+      if (-not $hits) { L 'fence A/B: UNKNOWN - the arm printed no per-arm line, so neither side was measured' }
+      foreach ($fl in $hits) { L ('fence A/B ' + ((($fl -join '') -replace '\s+', ' ').Trim())) }
+    } else { L 'fence A/B: not asked for (-FenceAB)' }
   }
 } else { L 'fullscreen leg: not asked for (-Fullscreen)' }
 

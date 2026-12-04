@@ -101,3 +101,14 @@ owner notices.
 - The late-completion mechanism (`DpuFlip` `waitLatch()` blocking the swap thread, `package/PianoDpu/DpuFlip.cpp:382`) is a code
   change, and `docs/results-2026-12-04-the-flip-path-latches-two-thirds-of-the-vsyncs-and-the-copy-path-halves-again.md` says so
   itself: the flicker has to be caught while it is on the panel before a code change is worth a flash. Left as-is on purpose.
+
+## 2026-12-04 21:4x correction: the fence knob exists on this unit, and the arm is built
+
+The note above ("two runtime knobs checked") got the fence control wrong: fences default to **on** (`NativeGopDisplay.cpp:920`),
+the boot line does carry `piano-dpu=2 piano-dpu-flip=4`, and captured boots print `120 Hz GPU fence poll:
+machdep.native_gop_fence_deadline=0 (root writes 0/1)`. The ADT grep that "showed" the opposite was reading a place that does
+not hold the whole boot line, so its silence proved nothing. Consequence: the choppiness has a runtime single-variable arm, and it
+is now wired - `fullscreen-leg -FenceAB` (refuses when the OID is missing or the write does not read back, puts the value back),
+`daily-checks -FenceAB`, asked for by `overnight-suite`, rowed in `acceptance-summary`, pinned by
+`tooling/native/tests/test-fence-arm.ps1`. Full write-up:
+`docs/results-2026-12-04-the-installed-set-does-register-the-fence-deadline-oid-so-the-choppiness-has-a-runtime-arm.md`.

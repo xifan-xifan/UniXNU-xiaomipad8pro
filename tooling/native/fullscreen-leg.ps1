@@ -11,7 +11,7 @@
 # -GlassOff repeats the run with Reduce Transparency on, which is the owner's suggested control for the invisible controls.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'fsleg', [int]$Toggles = 8, [int]$PeriodMs = 4000,
        [int]$PollS = 4, [switch]$GlassOff, [string]$PageUrl = '', [string]$HarnessSha = '',
-       [double]$ClickFx = -1, [double]$ClickFy = -1, [switch]$GlassAB, [string]$OutDir = 'out\shots')
+       [double]$ClickFx = -1, [double]$ClickFy = -1, [switch]$GlassAB, [switch]$FenceAB, [int]$FenceMode = -1, [string]$OutDir = 'out\shots')
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 # The recorded build of the harness, so a leg that reports a number always says which instrument made it.
@@ -51,6 +51,30 @@ if ($GlassAB) {
   if ($d.Changed -eq 0) { Write-Output ($script:GlassStillText + ': the two arms' + [char]39 + ' frames match pixel for pixel, so the glass effect was never compared with anything (' + $d.Line + '; ' + ($prefs -join '; ') + ')') }
   elseif ($d.Changed -lt 0) { Write-Output ($script:GlassStillText + ': no frame pair to compare (' + $d.Line + ')') }
   else { Write-Output ($script:GlassLandedText + ': ' + $d.Changed + ' sampled pixels differ between the arms (' + $d.Line + '); ' + ($prefs -join '; ')) }
+  exit 0
+}
+if ($FenceAB) {
+  # The one part of the flip path with a runtime switch, so this arm needs no reflash and changes one thing: the fence a swap
+  # waits for is either waited on in the legacy sleep or with a system-critical sleep of up to 1 ms and no requested leeway
+  # (machdep.native_gop_fence_deadline, NativeGopDisplay.cpp:1162, docs/drivers/native-gop-display.md). The owner's choppiness
+  # is the queue in front of a frame, and how promptly the display thread comes back after the GPU retires is exactly the
+  # difference the two arms take. A boot without the OID refuses inside each arm rather than printing two identical profiles.
+  foreach ($arm in @(@('fencelegacy', 0), @('fencedeadline', 1))) {
+    $args3 = @('-Board', $Board, '-SshPort', $SshPort, '-Tag', ($Tag + '-' + $arm[0]), '-Toggles', $Toggles, '-PeriodMs', $PeriodMs,
+               '-PollS', $PollS, '-OutDir', $OutDir, '-FenceMode', $arm[1])
+    if ($PageUrl) { $args3 += @('-PageUrl', $PageUrl) }
+    if ($ClickFx -ge 0) { $args3 += @('-ClickFx', $ClickFx, '-ClickFy', $ClickFy) }
+    if ($HarnessSha) { $args3 += @('-HarnessSha', $HarnessSha) }
+    & (Join-Path $PSScriptRoot 'fullscreen-leg.ps1') @args3 | Out-Null
+  }
+  foreach ($arm in @('fencelegacy', 'fencedeadline')) {
+    $t3 = 'logs' + $Tag + '-' + $arm + '-fsleg.log'
+    if (-not (Test-Path $t3)) { Write-Output ($arm + ': no log at ' + $t3); continue }
+    $stall3 = @(Select-String -Path $t3 -Pattern 'fence arm refused').Count
+    $set3 = ((Select-String -Path $t3 -Pattern 'fence arm: ') | Select-Object -First 1).Line
+    $line3 = ((Select-String -Path $t3 -Pattern 'animation: ') | Select-Object -Last 1).Line
+    Write-Output ($arm + ' -> ' + (($set3 -replace '\s+', ' ').Trim()) + ' ;; ' + (($line3 -replace '\s+', ' ').Trim()) + $(if ($stall3) { ' ;; REFUSED' } else { '' }))
+  }
   exit 0
 }
 $KEY = 'retained\backups\usb-dev-key\dev2'
@@ -159,6 +183,27 @@ if ($GlassOff) {
   $glassBefore = GlassPrefRead { param($c) Board $c }
   L ('glass before: ' + $glassBefore)
   GlassPrefApply { param($c) Board $c } 1 | ForEach-Object { L $_ }
+}
+# The fence arm, applied before the churn so the whole run sits inside one setting, and put back at the end. The OID exists
+# only on the 120 Hz flip path with GPU fences enabled, so a boot that has not registered it is refused here rather than
+# measured twice - the lesson of the ul49 defer arm, whose verdict came from a knob the running code had already overwritten.
+$fenceBefore = ''
+if ($FenceMode -ge 0) {
+  $read = ((Board 'sysctl -n machdep.native_gop_fence_deadline 2>&1') -join ' ')
+  if ($read.Trim() -notmatch '^[01]$') {
+    L ('fence arm refused: ' + (($read -replace '\s+', ' ').Trim()) + ' - this boot has no deadline control, so the two arms would be one measurement twice')
+    Board 'pkill -f ''[p]iano-fs-loop'' 2>/dev/null; echo stopped' | Out-Null
+    exit 1
+  }
+  $fenceBefore = $read.Trim()
+  $wrote = ((Board ('sysctl -w machdep.native_gop_fence_deadline=' + $FenceMode + ' 2>&1')) -join ' ')
+  $back = ((Board 'sysctl -n machdep.native_gop_fence_deadline 2>&1') -join ' ').Trim()
+  L ('fence arm: was ' + $fenceBefore + ', wrote ' + $FenceMode + ' (' + (($wrote -replace '\s+', ' ').Trim()) + '), reads back ' + $back)
+  if ($back -ne [string]$FenceMode) {
+    L ('fence arm refused: the sysctl still reads ' + $back + ' after writing ' + $FenceMode + ', so nothing was armed')
+    Board 'pkill -f ''[p]iano-fs-loop'' 2>/dev/null; echo stopped' | Out-Null
+    exit 1
+  }
 }
 $fh = $false
 # By default the page is the repro: its clip parks so gop-shot will take a frame, and its looping audio element is the
@@ -311,6 +356,7 @@ if ($gpuSamples.Count) {
 }
 L ('presentation cadence seen by the client: ' + $(if ($dl.Count) { 'min ' + (($dl | Measure-Object -Minimum).Minimum) + ' median ' + [int](($dl | Sort-Object)[[int]($dl.Count/2)]) + ' max ' + (($dl | Measure-Object -Maximum).Maximum) + ' over ' + $dl.Count + ' beats' } else { 'no beats' }))
 if ($GlassOff) { GlassPrefRestore { param($c) Board $c } $glassBefore | ForEach-Object { L $_ } }
+if ($FenceMode -ge 0 -and $fenceBefore -match '^[01]$') { L ('fence arm: putting back ' + $fenceBefore + ' (' + (((Board ('sysctl -w machdep.native_gop_fence_deadline=' + $fenceBefore + ' 2>&1')) -join ' ') -replace '\s+', ' ') + ')') }
 if ($shotTaken -and (Test-Path $shot)) { L ('bars: ' + ((python tooling\native\overlay-pixels.py $shot 2>&1) -join ' ')) }
 # The animation, in the instrument's own words. `fs: transition` is the ask-to-notification span with the frames the panel
 # actually got; `fs: profile` is the same window in 100 ms buckets against its own median, which is the machine's refresh
