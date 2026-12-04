@@ -1,3 +1,11 @@
+## 2026-12-05 07:5x 全屏切换为什么卡，源码里已经写着答案：WebKit 只被允许 AVC，HEVC 全走 VTDecoderXPCService 软解；这轮把它变成校验行
+
+- 上游、Mac 构建树、开关工具链先体检：`upstream/main` 就是我们的 merge-base（`5ba8df86`），没有待合改动；Mac 那 13 行比 HEAD 旧的工具文本确认无需捞回；`tooling/switch` 在两台机器上与 HEAD 逐字节相同，`bash tooling/switch/run-tests.sh` 在 Mac 上 **ALL SWITCH HOST TESTS PASS**（bootflag 29 项、sign-props、sysctl 后端、SDAM 1558 项）——双向切换的软件那一半现在是绿的。
+- 顺手跑掉三套驱动 host suite（Mac）：`run-bringup-host.sh`、`package/common/tests/run.sh`、`package/include/tests/run.sh`（`gpu_preset_host: all passed (25 checks)`）。
+- 卡顿有一条有源码依据的解释：`PianoVideoVTHost.cpp:732-737`（LT-B5）对 `com.apple.WebKit` 只发 AVC 那一枚 inventory，HEVC 交给 `VTDecoderXPCService` 软解，并且注释写明decline 时**没有进程内回退**；`kHevcMaxLevel=120`/1920x1080 的资格边界在 `PianoVideoCodec.h:10`，`docs/results-2026-11-29…` 已量过 4K 被格式准入拦下。bilibili 在 Safari 里挑 HEVC 就是软解，与"切全屏动画卡、来回切几次更糟"对得上。
+- 已接线（host 全绿，等上机）：`tooling/native/video-path.ps1` 把内核那两行（`V9d: HEVC decline` / `V9: inventory version6 avc1`）判成一条 `video codec path:`；`element-fullscreen-round.ps1` 先记串口抓取的位置、按本轮窗口写这行；验收表新增 `the page video is decoded natively, not by the software decoder`；`tests/test-video-path.ps1` 11 条钉住两种判决、两种空输入、以及"PASS 句子里也含 decline 这个词"这个坑。合成日志实测：decline 那臂 FAIL 进 OPEN 列表，native 那臂 `| PASS |`。
+- 机主要做的仍然只有一件事：长按电源 15–20 s。fastboot 一到就自动刷 ul122、跑整套、白天补音频腿，全屏那条腿会顺带给出这轮到底在软解还是硬解。
+
 ## 2026-12-05 07:3x 板子还停着，就把能钉的先钉死：ul122 的源码与主机全绿的这一份逐字节相同；玻璃那条猜测有了机制解释
 
 - 校验清单跑了一遍权威入口：Windows 侧没有可用的 `scripts/ci/self-tests.py`（`os.killpg` 是 POSIX），所以按目录跑了 `tooling/native/tests` 全部 39 项——38 绿，唯一的红 `test_mic_diag.py` 是 `self-tests.skip` 里记了 `ARGS` 的取参检查器（要 recorded fixture），不是回归。

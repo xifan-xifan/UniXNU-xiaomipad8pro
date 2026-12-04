@@ -16,7 +16,8 @@ param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'ef
       [int]$Toggles = 6, [int]$PeriodMs = 6000, [int]$HoldMs = 90, [int]$SampleS = 8, [switch]$GlassAB, [switch]$GlassOff,
       [string]$OutDir = 'out\shots')
 $ErrorActionPreference = 'Continue'
-. (Join-Path $PSScriptRoot 'glass-arm.ps1')   # one arm, one shared verdict line
+. (Join-Path $PSScriptRoot 'glass-arm.ps1')   # one arm, one shared verdict line
+. (Join-Path $PSScriptRoot 'video-path.ps1')   # which decoder the page's video is actually on
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
 $UKH = Join-Path $env:TEMP 'piano-known-hosts'
@@ -55,6 +56,11 @@ $ping = (Board 'echo PING_OK')
 if ($ping -notmatch 'PING_OK') { Write-Output ('no ssh on ' + $Board); exit 4 }
 $oid = (Board 'sysctl -w machdep.piano_touch_inject= 2>&1 | head -1')
 L "=== element-fullscreen round $Tag on ${Board}: $Toggles presses at fraction $Fx,$Fy (period $PeriodMs ms, $SampleS s of presentations each) ==="
+# Where the console capture stands before the presses, so the decoder verdict below quotes this round and not the boot.
+$consDir = 'logs\usb-console'
+$roundStart = Get-Date
+$consFile = @(Get-ChildItem $consDir -Filter '*.log' -Recurse -EA SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1)
+$consMark = if ($consFile.Count) { @{ Path = $consFile[0].FullName; Offset = [long]$consFile[0].Length } } else { $null }
 if ($oid -match 'unknown oid|does not exist|not supported') {
   L ('REFUSE: no machdep.piano_touch_inject on this boot (' + $oid + '). This round needs the diagnostic set piano-touch-inject=1 (out/persistent/ul106-touchinject.img); everywhere else a page cannot take the Space from a scripted client at all.')
   exit 3
@@ -136,3 +142,19 @@ if ($minima.Count) {
 if ($GlassOff) { GlassPrefRestore { param($c) Board $c } $glassBefore | ForEach-Object { L $_ } }
 L ('done: ' + $verdict)
 Write-Output ('element-fullscreen round ' + $Tag + ': ' + $verdict + ' - log logs\' + $Tag + '-efsround.log')
+
+# Which decoder the page was on while it churned. The kernel offered WebKit AVC only (LT-B5), so a stream the page asks for
+# in HEVC declines and lands on VTDecoderXPCService, which is a second possible cause of the same choppiness the display
+# path was blamed for. Quoted from the console since the presses started.
+$since = @()
+if ($consMark -and (Test-Path $consMark.Path)) {
+  try {
+    $fs = [IO.File]::OpenRead($consMark.Path); $null = $fs.Seek($consMark.Offset, [IO.SeekOrigin]::Begin)
+    $sr = New-Object IO.StreamReader($fs); $since = @($sr.ReadToEnd() -split "`n"); $sr.Close(); $fs.Close()
+  } catch { L ('the console segment moved under this round: ' + $_.Exception.Message) }
+}
+foreach ($f in @(Get-ChildItem $consDir -Filter '*.log' -Recurse -EA SilentlyContinue | Where-Object { (-not $consMark -or $_.FullName -ne $consMark.Path) -and $_.LastWriteTime -ge $roundStart })) {
+  $since += @(Get-Content $f.FullName -EA SilentlyContinue)
+}
+$vp = Grade-VideoPath $since
+L $vp.Line

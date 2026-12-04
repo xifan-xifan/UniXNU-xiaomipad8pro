@@ -5,6 +5,7 @@ param([Parameter(Mandatory=$true)][string]$Prefix, [string]$Set = '', [string]$O
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $D
+. (Join-Path $PSScriptRoot 'video-path.ps1')   # the decoder row below grades the words the round wrote
 $Prefixes = @($Prefix -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if (-not $Prefixes.Count) { $Prefixes = @($Prefix) }
 # The legs are named per group (ul42colds, ul42hard, ul42sw2) while one record covers a whole installed set, so a record may
@@ -338,6 +339,13 @@ $elast = $eef | Select-Object -Last 1
 $es = 'missing'
 if ($elast -match 'done: PASS') { $es = 'PASS' } elseif ($elast -match 'done: FAIL') { $es = 'FAIL' }
 Add 'the real page survives its own fullscreen presses' $es @($eef | Select-Object -Last 3)
+
+# And which decoder that page was churning. The inventory line and the decline line come from the same driver, so this row
+# separates "the display path is slow" from "the page asked for HEVC and got the software decoder".
+$vp = @(GrabFiles ('logs\' + $Stem + '*-efsround.log') 'video codec path: ')
+$vplast = $vp | Select-Object -Last 1
+$vs = Grade-VideoRow $vplast
+Add 'the page video is decoded natively, not by the software decoder' $vs @($vp | Select-Object -Last 2)
 
 # Whether a control's alpha survives compositing, as a coverage ratio and an exponent rather than as a complaint about glass.
 $rc = @(GrabFiles ('logs\' + $Stem + '*-daily.log') 'control alpha coverage: ')
