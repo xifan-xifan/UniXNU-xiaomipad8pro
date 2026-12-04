@@ -16,6 +16,7 @@ param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'ef
       [int]$Toggles = 6, [int]$PeriodMs = 6000, [int]$HoldMs = 90, [int]$SampleS = 8, [switch]$GlassAB, [switch]$GlassOff,
       [string]$OutDir = 'out\shots')
 $ErrorActionPreference = 'Continue'
+. (Join-Path $PSScriptRoot 'glass-arm.ps1')   # one arm, one shared verdict line
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
 $UKH = Join-Path $env:TEMP 'piano-known-hosts'
@@ -63,7 +64,7 @@ $flipLine = ''
 $cons = Get-ChildItem logs\usb-console -Filter '*.log' -Recurse -EA SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if ($cons) { $flipLine = ((Select-String -Path $cons.FullName -Pattern 'orientation: flip X (0|1), Y (0|1)' | Select-Object -Last 1).Line -replace '\s+', ' ') }
 L ('the driver flips as: ' + $(if ($flipLine) { $flipLine } else { 'not on the newest console log; a wrong press point shows up as nothing moving' }))
-if ($GlassOff) { L ('reduceTransparency: ' + (Board 'launchctl asuser 501 sudo -u piano defaults write com.apple.universalaccess reduceTransparency -bool true 2>&1 | tail -1')) }
+if ($GlassOff) { $glassBefore = GlassPrefRead { param($c) Board $c }; L ('glass before: ' + $glassBefore); GlassPrefApply { param($c) Board $c } 1 | ForEach-Object { L $_ } }
 L ('page: ' + $Url + '; reachable: ' + ((Board ('curl -s -o /dev/null -m 12 -w "%{http_code} in %{time_total}s" "' + $Url + '"')) -join ''))
 L ('opening it in Safari: ' + (Board ('launchctl asuser 501 sudo -u piano open -a Safari "' + $Url + '" 2>&1 | tail -1') + '; Safari pid ' + ((Board 'pgrep -x Safari | head -1') -join '')))
 Start-Sleep -Seconds 20
@@ -130,6 +131,6 @@ if ($minima.Count) {
   $allmed = 0; $nums2 = @(); foreach ($m in $minima) { $nums2 += $m }
   L ('round: ' + $minima.Count + ' presses, worst one-second presentation count ' + $worst + ' (a second with nothing new on the panel reads as a low number here; compare the two arms of -GlassAB)')
 }
-if ($GlassOff) { L ('glass restored: ' + (Board 'launchctl asuser 501 sudo -u piano defaults delete com.apple.universalaccess reduceTransparency 2>&1 | tail -1')) }
+if ($GlassOff) { GlassPrefRestore { param($c) Board $c } $glassBefore | ForEach-Object { L $_ } }
 L ('done: ' + $verdict)
 Write-Output ('element-fullscreen round ' + $Tag + ': ' + $verdict + ' - log logs\' + $Tag + '-efsround.log')

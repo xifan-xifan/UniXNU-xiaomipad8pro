@@ -17,6 +17,7 @@ param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'pu
        [string]$HarnessSha = '',
        [string]$OutDir = 'out\shots')
 $ErrorActionPreference = 'Continue'
+. (Join-Path $PSScriptRoot 'glass-arm.ps1')   # one arm, one shared verdict line
 Set-Location (Join-Path $PSScriptRoot '..\..')
 # Which build of the harness this leg expects, from the file the build step writes.
 if (-not $HarnessSha) { $HarnessSha = (Get-Content 'out\fs-loop\piano-fs-loop.sha256' -EA SilentlyContinue).Trim() }
@@ -63,9 +64,9 @@ Start-Sleep -Seconds $SettleS
 
 $glassBefore = 'unset'
 if ($GlassOff) {
-  $glassBefore = ((Board 'launchctl asuser 501 sudo -u piano defaults read com.apple.universalaccess reduceTransparency 2>&1 | tail -1') -join '').Trim()
-  L ('glass: reduceTransparency was ' + $glassBefore + ', setting it to 1')
-  Board 'launchctl asuser 501 sudo -u piano defaults write com.apple.universalaccess reduceTransparency -bool true' | Out-Null
+  $glassBefore = GlassPrefRead { param($c) Board $c }
+  L ('glass: reduceTransparency was ' + $glassBefore)
+  GlassPrefApply { param($c) Board $c } 1 | ForEach-Object { L $_ }
 }
 
 # The burst goes over the wire once: the board takes every shot itself, so the phase coverage does not depend on ssh
@@ -77,12 +78,12 @@ L ('harness at the end of the burst: ' + ((Board "tail -3 /Users/Shared/$Tag-pul
 L ('pulled: ' + (PullDir ("root@${Board}:$dir/*.png") $OutDir))
 $local = @(Get-ChildItem (Join-Path $OutDir "$Tag-*.png") -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { $_.FullName })
 L ('shots on disk: ' + $local.Count + ' of $Shots asked for')
-if ($local.Count -eq 0) { L 'verdict: FAIL - gop-shot took nothing, so the panel could not be read this round'; exit 1 }
+if ($local.Count -eq 0) { L 'verdict: FAIL - gop-shot took nothing, so the panel could not be read this round'; if ($GlassOff) { GlassPrefRestore { param($c) Board $c } $glassBefore | ForEach-Object { L $_ } }; exit 1 }
 L (Str (& python 'tooling\native\pulse-controls.py' $(if ($Ramp) { '--ramp' }) $local 2>&1))
 L ('dpu at the end: ' + ((Board 'sysctl -n machdep.piano_dpu_snapshot 2>&1 | head -3') -join ' '))
 
 if ($GlassOff) {
-  if ($glassBefore -match '^[01]$') { L ('glass: restored to ' + (Board ('launchctl asuser 501 sudo -u piano defaults write com.apple.universalaccess reduceTransparency -int ' + $glassBefore)).Trim()) }
+  GlassPrefRestore { param($c) Board $c } $glassBefore | ForEach-Object { L $_ }
   else { L 'glass: left as set, the session had no prior value to put back' }
 }
 Board 'pkill -f ''[p]iano-fs-loop'' 2>/dev/null; echo stopped' | Out-Null

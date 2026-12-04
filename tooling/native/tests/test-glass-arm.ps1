@@ -5,7 +5,7 @@
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..\..\..')
 Add-Type -AssemblyName System.Drawing
-foreach ($f in @('tooling/native/fullscreen-leg.ps1', 'tooling/native/overlay-controls-check.ps1')) {
+foreach ($f in @('tooling/native/fullscreen-leg.ps1', 'tooling/native/overlay-controls-check.ps1', 'tooling/native/element-fullscreen-round.ps1', 'tooling/native/pulse-controls-check.ps1')) {
   if ((Get-Content $f -Raw) -notmatch 'glass-arm\.ps1') { throw ($f + ' no longer uses the shared glass arm, so its verdict line is its own again') }
 }
 $helper = [IO.File]::ReadAllText('tooling/native/glass-arm.ps1')
@@ -16,6 +16,8 @@ if ($helper -notmatch 'img-diff-bbox\.ps1') { throw 'the landing proof has to co
 if ($leg -notmatch 'GlassPrefApply \{ param\(\$c\) Board \$c \} 1') { throw 'the leg no longer applies the arm through the shared helper' }
 if ($leg -notmatch 'GlassPrefRestore \{ param\(\$c\) Board \$c \} \$glassBefore') { throw 'every leg has to put the old value back' }
 if ($overlay -notmatch 'GlassLandingLine') { throw 'the controls round no longer says whether its two frames were two settings' }
+if (([regex]::Matches([IO.File]::ReadAllText('tooling/native/pulse-controls-check.ps1'), 'GlassPrefRestore')).Count -lt 2) { throw 'the pulse leg has a FAIL exit between the write and the restore, so it can leave the session with the setting flipped' }
+if (([regex]::Matches([IO.File]::ReadAllText('tooling/native/element-fullscreen-round.ps1'), 'GlassPrefRestore')).Count -lt 1) { throw 'the element round no longer puts the value back' }
 if ($acc -notmatch 'glass arm did not land') { throw 'the table no longer treats a dud pair as an arm that never ran' }
 if ($acc -notmatch 'a silence after a fullscreen stop does not hold for the boot') { throw 'the heal row is gone' }
 . (Join-Path $PSScriptRoot '..\glass-arm.ps1')
