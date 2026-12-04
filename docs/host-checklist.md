@@ -99,3 +99,22 @@ include RAM display, audio and IR checks alongside installed observations.
 | Working tree | `git status --short` and `git diff --check` | The checks leave the initial tracked status unchanged and report no new whitespace errors. |
 
 Record outcomes in `"$R/SUMMARY.md"` and include the local session directory when handing the results back.
+
+## Controls drawn over a playing video, and the sound that has to survive it
+
+The bilibili report of 2026-12-04 is two-fold: the player's white controls stay invisible until the pointer is moved onto them, and
+after a few fullscreen in-and-out toggles the sound stops while the picture keeps moving. The windowed half of both is now a machine
+check - `tooling/native/overlay-controls-check.ps1 -Tag overlayNN [-PauseMs 0] [-Fullscreen] [-GlassOff]` stages
+`tooling/native/assets/video-overlay-repro.html`, parks the clip so `gop-shot` will take a frame, and grades the red bar
+(no `backdrop-filter`) against the green bar (with it) with `tooling/native/overlay-pixels.py`; it passed on both shapes
+(`docs/results-2026-12-04-the-page-keeps-its-own-bars-over-the-clip-and-one-long-stream-survives-five-video-windows.md`).
+The audio half is `tooling/native/fullscreen-audio-round.ps1`, which runs one long stream through several AVPlayer video windows and
+reads `machdep.piano_audio_ledger`; it passed too, so neither failure reproduces without the fullscreen transition itself.
+
+What still needs eyes and a finger, because WebKit will not enter fullscreen without a gesture and this board answers `System Events`
+with an Apple event timeout (-1712):
+
+* Open the repro page and enter fullscreen by hand (`ctrl-cmd-f`, or the player's own button), then say whether the white squares and
+  the icon rows in both bars are visible with the clip playing, and whether the `-GlassOff` run looks different.
+* Open bilibili, play with sound, and toggle fullscreen six times: say the exact toggle count at which the sound stops. Run
+  `tooling/native/fullscreen-audio-round.ps1` at the same time and its ledger lines will show whether the kernel was told to stop.

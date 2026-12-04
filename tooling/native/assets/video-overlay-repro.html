@@ -1,0 +1,45 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;background:#5a5a6a;font:22px -apple-system;color:#fff}
+.wrap{position:relative;width:900px;margin:20px auto}
+video{width:900px;display:block;background:#000}
+.bar{position:absolute;left:0;right:0;height:64px;display:flex;align-items:center;gap:20px;padding:0 18px;color:#fff}
+.top{top:0;background:rgb(255,0,0)}
+.bot{bottom:0;background:rgba(0,220,0,.75);backdrop-filter:blur(10px)}
+.sw{width:34px;height:34px;background:#fff;flex:none}
+.ico{font-size:26px;color:rgba(255,255,255,.9)}
+#glass{position:fixed;right:20px;top:20px;width:120px;height:60px;background:rgba(0,220,0,.75);backdrop-filter:blur(10px)}
+#state{position:fixed;left:10px;top:10px;font:16px -apple-system;color:#ff00ff;z-index:9}
+</style></head><body>
+<div class="wrap">
+ <video src="piano-1080p30.mp4" autoplay loop playsinline muted></video>
+ <div class="bar top"><div class="sw"></div><span class="ico">&#9654; &#128266; &#10530;</span><div>top bar: solid red, no backdrop-filter</div></div>
+ <div class="bar bot"><div class="sw"></div><span class="ico">&#9654; &#128266; &#10530;</span><div>bottom bar: green + backdrop-filter</div></div>
+</div>
+<div id="glass"></div>
+<div id="state">idle</div>
+<script>
+// The page drives itself, so the round needs nobody at the glass:
+//   ?pause=<ms>                  park the clip at that point, which settles the scanout for gop-shot
+//   ?toggle=<ms>&cycles=<n>      enter and leave real fullscreen every <ms> for <n> steps (the bilibili gesture)
+//   ?sound=1                     try to unmute the clip (Safari may refuse without a gesture)
+//   ?fullscreen=1                enter fullscreen and stay there, which is where bilibili draws its controls
+// The three fiducials are read off the panel by tooling/native/overlay-pixels.py: the red bar over the top of the clip,
+// the green bar with backdrop-filter over its bottom, the magenta status line. Each answers a different question.
+const q=new URLSearchParams(location.search), v=document.querySelector("video"), st=document.getElementById("state");
+let n=0; const say=t=>{st.textContent=t+" step="+n+" t="+Math.round(performance.now())};
+if(q.get("sound")==="1"){v.muted=false;v.volume=1}
+if(q.get("fullscreen")==="1"){setTimeout(()=>{const p=v.requestFullscreen?v.requestFullscreen():document.documentElement.requestFullscreen();p.then(()=>say("fullscreen held")).catch(e=>say("fullscreen refused "+e.name))},1200)}
+const pauseAt=+(q.get("pause")||0);
+if(pauseAt){setTimeout(()=>{v.pause();say("video paused at "+Math.round(v.currentTime*1000)+"ms")},pauseAt)}
+const churn=q.get("churn")==="1", period=+(q.get("period")||3000);
+if(churn){let playing=true;setInterval(()=>{ if(playing){v.pause()}else{v.play()} playing=!playing; say("clip "+(playing?"playing":"paused")) },period)}
+const toggle=+(q.get("toggle")||0), cycles=+(q.get("cycles")||6);
+if(toggle){let on=false;const step=()=>{
+  if(n>=cycles){say("churn done");return}
+  n++;
+  const p=on?document.exitFullscreen():(v.requestFullscreen?v.requestFullscreen():document.documentElement.requestFullscreen());
+  p.then(()=>{on=!on;say(on?"fullscreen on":"fullscreen off")}).catch(e=>say("fullscreen refused "+e.name));
+  setTimeout(step,toggle);
+};setTimeout(step,toggle)}
+say("playing muted="+v.muted)
+</script></body></html>
