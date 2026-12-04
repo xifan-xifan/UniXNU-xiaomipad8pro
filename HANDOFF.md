@@ -1,3 +1,10 @@
+## 2026-12-04 19:2x 持久写的现状被 state.json 钉住了：ESP 上现在是 ul102，写 ul105 就一条命令，退路已存在
+
+- `out/persistent/session/state.json`（今天 12:17 由 `maint-session.py` 写）说得很清楚：ESP（LUN 0 分区 37，LBA 124289792，1 GiB）装的是 **ul102-rootuuid `fbd8683f…`**；`boot_a` 是选择器 `624535ff…`；LUN 4 的 slot-success bit54 与两个 CRC 今天已写；Data store 在 `linux_data` LBA 117735999-124027647、seed `b2583ea5…` 与该 LBA 绑定；备份集 `persistent-boot-20261204-121135-mfopty91` 里 LUN0 GPT 两份、boot_a/boot_b/vendor_boot_a/init_boot_a、**`linux_rootfs-tail-esp`（ESP 区本身，verified True）**、store header 全在。
+- `ul105-restartwdt.json` 的 ESP 落在**同一个 first_lba、同样 262144 块**，所以 FD 能不能吃这块 ESP 不是问题（`maint-session.py` 里那条"更新系列 FD 未写就先拒绝 esp-final"的门与本机无关），也不需要动 Android 的 boot 分区；与板上唯一的差别就是内核集合 0081→0082 与 ADT 尾巴。
+- 写就一条命令（板子回 ABL 后全自动）：`python tooling/persist/maint-session.py abl-check maint-boot map backup esp-final check maint-exit --esp ul102-rootuuid.img --esp-final ul105-restartwdt.img`；`backup` 会**当场重读**要写的区域，所以 ESP 的 before 字节来自这次开机而不是几天前的副本；`esp-final` dd `conv=fsync` 之后由平板自己丢 page cache 回读算 SHA。退路：`python tooling/persist/maint-session.py rollback esp-final`（`ROLLBACKS['esp-final']` 就是 `esp` 那份，回到今天还能进桌面的 ul102）。不加 `--new-backup`：今天这套还是新的。
+- 顺手澄清一个容易读错的字段：`store_matches_esp: false` 是本机**应有值**——store 在别的分区时代码就把它置 false（`maint-session.py:1768-1771`），随后生效的是按 LBA 绑定的 store 检查（`write_esp` 对 27.3-only ESP 走 `need_bound_store`，`:2014-2016`）。
+- 新文件 `docs/write-plan-2026-12-04-esp-ul105-on-this-unit.md` 把这些连哈希一起落账，`WRITE-PLAN.md` 顶部加了指针（它自己是 11-20 的候选布局研究，别再当现状读）。写完之后该绿的行只有 `acceptance-summary.ps1` 能宣布，一条都没绿之前不算完。
 ## 2026-12-04 19:1x 掉声排除了驱动锁存：本机启动词里没有 `piano-audio-sleep`，那条路根本进不去；剩下两条各有读数
 
 - 证据：构建机上 `grep -a -o "piano-[a-z0-9-]*=[0-9a-zA-Zx]*" out/adt/piano-k27-ul96identity.adt` 只有 `piano-audio=9`，**没有 `piano-audio-sleep`**；`gArgs.sleep` 默认 0（`AudioDsp.cpp:81`），唯一的 PM join 在 `gArgs.sleep == 1 && level >= 8` 里（`PianoAudio.cpp:357`），`fJoined` 为假 → `setPowerState` 在 `:396` 直接 `kIOPMAckImplied` → `audio_live_sleep`/`parked`/`sleep_fail` 全程不调用，`sleep_failed` 无从置位。`piano-audio-sleep-ready` 同理只在 `:382-391` 发布，本机**这个键压根不存在**——上一份结果文件让读者找的那个"= false"信号在这里只会以 missing 出现，别把它读成锁存。
