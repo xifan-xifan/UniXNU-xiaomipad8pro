@@ -4,7 +4,7 @@
 #   with a writer still busy on the Data volume (the case that loses data if the store is not resumable).
 # Nothing presses a button, nothing asks. Only boot_a and the markers on the Data store are touched.
 #   tooling/native/overnight-suite.ps1 -Prefix ul34 -Note "ul34-wb 38c38b91 (120 Hz, clean-skip, touch 19200, write-back)"
-param([Parameter(Mandatory=$true)][string]$Prefix,[string]$Note = "",[string]$Board = "",[int]$SshPort = 2222,
+param([string]$ConsoleLog = '',[Parameter(Mandatory=$true)][string]$Prefix,[string]$Note = "",[string]$Board = "",[int]$SshPort = 2222,
       [ValidateSet('yes','no')][string]$HardReset = 'yes',
       [ValidateSet('all','colds','switches','hard')][string]$Legs = 'all', [switch]$NoReArm)
 $ErrorActionPreference = 'Continue'
@@ -68,6 +68,9 @@ if ($Legs -in @('all')) {
   # flashed came to be reported to the owner as a relapse.
   $cargv = @('-Tag', ($Prefix + '-carriers'), '-SshPort', "$SshPort")
   if ($Board) { $cargv += @('-Board', $Board) }
+  # A capture of this boot's console beats the board's log store, but only when the caller says which capture is this boot's:
+  # the resident capture spans reboots, and a driver line from an older boot would read as a fix that is not installed.
+  if ($ConsoleLog -and (Test-Path $ConsoleLog)) { $cargv += @('-ConsoleLog', $ConsoleLog); L ('carriers read from the capture ' + $ConsoleLog) }
   L 'carriers start'
   $cc = OneLeg (Join-Path $D 'tooling\native\set-carriers.ps1') $cargv
   L ("carriers exit=" + $cc)
