@@ -225,3 +225,18 @@ kernel.macho.adt 与 unixnu.toml，尾巴 1039 B 里 inject/damage=0/audio-guard
 `chain-ul106.ps1` 默认集与写回集都换掉（注入集 ul106 缺音频保护，判分无效；写回集改成日常集 ul113）。
 下一步：1) 等 ul113 的 fastboot 窗口；2) 早上看 glass 臂是否 landed、damage=0 白控件、`fs: transition` 空桶、`sound:`；
 3) 验收绿之后再跑 chain-ul106（它现在会刷 ul114 并在结束后把 ul113 写回）。
+
+## 2026-12-05 02:20 快照（压缩后先读这段）
+ul113-budget（sha 9f0af413...）已写入并读回校验通过，板子在 macOS。arrival 轮之后卡住不是板子的错：共享探测 ask 里的
+`printf "PO%s\n"` 被 Windows PowerShell 5.1 重拼成 PO%sn，板子答 PONGn，全树 Up/Wait-Board 同时失明（FAIL-4，见
+docs/results-2026-12-05-the-board-answered-and-the-capture-was-unreadable-two-instruments-that-read-nothing.md）。已修并钉住
+（9b18ce38）。set-carriers 读实时常驻抓取时被自己的写者挡在门外（ReadAllText 要 share=Read），carrier 全记 NOT ARMED；已按写者声明的
+share 打开并加重试（f13d5716），实测读到 1,579,219 字符。
+验收链已手动重启：logs\ul113acc-manual.log → set-carriers（带本轮抓取）→ overnight-suite -Prefix ul113acc -Legs all（02:15 已在
+cold1）→ acceptance-summary → daytime-audio-legs（09:00-22:00 才出声，含 -GlassAB/-Backdrop/-FenceAB）。主机测试 15/15 绿。
+本轮另外新增（9a229f20）：fullscreen-leg 用驱动自己的 piano-audio-live 括住整轮，打印 `audio feed:`，验收表新增
+`the driver keeps feeding the speaker through the churn`；第二班次补齐 10 个 daily 开关，owner 提的玻璃特效第一次真正被 A/B。
+下一步：1) 早上看 ul113acc-acceptance.md 里 damage-copies-off、glass arm landed、`fs: transition` 空桶、`audio feed:`、`sound:`；
+2) 之后再跑 chain-ul106（注入集 ul114，元素全屏那一轮才是报障页面本身），不要和日常轮并行；3) 若 glass 与 damage 两臂都不改变白控件，
+下一个候选是元素全屏的层序（569e4696），不是 alpha。
+不要做：不要再给有副作用的脚本传 -?；不要在链路跑的时候另开第二份 COM 抓取；不要把 -AllowCarrier 当默认值。
