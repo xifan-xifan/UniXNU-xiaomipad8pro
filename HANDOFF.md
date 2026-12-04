@@ -1,3 +1,10 @@
+## 2026-12-04 18:1x 白色控件的第三种解释有了自己的臂：ul108-damage0（damage 拷贝关掉），链子已排好
+
+- 机主的两条都在等读数：切全屏动画卡、切几次之后没声（且这问题"以前修过"）；白色控件不悬停不上屏。前一小时已经排掉两条解释——玻璃（页面 `backdrop-filter: none`）与 alpha 斜坡（0.8 立方也还看得见），剩下的第三种是 **damage 拷贝只重算脏区**（`NativeGopDisplay.cpp:960`，2026-11-12 起默认开）：脏区没带上的那一块永远不被写，鼠标一移过去逼出一趟覆盖它的 swap 就出现了，这与"拖鼠标时整屏闪"是同一个规则。判据与臂的说明见 `docs/results-2026-12-04-the-defer-arm-did-not-fail-to-land-because-flip-mode-picks-the-completion-rule.md`。
+- 新集 `out/persistent/ul108-damage0.img` `31f0d961…`（基 ul105，尾巴 962→1011 B，多 `piano-touch-inject=1` + `native-gop-display-damage=0`，内核集合/trustcache/seed/store 与 ul105 逐字节相同，哈希两侧核对一致）。`tooling/native/chain-damage-ab.ps1`（`6a3a091f`、`ef34569b`）已排在 PID 76892：它等 ul106 那一轮自己写完，再刷这一臂、**先要求驱动打出 `damage copies off (native-gop-display-damage=0)` 才计时**（ul49 那次"参数没到驱动"其实是 flip 模式在 `:1032` 覆盖 `fDefer`，被读的统计行打印的是覆盖后的值——尾巴参数是能到 kext 的），然后跑 `pulse-controls-check -Ramp -Fullscreen` 与 `fullscreen-leg`，两边读数写进 `logs/damage-ab.md`，最后把日常集 ul105 写回。
+- 卡顿的时钟这条已经真的排除过一次（floor 提到顶只把单次 submit 从 3.13 ms 降到 2.93 ms，呈现率没动），所以这一轮不再碰时钟；掉声按 `the driver at the stop:` 那行判（有 Start 无 Stop 且 `piano-audio-sleep-ready=false` = 我们这侧的锁存）。这两条与"控件可见""全屏不掉声"都已经是验收表里的行（`controls over the clip`、`sound survives the real fullscreen churn`、`the fullscreen animation never blanks the panel`），不需要机主记着测。
+- 现场不变：板子停在 macOS，GUI 与串口心跳好、`ping` 通、2222 `Connection refused`，13:09 之后没有任何用户态应答通道，软件复位无效。**唯一需要人做的动作还是一次**：长按电源 15-20 s 再短按；之后 watch-and-resume 接 ul105、`resume-and-accept` 会自动先装 sshd 监督修法再评分，ul106 与 ul108 两臂依次自己跑。
+- 提醒一处仓库里的旧伤：HANDOFF 12:0x 一节与 `artifacts/ARTIFACTS.md` 16:5x 一节的汉字在落盘时按 ANSI 代码页写成了 `?`，无法从文件恢复；新写入一律显式 `-Encoding UTF8`（我在 ul108 那节末尾留了这条注）。
 ## 2026-12-04 17:3x 验收表那十三行 missing 是瞎了，不是失败：sshd 死了；四跳读数在加小时级的年龄
 
 - 判决与全部证据见 `docs/results-2026-12-04-the-acceptance-table-was-blind-and-the-four-hops-added-an-age-of-hours.md`。一句话：`piano-sshd` 的 `KeepAlive.SuccessfulExit=false` 碰上 `sshd -D` 被信号杀死时退出码 0，launchd 认为它"正常结束"就不再拉起；13:09 还能 ssh，16:44 起 `Connection refused`，而串口心跳、桌面、Safari 全都是好的，于是 15:57 那张表把十三条腿各报一次自己的失败。
@@ -430,3 +437,4 @@ failures=0（三次冷启动、两轮往返、写盘中硬复位、槽位重新�
 
 - 见 `TASK.md` 末节「2026-12-04 16:2x 增补」与 `docs/results-2026-12-04-the-page-asks-for-0-8-white-with-no-backdrop-filter-and-our-own-mute-latch-never-lets-go.md`。要点三条：Windows 套件 `OK (skipped=28)`（`tooling/native/tests/hostgate.py`，`02d099a7`）；bilibili 白控件在真页面里是 `opacity:1` + `color rgba(255,255,255,.8)` + 不透明白 fill + `backdrop-filter:none`，所以玻璃那条在页面侧不成立，分叉只剩覆盖率指数（`-Ramp`）或元素全屏的层序（`569e4696`）；`sleep_failed` 一旦置位全树不清零，掉声可能是锁死的，两条 leg 现在在掉声那刻读 `piano-audio-*`。
 - 上游无可并（`HEAD..upstream/main` 空）。WSL 已删，唯一构建主机 `mac-lan`。板子仍 parked，看守 103712/135624 与链子 91612 在等，回来即自动跑完 ul105 验收与 ul106 元素轮。
+
