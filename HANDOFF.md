@@ -1,3 +1,10 @@
+## 2026-12-05 23:0x 设备内菜单那一发建好了（ul128-switcher）；FD 有没有菜单要看哈希不是看文件名；四处工具瞎判修完
+
+- 判决位 `docs/results-2026-12-05-the-switcher-menu-rebuilt-on-the-installed-line-ul128-switcher-and-the-fd-question-closed-by-hash.md`。`ul128-switcher.img` `d68df6a7...` 基座就是装机集记录，只多 `--switcher`，`check-daily-args.py` PASS、七枚 carrier 全 CARRIED、store/seed 逐字不变；设备内菜单还缺 selector 那枚 `boot_a`（沿用 `624535ff...`，未封签的 `boot_a` 这台机器会被 ABL 6.4 s 弹回 fastboot）。**没刷**：它换的是 ESP，等于换装机集，`ul127acc` 的验收还在跑。
+- **坑（写死）**：`check-fd-patch.py --fd` 对 `out/fd/piano-uefi-A-bundled.fd`（`44531624...`）、`out/persistent/piano-uefi-mac-full.fd`（`3fcc8429...`）这三枚 11-25 副本 FAIL 三条菜单派发，看着像"这台机器派不了菜单"。装机那颗写在 `boot-v6-sealed.json` 里：`cd43d32783abd865...`（mac 上 11-28 02:17 打的 `SILICIUM_UEFI.fd`），五项全 PASS。判 FD 只判镜像记录点名的那一颗。
+- 今晚修掉四处会让验收"看起来过/看起来瞎"的地方：`cold-boot-round.ps1:215` 的 `}else'...'`（budget 行刷 CommandNotFound）、`overnight-suite.ps1` 硬复位腿不等 shell（`FAIL-0` 白烧一条腿）、`pulse-controls-check.ps1` 默认不停片（每张截图烧满 25 次重试，窗口 120 s 先关，11 张里 7 张没锚点，一整批行是仪器瞎）、**`acceptance-summary.ps1` 的 `GrabFiles` 让 `-Last 1` 读最旧日志**（重跑永远盖不掉旧证据，行会永远钉在第一次那遍）。
+- 今晚的验收位（`logs/ul127acc-acceptance.md`，11 绿）：电脑端两轮往返四个方向全 PASS，cold2/cold3 PASS，镜像 carrier 与 daily-args 两行转 PASS。夜里 `logs/_tailchain2.ps1`（pid 见 `logs/ul127acc-night2.log`）接着跑 slot 只读、硬复位腿重跑、carrier 重读、全套静默 daily 腿，再重出表。
+- 明早板前（要人）：手指触摸上下/左右、音频听感、b 站全屏与白色控件复测；ul128 上线要单独一轮冷启动 + 往返，别和 ul127 混在一张表里。
 ## 2026-12-05 20:0x ul127 装好且往返第一轮过了；park 有软件出口；但**手动跑的腿不进验收表**（标记名要对）
 
 - ul127 由 door130 在 19:30 自己到站写入（`esp-write-round exit=0` 19:39:28），19:38 的新启动就在跑它，桌面标记写入读回都正常，`machdep.piano_boot_guard` 报 `deferred: piano-reset-after=1200 ...`。装完先停 door130 再跑别的驱动，否则两边抢同一次到站。

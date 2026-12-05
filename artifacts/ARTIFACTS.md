@@ -1,3 +1,12 @@
+## 2026-12-05 23:0x ul128-switcher：装机那条线自己长出切换菜单（FD 哈希对账，未刷写）
+
+| 产物 | 大小 | SHA-256 | 说明 |
+| --- | --- | --- | --- |
+| `out/persistent/ul128-switcher.img` | 1,073,741,824 | `d68df6a71da5d0bdcba29fe47310eb72867c6d1f9e209203818bdd03aa88c496` | 基座就是装机集的记录 `ul127-noinject.json`，只多一个 `--switcher`：条目 `['macos','macos-diag','fastboot'] + switcher + actions`，`macos` 条目逐字节继承，Data store `linux_data` 117735999-124027647 与 seed `b2583ea517732505` 不变，dropped 0 files。`check-daily-args.py` PASS，七枚 carrier 全 CARRIED。配方与逐项读回见 `docs/results-2026-12-05-the-switcher-menu-rebuilt-on-the-installed-line-ul128-switcher-and-the-fd-question-closed-by-hash.md` |
+| selector `boot_a`（沿用 11-29 候选） | 100,663,296 | `624535ffcbb689403b296dffe7866f5834d41364040feb0a069bc329ae6e9cd2` | `out/persistent/boot-a-combined-ul18-sealed.img`。设备内菜单缺的就是这一枚 `boot_a`；`boot-v6-sealed.json` 里装机 FD `cd43d32783abd865...`（mac 11-28 02:17 那发）用 `tooling/switch/check-fd-patch.py --fd` 五项全 PASS，含三条菜单派发，**不需要重打 FD**。本机 `out/fd`、`out/persistent` 里那三枚 11-25 的 FD 副本按派发项 FAIL，它们不是装机那颗，按名字而不是按哈希判就会得出"菜单派发不了"的反结论 |
+
+未刷写：这一发改的是 ESP，等于换装机集，`ul127acc` 的验收还在跑，所以它作为独立一发等自己的冷启动与往返轮。回滚件不变（macOS `df6d5a18...`、Android `7c444a2d...`、写前 ESP 读回）。
+
 ## 2026-12-05 19:0x ul127-noinject：日常线第一次真去掉 TEST-ONLY 注入（ul1xx 的配方第一次落盘）
 
 | 产物 | 大小 | SHA-256 | 说明 |
