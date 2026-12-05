@@ -87,6 +87,12 @@ $preEpoch = [int64]([regex]::Match($m.text,'(\d{10})\s*$').Groups[1].Value)
 # has to come back inside the stall window, so a quiet round asks the user session to leave before the restart is asked
 # of it. The apps die either way - shutdown would have taken them sixty seconds later - and what buying is the clean path
 # through launchd, which is the only path that ends in a real reset.
+# The capture has to be running before the restart is asked of the board. Started after the trigger, the shutdown or
+# reset line lands in the log that the previous leg owns, so Grade-Restart finds no trigger at all and the round grades
+# itself NOT-STARTED while the board really did reboot (cold1 on 2026-12-05 17:13: this capture and the reset began in
+# the same second, and the verdict was a false negative).
+$capture = StartCapture $CaptureSeconds
+"capture pid=$($capture.Id) -> $log $(Get-Date -Format HH:mm:ss)"
 if ($Quiet) {
   $q = SshRemote 'pkill -TERM -u piano' 1 12
   "quiet: the user session was asked to leave, answer was: $(($q.text -replace '\s+',' ').Trim())"
@@ -109,8 +115,7 @@ switch($Mode){
   'abl'     { & (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line 'reset fastboot' -WaitSeconds 25 | Out-Null; "ABL requested $(Get-Date -Format HH:mm:ss)" }
   default   { $r = SshRemote '/sbin/shutdown -r +1'; "shutdown: $($r.text.Trim() -replace '\s+',' ')" }
 }
-$capture = StartCapture $CaptureSeconds
-"capture pid=$($capture.Id) -> $log $(Get-Date -Format HH:mm:ss)"
+# The capture is already running: it was started before the trigger, which is the whole point.
 if($Mode -eq 'abl'){
   $deadline=(Get-Date).AddSeconds(90); $seen=$false
   while((Get-Date) -lt $deadline){ $d = & $fastboot devices 2>&1 | Out-String; if($d -match $Serial){ $seen=$true; break }; Start-Sleep -Seconds 3 }
