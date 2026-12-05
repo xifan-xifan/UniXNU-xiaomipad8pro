@@ -481,6 +481,14 @@ class Board {
   Adc adc;
   ChannelState ch[kChannelCount];
   uint32_t rounds = 0;
+  // Where the round loop is right now. A round that never returns looks exactly like a thread that stopped calling round(), and
+  // those two want different sentences in the log: this says which one it was, on which channel, and for how long. The 2026-12-05
+  // boot stopped at rounds 6 (26 s in) and stayed there for 70 min with state RUNNING and no channel disabled, so afterwards the
+  // difference was not answerable: docs/results-2026-12-05-the-board-is-alive-on-the-log-stream-*.md.
+  enum Phase : uint32_t { phaseIdle = 0, phaseRound = 1, phasePin = 2, phaseConvert = 3 };
+  uint32_t phase = phaseIdle;
+  unsigned phaseChannel = 0;
+  uint64_t phaseAtUs = 0;   // when the current phase began; a phase that stops moving is then measurable
   struct Event {
     unsigned channel;
     Err err;
@@ -488,8 +496,22 @@ class Board {
   Event events[kChannelCount];   // the channels disabled by the last round, where it happened
   unsigned eventCount = 0;
 
-  unsigned enabledCount() const
+  void enter(uint32_t p, unsigned channel)
   {
+    phase = p;
+    phaseChannel = channel;
+    phaseAtUs = adc.bus.io.nowUs(adc.bus.io.ctx);
+  }
+  // ms since the loop last changed phase, or 0 while that is within three periods. Being idle between rounds is normal; being
+  // idle for minutes, or stuck inside one conversion, is what the report has to tell apart.
+  uint64_t stalledMs(uint64_t nowUs, uint32_t periodMs) const
+  {
+    if (!periodMs || !adc.bus.io.nowUs || phaseAtUs > nowUs) return 0;
+    const uint64_t ms = (nowUs - phaseAtUs) / 1000ull;
+    return ms > 3ull * periodMs ? ms : 0;
+  }
+
+  unsigned enabledCount() const {
     unsigned n = 0;
     for (const ChannelState &s : ch) n += s.enabled;
     return n;
@@ -504,6 +526,7 @@ class Board {
   void round()
   {
     eventCount = 0;
+    enter(phaseRound, 0);
     for (unsigned i = 0; i < kChannelCount; ++i) {
       ChannelState &s = ch[i];
       if (!s.enabled) continue;
@@ -513,12 +536,14 @@ class Board {
       }
       const int g = gatePin(i);
       if (g >= 0) {
+        enter(phasePin, i);
         const PinState p = adc.readPin(kThermPins[g]);
         s.pinChanged = !s.pinRead || !p.same(s.pin);
         s.pin = p;
         s.pinRead = true;
       }
       Reading r;
+      enter(phaseConvert, i);
       const Err e = adc.convert(kChannels[i], r);
       if (e == Err::none) {
         s.last = r;
@@ -539,6 +564,7 @@ class Board {
       }
     }
     ++rounds;
+    enter(phaseIdle, 0);
   }
 };
 

@@ -421,6 +421,17 @@ static void testRound()
   b.round();
   CHECK(b.enabledCount() == kChannelCount && b.ch[0].ok == 2 && m.triggersWhileBusy == 0 && m.auditClean());
   CHECK(b.adc.conversions == 2 * kChannelCount && b.adc.failures == 0 && b.adc.maxUs < 5000);
+  // Where the loop is, for the boot that stops rounding: a finished round leaves the idle phase stamped, so the next time a board
+  // sits at rounds 6 for 70 min (2026-12-05, state RUNNING, no channel disabled) the log says whether a transaction wedged or
+  // nobody came back, instead of leaving both readings open.
+  CHECK(b.phase == Board::phaseIdle && b.phaseChannel == 0 && b.phaseAtUs > 0);
+  const uint64_t stamp = b.phaseAtUs;
+  CHECK(b.stalledMs(stamp + 3ull * 500 * 1000, 500) == 0);   // within three periods is the space between two rounds
+  CHECK(b.stalledMs(stamp + 4ull * 500 * 1000, 500) == 2000);   // past them the report can say how long
+  CHECK(b.stalledMs(stamp, 0) == 0 && b.stalledMs(stamp - 1, 500) == 0);   // no period configured, or a clock that went back
+  b.enter(Board::phaseConvert, 2);
+  CHECK(b.phase == Board::phaseConvert && b.phaseChannel == 2 && b.phaseAtUs >= stamp);
+  b.enter(Board::phaseIdle, 0);
   // temperatures move: the next round follows
   m.temperature[Model::key(kChannels[0])] = 45500;
   m.temperature[Model::key(kChannels[3])] = -5000;

@@ -426,6 +426,27 @@ uint32_t hookLevel()
   return v > 2 ? 2 : v;
 }
 
+uint64_t hookStallMs(uint32_t &rounds, uint32_t &phase, uint32_t &channel)
+{
+  rounds = gBoard.rounds;
+  phase = gBoard.phase;
+  channel = gBoard.phaseChannel;
+  if (!gHook.level || !gBoard.enabledCount() || gBoard.adc.stopped != Err::none) return 0;
+  if (!rounds && phase == Board::phaseIdle) return 0;   // the first round has not been reached yet
+  return gBoard.stalledMs(sampleUs(), gHook.periodS * 1000);
+}
+
+const char *hookPhaseName(uint32_t phase, unsigned channel, char *out, size_t size)
+{
+  switch (phase) {
+    case Board::phaseRound: snprintf(out, size, "between the channels"); break;
+    case Board::phasePin: snprintf(out, size, "reading a thermistor pin, channel %u", channel); break;
+    case Board::phaseConvert: snprintf(out, size, "inside a conversion, channel %u", channel); break;
+    default: snprintf(out, size, "between rounds"); break;
+  }
+  return out;
+}
+
 perf::Skin hookSkin(int32_t milliC[perf::kSkinInputs], uint32_t &validMask)
 {
   validMask = 0;

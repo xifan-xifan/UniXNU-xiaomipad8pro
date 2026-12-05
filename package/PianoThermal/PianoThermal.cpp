@@ -1275,6 +1275,17 @@ void PianoThermal::report(const Monitor &m, bool clock)
   note("[%us] reads: %llu polls, %llu loads, %llu without VALID, %llu implausible, %llu stale stand-ins", upS(),
        (unsigned long long)m.polls(), (unsigned long long)m.reads(), (unsigned long long)m.invalidReads(),
        (unsigned long long)m.implausible(), (unsigned long long)m.staleUses());
+  {
+    // The board thermistors come from another thread. When that one stops the skin feed goes stale, PianoA830 binds to its hard
+    // clock cap for the rest of the boot, and the line above still says "state normal" because every SoC sensor is fine.
+    uint32_t adcRounds = 0, adcPhase = 0, adcChannel = 0;
+    const uint64_t stalled = adc::hookStallMs(adcRounds, adcPhase, adcChannel);
+    if (stalled) {
+      char where[64];
+      note("[%us] adc: no phase change for %llu s after %u rounds (the loop is %s): the skin feed is stale and the GPU guard is capped",
+           upS(), (unsigned long long)(stalled / 1000), adcRounds, adc::hookPhaseName(adcPhase, adcChannel, where, sizeof where));
+    }
+  }
   // Not while the display is off (2026-11-12): binding a thread onto every running core wakes each idle one for a diagnostic line.
   if (clock && gArgs.clock && (gArgs.clock >= 2 || !gDisplay.dark())) {
     uint32_t mhz[kMaxCpus];
