@@ -1,3 +1,11 @@
+## 2026-12-05 08:4x ul123-flipfast：日常线去掉 damage=0（走 flip 脏区路径）+ 注入 + late-stop 修复 + reset 兜底；ul122 留作回退
+
+| 产物 | 大小 | SHA-256 | 说明 |
+| --- | --- | --- | --- |
+| `out/persistent/ul123-flipfast.img` | 1,073,741,824 | `32a962d850b29ac1ec752b7752f63f56aafef2116a7af0974709f28cefe0710e` | 配方与 ul122 逐字相同（`--base out/persistent/ul113-budget.json --entry macos --root-part linux_rootfs --adt out/adt/piano-k27-ul113a.adt --kc out/k27/kc-ul122-audiolarun.bin --arg piano-touch-inject=1 --expect-seed b2583ea517732505 --expect-store-lba 117735999 --expect-store-part linux_data`），只多一个 `--drop-arg native-gop-display-damage`；macos 条目 700 B 逐字节、store 绑定 `linux_data` LBA 117735999-124027647 与 seed `b2583ea517732505` 不变、dropped 0 files。mac `~/Codex/upstream-tip` 出图（`logs/esp-ul123-flipfast.log`），scp 到本机后 `Get-FileHash` 一致。门：`check-daily-args.py` PASS 且 `native-gop-display-damage` 记为 `unset`（不再有 carried cost）；`check-image-carriers.py` 六枚全 CARRIED（含 `late-stop-run`；`damage-copies-off` 的 needle 是驱动里的字符串，与被去掉的启动参数无关，所以仍 CARRIED）。`OFFLINE_BUILD_NOT_DEVICE_TESTED`。 |
+
+**打包这一发必须带单位档案**：`PIANO_UNIT_PROFILE=/Users/zhangqi/Codex/piano-unit/piano-7ccdd855-shim.json`。不带它时 `common.DATA_LAST` 用的是参考机的 `124552186`，算出 `data-store-lba=117998394` 与板上绑定的 `117735999` 不符，`check_store_size` 会在动手前直接拒（ul23/ul25 两行早已记录同一现象）。本板 `data_last=124289791`，`124289791+1-262144-6291649=117735999` 与 `out/diag-b1.txt` 的 `state=3 lba=117735999 bound=117735999 pages=6291456` 逐位吻合（窗口长度 `6291649 = 1 + bitmapBlocks + pages`，见 `PersistOverlay.h windowBlocks`）。判决与影响见 `docs/results-2026-12-05-the-running-set-never-had-the-audio-fix-and-a-rebuild-needs-the-unit-profile.md` 第 4 节。
+
 ## 2026-12-05 06:3x ul122-audiolarun：日常线 + 注入 + 0084 痕迹 + reset 兜底 + late stop 按连续计（构建完成，待发；ul121/ul120 留作回退）
 
 | 产物 | 大小 | SHA-256 | 说明 |

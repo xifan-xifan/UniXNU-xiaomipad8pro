@@ -1,4 +1,4 @@
-# 2026-12-05 - the silence came back because the running set never had the fix, and a rebuild of this line cannot pass its own store guard
+# 2026-12-05 - the silence came back because the running set never had the fix, and the rebuild that drops the answered arm needed this unit's profile
 
 Two complaints came back from the owner's bilibili session (fullscreen transitions choppy, sound gone after a few of them; the
 player's white controls invisible until the pointer is on them, glass effect offered as the suspect). Neither is a code regression,
@@ -35,7 +35,7 @@ to the verdict line the writer logs, but does not refuse the record - see sectio
 in `ul122` as well. Any other answered arm, or a daily knob a rebuild dropped, still exits non-zero.
 `tooling/native/flip-rate-ab.ps1` (the flip-versus-copier verdict for a churn) is built and is not wired to the table yet.
 
-## 4. The blocker: no rebuild of this line passes `check_store_size`
+## 4. The rebuild that was refused, and the profile it needed
 
 Asked the packer for exactly this change - `--base out/persistent/ul113-budget.json --entry macos --root-part linux_rootfs
 --adt ... --kc ... --arg piano-touch-inject=1 --drop-arg native-gop-display-damage --expect-store-lba 117735999
@@ -43,18 +43,22 @@ Asked the packer for exactly this change - `--base out/persistent/ul113-budget.j
 
     a Data store on linux_data needs data-store-lba=117998394 (its window for this 25769803776-byte seed), not 117735999
 
-`common.k273_store_first` is `DATA_LAST + 1 - RESERVE_BLOCKS - store_blocks`, with `DATA_LAST = 124552186` and
-`RESERVE_BLOCKS = 1024 * 256` in *both* trees (this HEAD and the build tree at `1f475012`), and `installed.json` records the seed's
-`store_blocks = 6291649`, which gives 117998394. Every set from `ul112-damage0` on binds 117735999 instead, which implies a window
-of 6554644 blocks - and that window under the same constants gives 117735399, not 117735999 either. So the value the working line
-carries is not this revision's formula for any whole-GiB seed, and the guard will either refuse every rebuild or, if it is satisfied
-by the formula, move the store to a place NativeUfs has never had one.
+Read as written above, that looked like a tool contradicting a working line. It is not. It is the reference machine's geometry
+answering for this unit: `common.DATA_LAST` is `124552186`, while this tablet's `linux_data` ends at `124289791`, and the ESP
+builder only uses the unit's own numbers when it is given `PIANO_UNIT_PROFILE=/Users/zhangqi/Codex/piano-unit/piano-7ccdd855-shim.json`.
+With the profile the arithmetic is exact and matches the board: `124289791 + 1 - 262144 - 6291649 = 117735999`, and
+`out/diag-b1.txt` (a `machdep.piano_data_io` dump taken off a running boot) says `state=3 lba=117735999 pages=6291456
+bound=117735999`, `6291456` being exactly this seed's pages and `windowBlocks = 1 + bitmapBlocks + pages` from
+`PersistOverlay.h` the `6291649` the tool calls `store_blocks`. The same requirement is recorded twice in
+`artifacts/ARTIFACTS.md` (the ul23/ul25 rounds: without the profile the builder computes `117998394` and is refused).
 
-That is not a reason to bypass the guard. The store is the thing the guard exists for, and Data read-back across a reboot is an
-acceptance row still open (the owner's own report that the account password `123456` stopped being accepted is a reason to read the
-store headers, not to move them). What settles it, in the same ABL window as the `ul122` write and before any rebuild:
-`maint-session.py k273-store` reads both store headers, and `fastboot getvar partition-size:linux_data` pins the geometry. Until
-then, no ESP rebuild of this line.
+So there was no store-layout disagreement to settle from the device, and `ul123-flipfast.img` exists:
+`32a962d850b29ac1ec752b7752f63f56aafef2116a7af0974709f28cefe0710e`, built from ul113's base with ul122's kernel collection
+(`1326043a...`) and `--drop-arg native-gop-display-damage`, store bound to `linux_data` LBA 117735999-124027647 and seed
+`b2583ea517732505` unchanged, `macos` entry 700 B byte for byte, dropped 0 files. Gates on the Windows copy:
+`check-daily-args.py` PASS with the forbidden name `unset` (no carried cost any more) and `check-image-carriers.py` six of six
+CARRIED, `damage-copies-off` among them, because its needle is the driver's own string and not the argument. It is the image
+the arrival watcher waits on now, with ul122 kept as the fallback.
 
 Windows cannot pack an ESP at all (`build-esp.py mtools` needs `mmd`/`mcopy`, absent), so this was tried on the build Mac, where the
 inputs are: `kc-ul122-audiolarun.bin` (`1326043a...`, sha verified identical after the copy) and `piano-k27-ul113a.adt`.

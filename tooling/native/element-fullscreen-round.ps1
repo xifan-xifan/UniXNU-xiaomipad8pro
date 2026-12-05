@@ -57,7 +57,7 @@ if ($FlipAB) {
   # Which path keeps its frames is a runtime switch, not an image: machdep.native_gop_flip_lossless moves the composed
   # frames between the DPU flip and the copier while the board runs, so the two arms share the boot, the page, the player
   # state and the clock. This is the arm that says what the line's native-gop-display-damage=0 costs, because the rebuild
-  # that would drop it is held by the store-window question of docs/results-2026-12-05-a-repack-that-cannot-bind-its-own-store.md.
+  # that would drop it is held by the store-window question of docs/results-2026-12-05-the-running-set-never-had-the-audio-fix-and-a-rebuild-needs-the-unit-profile.md.
   foreach ($arm in @(@('fliparm', 1), @('copierarm', 0))) {
     $splat = @{ Board = $Board; SshPort = $SshPort; Tag = ($Tag + '-' + $arm[0]); Url = $Url; Fx = $Fx; Fy = $Fy;
                 Toggles = $Toggles; PeriodMs = $PeriodMs; SampleS = $SampleS; OutDir = $OutDir; FlipLossless = $arm[1] }
