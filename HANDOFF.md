@@ -1,3 +1,11 @@
+## 2026-12-05 16:1x 免按键的安卓门实测过了：热启动不吃一次性位；两条构建环境的坑记下来
+
+- 门链 `tooling/native/android-door-chain.ps1` 的前两腿都成立：`sysctl -w machdep.piano_bootflag=1` 把 0 写成 161，`restart-door.ps1` 让 launchd 自己跑 `/sbin/shutdown -r +1` 也真的发了（板子 15:59 自己重启）。但热启动回来还是 macOS，adb 十分钟没出现：一次性切换位是给冷启动看的，15:16 那次监视器 `reset` 带着 161 也回到了 macOS，两次一致。所以这条腿要一次冷启动才生效，门队列等的还是那一次长按。
+- ssh 在这一轮之后又掉了（板上 macOS 还活着：`USB\VID_1209` 的 gadget 连 `UniXNU piano network` 都在枚举），常驻串口 15:59:38 之后不出字。`d2a1aaf2` 那个 ssh 耐久修复还是只能走 live layer，而 live layer 要 ul126 先装机。
+- 构建环境第一条坑：27.3 线的 kc 必须显式 `PIANO_K27_TREE=$HOME/Codex/upstream-tip/out/k273/k27-tree`。`~/.config/piano/env` 里那行指的是 27.0.1 的 `~/Codex/k27-tree`，那棵树没有 `out/x12377/storage-abi`，`build-native-ufs.sh` 的 `-I .../storage-abi/include` 就指空，`package/NativeUfs/NativeUfs.cpp:7` 报 `IOKit/storage/IOBlockStorageDevice.h` file not found。同一台机器同一个命令，带不带这个导出会编到两棵树上，这就是"配方逐字相同"以前没写下来的那一半。
+- 构建环境第二条坑：A830 的 host harness 只认以 `PASS` 开头的那一行（`tests/run-host-tests.py` 的 `check()`：只收 `startswith(PASS)` 的行），新测试要按行规写 `PASS: 说明 (N checks)`。`test_r3b_noboard` 原来打印 `a830 r3b no-board: PASS`，退出码 0 却算失败，summary 的 failed 数和逐条 `exit N` 对不上，于是每次都是 `unclassified suite failure` 把 image 构建挡在门外。
+- 门看守换成 `-Tag door126`（同一队列 `ul125-adcwatch-door` → `ul126-trustlayer`，回退 `ul113-budget`，预算 1440 min）。
+
 ## 2026-12-05 16:0x 门的位置定了：boot flag 运行时写得进（161→0），重启原因那一格写不进 —— 门必须装在启动集里
 
 - 同一条 SPMI owner 通道、同一次启动：`sysctl -w machdep.piano_bootflag=3` 把 0x49 从 `a1` 写成 `0` 并被 observer 读独立证实，而 `reset fastboot` 写 0x48 是 `0x00 -> 0x00`。所以不是总线/锁/APID，是那一格的权限：early boot 能写、起来以后不能写。判决见 `docs/results-2026-12-05-the-boot-flag-byte-writes-at-runtime-and-the-restart-reason-byte-does-not.md`。
