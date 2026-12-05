@@ -13,7 +13,7 @@
 # (tooling/native/piano-fs-loop.m) owns that window, so the transition needs no finger. -GlassOff repeats the burst with
 # Reduce Transparency on and puts the old value back, which is the owner's suggested control.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'pulse', [int]$PulseMs = 2200,
-       [int]$Shots = 12, [int]$ShotGapMs = 600, [int]$PauseMs = 0, [int]$Tries = 25, [int]$SettleS = 12, [switch]$Fullscreen, [switch]$GlassOff, [switch]$Ramp,
+       [int]$Shots = 12, [int]$ShotGapMs = 600, [int]$PauseMs = 4000, [int]$Tries = 25, [int]$SettleS = 12, [switch]$Fullscreen, [switch]$GlassOff, [switch]$Ramp,
        [string]$HarnessSha = '',
        [string]$OutDir = 'out\shots')
 $ErrorActionPreference = 'Continue'
@@ -51,6 +51,8 @@ if ($Ramp) { $url = 'file:///Users/Shared/video-overlay-repro.html?ramp=1' } els
 # -PauseMs parks the clip: the shot is a 27 MB copy and needs the scanout to hold still for ~35 ms, which it never does while
 # a video flips every 8 ms. A parked clip still puts the video layer on the panel, so the box still sits over video content;
 # the round without -PauseMs is the one that asks about a moving scanout, and it reports how many tries each shot cost.
+# ul127acc 2026-12-05 22:08 ran this leg with the old default 0 and every one of the 12 shots used all 25 tries (~26 s a shot,
+# 5.5 min of burst), so the window -d 120 had already closed and the reader found no anchor in the 7 shots it did pull.
 if ($PauseMs -gt 0) { $url += '#pause=' + $PauseMs }
 L ('starting: ' + (Board ("cd /tmp; rm -f /Users/Shared/$Tag-pulse.txt; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-pulse.txt -w ""$url"" $hold -n $toggles -p $period -d $deadline > /Users/Shared/$Tag-pulse.txt 2>&1 &)'; echo launched") + ' (as the console user, so the window belongs to WindowServer; the ( ... &) form lets the launch return at once)'))
 $started = Get-Date
@@ -74,10 +76,12 @@ if ($GlassOff) {
 $gap = [Math]::Round($ShotGapMs / 1000.0, 2)
 $burst = Board ("(caffeinate -u -t " + [int]($Shots * ($gap + 3) + 20) + " >/dev/null 2>&1 &); for k in `$(seq 1 $Shots); do t=1; while [ `$t -le $Tries ]; do /usr/local/bin/gop-shot $dir/$Tag-`$k.png >/dev/null 2>&1 && break; t=`$((t+1)); sleep 0.1; done; echo shot-`$k-tries-`$t >> $dir/attempts.txt; sleep $gap; done; cat $dir/attempts.txt | tr '\n' ' '; echo | tr '\n' ' '; ls $dir | tr '\n' ' '")
 L ('burst: ' + ($burst -replace '\s+', ' '))
+$exhaust = @([regex]::Matches($burst, 'shot-\d+-tries-(\d+)') | Where-Object { [int]$_.Groups[1].Value -ge $Tries })
+if ($exhaust.Count) { L ('WARN: ' + $exhaust.Count + ' of ' + $Shots + ' shots spent all ' + $Tries + ' tries on a moving scanout (pause ' + $PauseMs + ' ms), so the burst outlived the window: an UNKNOWN below is the reader being blind, not the page being wrong') }
 L ('harness at the end of the burst: ' + ((Board "tail -3 /Users/Shared/$Tag-pulse.txt 2>/dev/null") -replace '\s+', ' '))
 L ('pulled: ' + (PullDir ("root@${Board}:$dir/*.png") $OutDir))
 $local = @(Get-ChildItem (Join-Path $OutDir "$Tag-*.png") -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { $_.FullName })
-L ('shots on disk: ' + $local.Count + ' of $Shots asked for')
+L ("shots on disk: $local.Count of $Shots asked for")
 if ($local.Count -eq 0) { L 'verdict: FAIL - gop-shot took nothing, so the panel could not be read this round'; if ($GlassOff) { GlassPrefRestore { param($c) Board $c } $glassBefore | ForEach-Object { L $_ } }; exit 1 }
 L (Str (& python 'tooling\native\pulse-controls.py' $(if ($Ramp) { '--ramp' }) $local 2>&1))
 L ('dpu at the end: ' + ((Board 'sysctl -n machdep.piano_dpu_snapshot 2>&1 | head -3') -join ' '))
