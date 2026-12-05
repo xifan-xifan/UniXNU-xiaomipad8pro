@@ -40,7 +40,10 @@ function FlipVerdict([string]$line, [string]$stage) {
 }
 # --- end of the flip verdict ---
 
-$found = Board ('log show --style compact --last boot --predicate ''eventMessage CONTAINS "orientation: flip"'' 2>&1 | grep -a -m2 "orientation: flip" | tail -1')
+# No double quotes anywhere in this one: Windows OpenSSH drops them at the argument boundary, so the remote grep used to
+# receive `grep -a -m2 orientation: flip` and answer "flip: No such file or directory" (2026-12-05 22:55:16), which this check
+# reported as an unreadable orientation line. `orientation:` needs no quoting and -m1 stops at the first hit.
+$found = Board 'log show --style compact --last boot 2>&1 | grep -a -m1 flip.X' 
 $stage = (Board 'ioreg -n PianoTouch -c PianoTouch -o plane 2>/dev/null | grep -a piano-touch-stage | head -1') -replace '\s+', ' '
 $v = FlipVerdict $found $stage
 L ('FLIPCHECK: ' + $v.State + ' - ' + $v.Why)
