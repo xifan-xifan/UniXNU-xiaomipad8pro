@@ -145,7 +145,9 @@ while ((Get-Date) -lt $end) {
   $sha = ''
   $leaf = ''
   if ($onWire -and $due) {
-    $queue = Read-Pending
+    # A queue with one line comes back as a bare string, and $string[0] is its first character: the 2026-12-05 18:45:47
+    # arrival sat in HOLD on 'queued u is not under out\persistent' with ul126-trustlayer.img sitting right there.
+    $queue = @(Read-Pending)
     $pendingText = if ($queue.Count) { $queue[0] } else { '' }
     $leaf = ($pendingText -split '\s+')[0].Trim()
     if ($leaf) {
