@@ -44,4 +44,5 @@
 
 `boot_a` 里那颗 FD 在这三枚图（装机 macOS、Android、selector）里是同一颗 `cd43d327`，也就是说 ABL 与 fastboot 通道本身不换；
 `boot_a` 与 ESP 都是这台机器天天在换的分区，两半各自有逐字节回滚件。真出事的路径是 `boot_a` 写坏导致 ABL 起不来，
-而 `maint-session` 的 `boot-a` 步骤本身就带"写坏则恢复已校验备份"的行为，加上第 2 步的介质备份，回到可写状态不需要 EDL。
+而它有明确的回程：`maint-session ... rollback boot-a` 会把第 2 步那份已校验备份整段灌回去（`maint-session.py:2440`），
+ESP 的回程是 `rollback esp-final`，顺序固定为先 ESP 后 `boot_a`（`maint-session.py:412`）。两条都不需要 EDL。
