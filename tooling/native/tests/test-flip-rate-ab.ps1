@@ -26,6 +26,12 @@ $twolines = 'worst one-second presentation count 12 (a) and later worst one-seco
 Check 'the last round in a log wins' ((Read-FlipArmWorst $twolines) -eq 8) ('read ' + (Read-FlipArmWorst $twolines))
 $oid = '09:11:02 | flip arm: wanted 1, before sysctl: unknown oid'
 Check 'a boot with no round is null, not zero' ($null -eq (Read-FlipArmWorst $oid)) ('read [' + (Read-FlipArmWorst $oid) + ']')
+$moved2 = "10:00:00 | press 1 chrome: top band 0-96 px: 41.0% of 4000 sampled px differ beyond 24, mean |delta| 88; chrome changed: True" + [char]10 + "10:00:06 | press 2 chrome: top band 0-96 px: 0.0% of 4000 sampled px differ beyond 24, mean |delta| 0; chrome changed: False"
+Check 'the arm counts only the presses that moved the page' ((Read-FlipArmPresses $moved2) -eq 1) ('counted ' + (Read-FlipArmPresses $moved2))
+$still = "10:00:00 | press 1 chrome: top band 0-96 px: 0.0% of 4000 sampled px differ beyond 24, mean |delta| 0; chrome changed: False"
+Check 'an arm where nothing moved counts zero' ((Read-FlipArmPresses $still) -eq 0) ('counted ' + (Read-FlipArmPresses $still))
+Check 'a log without presses counts zero' ((Read-FlipArmPresses 'flip arm: wanted 1, was 0') -eq 0) ('counted ' + (Read-FlipArmPresses 'nothing'))
+
 Check 'the table reads a slower copier as FAIL' ((Grade-FlipRow $slow.Line) -eq 'FAIL') $slow.Line
 Check 'the table reads parity as PASS' ((Grade-FlipRow $even.Line) -eq 'PASS') $even.Line
 Check 'the table reads a silent arm as missing' ((Grade-FlipRow $gone.Line) -eq 'missing') $gone.Line

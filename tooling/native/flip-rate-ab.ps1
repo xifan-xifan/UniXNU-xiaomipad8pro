@@ -33,6 +33,18 @@ function Read-FlipArmWorst([string]$text) {
   return [int]$m[$m.Count - 1].Groups[1].Value
 }
 
+function Read-FlipArmPresses([string]$text) {
+  # An arm whose presses never reached the page measured a static window, and two static windows tie - a tie is a PASS here,
+  # so the count of presses that actually changed Safari's chrome (topband-diff's "chrome changed:") decides whether the two
+  # numbers mean anything at all.
+  $moved = 0
+  foreach ($h in [regex]::Matches($text, 'chrome changed: (\w+)')) {
+    $v = $h.Groups[1].Value.ToLower()
+    if ($v -ne 'no' -and $v -ne 'false' -and $v -ne 'unreadable') { $moved++ }
+  }
+  return $moved
+}
+
 function Grade-FlipRow([string]$lastLine) {
   if (-not $lastLine) { return 'missing' }
   if ($lastLine -match 'verdict: PASS') { return 'PASS' }

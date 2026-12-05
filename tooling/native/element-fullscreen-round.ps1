@@ -64,7 +64,7 @@ if ($FlipAB) {
     if ($FlipY) { $splat.FlipY = $true }
     & $PSCommandPath @splat | Out-Null
   }
-  $worst = @{}; $now = @{}
+  $worst = @{}; $now = @{}; $moved = @{}
   foreach ($arm in @('fliparm', 'copierarm')) {
     $t = 'logs\' + $Tag + '-' + $arm + '-efsround.log'
     if (-not (Test-Path $t)) { continue }
@@ -75,6 +75,12 @@ if ($FlipAB) {
     if ($null -ne $w) { $worst[$arm] = $w }
     $nm = [regex]::Match($body, 'flip arm now: (\d+)')
     if ($nm.Success) { $now[$arm] = $nm.Groups[1].Value }
+    $moved[$arm] = Read-FlipArmPresses $body
+  }
+  if (($moved['fliparm'] + $moved['copierarm']) -eq 0) {
+    $flat = ('flip-lossless A/B (rate): verdict: missing - no press in either arm changed Safari''s chrome, so the page never ' +
+             'went in or out of fullscreen and both arms measured the same window (' + $Toggles + ' presses at ' + $Fx + ',' + $Fy + ')')
+    L $flat; Write-Output $flat; exit 0
   }
   if ($now.ContainsKey('fliparm') -and $now.ContainsKey('copierarm') -and $now['fliparm'] -eq $now['copierarm']) {
     $same = ('flip-lossless A/B (rate): verdict: missing - both arms read machdep.native_gop_flip_lossless=' + $now['fliparm'] +

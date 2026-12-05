@@ -10,6 +10,7 @@
 - 还没接的一根线：`overnight-suite` 里加一条腿真正跑 `-FlipAB`（它已经给 daily-checks 传 `-FlipAB`，那是另一条轴）。故意没现在加，因为 `suite-on-board` 稍后要以子进程读 `overnight-suite.ps1`，此刻改它等于在关键路径上换零件；板子这轮跑完再接。
 - 那条"还没接的线"接上了：daily-checks 新增 -FlipRate，在 -Fullscreen 已经开着的静音门里跑 element-fullscreen-round -FlipAB，并且先读 machdep.piano_touch_inject：OID 不在就写 SKIPPED，而不是量两臂没推动页面的数；overnight-suite 的 daily 参数表加上 -FlipRate。接完先拿一个假判决文件把表跑通，于是抓到我自己埋的错：Select-String 把 (rate) 当捕获组，验收行永远读 missing；图案转义成 \\(rate\\) 之后，同一份假文件让该行如实显示 FAIL。其它行的 (PASS|FAIL) 是有意当分支用的，只有日志文本里真带括号的图案才要转义。
 
+- 顺手把这条腿的假阳性堵住：两臂都没推动页面时，两个静止窗口的"平局"会被判 PASS。parent 现在数 topband-diff 的 chrome changed（Read-FlipArmPresses），两臂合计为 0 就写 verdict: missing 并把按下的分数坐标一起印出来；test-flip-rate-ab 加到 18 条全绿。
 ## 2026-12-05 08:2x HEVC 资格给了两个可命名的开关：piano-hevc-webkit 与 piano-hevc-max-level；host 全绿且与基线日志逐字节相同，等上机
 
 - 先确认整套无人值守链路本来就覆盖验收清单：`overnight-suite` 的 `-Legs all` 依次是三次冷启动（三种门，`-ColdModes`）、两轮 mac↔hyper 的电脑侧切换（带 `slot a: successful=` 槽位读数）、平板菜单一往返、写入中途硬复位、`slot-rearm`（槽成功位+重试次数补回），最后 daily-checks 带 09:00–22:00 静音门；`acceptance-summary` 里 cold boot 1..3、switch to … (sw1/sw2)、switch to … on the tablet menu、HyperOS still boots、Data read-back、hard reset during a live write 各行都在。**验收表不缺行，缺的是板子。**
