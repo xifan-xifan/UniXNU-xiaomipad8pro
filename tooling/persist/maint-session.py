@@ -1598,6 +1598,18 @@ def abl_check(s):
                f'slot-retry-count:a is a plain 0-{RETRY_MAX} (got {retry})')
         if left is not None:
             values['slot-retry-count:a'] = left
+            # A spent budget is a closed door, and it closes quietly: with slot-retry-count:a at 0 the ABL answers every load
+            # with "Failed to load/authenticate boot image: Load Error" - the maintenance RAM image, a partition payload,
+            # before an ESP write or after one - so the session reads as a broken image. A reset to bootloader spends the
+            # budget on purpose (docs/results-2026-12-06-the-abl-door-closes-on-a-timer-reset-and-everything-behind-it-reads-load-error.md),
+            # and the repair writes A/B metadata only: --set-active=a refills the retries and clears unbootable without
+            # touching partition content. Same repair the rounds have been making by hand since ul6.
+            if left == 0 and s.execute:
+                s.log('  door  slot-retry-count:a is 0, so ABL refuses every image with Load Error: --set-active=a (metadata only)')
+                s.fastboot('--set-active=a', check=False)
+                again = re.search(r'slot-retry-count:a:\s*(\d+)', s.fastboot('getvar', 'slot-retry-count:a', check=False) or '')
+                values['slot-retry-count:a'] = int(again.group(1)) if again else left
+                s.log(f'  door  retries now {values["slot-retry-count:a"]}')
     snapshot = values.get('snapshot-update-status')
     if snapshot is not None:
         s.need(snapshot == SNAPSHOT_IDLE if s.execute else None,
