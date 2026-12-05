@@ -6,7 +6,7 @@
 #   tooling/native/overnight-suite.ps1 -Prefix ul34 -Note "ul34-wb 38c38b91 (120 Hz, clean-skip, touch 19200, write-back)"
 param([string]$ConsoleLog = '',[Parameter(Mandatory=$true)][string]$Prefix,[string]$Note = "",[string]$Board = "",[int]$SshPort = 2222,
       [ValidateSet('yes','no')][string]$HardReset = 'yes',
-      [ValidateSet('all','colds','switches','hard')][string]$Legs = 'all', [switch]$NoReArm, [switch]$QuietColds, [string]$ColdModes = 'shutdown,console,abl', [int]$DoorWait = 0,
+      [ValidateSet('all','colds','switches','hard')][string]$Legs = 'all', [switch]$NoReArm, [switch]$QuietColds, [string]$ColdModes = 'shutdown,console,abl', [int]$DoorWait = 1500,
       [string]$ImageLeaf = '')   # the staged ESP leaf (out\persistent\NAME.img): park-exit proves the console-reset door from its bytes
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
