@@ -1,3 +1,8 @@
+## 2026-12-05 19:0x ul127-noinject：日常线第一次真去掉 TEST-ONLY 注入（ul1xx 的配方第一次落盘）
+
+| 产物 | 大小 | SHA-256 | 说明 |
+| --- | --- | --- | --- |
+| `out/persistent/ul127-noinject.img` | 1,073,741,824 | `bee2a5f26e36d5d95754f0f04622f980b4b827017e8fa75bf95bf43d5ab4d5b7` | 与装机集 `ul125-adcwatch-door` 只差两条**继承来的**启动词：`--drop-arg piano-touch-inject`（TEST ONLY，`configs/daily-boot-args.json` 的 forbidden）与 `--drop-arg native-gop-display-damage`（ul123 已经去掉，但 base 是 ul113，所以它跟着 base 回来了）。这条线的完整配方（以前从未落盘，见 `HANDOFF.md` 18:4x 那条猜测）：`PIANO_UNIT_PROFILE=out/unit-profile/piano-7ccdd855-shim.json python3 tooling/k273/build-k273-esp.py --base out/persistent/ul113-budget.json --entry macos --name ul127-noinject --root-part linux_rootfs --kc out/k27/kc-ul125-adcwatch-door.bin --adt out/adt/piano-k27-ul113a.adt --arg piano-reset-after=1200 --arg piano-reset-to=bootloader --drop-arg piano-touch-inject --drop-arg native-gop-display-damage --expect-seed b2583ea517732505 --expect-store-lba 117735999 --expect-store-part linux_data`，构建机 `mac-lan:~/Codex/upstream-tip`，日志 `logs/esp-ul127-noinject.log`。`/chosen` 尾巴 990 B（= ul125 的 1011 B 去掉 `piano-touch-inject=1`），三条 entry 逐字节同 ul125，kc `8348b011…`、adt `e19d21f9…`、trust `688a1a9b…`、seed `b2583ea5…`、store `linux_data` 117735999-124027647 全部不变，dropped 0 files。门：`check-daily-args.py` PASS（inject 与 damage 都报 unset）、`check-image-carriers.py` 七枚全 CARRIED。scp 回本机 `Get-FileHash` 一致。`OFFLINE_BUILD_NOT_DEVICE_TESTED`。 |
 ## 2026-12-05 15:0x ul126-trustlayer：ul125 的全部内容 + 长大一档的 trust cache（装机 cache + 15 枚 CDHash），先把信任铺好再推 live layer
 
 | 产物 | 大小 | SHA-256 | 说明 |
