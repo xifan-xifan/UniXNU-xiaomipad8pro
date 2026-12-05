@@ -6,6 +6,8 @@
 - **新发现的硬阻塞**：ul123（只拆 `native-gop-display-damage`）在打包前就被拒：`a Data store on linux_data needs data-store-lba=117998394 ..., not 117735999`。两棵树的 `DATA_LAST=124552186`、`RESERVE_BLOCKS=262144` 一样，`installed.json` 的 `store_blocks=6291649` 算出 117998394；而 ul112 以后每一发都绑 117735999（隐含窗口 6554644，同一常数又算出 117735399）。也就是说这行里的值不是当前公式对任何整 GiB seed 的结果：绕不过去，只能先从板子读回来（`maint-session.py k273-store` 读两枚 store header + `fastboot getvar partition-size:linux_data`），在同一 ABL 窗口里做，做完才允许重建 ESP。细节与数字见 `docs/results-2026-12-05-a-repack-that-cannot-bind-its-own-store.md`。
 - Windows 打不了 ESP（`build-esp.py` 要 `mmd`/`mcopy`），所以构建侧仍在 mac-lan；`kc-ul122-audiolarun.bin` 已 scp 回本机并核过 `1326043a...`。
 - 唯一人工步骤没变：长按电源 15-20 s 把停车那一发带回 ABL，之后刷写、整套、白天音频腿全自动。
+- 全屏动画的帧数现在有判决了：`element-fullscreen-round.ps1 -FlipAB` 在同一启动里用 `machdep.native_gop_flip_lossless` 走 flip 与 copier 两臂（`control-on-panel-check.ps1` 已验证的写法：OID 不在就 exit 1，两臂读到同一个值就判 missing，防止"同一条路测两遍"被当成平局通过），共用 `flip-rate-ab.ps1` 的 `Grade-FlipRate`/`Read-FlipArmWorst`，验收行 `the fullscreen churn keeps its frames on the flip path` 已进表（现在如实显示 missing）。注意与 daily-checks 的 `-FlipAB` 不是一条轴：那条量"控制条上不上屏"，这条量"哪条路丢帧"，也就是被 store 门卡住的那次重建值多少钱。`tests/test-flip-rate-ab.ps1` 15 条全绿，三个脚本 ParseFile 干净，`acceptance-summary -Prefix ul122` 出表 199 行。
+- 还没接的一根线：`overnight-suite` 里加一条腿真正跑 `-FlipAB`（它已经给 daily-checks 传 `-FlipAB`，那是另一条轴）。故意没现在加，因为 `suite-on-board` 稍后要以子进程读 `overnight-suite.ps1`，此刻改它等于在关键路径上换零件；板子这轮跑完再接。
 
 ## 2026-12-05 08:2x HEVC 资格给了两个可命名的开关：piano-hevc-webkit 与 piano-hevc-max-level；host 全绿且与基线日志逐字节相同，等上机
 

@@ -6,6 +6,7 @@ $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $D
 . (Join-Path $PSScriptRoot 'video-path.ps1')   # the decoder row below grades the words the round wrote
+. (Join-Path $PSScriptRoot 'flip-rate-ab.ps1')   # and this one grades the presentation path of the same round
 $Prefixes = @($Prefix -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if (-not $Prefixes.Count) { $Prefixes = @($Prefix) }
 # The legs are named per group (ul42colds, ul42hard, ul42sw2) while one record covers a whole installed set, so a record may
@@ -458,6 +459,11 @@ else {
   $ievid = @(($imiss + $icarry) | Select-Object -Last 3)
   Add 'the flashed image carries the graded fixes' $istate $ievid
 }
+
+# The churn's frames have a path, and one boot can show both of them: the round writes the switch, presses, and puts it back.
+$fr = @(GrabFiles ('logs\' + $Stem + '*-efsround.log') 'flip-lossless A/B (rate):')
+if (-not $fr) { Add 'the fullscreen churn keeps its frames on the flip path' 'missing' @('run tooling/native/element-fullscreen-round.ps1 -FlipAB (one boot, two arms, no rebuild)') }
+else { $frl = $fr | Select-Object -Last 1; Add 'the fullscreen churn keeps its frames on the flip path' (Grade-FlipRow $frl) @($frl) }
 
 # The same shape for the arguments: the writer logs the approved-set verdict before it writes, and a dropped knob is a fact
 # about the image, not about the boot that followed it.

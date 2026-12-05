@@ -14,10 +14,13 @@
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'efsround',
       [string]$Url = 'https://www.bilibili.com', [double]$Fx = 0.5, [double]$Fy = 0.9, [switch]$FlipY,
       [int]$Toggles = 6, [int]$PeriodMs = 6000, [int]$HoldMs = 90, [int]$SampleS = 8, [switch]$GlassAB, [switch]$GlassOff,
+      [switch]$FlipAB, [int]$FlipLossless = -1,
       [string]$OutDir = 'out\shots')
 $ErrorActionPreference = 'Continue'
-. (Join-Path $PSScriptRoot 'glass-arm.ps1')   # one arm, one shared verdict line
+. (Join-Path $PSScriptRoot 'glass-arm.ps1')   # one arm, one shared verdict line
+
 . (Join-Path $PSScriptRoot 'video-path.ps1')   # which decoder the page's video is actually on
+. (Join-Path $PSScriptRoot 'flip-rate-ab.ps1')   # which presentation path kept its frames
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
 $UKH = Join-Path $env:TEMP 'piano-known-hosts'
@@ -50,6 +53,42 @@ if ($GlassAB) {
   }
   exit 0
 }
+if ($FlipAB) {
+  # Which path keeps its frames is a runtime switch, not an image: machdep.native_gop_flip_lossless moves the composed
+  # frames between the DPU flip and the copier while the board runs, so the two arms share the boot, the page, the player
+  # state and the clock. This is the arm that says what the line's native-gop-display-damage=0 costs, because the rebuild
+  # that would drop it is held by the store-window question of docs/results-2026-12-05-a-repack-that-cannot-bind-its-own-store.md.
+  foreach ($arm in @(@('fliparm', 1), @('copierarm', 0))) {
+    $splat = @{ Board = $Board; SshPort = $SshPort; Tag = ($Tag + '-' + $arm[0]); Url = $Url; Fx = $Fx; Fy = $Fy;
+                Toggles = $Toggles; PeriodMs = $PeriodMs; SampleS = $SampleS; OutDir = $OutDir; FlipLossless = $arm[1] }
+    if ($FlipY) { $splat.FlipY = $true }
+    & $PSCommandPath @splat | Out-Null
+  }
+  $worst = @{}; $now = @{}
+  foreach ($arm in @('fliparm', 'copierarm')) {
+    $t = 'logs\' + $Tag + '-' + $arm + '-efsround.log'
+    if (-not (Test-Path $t)) { continue }
+    $a = @(Select-String -Path $t -Pattern 'flip arm: ') | Select-Object -Last 1
+    if ($a) { Write-Output ($arm + ' -> ' + $a.Line) }
+    $body = Get-Content $t -Raw
+    $w = Read-FlipArmWorst $body
+    if ($null -ne $w) { $worst[$arm] = $w }
+    $nm = [regex]::Match($body, 'flip arm now: (\d+)')
+    if ($nm.Success) { $now[$arm] = $nm.Groups[1].Value }
+  }
+  if ($now.ContainsKey('fliparm') -and $now.ContainsKey('copierarm') -and $now['fliparm'] -eq $now['copierarm']) {
+    $same = ('flip-lossless A/B (rate): verdict: missing - both arms read machdep.native_gop_flip_lossless=' + $now['fliparm'] +
+             ', so this boot never moved the plane and one path was measured twice')
+    L $same; Write-Output $same; exit 0
+  }
+  $fw = $null; $cw = $null
+  if ($worst.ContainsKey('fliparm')) { $fw = $worst['fliparm'] }
+  if ($worst.ContainsKey('copierarm')) { $cw = $worst['copierarm'] }
+  $grade = Grade-FlipRate $fw $cw
+  L $grade.Line
+  Write-Output $grade.Line
+  exit 0
+}
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Remove-Item "logs\$Tag-efsround.log" -ErrorAction SilentlyContinue
 $ping = (Board 'echo PING_OK')
@@ -73,6 +112,16 @@ $cons = Get-ChildItem logs\usb-console -Filter '*.log' -Recurse -EA SilentlyCont
 if ($cons) { $flipLine = ((Select-String -Path $cons.FullName -Pattern 'orientation: flip X (0|1), Y (0|1)' | Select-Object -Last 1).Line -replace '\s+', ' ') }
 L ('the driver flips as: ' + $(if ($flipLine) { $flipLine } else { 'not on the newest console log; a wrong press point shows up as nothing moving' }))
 if ($GlassOff) { $glassBefore = GlassPrefRead { param($c) Board $c }; L ('glass before: ' + $glassBefore); GlassPrefApply { param($c) Board $c } 1 | ForEach-Object { L $_ } }
+$flipBefore = ''
+if ($FlipLossless -ge 0) {
+  # The same arm control-on-panel-check.ps1 already proves: a boot without the OID is said so and the round stops, because
+  # two arms that both measured the switch they could not move would read as a tie, and a tie reads as a pass.
+  $flipBefore = ((Board 'sysctl -n machdep.native_gop_flip_lossless 2>&1 | tail -1') -replace '\s+', ' ').Trim()
+  if ($flipBefore -notmatch '^[0-9]+$') { L ('flip arm: FAIL - machdep.native_gop_flip_lossless is not there (' + $flipBefore + '), so this boot cannot move the plane and the arm would measure nothing'); exit 1 }
+  L ('flip arm: wanted ' + $FlipLossless + ', was ' + $flipBefore + ': ' + ((Board ('sysctl -w machdep.native_gop_flip_lossless=' + $FlipLossless + ' 2>&1 | tail -1')) -replace '\s+', ' '))
+  L ('flip arm now: ' + ((Board 'sysctl -n machdep.native_gop_flip_lossless 2>&1 | tail -1') -replace '\s+', ' ').Trim())
+}
+
 L ('page: ' + $Url + '; reachable: ' + ((Board ('curl -s -o /dev/null -m 12 -w "%{http_code} in %{time_total}s" "' + $Url + '"')) -join ''))
 L ('opening it in Safari: ' + (Board ('launchctl asuser 501 sudo -u piano open -a Safari "' + $Url + '" 2>&1 | tail -1') + '; Safari pid ' + ((Board 'pgrep -x Safari | head -1') -join '')))
 Start-Sleep -Seconds 20
@@ -140,6 +189,10 @@ if ($minima.Count) {
   L ('round: ' + $minima.Count + ' presses, worst one-second presentation count ' + $worst + ' (a second with nothing new on the panel reads as a low number here; compare the two arms of -GlassAB)')
 }
 if ($GlassOff) { GlassPrefRestore { param($c) Board $c } $glassBefore | ForEach-Object { L $_ } }
+if ($FlipLossless -ge 0 -and $flipBefore -match '^[0-9]+$' -and $flipBefore -ne [string]$FlipLossless) {
+  L ('flip arm: put back to ' + ((Board ('sysctl -w machdep.native_gop_flip_lossless=' + $flipBefore + ' 2>&1 | tail -1')) -replace '\s+', ' '))
+}
+
 L ('done: ' + $verdict)
 Write-Output ('element-fullscreen round ' + $Tag + ': ' + $verdict + ' - log logs\' + $Tag + '-efsround.log')
 
