@@ -358,6 +358,16 @@ $tfs = 'missing'
 if ($tflast -match 'verdict: PASS') { $tfs = 'PASS' } elseif ($tflast -match 'verdict: FAIL') { $tfs = 'FAIL' }
 Add 'the GPU kept its thermal feed, so its clocks on this boot are real' $tfs @($tf | Select-Object -Last 2)
 
+# The same stall seen from the sampler itself, which is the half the row above cannot say: whether the ADC loop is sitting between
+# rounds or inside one conversion, and on which channel. The line comes from PianoThermal's 30 s report (PianoThermal.cpp), and a
+# boot where it never printed is a boot where the feed was alive; a boot without any capture says nothing, so that stays missing.
+$adcc = @(Get-ChildItem (Join-Path $D 'logs\usb-console') -Filter ($Stem + '*-com.log') -ErrorAction SilentlyContinue)
+$adcstall = @()
+if ($adcc.Count -gt 0) { $adcstall = @(Select-String -Path $adcc.FullName -Pattern 'adc: no phase change for' -ErrorAction SilentlyContinue | ForEach-Object { $_.Filename + ': ' + $_.Line.Trim() }) }
+if ($adcstall.Count -gt 0) { Add 'the skin feed kept rounding all boot' 'see quotes' $adcstall }
+elseif ($adcc.Count -gt 0) { Add 'the skin feed kept rounding all boot' 'PASS' @('no stall line in ' + $adcc.Count + ' captures from this set; only a kernel from acd24c7a on can print it, so a set older than that passes for the wrong reason') }
+else { Add 'the skin feed kept rounding all boot' 'missing' @('no ' + $Stem + '*-com.log capture: this boot never said anything about its ADC loop') }
+
 $rc = @(GrabFiles ('logs\' + $Stem + '*-daily.log') 'control alpha coverage: ')
 $rlast = $rc | Select-Object -Last 1
 $rs = 'missing'

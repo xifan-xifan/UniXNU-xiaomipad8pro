@@ -498,6 +498,14 @@ conversion` on every channel (the PBS does not post EOC_STS without its interrup
 interrupt); Gen4 channels far from their Gen3 neighbours while those are sane (the Gen4 full scale is not 0xffff); one channel
 `open` / `shorted` (its thermistor or pin: see its pin's `ENABLED`); all readings about 2.4 % below Ubuntu's (expected, §12.3).
 
+The loop also says where it is. `Board::round()` stamps a phase (between rounds, inside a round, reading a thermistor pin on channel
+N, converting channel N) with the ADC's own clock, and PianoThermal's 30 s report prints
+`adc: no phase change for N s after R rounds (the loop is ...): the skin feed is stale and the GPU guard is capped` once that phase
+is older than three periods. Without it a boot that stopped rounding is indistinguishable from a thread that stopped being called:
+the 2026-12-05 boot sat at `rounds=6` for 70 min with `state=2` (RUNNING), no channel disabled, the SoC sensors reporting
+`state normal` every 30 s, and the Adreno held at 160 MHz by the stale skin feed. `the skin feed kept rounding all boot` in the
+acceptance table reads this line, and says so out loud when the kernel under test predates the line rather than passing quietly.
+
 #### 12.9 Risks and open questions
 
 1. Gen4's full scale (0xffff) and 0x8000-is-valid come only from Ubuntu's own Gen4 patch. The full scale is settled (2026-11-12:
