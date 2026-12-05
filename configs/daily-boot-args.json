@@ -90,6 +90,11 @@
       "name": "native-gop-display-damage",
       "value": "0",
       "why": "the white-control arm of 2026-12-04: 0 composes every frame whole, while the driver default 1 recomposes only the swap's dirty region (docs/drivers/native-gop-display.md, NativeGopDisplay.cpp:960). The arm answered its own question negatively (docs/results-2026-12-05-with-damage-copies-off-every-frame-is-composed-whole-so-the-white-bar-is-not-the-display-path.md: the controls stay invisible until the pointer moves onto them either way), so an inherited 0 is a slower line bought for nothing. ul123-flipfast dropped it (docs/results-2026-12-05-the-running-set-never-had-the-audio-fix-and-a-rebuild-needs-the-unit-profile.md section 4), so an inherited 0 from here on is a fresh mistake."
+    },
+    {
+      "name": "piano-touch-inject",
+      "value": "1",
+      "why": "TEST ONLY and never in a daily profile (package/PianoTouch/TouchInject.h:2, PianoTouch.cpp:85). With it on, a scripted frame drives the pointer, so no touch leg measures the glass: daily-checks.ps1:160 voids its own axis verdict and acceptance-summary.ps1:271 fails the record. The installed set inherited it from the diagnostic RAM base (ioreg on ul125-adcwatch-door reads piano-touch-inject=1; three copies in the image at 150653979, 151668263, 151685875), so the daily line must carry --drop-arg piano-touch-inject."
     }
   ]
 }
