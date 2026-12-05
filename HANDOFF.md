@@ -4,6 +4,7 @@
 - **坑（写死）**：`check-fd-patch.py --fd` 对 `out/fd/piano-uefi-A-bundled.fd`（`44531624...`）、`out/persistent/piano-uefi-mac-full.fd`（`3fcc8429...`）这三枚 11-25 副本 FAIL 三条菜单派发，看着像"这台机器派不了菜单"。装机那颗写在 `boot-v6-sealed.json` 里：`cd43d32783abd865...`（mac 上 11-28 02:17 打的 `SILICIUM_UEFI.fd`），五项全 PASS。判 FD 只判镜像记录点名的那一颗。
 - 今晚修掉四处会让验收"看起来过/看起来瞎"的地方：`cold-boot-round.ps1:215` 的 `}else'...'`（budget 行刷 CommandNotFound）、`overnight-suite.ps1` 硬复位腿不等 shell（`FAIL-0` 白烧一条腿）、`pulse-controls-check.ps1` 默认不停片（每张截图烧满 25 次重试，窗口 120 s 先关，11 张里 7 张没锚点，一整批行是仪器瞎）、**`acceptance-summary.ps1` 的 `GrabFiles` 让 `-Last 1` 读最旧日志**（重跑永远盖不掉旧证据，行会永远钉在第一次那遍）。
 - 今晚的验收位（`logs/ul127acc-acceptance.md`，11 绿）：电脑端两轮往返四个方向全 PASS，cold2/cold3 PASS，镜像 carrier 与 daily-args 两行转 PASS。夜里 `logs/_tailchain2.ps1`（pid 见 `logs/ul127acc-night2.log`）接着跑 slot 只读、硬复位腿重跑、carrier 重读、全套静默 daily 腿，再重出表。
+- 刷这一发的写计划落在 `docs/write-plan-2026-12-05-ul128-switcher-and-selector-boot-a.md`：只有 ESP 与 `boot_a` 两个分区，selector 走 `maint-session ... boot-a --selector-r1 <boot_sha> <esp_sha>`（先 `--dry-run` 跑一遍不写盘的），ESP 走 `esp-write-round -ESP ul128-switcher.img -Expect d68df6a7... -Tag ul128`，回滚是 `df6d5a18` / `7c444a2d` 与写前 ESP 读回；三枚图的 FD 同为 `cd43d327`，fastboot 通道不变。
 - 明早板前（要人）：手指触摸上下/左右、音频听感、b 站全屏与白色控件复测；ul128 上线要单独一轮冷启动 + 往返，别和 ul127 混在一张表里。
 ## 2026-12-05 20:0x ul127 装好且往返第一轮过了；park 有软件出口；但**手动跑的腿不进验收表**（标记名要对）
 
