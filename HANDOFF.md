@@ -1,4 +1,4 @@
-## 2026-12-12 20:0x ul127 装好且往返第一轮过了；park 有软件出口；但**手动跑的腿不进验收表**（标记名要对）
+## 2026-12-05 20:0x ul127 装好且往返第一轮过了；park 有软件出口；但**手动跑的腿不进验收表**（标记名要对）
 
 - ul127 由 door130 在 19:30 自己到站写入（`esp-write-round exit=0` 19:39:28），19:38 的新启动就在跑它，桌面标记写入读回都正常，`machdep.piano_boot_guard` 报 `deferred: piano-reset-after=1200 ...`。装完先停 door130 再跑别的驱动，否则两边抢同一次到站。
 - 第一轮电脑端往返过了：19:59:16 写 Android `boot_a` `7c444a2d…`（写前逐字核对 SHA）→ 19:59:45 adb 起、target check `exit 0 PASS` → `adb reboot bootloader` → 19:59:56 ABL → 写回 macOS `boot_a` `df6d5a18…` → 20:00:22 回到 macOS，往返之后 `ul127acc-cold1.txt` 仍是 `de216f46291a27524d7558c395e5f947`。整轮没有按键、没有 PC 端重启请求，macOS→ABL 那一步靠门自己咬。
