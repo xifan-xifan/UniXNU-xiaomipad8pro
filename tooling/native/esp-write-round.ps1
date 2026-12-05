@@ -4,7 +4,7 @@
 # -> console-captured first boot -> marker read back -> the diagnostics the caller asked for. -Board is the Wi-Fi address,
 # because after `fastboot reboot` the link-local 169.254.80.2 stops answering for minutes (logs/../../docs/results-2026-11-29-the-install-set-is-ul25-quiet-*.md).
 param([Parameter(Mandatory=$true)][string]$ESP,[Parameter(Mandatory=$true)][string]$Expect,[string]$Tag='ul',
-      [string]$Board='192.168.31.98',[string[]]$Diag=@('dpu-snapshot','shot'),[switch]$FromAbl,[switch]$AllowTouchFlip,[switch]$AllowCarrier)
+      [string]$Board='192.168.31.98',[string[]]$Diag=@('dpu-snapshot','shot'),[switch]$FromAbl,[switch]$AllowTouchFlip,[switch]$AllowCarrier,[switch]$ViaFastboot)
 . (Join-Path $PSScriptRoot 'board-up.ps1')
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $LOG = "logs\$Tag-flash.log"
@@ -77,6 +77,20 @@ if ($FromAbl) {
   if (-not $ok) { L 'FAIL-2 no fastboot after the console reset'; exit 2 }
   foreach ($v in 'current-slot', 'slot-retry-count:a', 'slot-successful:a') { L ('pre ' + $v + ' = ' + ((Str (& $F -s $ID getvar $v 2>&1)) -replace ' Finished.*','')) }
 }
+# The maintenance image is the careful path: it reads the ESP back and checks the Data store before it writes. It needs
+# ABL to boot a RAM image, and ABL refuses that while the retry budget is spent (docs/results-2026-12-06-the-abl-door-
+# closes-on-a-timer-reset-and-everything-behind-it-reads-load-error.md), so a round that already has the door open can
+# write through fastboot instead. The gates above have graded the bytes either way.
+if ($ViaFastboot) {
+  L 'phase 3: fastboot, ESP only'
+  $span = 'out\persistent\' + $ESP.Replace('.img', '-espspan.img')
+  & python tooling\k273\esp-span.py "out\persistent\$ESP" --out $span 2>&1 | ForEach-Object { L ('esp-span: ' + $_) }
+  if ($LASTEXITCODE -ne 0) { L 'FAIL-3c the span does not fit the download buffer: write this image through the maintenance image'; exit 10 }
+  L ('erase esp, then the raw span ' + $span)
+  L (Str (& $F -s $ID erase esp 2>&1))
+  L (Str (& $F -s $ID flash esp $span 2>&1))
+  if ($LASTEXITCODE -ne 0) { L 'FAIL-3d the ESP write was refused'; exit 3 }
+} else {
 L 'phase 3: maint-session, ESP only'
 $R = (Get-Location).Path
 $env:PIANO_V110 = "$R\out\inputs\v110"
@@ -88,9 +102,16 @@ $env:PIANO_SERIAL = $ID
 & python tooling\persist\maint-session.py --new-backup maint-boot map backup esp-final check maint-exit --esp $ESP --esp-final $ESP *>> $LOG
 L ('maint-session exit=' + $LASTEXITCODE)
 if ($LASTEXITCODE -ne 0) { L 'FAIL-3 the write was refused or failed; nothing beyond the ESP was touched'; exit 3 }
+}
 $e = (Get-Date).AddSeconds(180); $ok = $false; while ((Get-Date) -lt $e) { if (Fb) { $ok = $true; break }; Start-Sleep 3 }
 if (-not $ok) { L 'FAIL-3b not in ABL after maint-exit'; exit 7 }
 foreach ($v in 'slot-retry-count:a', 'slot-successful:a') { L ('post ' + $v + ' = ' + ((Str (& $F -s $ID getvar $v 2>&1)) -replace ' Finished.*','')) }
+# A spent retry budget makes ABL answer every load with Load Error - a RAM image, a partition, before a write or after
+# one - and the round then reads as a broken image. fastboot --set-active=a writes A/B metadata only, and it is the
+# repair the unit has needed since ul6: see results-2026-11-28-ul8-audio-level-8 and results-2026-12-06-the-abl-door.
+$door = (Str (& $F -s $ID getvar slot-retry-count:a 2>&1)) -replace ' Finished.*',''
+L ('door: ' + $door)
+if ($door -match 'slot-retry-count:a:\s*0(\s|$)') { L ('the budget is spent, opening the door: ' + (Str (& $F -s $ID --set-active=a 2>&1))) }
 L 'phase 4: first boot on the new ESP, console captured'
 Start-Process 'C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','tooling\native\capture-com.ps1','-OutFile',"logs\usb-console\$Tag-first-com.log",'-Seconds','420' -WindowStyle Hidden | Out-Null
 Start-Sleep 3
@@ -98,6 +119,13 @@ Start-Sleep 3
 if (-not (Wait-Board 700)) { L 'FAIL-4 board did not come back'; exit 4 }
 L ('post boottime: ' + (Board 'sysctl -n kern.boottime'))
 L ('pre marker read back: ' + (Board ('md5 -q /Users/piano/Desktop/' + $Tag + '-pre.txt')))
+# A hash proves the bytes that went out. Only the running kernel proves which ESP answered, so compare its argument
+# line with the record that was just built: an inherited entry and a write that did not land look identical from here.
+if (Test-Path $rec) {
+  $liveFile = "logs\$Tag-live-args.txt"
+  Set-Content -Path $liveFile -Value ((Board 'sysctl -n kern.bootargs') -join ' ')
+  & python tooling\k273\live-args-match.py $rec $liveFile 2>&1 | ForEach-Object { L ('live args: ' + $_) }
+}
 L 'phase 5: diagnostics'
 if ($Diag -contains 'dpu-snapshot') { L ('dpu snapshot: ' + (Board 'sysctl -n machdep.piano_dpu_snapshot 2>&1 | head -30' -replace "`r?`n",' // ')) }
 if ($Diag -contains 'shot') {
