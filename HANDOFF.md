@@ -1,3 +1,28 @@
+## 2026-12-06 03:3x The restart reached `reboot_kernel`, panicked inside its first statement, and nothing on this unit bites
+
+- Judgment, with the console bytes and the timings: `docs/results-2026-12-06-reboot-kernel-is-reached-panics-before-its-first-halt-stage-and-the-parked-boot-keeps-printing.md`.
+  Short form: `piano-restart: reboot_kernel entered, howto 0` then `Nested panic string:` (empty), no `piano-halt: begin` stage,
+  no failover arm or deadline line, and driver telemetry for ten more minutes. 0080's `piano-restart-failover-panic=1` is not that
+  panic (it only fires at the deadline), and it removed the exit that is measured to work: `piano_psci_reset()`.
+- Two backstops this unit does not have: the retained pstore console is gone after a reset (witness dump 7 340 032 B from
+  0x9cb00000, no DBG3/DBGR anywhere), and no watchdog bit in two deliberate asks (park at 02:43, `park-exit -Send` at 03:13:39);
+  `PianoPower: wdog: WD_CFG 0000 ... pets 0 ... the DSP owns the` PMIC dog. Treat every 32 s bite in the docs as unproven here.
+- Board state: parked since the 03:04 restart. No ssh, no adb, no fastboot, ICMP answers, console writes but does not read
+  (`help` unechoed, the command thread died earlier). `tooling/native/park-exit.ps1 -Send` asked the door at 03:13:39 and nothing
+  ended the boot. The remaining exit is one hand on power+volume-down, which is why ul133 is queued rather than flashed.
+- Built, not written: `ul132-normalreset.img` `7f747c18...` (macos entry without `piano-reset-to`, so the guard's healthy verdict
+  takes the reason word back to normal) and `ul133-failoverreset.img` `ab6df823...` (also without `piano-restart-failover-panic`,
+  i.e. the deadline answers with `piano_psci_reset()`). Both keep `piano-reset-to=bootloader` on the diag/fastboot entries.
+  Registered in `artifacts/ARTIFACTS.md`; the build needs `PIANO_UNIT_PROFILE=out/unit-profile/piano-7ccdd855.json`.
+- Tooling: `tooling/native/restart-timeline-round.ps1` (new: times ssh-closed / ping-lost / console-silent / ABL-arrival /
+  re-arm / healthy for a restart it did not have to trigger, `-NoTrigger -PreBoot <boottime>`); `capture-com.ps1` fixed in
+  `0266a058` (`live on` on the monitor port, and the resident guard no longer counts its own supervisor - it was killing every
+  child within a minute, which is why 02:44-02:59 has no console at all).
+- Next on arrival, in order: `flash-on-arrival.ps1 -Esp out\persistent\ul133-failoverreset.img -Expect ab6df823... -Tag ul133`,
+  then `python tooling/k273/live-args-match.py`, then `restart-timeline-round.ps1 -Name ul133rst1` (a deadline that fires resets
+  the board inside two minutes and cannot be missed), and while it is up read `/var/db/system/*shutdownStall*` for the 71 s
+  userspace stall that starts all of this.
+
 ## 2026-12-06 03:5x The GPU was at 660-900 MHz while the owner called it slow; the daily line never enables CPU frequency control
 
 - Judgment: `docs/results-2026-12-06-the-gpu-clocks-rise-during-real-use-and-the-daily-line-never-turns-the-cpu-governor-on.md`.
