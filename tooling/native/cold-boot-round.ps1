@@ -8,7 +8,7 @@
 # the router's DHCP and moves, and because after `fastboot reboot` the link-local 169.254.80.2 stops answering for minutes while
 # the Wi-Fi one keeps working. -SshPort is the root SSH port (2222 on the daily set, 22 on a plain macOS install).
 param([Parameter(Mandatory=$true)][string]$Marker,[Parameter(Mandatory=$true)][string]$Name,
-      [ValidateSet('shutdown','shell','console','abl')][string]$Mode='shutdown',[int]$CaptureSeconds=900,
+      [ValidateSet('shutdown','shell','console','abl','door')][string]$Mode='shutdown',[int]$CaptureSeconds=900,[int]$DoorWait=1500,
       [string]$Port='COM5',[string]$Serial='7ccdd855',[string]$Board='',[int]$SshPort=2222,[int]$HealthySeconds=900,[switch]$Quiet)
 $ErrorActionPreference='Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent   # tooling/native -> repo root
@@ -117,13 +117,17 @@ switch($Mode){
   'shell'   { & (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line ('/sbin/shutdown -r +1 round-' + $Name) -WaitSeconds 6 -OutFile $trigger | Out-Null; "console shell asked for the restart at $(Get-Date -Format HH:mm:ss)" }
   'console' { & (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line 'reset' -WaitSeconds 3 -OutFile $trigger | Out-Null; "console reset sent $(Get-Date -Format HH:mm:ss)" }
   'abl'     { & (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line 'reset fastboot' -WaitSeconds 25 -OutFile $trigger | Out-Null; "ABL requested $(Get-Date -Format HH:mm:ss)" }
+  'door'    { "door: nothing asked of the board; the guard's own bite is the trigger, waiting up to $DoorWait s" }
   default   { $r = SshRemote '/sbin/shutdown -r +1'; "shutdown: $($r.text.Trim() -replace '\s+',' ')" }
 }
 # The capture is already running: it was started before the trigger, which is the whole point.
-if($Mode -eq 'abl'){
-  $deadline=(Get-Date).AddSeconds(90); $seen=$false
+if($Mode -in @('abl','door')){
+  # In door mode the wait is the point: the guard owns the watchdog for the whole boot, so the arrival in ABL comes when the
+  # bite comes, and the round measures how long that is instead of asking for a reset the reason byte cannot carry.
+  $deadline=(Get-Date).AddSeconds($(if($Mode -eq 'door'){$DoorWait}else{90})); $seen=$false; $asked=(Get-Date)
   while((Get-Date) -lt $deadline){ $d = & $fastboot devices 2>&1 | Out-String; if($d -match $Serial){ $seen=$true; break }; Start-Sleep -Seconds 3 }
-  if(-not $seen){ "fastboot device not seen; leaving the tablet in ABL"; exit 1 }
+  if(-not $seen){ "fastboot device not seen within $DoorWait s; leaving the tablet as it is"; exit 1 }
+  "ABL reached $([int]((Get-Date) - $asked).TotalSeconds) s after the marker"
   & $fastboot -s $Serial reboot 2>&1 | Out-String | ForEach-Object { "fastboot reboot: $($_.Trim())" }
 }
 if($Mode -in @('shutdown','shell','detached')){ Start-Sleep -Seconds 70 }   # both ask launchd for the restart a minute
@@ -133,7 +137,7 @@ if($Mode -in @('shutdown','shell','detached')){ Start-Sleep -Seconds 70 }   # bo
 # a minute after the reset: a tablet that answers in fastboot then was refused by ABL, so refresh the budget and reboot now. The
 # rescue below stays as the backstop for the cases this probe cannot see (a console lost mid-boot, a boot that hangs before ABL
 # would have refused anything).
-if($Mode -ne 'abl'){
+if($Mode -notin @('abl','door')){
   Start-Sleep -Seconds 60
   $silence = $true
   if(Test-Path $log){ $silence = @((Get-Content $log -Tail 400 -ErrorAction SilentlyContinue) | Where-Object { $_ -notmatch '^### ' }).Count -eq 0 }
