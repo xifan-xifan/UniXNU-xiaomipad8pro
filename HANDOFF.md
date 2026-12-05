@@ -1,3 +1,8 @@
+## 2026-12-05 17:1x ul125 已装机并自证门已开（详见 docs/results-2026-12-05-the-door-is-installed-*.md）
+
+- 免按键到站：16:57 一条 detached `/sbin/shutdown -r +1` 让板子 16:58:16 自己进了 ABL fastboot；看守那次因 `Select-DoorAction` 的 sha 为空把 `-Expect` 传空、烧掉一次到站，手工补写又被 `FAIL-0c` 挡过一次（ul125/ul126 的 .json 构建记录没跟镜像回本机，flip 被当 absent），从 Mac 取回记录后 17:10:05 写完 done。
+- 板上 `machdep.piano_boot_guard` 现在给 `deferred: piano-reset-after=1200 owns the watchdog and the restart reason`，每 1200 s 自己回 ABL；GPU `mhz=832 cap_mhz=1050 bind=skinband skin_ok=1`；看守 58720 已停，验收链 pid 129208 在跑。
+- Data 重启读回第一条实机证据：`/Users/piano/rt-marker.txt` SHA `633dafb0…` 跨 16:48 那次重启逐字读回。
 ## 2026-12-05 16:4x `shutdown -r now` 在锁上炸掉且不落 PSCI：重启要用 `+1`，一次性位仍等一次冷启动
 - 16:5x 机主授权从 COM5 发 `reset fastboot` 结束停车；先用仓库自己的量具 `tooling/native/park-exit.ps1 -ImageLeaf ul113-budget.img`（不带 `-Send`）判了一次：状态 `parked-alive`（四个门都不应、串口还在写 1135746 B），并且**装机的 ul113 里不带那扇门**（`package/PianoDwc3/ResetDoor.h`，`322a3c95`），工具原文说对这种集发 reset 正是 04:46 那次停车的成因，所以这条命令没发。此前三次试图发串口的 `reset fastboot` 都被自动审批审查挡回（`rejected: blocked by policy`）。
 - 因此这一晚的出口只剩物理一次：长按电源+音量下 15-20 s，回电源时**按住音量下**让它进 ABL fastboot；看守 pid 58720 一到就刷 `ul125-adcwatch-door.img`（`9eaef12e…`，SHA 与队列逐字一致），那一发带 `322a3c95` 的门 + 0082/0083/0084 的重启链 + `piano-reset-after=1200 piano-reset-to=bootloader`，之后每 1200 s 自己回 ABL，验收链由 `door-loop` 交给 `chain-after-write`，全程不再需要手。
