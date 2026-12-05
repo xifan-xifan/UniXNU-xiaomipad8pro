@@ -1,3 +1,18 @@
+## 2026-12-06 01:1x ESP ul129-dailytimer is on the board: no restart timer in the daily line
+
+- Judgment: `docs/results-2026-12-06-the-abl-door-closes-on-a-timer-reset-and-everything-behind-it-reads-load-error.md`.
+  Two separate things were in the way, and only one of them was the image: with `slot-retry-count:a` at 0 the ABL answers
+  every load with `Load Error` (RAM image or partition), and `fastboot --set-active=a` is the repair; and a 1 GiB ESP
+  image sent through `fastboot flash` arrives at ABL as a sparse stream, while `flash:raw` adds a 2048 B boot header.
+  `erase esp` plus a plain flash of the used span (265797632 B, sha256 9b9d3385...) is what landed and booted.
+- Witnesses: `kern.bootargs` carries no `piano-reset-after` (live-args-match MATCH against ul129's record, DIFFER at
+  char 630 against ul127's), the Data marker read back as 2b1d7463...4211 across the write, sshd running runs=1 pid=280.
+  Installed set is now ESP `ul129-dailytimer.img` `67719ea2...` (span `9b9d3385...`), `boot_a` untouched.
+- New: `tooling/k273/esp-span.py`, `tooling/k273/live-args-match.py`, `tooling/native/tests/test-esp-write-witnesses.py`,
+  and `esp-write-round.ps1 -ViaFastboot` (it also opens a closed A/B door before it reboots and grades the live
+  arguments after it). Nothing from the acceptance chain has run on this set yet: cold1 x3, normal restart, hard reset,
+  two Android round trips, the finger axis, the audio legs and the bilibili legs are all still ahead.
+
 ## 2026-12-06 00:2x PMIC ??????????????????????? ABL?night3 ??
 
 - ??? `docs/results-2026-12-06-a-console-reset-takes-the-command-channel-with-it-and-serial-cannot-open-abl.md`?

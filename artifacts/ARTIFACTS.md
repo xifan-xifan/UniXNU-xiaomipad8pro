@@ -1,3 +1,13 @@
+## 2026-12-06 00:5x ul129-dailytimer：日常线第一次真没有重启计时器，并且是第一次用 fastboot 直写 ESP
+
+| 产物 | 大小 | SHA-256 | 说明 |
+| --- | --- | --- | --- |
+| `out/persistent/ul129-dailytimer.img` | 1,073,741,824 | `67719ea261ddb8584d9e64aa8c461a1c0a1f1224b0f92ce6c304cf15918ea856` | 基座就是装机集 `ul127-noinject.json`，`--drop-arg piano-reset-after`：`macos` 条目从 749 字符变 726，其余逐字节继承；`macos-diag` 仍 240 s、`fastboot` 仍 1 s。kc `8348b011…`、adt `e19d21f9…`、trust `688a1a9b…`、seed `b2583ea517732505`、store `linux_data` 117735999-124027647 不变，dropped 0 files。`check-daily-args.py` PASS，七枚 carrier 全 CARRIED。已安装 |
+| `out/persistent/ul129-espspan.img` | 265,797,632 | `9b9d33852fbd53aed024cf87f67845971233d3082d739cde1e6fa649d8dbf635` | 上面那枚的用途区间（最后一个非零 4 KiB 块为止），`tooling/k273/esp-span.py` 算出。装机写的就是这一枚：`fastboot erase esp` 之后 `fastboot flash esp`，发出去 `Sending 'esp' (259568 KB)` 是裸字节，不转 sparse、不加 boot header |
+| `out/persistent/ul127-noinject-espspan.img` | 265,797,632 | `41f397d449bb97a55f082f9fd57b0cec6e1365214924db58ea6ed9aa2efcdc03` | 回滚件：同一条途径写回 `ul127-noinject.img` `bee2a5f26e36d5d95754f0f04622f980b4b827017e8fa75bf95bf43d5ab4d5b7`（本机逐字节可重算，19:30 装机那一发） |
+
+写入不需要维护镜像，但需要 A/B 门是开的：`slot-retry-count:a` 为 0 时 ABL 对什么都回 `Load Error`，`fastboot --set-active=a` 才是修复。判决与逐字证据见 `docs/results-2026-12-06-the-abl-door-closes-on-a-timer-reset-and-everything-behind-it-reads-load-error.md`。实测 `kern.bootargs` 不再带 `piano-reset-after`，Data 标记 `2b1d7463…4211` 跨过这次写盘读回一致。`OFFLINE_BUILD_NOT_DEVICE_TESTED` 的定性已经取消，但三次冷启动、正常重启、硬复位、两轮往返与手指判轴向都还没有在这一发上跑。
+
 ## 2026-12-05 23:0x ul128-switcher：装机那条线自己长出切换菜单（FD 哈希对账，未刷写）
 
 | 产物 | 大小 | SHA-256 | 说明 |
