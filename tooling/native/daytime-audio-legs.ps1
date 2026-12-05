@@ -13,7 +13,7 @@
 # the injection set would grade touch rows that daily-checks rightly refuses - which is why the chains' own end is a wait here.
 param([Parameter(Mandatory=$true)][string]$Prefix,
       [string]$Record = '', [string]$Board = '192.168.31.98', [int]$SshPort = 2222,
-      [string]$Key = 'retained\backups\usb-dev-key\dev2', [int]$MaxHours = 60, [switch]$NoRun)
+      [string]$Key = 'retained\backups\usb-dev-key\dev2', [int]$MaxHours = 60,[switch]$NoRun,[switch]$Anytime)
 . (Join-Path $PSScriptRoot 'board-up.ps1')
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
@@ -43,11 +43,17 @@ while ($true) {
   $who = @($b | ForEach-Object { (($_.CommandLine -replace '.*native[\\/]', '' ) -replace '\.ps1.*', '' + '') }) -join ','
   L ('the tablet belongs to ' + $who + ' (pid ' + (($b | ForEach-Object { $_.ProcessId }) -join ',') + '): standing aside'); Start-Sleep -Seconds 300
 }
+# The window is the owner's, so the owner lifting it is the only thing that can release these legs early: -Anytime says
+# "the owner is at the machine and the quiet hours are lifted for this shift", and it says so in the log so a table read
+# the next morning knows the sound was made out of hours on purpose.
+if ($Anytime) { L 'the owner lifted the quiet window for this shift: these legs make sound at this hour on purpose' }
+else {
 while ($true) {
   $h = (Get-Date).Hour
   if ($h -ge 9 -and $h -lt 22) { break }
   if ((Get-Date) -gt $deadline) { L 'give up waiting for the owner audio window (09:00-22:00)'; exit 6 }
   L ('quiet hours: hour ' + $h + ', these legs make sound'); Start-Sleep -Seconds 600
+}
 }
 if (-not (Up)) { L 'the board does not answer on ssh: an audio row taken on a blind channel is worse than a missing one, stopping'; exit 7 }
 if ($NoRun) { L '-NoRun: every wait is satisfied and nothing was run'; exit 0 }
