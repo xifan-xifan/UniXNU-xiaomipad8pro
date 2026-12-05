@@ -21,7 +21,10 @@ function Grab([string]$path, [string]$pattern) {
   (Select-String -Path $path -Pattern $pattern | ForEach-Object { $_.Line.Trim() })
 }
 function GrabFiles($filter, [string]$pattern) {
-  $files = @(Get-ChildItem -Path $filter -ErrorAction SilentlyContinue) | Sort-Object LastWriteTime -Descending
+  # Ascending on purpose: the callers read a verdict with Select-Object -Last 1, and Select-String walks the files in the
+  # order handed to it, so a newest-first list made -Last 1 the OLDEST log and pinned every row to the first pass that
+  # ever ran (2026-12-05: a leg that graded nothing because its shots outran the fixture window kept shadowing the rerun).
+  $files = @(Get-ChildItem -Path $filter -ErrorAction SilentlyContinue) | Sort-Object LastWriteTime
   if (-not $files) { return @() }
   (Select-String -Path $files.FullName -Pattern $pattern | ForEach-Object { ($_.Filename + ': ' + $_.Line.Trim()) })
 }
@@ -61,7 +64,7 @@ function AcceptanceVerdict([string[]]$rows) {
 # --- end of the acceptance verdict ---
 
 function Add($req, $state, $evidence) {
-  $short = if ($evidence) { ($evidence | Select-Object -First 3) -join ' ;; ' } else { '(none)' }
+  $short = if ($evidence) { ($evidence | Select-Object -Last 3) -join ' ;; ' } else { '(none)' }
   if ($short.Length -gt 300) { $short = $short.Substring(0, 300) + '...' }
   $script:row += ('| ' + $req + ' | ' + $state + ' | ' + $short + ' |')
 }
@@ -489,7 +492,7 @@ else { $frl = $fr | Select-Object -Last 1; Add 'the fullscreen churn keeps its f
 $da = @(GrabFiles ('logs\' + $Stem + '*-flash.log') 'daily-args: ')
 if (-not $da) { Add 'the flashed image carries the approved daily arguments' 'missing' @('run tooling/k273/check-daily-args.py out/persistent/<ESP>.json') }
 else {
-  $dlast = ($da | Select-Object -First 1)
+  $dlast = ($da | Select-Object -Last 1)
   $dstate = if ($dlast -match 'MISSING') { 'FAIL' } elseif ($dlast -match 'PASS') { 'PASS' } else { 'missing' }
   Add 'the flashed image carries the approved daily arguments' $dstate @($dlast)
 }
