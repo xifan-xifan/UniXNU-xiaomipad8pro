@@ -349,6 +349,15 @@ $vs = Grade-VideoRow $vplast
 Add 'the page video is decoded natively, not by the software decoder' $vs @($vp | Select-Object -Last 2)
 
 # Whether a control's alpha survives compositing, as a coverage ratio and an exponent rather than as a complaint about glass.
+# Whether the governor was even allowed to raise the clocks on this boot. A board temperature that stops moving reads as
+# stale, the hard branch pins the Adreno at 160 MHz, and every frame and clock row measured afterwards is the governor's
+# number rather than the display path's (docs/results-2026-11-29-the-thermal-adc-period-was-holding-the-gpu-at-160-mhz.md).
+$tf = @(GrabFiles ('logs\' + $Stem + '*-thermalfeed.log') 'thermal feed: ')
+$tflast = $tf | Select-Object -Last 1
+$tfs = 'missing'
+if ($tflast -match 'verdict: PASS') { $tfs = 'PASS' } elseif ($tflast -match 'verdict: FAIL') { $tfs = 'FAIL' }
+Add 'the GPU kept its thermal feed, so its clocks on this boot are real' $tfs @($tf | Select-Object -Last 2)
+
 $rc = @(GrabFiles ('logs\' + $Stem + '*-daily.log') 'control alpha coverage: ')
 $rlast = $rc | Select-Object -Last 1
 $rs = 'missing'

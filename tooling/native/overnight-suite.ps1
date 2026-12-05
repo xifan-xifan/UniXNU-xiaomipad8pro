@@ -99,6 +99,15 @@ if ($Legs -in @('all')) {
   # -Ramp), the fullscreen animation's frames beside the audio ledger. Leaving them out of the suite is how a choppiness or a
   # mute regression came to be something only the owner noticed. daily-checks keeps the 09:00-22:00 gate on the legs that
   # make sound, so a suite that runs past ten simply logs them as skipped.
+
+  # Before any clock or frame row is believed: does this boot still have a live board-temperature feed? A frozen reading
+  # pins the Adreno at 160 MHz through the hard branch, and then the churn rows below measure the governor (the same
+  # shape as docs/results-2026-11-29-the-thermal-adc-period-was-holding-the-gpu-at-160-mhz.md, back after a warm reset
+  # on 2026-12-05). It reads the capture rather than the board, so it also works when sshd is the thing that is gone.
+  $fargv = @('-Tag', $Prefix)
+  if ($ConsoleLog -and (Test-Path $ConsoleLog)) { $fargv += @('-Console', $ConsoleLog) }
+  $fc = OneLeg (Join-Path $D 'tooling\native\thermal-feed-round.ps1') $fargv
+  L ("thermal feed leg exit=" + $fc)
   $argv_ = @('-Tag', ($Prefix + '-daily'), '-SshPort', "$SshPort", '-Audio', '-Pulse', '-Fullscreen', '-Ramp', '-Controls', '-FlipAB', '-FlipRate', '-GlassAB', '-Backdrop', '-Mse', '-FenceAB')
   if ($Board) { $argv_ += @('-Board', $Board) }
   # Before anything is graded, ask the unit which of the fixes under test it actually runs. A leg that measures a driver
