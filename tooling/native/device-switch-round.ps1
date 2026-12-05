@@ -6,7 +6,7 @@
 # entry to carry piano-bootflag-write=1 (the ul41/ul42 ADT tail does); the kext applies the request and reads it back.
 param([Parameter(Mandatory=$true)][ValidateSet('android','macos')][string]$Direction,
       [string]$WriteMarker='', [string]$ReadMarker='', [string]$ExpectMd5='', [string]$AndReadMarker='', [string]$MacReadMarker='',
-      [string]$Tag='dv', [string]$Board='192.168.31.98', [int]$WaitAndroid=420, [int]$WaitMacos=700, [int]$WaitGuard=300)
+      [string]$Tag='dv', [string]$Board='192.168.31.98', [string]$ConsolePort='COM5', [switch]$RestartConsole, [int]$WaitAndroid=420, [int]$WaitMacos=700, [int]$WaitGuard=300)
 . (Join-Path $PSScriptRoot 'board-up.ps1')
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $LOG = "logs\device-switch-$Tag-$Direction-$(Get-Date -Format 'HHmmss').log"
@@ -50,9 +50,20 @@ if ($Direction -eq 'android') {
   L ('guard: ' + $g)
   L ('flag still: ' + (Board 'PIANO_BOOTFLAG_BACKEND=sysctl sh /Users/Shared/bootflag.sh show 2>&1'))
   L 'rebooting macOS; the selector on the tablet decides'
-  . (Join-Path $PSScriptRoot 'restart-door.ps1')
-  $asked = Ask-Restart -Tag ('switch-' + $Direction) -Send { param($c) Board $c }
-  L ('restart asked of launchd, answer: ' + ($asked -replace '\s+', ' '))
+  if ($RestartConsole) {
+    # cold2 measured the monitor's plain `reset' landing in PSCI about 100 s later with the restart word claimed normal, and
+    # normal is the only reason the selector reads a pending one-shot flag from. A launchd shutdown on this set stalls until
+    # the 1200 s door bites, and that bite carries reason bootloader: ABL answers it with fastboot and spends the one-shot
+    # there, which is what happened at 17:54:54 on 2026-12-05 (the flag said once-Android, the tablet came back in fastboot).
+    $t = Join-Path 'logs\usb-console' ('switch-' + $Tag + '-' + $Direction + '-trigger.txt')
+    if (Test-Path $t) { Remove-Item $t -Force }
+    L ('console reset on ' + $ConsolePort + ', echo in ' + (Split-Path $t -Leaf))
+    & (Join-Path $PSScriptRoot 'piano-console.ps1') -Port $ConsolePort -Line 'reset' -WaitSeconds 8 -OutFile $t | Out-Null
+  } else {
+    . (Join-Path $PSScriptRoot 'restart-door.ps1')
+    $asked = Ask-Restart -Tag ('switch-' + $Direction) -Send { param($c) Board $c }
+    L ('restart asked of launchd, answer: ' + ($asked -replace '\s+', ' '))
+  }
   Start-Sleep -Seconds 75
   if (-not (AdbUp $WaitAndroid)) {
     if (InAbl) { L 'FAIL: the tablet sits in ABL fastboot, so the restart reason still said bootloader when the restart began'; & $F reboot 2>&1 | Out-Null; L 'self-heal: issued fastboot reboot so the tablet is not left stranded' }
