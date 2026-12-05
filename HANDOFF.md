@@ -1,3 +1,11 @@
+## 2026-12-05 13:5x 板子在串口上是活的，但四个通道没有一个能收命令；ssh 是 supplicant 先退出、AP 再用 reason 15 把我们踢掉的
+
+- 判决见 `docs/results-2026-12-05-the-board-is-alive-on-the-log-stream-with-no-command-channel-and-the-supplicant-quit-before-the-ap-kicked-us.md`。串口在流（`R3a TEMP at-us` 146 s 走了 146 s，墙上时钟同步），所以不是停车也不是关机；同一批行里 `rounds=6 age-ms=4363438`（热喂数开机 26 s 停）与 `LV ... mhz=160 cap=1 cause=hard`（GPU 钉地板，机主感知的卡）仍在。ssh/ping、169.254.80.2、adb、fastboot、PnP 全空；COM5 只出日志、`help` 无应答，COM6（`pianousb-shell` 用户管道）开了不给回，COM7 回 `err verb`。这就是"每轮都要人按键"的全部原因：新启动集只能从 ABL 写 ESP，而活着的那一侧没有任何能进 ABL 的软门。
+- ssh 死因定位并修好（`8f91a1b2` 之后第一次动这个文件）：`piano-wifi-supplicant.c` 把 802.1X 口关闭当成程序结束（`the port closed` → `break` → `return 0`），plist 又是 `KeepAlive/SuccessfulExit=false`，于是干净退出正是 launchd 不会重启的那种；一次端口拆除就让整轮启动失去网络，也就失去所有需要 ssh 的门。改法：原体变成 `session(..., int *finish)`，`run()` 只要不是 `--once` 就重开会话（新行 `the 802.1X port closed (...): reopening`），plist 的 `KeepAlive` 改成裸 `true`。
+- 主机验证：`mac-lan:~/Codex/upstream-tip` 用套件同款 flags（`-Werror` + ASan/UBSan）编译过，`--self-test` `PASS: 0 failure(s)`，`plutil -lint` OK，`test-stage.py` `PASS: 0 failure(s)`。**built, to be run**：机上还没见过"重开会话"这一行，因为没有任何通道能把它装进去。
+- 门的现状写进结果文档了，一句话版：①ESP 只从 ABL 可写；②无人值守那条门（flag→HyperOS→`adb reboot bootloader`）第一步就要 ssh，所以 supplicant 这一修本身就是它的解锁条件；③纯用户态改动以后不必再写 ESP（`stage.py --live` + `apply-update.sh`，docs/userland.md 7.2-7.4），第一次 ssh 要先量"新 CDHash 会不会被装机 trust cache 拒"，这决定 supplicant 能不能只走 live layer；④下一条门值得做：给 flag 字节加一次性"本次进 fastboot"，让 selector 走它已经为音量下实现好的 `restart_bootloader()`，既不依赖 ssh 也不依赖内核重启链。
+- 现场没动：`flash-on-arrival -Tag ul123c`（pid 138048，`ul123-flipfast.img` `32a962d8...`）仍盯着 fastboot，`logs/probe-when-up.ps1`（pid 109804）仍盯着 ssh。我杀掉了 13:32 那份 30 min 串口抓取（`capture-com -Seconds 1800`，pid 36708）才腾出 COM 口做端口探测；探测结论是三个口都不能下命令，抓回来看要不要再起一份。
+
 ## 2026-12-05 08:4x 掉声复发的原因是装机那一发从来没有这个修复；想顺手拆掉 damage=0 才发现这条线的 ESP 重建过不了自己的 store 门
 
 - 装机记录 `out/persistent/installed.json` = `ul113-budget.img`（01:58，`9f0af413...`），它的 payload 早于 late-stop 修复（`e10d8197`/`4343a1ae`），所以"切几次全屏之后没声"不是修复回退，而是那发根本没带上修复。带修复的是 `ul122-audiolarun.img`（`c5a62359...`，`late-stop-run: CARRIED`），仍在 `logs/ul122c-arrival.log` 等 ABL 窗口。机上判决仍未做（`-HealS` 那条腿与 `the driver keeps feeding the speaker through the churn`）。

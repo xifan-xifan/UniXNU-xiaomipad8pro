@@ -485,7 +485,7 @@ static int open_port(void)
   return s;
 }
 
-static int run(const char *profile_path, bool once)
+static int session(const char *profile_path, bool once, int *finish)
 {
   struct pmk_state ps = {0};
   load_pmk(profile_path, &ps);   // a profile already there is ready before the first association; none is no reason to exit
@@ -515,7 +515,8 @@ static int run(const char *profile_path, bool once)
       }
       continue;
     }
-    if (n <= 0) { say("the port closed (%s)", n < 0 ? strerror(errno) : "end"); break; }
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) { say("the 802.1X port closed (%s): %s", n < 0 ? strerror(errno) : "end", once ? "leaving" : "reopening"); *finish = once; break; }
     if ((size_t)n < sizeof(struct piano_wifi_8021x_hdr)) continue;
     struct piano_wifi_8021x_hdr hd;
     memcpy(&hd, msg, sizeof hd);
@@ -565,7 +566,7 @@ static int run(const char *profile_path, bool once)
         say("not associated (generation %u, reason %u)", l.generation, l.reason);
         wipe(h.ptk, sizeof h.ptk);
         h.state = 0; associated_at = 0;
-        if (once && h.generation) break;
+        if (once && h.generation) { *finish = 1; break; }
       }
     } else if (hd.type == PIANO_WIFI_8021X_EAPOL_RX && body_len >= sizeof(struct piano_wifi_8021x_eapol)) {
       struct piano_wifi_8021x_eapol e;
@@ -596,10 +597,25 @@ static int run(const char *profile_path, bool once)
     }
     wipe(msg, sizeof msg);
   }
+  if (gSock >= 0) { close(gSock); gSock = -1; }
   wipe(ps.pmk, sizeof ps.pmk);
   wipe(&menu_profile, sizeof menu_profile);
   wipe(&h, sizeof h);
   return 0;
+}
+
+/* One session per live 802.1X port. When the port goes away (a driver recovery, a Wi-Fi toggle, the kext reloading)
+   the session ends; launchd would happily leave us stopped, and the access point deauthenticates us with reason 15 ten
+   seconds after every later association, which is how a board loses ssh for the rest of the boot. So the session is
+   reopened, forever, unless --once asked for exactly one. */
+static int run(const char *profile_path, bool once)
+{
+  for (;;) {
+    int finish = 1;
+    int rc = session(profile_path, once, &finish);
+    if (finish) return rc;
+    sleep(2);
+  }
 }
 
 // --------------------------------------------------------------------------------------------------------- self-test
