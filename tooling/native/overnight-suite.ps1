@@ -37,6 +37,20 @@ function Try-ParkExit([string]$why) {
   L ($why + ': park-exit did not bring the board back (logs\park-exit.log has the state) - stopping'); return 1
 }
 }
+function Wait-Shell([int]$Limit) {
+  # The legs before a reset end on a boot transition, and hard-reset-round refuses without a shell
+  # (FAIL-0 no macOS shell before the reset, 2026-12-05 22:02:48 on ul127acc after dv1-macos handed
+  # the board back still booting). Hand it a board that answers instead of burning the leg.
+  if (-not $Board) { return $true }   # no address given: let the leg do its own subnet hunt
+  $t = 0
+  while ($t -lt $Limit) {
+    $c = New-Object Net.Sockets.TcpClient
+    try { $c.Connect($Board, $SshPort); $c.Close(); return $true } catch { $c.Close() }
+    Start-Sleep -Seconds 15; $t += 15
+  }
+  return $false
+}
+
 $fail = 0
 # -Note reaches switch-round.ps1 inside an argument array, where an empty string is dropped before binding and the leg
 # then dies on MissingArgument without touching the tablet. The set name is the note a reader wants anyway.
@@ -84,9 +98,14 @@ if ($Legs -in @('all','switches')) {
 if ($HardReset -eq 'yes' -and $Legs -in @('all','hard')) {
   $argv_ = @("-Marker", "$Prefix-hard1", "-Dirty", "-SshPort", "$SshPort")
   if ($Board) { $argv_ += @("-Board", $Board) }
-  L "hard reset (mid-write) start"
-  $rc = OneLeg (Join-Path $D "tooling\native\hard-reset-round.ps1") $argv_
-  L ("hard exit=" + $rc); if ($rc) { $fail++ }
+  if (-not (Wait-Shell 900)) {
+    L "hard: no shell on $Board port $SshPort within 900 s, so the leg would only write FAIL-0 - skipped and counted as a failure"
+    $fail++
+  } else {
+    L "hard reset (mid-write) start"
+    $rc = OneLeg (Join-Path $D "tooling\native\hard-reset-round.ps1") $argv_
+    L ("hard exit=" + $rc); if ($rc) { $fail++ }
+  }
 }
 if ($Legs -in @('all','switches') -and -not $NoReArm) {
   # The switch leg packs a new selector into boot_a, and a rewritten boot_a comes back slot-successful:a no with five retries.
