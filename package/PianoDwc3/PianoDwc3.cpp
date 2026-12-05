@@ -628,14 +628,19 @@ int setRestartReason(uint8_t reason)
     if (off == pianospmi::kCmd) dsb();
   };
   auto spin = [](unsigned us) { IODelay(us); };
-  uint8_t old = 0;
-  if (!err && pianospmi::read(obsRd, obsWr, spin, uint8_t(kOffset), &old, 1) != pianospmi::Result::ok) err = -5;
+  uint8_t old = 0, flag = 0, now = 0;
+  uint32_t rdSt = 0, wrSt = 0, backSt = 0;
+  if (!err && pianospmi::read(obsRd, obsWr, spin, uint8_t(kOffset), &old, 1, &rdSt) != pianospmi::Result::ok) err = -5;
   if (!err) {
     const uint8_t value = uint8_t((old & 1) | uint8_t(reason << 1));
-    if (pianospmi::write(chnRd, chnWr, spin, uint8_t(kOffset), &value, 1) != pianospmi::Result::ok) err = -6;
-    uint8_t now = 0;
-    (void)pianospmi::read(obsRd, obsWr, spin, uint8_t(kOffset), &now, 1);
-    cprintf("SDAM restart reason %#04x -> %#04x (APID %u)\n", old, now, apid);
+    const pianospmi::Result wr = pianospmi::write(chnRd, chnWr, spin, uint8_t(kOffset), &value, 1, &wrSt);
+    // Byte 0x49, the Android/macOS boot flag, goes through this same owner channel on every system switch, so
+    // reading both bytes tells whether this SDAM closed its write path to us after boot or byte 0x48 alone did.
+    (void)pianospmi::read(obsRd, obsWr, spin, uint8_t(kOffset + 1), &flag, 1, nullptr);
+    (void)pianospmi::read(obsRd, obsWr, spin, uint8_t(kOffset), &now, 1, &backSt);
+    cprintf("SDAM restart reason %#04x -> %#04x (APID %u) write %s status %#x (read %#x, read back %#x), boot flag %#04x\n",
+            old, now, apid, pianospmi::resultName(wr), wrSt, rdSt, backSt, flag);
+    if (wr != pianospmi::Result::ok) err = -6;
   }
   Region *all[] = {&core, &cnfg, &obsv, &chnl};
   for (Region *r : all)
