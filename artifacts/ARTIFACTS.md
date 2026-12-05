@@ -1316,3 +1316,9 @@ k27 0066 ? ADT ????? boot-args?`PE_parse_boot_argn` ???????? `MERGED_MAX` 4095??
 ???? `mac-lan:~/Codex/upstream-tip` ? `PIANO_UNIT_PROFILE=out/unit-profile/piano-7ccdd855.json python3 tooling/k273/build-k273-esp.py --base out/persistent/ul130-failoverdiag.json --entry macos --switcher --root-part linux_rootfs --out out/persistent`
 ??????? profile ? store ??????????? LBA 117998394?????? GPT ? 117735999???? 12-05 ??"?? LBA"???????
 ?????? parked restart?????????????? ABL ???? ul133?
+
+## 2026-12-06 07:1x kernel 0085 (stackshot gives up instead of panicking the shutdown)
+
+| 产物 | 大小 | SHA-256 | 说明 |
+| --- | --- | --- | --- |
+| `out/k273/k27-tree/out/k27/kernel-k273-0085-s0001-native.macho`（`mac-lan:~/Codex/upstream-tip`） | 27,672,576 | `4af0dbcf7b90563ed2e99e08d03bb65abba93bf417c36f3e46671f2ef3c24d31` | 0084 装机内核 + 0085 的 stackshot 弃权路径（`patches/k27/0085-...stackshot...patch`，`git apply` 进 `out/k273/k27-tree/out/k27/xnu`）。`K27_VARIANT=native JOBS=8 bash build-k27-piano.sh` 增量重链（`logs/kernel-0085.log`），未剥符号的 macho 里 `piano-stackshot` 命中 2 次（两条弃权 printf）。比 0084 小 8 B，段地址沿用 0084 的原值，`segaddrs.sh` 未动。KC 输入：`PIANO_KC_ONLY=1 bash tooling/k273/build-k273-image.sh`（`logs/kc-ul134-stackshot.log`）。`BUILT_NOT_ON_DEVICE`。 |

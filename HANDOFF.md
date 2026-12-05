@@ -1,3 +1,10 @@
+## 2026-12-06 07:2x The board came back to ABL by itself, ul133 is installed, and the stackshot fix is the next kernel
+
+- 07:05 the unit answered `fastboot devices` with nobody watching: the resident capture and the ul133 arrival watcher had both died at ~04:44 with their spawning turn, and between the last parked-boot capture line (04:44:52) and 07:05 the board reached ABL fastboot. Which door took it there is not known; do not spend the window on that question, spend it on the fact that ABL answers and writes land.
+- ul133 is installed and booted: `esp-write-round.ps1 -ESP ul133-failoverreset.img -FromAbl -ViaFastboot` (log `logs\ul133-flash.log`), erase + span write OK, door open (`slot-retry-count:a: 4`), live `kern.bootargs` MATCHES the record (700 B entry), dpu snapshot live 120 Hz, panel shot taken. Post-boot marker `ul133-post` written.
+- Restarts are deliberately NOT graded on ul133: its kernel is 0084, and a `shutdown -r` on that kernel reaches `reboot_kernel`, panics inside its first statement (the 0085 stackshot defect) and parks - every restart leg on this set parks the board. The non-restart legs run now as `board-window-suite.ps1 -Prefix ul133nw -SkipRestart -SkipAcceptance -Audio` (gpu, overlay, fullscreen-audio, audio legs, touch-axis, summary).
+- Build machine: `~/Codex/upstream-tip` pulled 0e5c9bbd..8f5d8004. Its uncommitted PianoA830/PianoDwc3 edits are backed up to `mac-lan:~/backups/prepull-1206` (diff + files.tgz + SHA256 recorded there) before the pull; the stash popped onto the pulled tree with zero diff, i.e. that WIP (noboard guard, `machdep.piano_gpu_hold`) is already committed upstream and the working tree is clean at `8f5d8004`.
+- Kernel 0085 applied to the xnu tree (`git apply`, needle `piano-stackshot:` x2 in the linked binary) and relinked: `out/k273/k27-tree/out/k27/kernel-k273-0085-s0001-native.macho` sha256 `4af0dbcf7b90563ed2e99e08d03bb65abba93bf417c36f3e46671f2ef3c24d31`, 27,672,576 B (8 B smaller than 0084, so 0084's segment addresses hold). KC building with `PIANO_KC_ONLY=1` (`logs/kc-ul134-stackshot.log` on the Mac). Next: `ul134-stackshot.img` = ul133 with only the kernel swapped, then through the console door `reset fastboot` (safe on a healthy boot; the park lives only in the launchd `reboot(2)` path) and the full suite runs restart legs, three cold boots and the two switch round trips for real.
 ## 2026-12-06 03:5x Two watchers are running so the next board window needs no planning
 
 - `tooling/native/flash-on-arrival.ps1 -Esp out\persistent\ul133-failoverreset.img -Expect ab6df823... -Tag ul133 -Minutes 420`
@@ -976,6 +983,7 @@ failures=0（三次冷启动、两轮往返、写盘中硬复位、槽位重新�
 
 
 - 06:00 构建机状态：`PIANO_K27_TREE=~/Codex/upstream-tip/out/k273/k27-tree bash tooling/k27/build-native-piano-dwc3.sh` 绿，`out/native-kexts/PianoDwc3` 里那 3 个对象**已经带 door**（任何从现在起的 kc 都会带上它）；`package/PianoDwc3/tests/run.sh` 全绿（含 reset_door_host）。
+
 
 
 
