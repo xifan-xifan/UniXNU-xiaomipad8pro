@@ -93,6 +93,10 @@ $preEpoch = [int64]([regex]::Match($m.text,'(\d{10})\s*$').Groups[1].Value)
 # the same second, and the verdict was a false negative).
 $capture = StartCapture $CaptureSeconds
 "capture pid=$($capture.Id) -> $log $(Get-Date -Format HH:mm:ss)"
+# What the console answered the trigger with, kept in its own file: the capture owns $log and would write straight over
+# anything appended there, and the capture is off the port while piano-console.ps1 holds it.
+$trigger = Join-Path (Split-Path $log) (($Name -replace '[^A-Za-z0-9._-]', '-') + '-trigger.txt')
+if(Test-Path $trigger){ Remove-Item $trigger -Force }
 if ($Quiet) {
   $q = SshRemote 'pkill -TERM -u piano' 1 12
   "quiet: the user session was asked to leave, answer was: $(($q.text -replace '\s+',' ').Trim())"
@@ -110,9 +114,9 @@ switch($Mode){
     $p2 = SshRemote ('launchctl list ' + $label + ' 2>&1 | tail -2')
     "detached: launchd says $(($p2.text -replace '\s+',' ').Trim())"
   }
-  'shell'   { & (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line ('/sbin/shutdown -r +1 round-' + $Name) -WaitSeconds 6 | Out-Null; "console shell asked for the restart at $(Get-Date -Format HH:mm:ss)" }
-  'console' { & (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line 'reset' -WaitSeconds 3 | Out-Null; "console reset sent $(Get-Date -Format HH:mm:ss)" }
-  'abl'     { & (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line 'reset fastboot' -WaitSeconds 25 | Out-Null; "ABL requested $(Get-Date -Format HH:mm:ss)" }
+  'shell'   { & (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line ('/sbin/shutdown -r +1 round-' + $Name) -WaitSeconds 6 -OutFile $trigger | Out-Null; "console shell asked for the restart at $(Get-Date -Format HH:mm:ss)" }
+  'console' { & (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line 'reset' -WaitSeconds 3 -OutFile $trigger | Out-Null; "console reset sent $(Get-Date -Format HH:mm:ss)" }
+  'abl'     { & (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line 'reset fastboot' -WaitSeconds 25 -OutFile $trigger | Out-Null; "ABL requested $(Get-Date -Format HH:mm:ss)" }
   default   { $r = SshRemote '/sbin/shutdown -r +1'; "shutdown: $($r.text.Trim() -replace '\s+',' ')" }
 }
 # The capture is already running: it was started before the trigger, which is the whole point.
@@ -138,6 +142,7 @@ if($Mode -ne 'abl'){
   # be read as a healthy window that simply expired.
   $rtext = ''
   if(Test-Path $log){ $rtext = ((Get-Content $log -Tail 3000 -ErrorAction SilentlyContinue) -join "`n") }
+  if(Test-Path $trigger){ $rtext += "`n" + ((Get-Content $trigger -Tail 300 -ErrorAction SilentlyContinue) -join "`n") }
   $rv = Grade-Restart $rtext
   "restart: $($rv.State) - $($rv.Why)" + $(if($rv.TeardownMs){ "; userspace teardown took $($rv.TeardownMs) ms" } else { "" })
   if($rv.State -eq 'PARK'){

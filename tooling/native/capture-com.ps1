@@ -28,7 +28,10 @@ function Segment([string]$path, [int]$secs) {
   $deadline = (Get-Date).AddSeconds($secs)
   Log "capture start, ${secs}s"
   while ((Get-Date) -lt $deadline) {
-    $stand = $Resident -and (Pause-Wanted)
+    # Every capture yields the ports to a foreground sender, not only a resident one: a round that captures before it
+    # triggers owns the console port itself, and the marker piano-console.ps1 writes could not free it, so cold3 lost
+    # its own COM5 on 2026-12-05 17:38:20 and the leg died on Access denied.
+    $stand = (Pause-Wanted)
     if ($stand) {
       foreach ($p in @($ports.Values)) { try { $p.Close() } catch {} }
       if ($ports.Count -gt 0 -or -not $yielded) { Log 'yielding the ports to a foreground capture'; $yielded = $true }
