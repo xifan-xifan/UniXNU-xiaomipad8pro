@@ -1,3 +1,9 @@
+## 2026-12-05 15:1x 门的位置逐字节量过了：`piano-reset-after` 在 749 B 加载行的第 618 字节，早在 1023 clip 之内
+
+- 昨夜留下的未跟踪工具 `tooling/k273/check-arg-readers.py`（03:40 写的，一直没提交）跑在 ul125/ul126 上报 "53 read names present, clip 1023 B, 32 unreadable"。这数字不能照读：按 `docs/boot-args-length.md` 的分工，1023 只是 k27 0066 `kern.bootargs` 那一格的 clip，kext 的参数包装走 0066 合并后的 `PE_parse_boot_argn()`（上限 4095），所以 `piano-dpu`、`piano-touch-flip`、`piano-audio` 这类 kext 参数在合并行 1023 之后照样读得到；真正会被 clip 咬到的只有早期/固定宽度读者（内核早期补丁、给 sysctl 交 1023 缓冲的插件、没有 tail 的内核）。它现在把两类混在一起报，所以先留在工作树外，等按 reader 归属分类以后再说；这期间别拿它的 PAST 当结论。
+- 门自己单独量了一遍，逐字节：`cmdlines/macos` 是 749 B 的加载行，`piano-long-boot-args=1` 在 589、`piano-reset-after` 在 **618**、`piano-reset-to` 在 **641**、`piano-boot-args` 选择器在 728，全在 1023 之内；k27 0056/0057 用 `PE_parse_boot_argn("piano-reset-after"/"piano-reset-to", ...)` 读（`patches/k27/0056-*.patch:80`、`0057-*.patch:104`），并且这两个参数本来就归在"必须留在加载行"那一类。所以 ul125/ul126 每 1200 s 自己回 ABL 这条不依赖 tail，成立。
+- 顺手把该工具拷到构建机（`mac-lan:~/Codex/upstream-tip/tooling/k273/`）跑的，本机这份仍在 `tooling/k273/check-arg-readers.py` 未跟踪；`tooling/native/amfi_*_probe.py` 是 11-23 的一次性内核缓存探针，留着未跟踪不动。
+- 队列与看守不变：`ul125-adcwatch-door.img` → `ul126-trustlayer.img`，回退 `ul113-budget.img`，串口常驻在写（`logs/usb-console/resident/com-1205-1446.log`）。板上仍然只欠那一次长按。
 ## 2026-12-05 15:0x 门补上"写完没回来"这一手，并把 ul126-trustlayer 排进队列
 
 - `tooling/native/door-loop.ps1` 加了三件事，都进 `-SelfTest`（11 条判据 PASS）：`logs\door-pending.txt` 变成多行队列，一次到访服务一行，服务过的行落到 `logs\door-served.txt`；写完一套以后用串口增量判"到底起来了没有"（`>= 5000 B` = 活着）；如果它先回到 fastboot 而串口一个字节都没长，判为这套起不来，自动回写 `ul113-budget.img`（就是 `installed.json` 那套已验证的），不需要人。串口长、`-ComebackMinutes 12`。
@@ -791,5 +797,6 @@ failures=0（三次冷启动、两轮往返、写盘中硬复位、槽位重新�
 
 
 - 06:00 构建机状态：`PIANO_K27_TREE=~/Codex/upstream-tip/out/k273/k27-tree bash tooling/k27/build-native-piano-dwc3.sh` 绿，`out/native-kexts/PianoDwc3` 里那 3 个对象**已经带 door**（任何从现在起的 kc 都会带上它）；`package/PianoDwc3/tests/run.sh` 全绿（含 reset_door_host）。
+
 
 
