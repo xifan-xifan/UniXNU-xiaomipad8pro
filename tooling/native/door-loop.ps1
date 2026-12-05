@@ -11,7 +11,7 @@
 param([int]$Minutes = 720, [string]$Pending = 'logs\door-pending.txt', [string]$Unit = '7ccdd855',
       [string]$Tag = 'doorloop', [int]$PollSeconds = 20, [int]$MinGapSeconds = 90,
       [string]$Rollback = 'ul113-budget.img', [int]$ComebackMinutes = 12,
-      [string]$SerialDir = 'logs\usb-console\resident', [switch]$SelfTest)
+      [string]$SerialDir = 'logs\usb-console\resident', [switch]$SelfTest, [switch]$NoChain)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $PS = 'C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -166,6 +166,18 @@ while ((Get-Date) -lt $end) {
   Set-Content -Encoding ascii -Path $Pending -Value $(if ($rest.Count) { $rest } else { '' })
   L ('  queue: ' + $rest.Count + ' image(s) left')
   $state = Wait-Comeback $roundTag
+  # A round that booted is the start of the other half of the night, not the end of this loop: the suite, the acceptance table
+  # and the audio legs hang off chain-after-write, which waits for this round by the write log the round names. It is launched
+  # hidden and detached so the door keeps watching the wire while the pass runs, and -NoChain is there for a round that must
+  # not start a suite (a diagnostic set that only has to print something).
+  if ($state -eq 'alive' -and -not $NoChain) {
+    $roundPrefix = $roundTag + 'acc'
+    $chainLog = 'logs\' + $roundPrefix + '-chain.log'
+    $chainArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'tooling\native\chain-after-write.ps1',
+                   '-Tag', $roundTag, '-Prefix', $roundPrefix)
+    $cp = Start-Process $PS -ArgumentList $chainArgs -WindowStyle Hidden -WorkingDirectory (Get-Location).Path -PassThru
+    L ('door: round ' + $roundTag + ' booted, handed the pass to chain-after-write (pid ' + $cp.Id + ', log ' + $chainLog + ')')
+  }
   if ($state -eq 'abl') {
     $rb = Join-Path 'out\persistent' $Rollback
     if (Test-Path $rb) {
