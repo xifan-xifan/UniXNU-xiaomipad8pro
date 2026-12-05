@@ -1,3 +1,17 @@
+## 2026-12-06 03:0x The daily restart clock was in the image and did not end the park; ul130 panics at the deadline
+
+- Judgment: `docs/results-2026-12-06-the-daily-set-carries-the-restart-clock-and-a-parked-restart-still-outlived-it.md`.
+  `shutdown -r +1` at 01:32:54 left the board alive with no userspace for over 90 min (ping 9 ms, ssh refused, kernel
+  telemetry advancing), and the console's `reset` at 02:01 printed the restart word and then stopped answering the command
+  path entirely - `uptime` and `help` were not even echoed - so this boot could only be ended by hand. `piano-restart-failover=120`
+  is in the live tail and the kc's kernel is `kernel-k273-0084-s0001-native.macho`, so the clock and the watchdog holders were
+  both present and neither ended the park: k27 0082/0083's `built, to be run` is still unevaluated on hardware.
+- Next set built: `out/persistent/ul130-failoverdiag.img` `9b57254e...` = ul129 + `piano-restart-failover-panic=1`. Both gates
+  PASS, all carriers CARRIED. Write it with `tooling/native/esp-write-round.ps1 -ViaFastboot` once the board is in ABL fastboot.
+- Rounds rule: one resident console capture holds COM5 across a restart. A capture that closes the port while the board is
+  restarting is part of the experiment; this boot's restart died around a print, with the reader stopping 30 s earlier.
+- `acceptance-rounds.ps1` cold legs now default to `-ColdMode detached`.
+
 ## 2026-12-06 01:1x ESP ul129-dailytimer is on the board: no restart timer in the daily line
 
 - Judgment: `docs/results-2026-12-06-the-abl-door-closes-on-a-timer-reset-and-everything-behind-it-reads-load-error.md`.
