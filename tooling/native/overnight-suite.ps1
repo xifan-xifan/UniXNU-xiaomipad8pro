@@ -6,7 +6,12 @@
 #   tooling/native/overnight-suite.ps1 -Prefix ul34 -Note "ul34-wb 38c38b91 (120 Hz, clean-skip, touch 19200, write-back)"
 param([string]$ConsoleLog = '',[Parameter(Mandatory=$true)][string]$Prefix,[string]$Note = "",[string]$Board = "",[int]$SshPort = 2222,
       [ValidateSet('yes','no')][string]$HardReset = 'yes',
-      [ValidateSet('all','colds','switches','hard')][string]$Legs = 'all', [switch]$NoReArm, [switch]$QuietColds, [string]$ColdModes = 'shutdown,console,abl', [int]$DoorWait = 1500,
+      [ValidateSet('all','colds','switches','hard')][string]$Legs = 'all', [switch]$NoReArm, [switch]$QuietColds, # The three triggers, in order. On a set whose boot guard defers the restart (piano-reset-after), only two triggers can
+# actually carry it: launchd detached (the ssh-issued /sbin/shutdown -r +1 stalls at WAITING_ON_COALITIONS and a stalled
+# teardown parks the board with the kernel alive, port 2222 closed and fastboot empty - ul127acc-cold1 on 2026-12-05 19:43),
+# and the guard's own bite. The console `reset` and `reset fastboot` legs cannot be used at all on such a set, because k27
+# 0081's mark clears the SDAM reason and claims it as normal before its own byte lands.
+[string]$ColdModes = 'detached,door,door', [int]$DoorWait = 1500,
       [string]$ImageLeaf = '')   # the staged ESP leaf (out\persistent\NAME.img): park-exit proves the console-reset door from its bytes
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
