@@ -1,3 +1,10 @@
+## 2026-12-05 16:4x `shutdown -r now` 在锁上炸掉且不落 PSCI：重启要用 `+1`，一次性位仍等一次冷启动
+
+- 16:31 用 `ssh` 直接发 `/sbin/shutdown -r now`：launchd 走完 WRITE_DISABLED → WAITING_ON_COALITIONS → STALL_REPORT → LAUNCH_SHUTDOWN_TEARDOWN，`reboot: pid 1 launchd opt 0 error 0` 之后内核报 `Attempt to take mutex 0xfffffff8cc0777a0 with preemption disabled (1) @lock_mtx.c:184`，紧跟 `MACH Reboot` 和三条空 `Nested panic string`，然后**板子没重启**——`PianoA830 ... at-us=` 从 700 s 一路连到 1071 s（16:37），和 00:19:43 那次 `kern.boottime` 连续。整个重启里没有一行 `piano-psci-halt: PE_halt_restart(1)`，尽管这一枪的开机横幅确实打了 `piano-psci-halt: on`。所以 `now` 这条腿在 preemption 关掉之后撞上一把 mutex，既没走到 `haltRestart()` 也没走到 PSCI。
+- 已知能成的腿是 `restart-door.ps1` 那条：`/sbin/shutdown -r +1` 让 launchd 延迟自己发（15:59 板子真的自己重启了）。以后要重启一律走 `+1`，不再发 `now`，也不再为"重启一下"去麻烦机主长按。
+- 16:24 `ssh` 通（uptime 5 min，`machdep.piano_bootflag` 读 161），`/Users/piano/rt-marker.txt` 写完并 `sync`，SHA-256 `633dafb0970aa7b06ed0b23565f71bd6fe35961c37053a239e922e13a9a0ceb9`；到 16:37 为止 ssh 不再应答，而 `USB\VID_1209&PID_0001\PIANODBG`（COM5/6/7 + `UniXNU piano network`）还在枚举、串口还在出字——"停车态四通道都下不了命令"这一条又复现一次。Data 重启读回因此还欠一次成功的重启。
+- 门看守换成 `-Tag door127`（pid 58720，队列仍是 `ul125-adcwatch-door` → `ul126-trustlayer`，回退 `ul113-budget`，预算 1440 min）；`door-loop.ps1` 的交接腿过了 `-SelfTest`（11 条判定），已提交为 `dbf996cc`。
+- 接下来不碰板子就能做的两件：`lock_mtx.c:184` 那把锁（重启路径上带 preemption 关闭取锁的 kext，嫌疑集中在有 mutex 的 stop/quiesce 路径）；以及 mac 上 kc 构建缺 `out/k27/kernel-k27-0059-native.macho`（`logs/kc-ul127-spmidoor.log` 的 FileNotFoundError）——先确认 `PIANO_K27_TREE` 指向的树里内核产物叫什么。
 ## 2026-12-05 16:1x 免按键的安卓门实测过了：热启动不吃一次性位；两条构建环境的坑记下来
 
 - 门链 `tooling/native/android-door-chain.ps1` 的前两腿都成立：`sysctl -w machdep.piano_bootflag=1` 把 0 写成 161，`restart-door.ps1` 让 launchd 自己跑 `/sbin/shutdown -r +1` 也真的发了（板子 15:59 自己重启）。但热启动回来还是 macOS，adb 十分钟没出现：一次性切换位是给冷启动看的，15:16 那次监视器 `reset` 带着 161 也回到了 macOS，两次一致。所以这条腿要一次冷启动才生效，门队列等的还是那一次长按。
