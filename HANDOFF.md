@@ -1,3 +1,10 @@
+## 2026-12-12 20:0x ul127 装好且往返第一轮过了；park 有软件出口；但**手动跑的腿不进验收表**（标记名要对）
+
+- ul127 由 door130 在 19:30 自己到站写入（`esp-write-round exit=0` 19:39:28），19:38 的新启动就在跑它，桌面标记写入读回都正常，`machdep.piano_boot_guard` 报 `deferred: piano-reset-after=1200 ...`。装完先停 door130 再跑别的驱动，否则两边抢同一次到站。
+- 第一轮电脑端往返过了：19:59:16 写 Android `boot_a` `7c444a2d…`（写前逐字核对 SHA）→ 19:59:45 adb 起、target check `exit 0 PASS` → `adb reboot bootloader` → 19:59:56 ABL → 写回 macOS `boot_a` `df6d5a18…` → 20:00:22 回到 macOS，往返之后 `ul127acc-cold1.txt` 仍是 `de216f46291a27524d7558c395e5f947`。整轮没有按键、没有 PC 端重启请求，macOS→ABL 那一步靠门自己咬。
+- **park 有软件出口（新事实）**：19:43 被 `-Mode shutdown` 停住的板子（ping 7 ms 通、2222 不开、fastboot 空、adb 空，12-04 那个形状）在 uptime 正好 1200 s 时被 `piano-reset-after` 咬回 ABL（19:58:48）。也就是说 deferred 门的计时线程在"内核健康、用户态停住"这种状态下确实会跑，机主电源键不再是唯一出口。停住的 teardown 本该由 0082 的自持看门狗 32 s 咬掉，这一刀还没判清（`piano_watchdog_hold` 在 restart 入口与 deferred 门谁拿着狗）。
+- **踩坑（写死在这里）**：`acceptance-summary.ps1` 认的开关腿文件名是 `logs/switch-rounds/*-<Prefix>-sw<r>-<android|macos>-*.md`，也就是标记必须由 `overnight-suite` 写成 `$Prefix-sw$r-$to`。手工直接调 `switch-round.ps1 -WriteMarker ul127rt1-a1` 那两腿虽然真过了（证据在 `logs/switch-rounds/1205-1959*-*.md`），在验收表里仍是 `missing`，`-Prefix ul127rt` 只会得到 53 行 OPEN。验收表必须由 `overnight-suite -Prefix <tag>` 跑出来，别再手工拼腿。
+- 下一步（已排）：等 `logs/ul127rt2-round.log`（pid 145692）跑完第二轮手工往返（它读回 Android 侧 `ul127rt1-a1`，用来证明安卓侧 Data 活着），然后 `overnight-suite -Prefix ul127acc -Legs all`（默认冷触发已改成 `detached,door,door`）一次出全表：三次冷启动、两轮 `sw1/sw2`、写盘中硬复位。
 ## 2026-12-05 19:2x 配方落盘、ul127 去注入进队列；切换那一刀的真正位置找到：装机 `boot_a` 里没有选择器
 
 - ul1xx 这条线的构建命令以前从未落盘，ul126/ul127 只能从构建记录的 `overrides`/`arg_edits` 反推。现在完整命令与两道门的结果写在 `artifacts/ARTIFACTS.md` 末节：`--base ul113-budget.json --entry macos --root-part linux_rootfs --kc kc-ul125-adcwatch-door.bin --adt out/adt/piano-k27-ul113a.adt --expect-seed b2583ea517732505 --expect-store-lba 117735999 --expect-store-part linux_data`，构建机 `mac-lan:~/Codex/upstream-tip`，`PIANO_UNIT_PROFILE=out/unit-profile/piano-7ccdd855-shim.json` 必带。
