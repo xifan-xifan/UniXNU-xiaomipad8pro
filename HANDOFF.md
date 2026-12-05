@@ -1,3 +1,8 @@
+## 2026-12-05 16:0x 门的位置定了：boot flag 运行时写得进（161→0），重启原因那一格写不进 —— 门必须装在启动集里
+
+- 同一条 SPMI owner 通道、同一次启动：`sysctl -w machdep.piano_bootflag=3` 把 0x49 从 `a1` 写成 `0` 并被 observer 读独立证实，而 `reset fastboot` 写 0x48 是 `0x00 -> 0x00`。所以不是总线/锁/APID，是那一格的权限：early boot 能写、起来以后不能写。判决见 `docs/results-2026-12-05-the-boot-flag-byte-writes-at-runtime-and-the-restart-reason-byte-does-not.md`。
+- 跟着的两条：macOS→安卓从此不需要按键（bootflag 写 1 再普通重启）；板上原来挂着的 ONCE_ANDROID（161）已清成 0，冷启动回到 `installed.json` 的 macOS 线。
+
 ## 2026-12-05 15:16 运行时的门量到了健康启动上：能重启，选不了 ABL（`SDAM restart reason 0x00 -> 0x00 (APID 586)`）
 
 - 板子当时健康（ssh 通、ADC `11 of 11`、GPU 607 MHz），COM5 探针 `alive`，`reset fastboot` 进了内核并自己完成了重启，但那一格没写进去，ABL 又启动了 macOS。证据表、SDAM 0x40..0x4f 的形状（0x48=`00`、0x49=`a1`、0x44=`04`）与 `boot-guard.md` 成功样本的对照都在 `docs/results-2026-12-05-the-runtime-door-restarts-the-board-but-cannot-set-the-restart-reason-on-a-healthy-boot.md`。
