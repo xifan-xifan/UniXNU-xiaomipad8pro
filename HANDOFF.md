@@ -1,3 +1,16 @@
+## 2026-12-06 03:5x Two watchers are running so the next board window needs no planning
+
+- `tooling/native/flash-on-arrival.ps1 -Esp out\persistent\ul133-failoverreset.img -Expect ab6df823... -Tag ul133 -Minutes 420`
+  (log `logs\ul133-arrival.log`): writes ul133 the moment `7ccdd855` answers in ABL. Do not start a second writer.
+- `tooling/native/board-window-suite.ps1 -Prefix ul133acc -Set ul133-failoverreset -ExpectAbs piano-reset-to,piano-restart-failover-panic`
+  (new; log `logs\ul133acc-chain.log`): waits for a board whose `kern.bootargs` and `machdep.piano_boot_guard` no longer mention
+  `piano-reset-to` - the direct witness that ul133 is what is running - then runs the restart timeline leg, `acceptance-rounds.ps1`
+  (3 cold boots, 2 switch round trips, the hard reset), the GPU load probe, the overlay-control check, the fullscreen/audio churn,
+  the audio legs with `-Audio`, and the touch-axis probe, then `acceptance-summary.ps1`. Every leg is logged with its exit code and
+  a failed leg does not stop the window.
+- `tooling/native/capture-com.ps1 -Resident` (supervisor + one child) holds COM5-7 for the whole window; `live on` is asked on the
+  monitor port at every open, which is what makes a restart's console bytes exist at all.
+
 ## 2026-12-06 03:3x The restart reached `reboot_kernel`, panicked inside its first statement, and nothing on this unit bites
 
 - Judgment, with the console bytes and the timings: `docs/results-2026-12-06-reboot-kernel-is-reached-panics-before-its-first-halt-stage-and-the-parked-boot-keeps-printing.md`.
