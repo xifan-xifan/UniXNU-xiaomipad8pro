@@ -7,6 +7,10 @@ param([Parameter(Mandatory=$true)][string]$Prefix,
       [string]$Note = "",
       [int]$ColdBoots = 3,
       [int]$SwitchRounds = 2,
+      # A restart asked from inside the ssh session it tears down has stalled twice, and a stalled teardown is what
+      # leaves the board alive with no userspace (docs/results-2026-12-04-a-shutdown-restart-left-the-kernel-alive-...).
+      # launchd asks for the shutdown itself, so the requester is not a process the teardown kills.
+      [ValidateSet('shutdown','detached','shell','console','abl','door')][string]$ColdMode = 'detached',
       [string]$LogName = "",
       [string]$Board = "",
       [int]$SshPort = 2222)
@@ -28,7 +32,7 @@ L ("=== acceptance on " + $Prefix + " :: " + $Note)
 $fail = 0
 for ($n = 1; $n -le $ColdBoots; $n++) {
   L "cold$n start"
-  $argv_ = @("-Marker", "$Prefix-cold$n", "-Name", "$Prefix-cold$n", "-Mode", "shutdown")
+  $argv_ = @("-Marker", "$Prefix-cold$n", "-Name", "$Prefix-cold$n", "-Mode", $ColdMode)
   if ($Board)   { $argv_ += @("-Board", $Board) }
   if ($SshPort) { $argv_ += @("-SshPort", "$SshPort") }
   $rc = OneLeg (Join-Path $D "tooling\native\cold-boot-round.ps1") $argv_
