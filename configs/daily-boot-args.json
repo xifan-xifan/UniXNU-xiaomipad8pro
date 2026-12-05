@@ -95,6 +95,11 @@
       "name": "piano-touch-inject",
       "value": "1",
       "why": "TEST ONLY and never in a daily profile (package/PianoTouch/TouchInject.h:2, PianoTouch.cpp:85). With it on, a scripted frame drives the pointer, so no touch leg measures the glass: daily-checks.ps1:160 voids its own axis verdict and acceptance-summary.ps1:271 fails the record. The installed set inherited it from the diagnostic RAM base (ioreg on ul125-adcwatch-door reads piano-touch-inject=1; three copies in the image at 150653979, 151668263, 151685875), so the daily line must carry --drop-arg piano-touch-inject."
+    },
+    {
+      "name": "piano-reset-after",
+      "value": "any",
+      "why": "the restart timer belongs to a round, not to a daily line: at 1200 s the guard restarts the tablet to ABL, so nothing survives 20 minutes and every leg loses the board mid-run. It rode into the installed ul127-noinject `macos` entry by inheritance and was measured on 2026-12-06 (docs/results-2026-12-06-a-console-reset-takes-the-command-channel-with-it-and-serial-cannot-open-abl.md); the daily line leaves it out with build-k273-esp.py --drop-arg piano-reset-after"
     }
   ]
 }

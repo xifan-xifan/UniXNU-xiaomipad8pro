@@ -64,6 +64,21 @@ def main():
         code, out = run(tmp, "clean-cost.json", clean, spec_with(tmp, "cost-spec.json", severity="cost"))
         check("a line that does not carry it is not charged for it", code == 0 and "carried cost" not in out, out)
 
+        any_spec = json.loads(json.dumps(SPEC))
+        any_spec["forbidden"].append({"name": "piano-reset-after", "value": "any",
+                                      "why": "a restart timer is a timer at any length"})
+        any_path = pathlib.Path(tmp) / "any-spec.json"
+        any_path.write_text(json.dumps(any_spec), encoding="utf-8")
+        code, out = run(tmp, "timer.json", BASE + " piano-reset-after=1200 piano-reset-to=bootloader", any_path)
+        check("a forbidden name at any value is refused",
+              code == 1 and "ARM" in out and "carried:1200" in out, out)
+        code, out = run(tmp, "timer240.json", BASE + " piano-reset-after=240", any_path)
+        check("and so is the next length the following round inherits",
+              code == 1 and "carried:240" in out, out)
+        code, out = run(tmp, "notimer.json", BASE + " piano-reset-to=bootloader", any_path)
+        check("the name left out of the line is what a daily record looks like",
+              code == 0 and "piano-reset-after=must be unset" in out, out)
+
         code, out = run(tmp, "dropped.json", dropped)
         check("a required knob that a rebuild dropped is still refused", code == 1 and "MISSING" in out, out)
     print("FAILURES: " + ", ".join(failures) if failures else "daily argument gate: all checks passed")

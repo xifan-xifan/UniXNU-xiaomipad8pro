@@ -40,15 +40,24 @@ def main(argv):
         # value that must not be carried, each entry naming the round that put it in and the result that ended it.
         for want in spec.get("forbidden", []):
             got = present.get(want["name"], [])
-            state = "unset" if not got else ("carried" if want["value"] in got else "other:" + ",".join(got))
-            if state == "carried":
+            # value "any" is for a name whose every value is a diagnostic arm: a restart timer in the daily line is a
+            # restart timer whether it is set to 240 or 1200, and an entry that only refuses one length lets the next
+            # round inherit the other one.
+            if want["value"] in ("any", "*"):
+                state = "unset" if not got else "carried:" + ",".join(got)
+                shown = "unset"
+            else:
+                state = "unset" if not got else ("carried" if want["value"] in got else "other:" + ",".join(got))
+                shown = want["value"]
+            carried = state == "carried" or state.startswith("carried:")
+            if carried:
                 # A carried arm is either a mistake or a cost the round already accepted. A mistake refuses the record; a
                 # cost says so on the verdict line the writer logs, so it cannot quietly become the new baseline either.
                 if want.get("severity", "block") == "cost":
-                    costs.append(f"{want['name']}={want['value']}")
+                    costs.append(f"{want['name']}={'any' if shown == 'unset' else shown}")
                 else:
                     missing.append(want["name"])
-            rows.append(("forbidden", want["name"], "not " + want["value"], state, want["why"]))
+            rows.append(("forbidden", want["name"], ("must be " + shown) if shown == "unset" else "not " + shown, state, want["why"]))
         for kind in ("required", "opt_in"):
             for want in spec[kind]:
                 got = present.get(want["name"], [])

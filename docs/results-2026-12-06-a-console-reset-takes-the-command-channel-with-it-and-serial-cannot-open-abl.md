@@ -56,6 +56,33 @@ account password at all. Root has no `AuthenticationAuthority`, and `dscl . -pas
 that refuses 123456 is therefore not the stored password disagreeing with the account, and the right it was asking about
 is still unnamed: a live `log stream` of `com.apple.Authorization` plus SecurityAgent is the next place it gets named.
 
+## Why the board kept rebooting: the daily boot line carries a restart timer
+
+The boot that came up at 00:22 says it in `sysctl kern.bootargs`: `piano-boot-guard=180 ... piano-reset-after=1200
+piano-reset-to=bootloader`, and `machdep.piano_boot_guard` reads `deferred: piano-reset-after=1200 owns the watchdog and the
+restart reason`. The build record agrees - `out/persistent/ul127-noinject.json` carries `piano-reset-after=1200`
+**in the `macos` entry** (the daily one), 240 in `macos-diag` and 1 in `fastboot` - so a round's diagnostic timer rode into
+the daily line through `--diag-reset-after` and every rebuild inherited it, which is the exact hazard
+`check-daily-args.py`'s own docstring describes.
+
+Two consequences, both measured tonight rather than inferred: no session on this set survives 20 minutes, and when the
+timer bites the board goes to ABL and waits there for a host - which is the `fastboot at power-on, HyperOS never boots`
+and the `why do you keep asking me to restart` the owner reported, and why any leg longer than ~19 min on this set loses
+the board mid-run.
+
+The gate could not see it: `configs/daily-boot-args.json` forbade two arms and said nothing about `piano-reset-after`, so
+the checker printed `PASS` for this record and the acceptance row "the flashed image carries the approved daily arguments"
+was green on top of it. The gate now refuses the name at any value (the checker grew `value: "any"`, because a timer set
+to 240 is the same mistake the next round inherits), `test-daily-args-gate.py` covers 1200, 240 and the clean line, and the
+same command on the installed record now says `MISSING piano-reset-after`.
+
+The image fix is one flag on the daily entry: `tooling/k273/build-k273-esp.py --drop-arg piano-reset-after`.
+`piano-reset-to=bootloader` can stay, because a board that hangs and lands in ABL is still a board that can be flashed.
+
+The guard's own bite at ~00:43 is also what brought the command channel back: on that boot `system/com.unixnu.piano-sshd`
+is `state = running`, `runs = 1`, `pid 275`, listening on 2222 again. So the missing listener belongs to the two
+console-`reset` boots specifically, and that part of the question is still open.
+
 ## Next, at the board
 
 1. One power-key hold (10 s) is the only remaining way to ABL. From ABL: `fastboot reboot`, then read
