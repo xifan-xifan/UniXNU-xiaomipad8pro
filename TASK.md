@@ -1,3 +1,33 @@
+## TASK (2026-12-06 03:2x)
+
+目标：piano 原生 macOS 27.3（26C5035r）日用可用，保留 HyperOS OS3.0.309.0.WPYCNXM，Android<->macOS 双向切换与恢复全程无人值守。
+装机集：`ul129-dailytimer`（ESP img `67719ea2...`，实写 span `9b9d3385...`）；回退件 `ul127-noinject-espspan.img` `41f397d4...`。
+下一发：`out/persistent/ul130-failoverdiag.img` `9b57254ef17ad8b373434a9c1882631168ae5031f1a056f4f403f0f225118ef8`（ul129 + `piano-restart-failover-panic=1`，两道门 PASS/CARRIED）。
+
+验收（`tooling/native/acceptance-summary.ps1 -Prefix ul129acc -Set ul129-dailytimer`）：三次冷启动、两轮 Android<->macOS、Data 重启读回、
+正常重启 + 硬复位恢复、v2 日用（触摸上下轴、GPU、b 站全屏动画与声音、白色控件可见性、音频）。全部实机通过才算完成。
+
+当前阻塞：板子停在 parked restart（内核活着、无用户态、ssh 拒连、fastboot/adb 都没有），串口命令线程也被 `reset` 卡死
+（`logs/_c129-reset.log` 之后 `help`/`uptime` 全无回应）。主机无任何通道能结束它，只能机主长按电源（+音量下）一次。
+判断与证据：`docs/results-2026-12-06-the-daily-set-carries-the-restart-clock-and-a-parked-restart-still-outlived-it.md`。
+
+无人值守链（已启动，勿重复启动）：
+- 串口常驻抓取：`tooling/native/capture-com.ps1 -Resident`（pid 32176），文件在 `logs/usb-console/resident/com-MMdd-HHmm.log`（-OutFile 对 resident 无效，别按参数名找文件）。
+- 恢复链：`logs/_wait-abl-and-write130.ps1`（pid 102248，日志 `logs/ul130-recover.log`）：等到 fastboot 或 macOS 出现 -> 若在 macOS 就先串口 `reset fastboot` -> `esp-write-round.ps1 -ESP ul130-failoverdiag.img -Expect 9b57254e... -Tag ul130 -FromAbl -ViaFastboot`。
+- 机主只需做一次动作：长按电源+音量下到 fastboot 画面。之后不需要人。
+
+板子回来之后要做的（按顺序）：
+1. `python tooling/k273/live-args-match.py`（唯一能证明跑的是哪枚 ESP 的见证），确认 `piano-restart-failover-panic=1` 在实机参数里。
+2. 冷启动腿：`tooling/native/acceptance-rounds.ps1 -Prefix ul130acc -Set ul130-failoverdiag`（cold 腿已默认 `-ColdMode detached`）。
+   panic 版语义：正常重启若再停摆，120 s 到点 panic 打印所有线程并自动重启 -> 这就是 0082/0083 的第一次真机验证。
+3. 两轮双向切换 + 硬复位腿；Data 读回那行重算。
+4. 手指上下轴 `tooling/native/touch-axis-probe.ps1`（方向机主判，写 `logs/touch-axis-*.json`）；b 站全屏动画/白色控件（`overlay-controls-check.ps1`、`fullscreen-audio-round.ps1`）；GPU 仍是最卡的日常项。
+
+已推 `origin/main`：`6a99342a`（cold 腿走 launchctl submit）、`030ca2a7`（park 记录 + ul130 登记）。
+构建机：`mac-lan:~/Codex/upstream-tip`（HEAD `0e5c9bbd`，105 个脏文件，比对用 `git diff --ignore-cr-at-eol fork/main`）；
+ESP 组装需要 mtools，只在 Mac 上跑，产物 scp 回 Windows 刷机（`out/pt33/platform-tools/fastboot.exe`，设备 `7ccdd855`）。
+纪律：不用 `git add -A`；不碰 `unixnu.lock`/`feeds.toml`；改完就 commit+push 并回报短 hash。
+
 # TASK (2026-12-05 01:2x)
 
 目标：piano 原生 macOS 27.3（26C5035r）日用可接受，保留 HyperOS OS3.0.309.0.WPYCNXM，全程无人值守（不再要求机主按键/确认/新备份）。
