@@ -1,3 +1,12 @@
+## 2026-12-05 17:2x-17:4x 串口那枪按授权打出去了，代价是把门的 fastboot 意图吃掉；cold2 是这套集的第一次冷启动 PASS
+
+- 17:25:35 从 COM5 发 `reset fastboot`（先发 `.busy` 让常驻抓取让路，再停掉占着 COM5 的一次性抓取 pid 141112）。串口只回两行：`machdep.piano_restart_started: SDAM restart reason 0x04 -> 0x00 (APID 586)` 和 `piano-restart-word: the restart begun at 1002366 ms ... carries normal (0)`；**没有** `restart reason: bootloader` 那行，也没有 `restarting`。请求停在 started，17:28:5x 由 1200 s 门咬掉，17:29:27 端口重新枚举，17:32 已在 macOS（ssh 在 2222，不是 22）。
+- 判读：0081 的 mark 在自己那格理由落地之前先把 SDAM 清零并 claim 成 normal，所以带门的集上串口 `reset fastboot` 不但进不了 ABL，还会把门自己的 `piano-reset-to=bootloader` 一起吃掉（16:58 门自己咬那次确实进了 ABL）。免按键进 ABL 的可用路径只剩：**不发任何重启请求，等 1200 s 门自己咬**。
+- 冷启动：cold2 17:37:18 PASS（marker `1182ec4c3a180dc28a2a13d5f7abe3cb` 读回，boot `1796463294` > 触发前 `1796463168`）——装机集第一条真冷启动；cold1 的 NOT-STARTED 是假阴性（抓取晚于触发，见下）；cold3 被本轮自己刚启动的抓取挡在 `Access to the port COM5`。
+- PC 侧两条切换腿 sw1/sw2（17:38:51、17:40:30）各 exit=1，用的都是串口 `reset fastboot`，撞的是同一条：这套集的串口给不了 ABL。
+- dv1 已在 17:41:05 把一次性位写成 `flag 0xa1: default macOS, next boot once: Android`（marker `3dbd2a2b0360bafc3f8c7a799ed22b58`），却在 `waiting for the boot guard to hand back the restart reason` 上白等—— deferred 的门整启动都不放手，等 `restart reason normal` 就是等满 300 s。门 17:54:54 咬下去仍会按一次性位落 HyperOS，那条腿可以拿它当 macOS->Android 实证。
+- 三条工具修复（均已推 origin/main）：`a4900fd3` 抓取先于触发；`c2793f0b` 任何抓取都为 `piano-console.ps1` 的 `.busy` 让路，触发回显另存 `<name>-trigger.txt` 并一起进 `Grade-Restart`；`device-switch-round.ps1` 的 `GuardClear` 认 `deferred: piano-reset-after` 为已放手。host 侧 `test-restart-evidence`、`test-acceptance-verdict` 全绿，两处新顺序待板子上下一腿验证。
+
 ## 2026-12-05 17:1x ul125 已装机并自证门已开（详见 docs/results-2026-12-05-the-door-is-installed-*.md）
 
 - 免按键到站：16:57 一条 detached `/sbin/shutdown -r +1` 让板子 16:58:16 自己进了 ABL fastboot；看守那次因 `Select-DoorAction` 的 sha 为空把 `-Expect` 传空、烧掉一次到站，手工补写又被 `FAIL-0c` 挡过一次（ul125/ul126 的 .json 构建记录没跟镜像回本机，flip 被当 absent），从 Mac 取回记录后 17:10:05 写完 done。

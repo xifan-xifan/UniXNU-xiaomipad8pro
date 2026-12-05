@@ -27,7 +27,10 @@ function AndMd5([string]$name) { (Ash ("md5sum /data/local/tmp/" + $name + ".txt
 # boots the installed OS after a reset only when that reason says nothing else: a restart that begins inside the window parks
 # the tablet in ABL fastboot and the selector never runs, so a pending one-shot flag is never consumed. Ask the guard first.
 function GuardState { Board 'sysctl -n machdep.piano_boot_guard 2>&1 | tr -s "\n" " "' }
-function GuardClear([int]$lim) { $e = (Get-Date).AddSeconds($lim); while ($true) { $g = GuardState; if ($g -match 'restart reason normal') { return $g }; if ((Get-Date) -ge $e) { return '' }; Start-Sleep 5 } }
+# A deferred guard (piano-reset-after, k27 0063) stays off for the whole boot: it holds neither the watchdog decision nor a
+# reason of its own to write at restart time, which is exactly the hold this wait is looking for. Waiting for
+# "restart reason normal" on such a boot waited the full 300 s and failed the leg on 2026-12-05 17:46.
+function GuardClear([int]$lim) { $e = (Get-Date).AddSeconds($lim); while ($true) { $g = GuardState; if ($g -match 'restart reason normal' -or $g -match 'deferred: piano-reset-after') { return $g }; if ((Get-Date) -ge $e) { return '' }; Start-Sleep 5 } }
 function InAbl { (((& $F devices 2>&1) | Out-String) -match $ID) }
 
 if ($Direction -eq 'android') {
