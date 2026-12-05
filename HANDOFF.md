@@ -1,3 +1,10 @@
+## 2026-12-05 15:0x 门补上"写完没回来"这一手，并把 ul126-trustlayer 排进队列
+
+- `tooling/native/door-loop.ps1` 加了三件事，都进 `-SelfTest`（11 条判据 PASS）：`logs\door-pending.txt` 变成多行队列，一次到访服务一行，服务过的行落到 `logs\door-served.txt`；写完一套以后用串口增量判"到底起来了没有"（`>= 5000 B` = 活着）；如果它先回到 fastboot 而串口一个字节都没长，判为这套起不来，自动回写 `ul113-budget.img`（就是 `installed.json` 那套已验证的），不需要人。串口长、`-ComebackMinutes 12`。
+- 为什么值得加：门把"每次自己回 ABL"变成了免费，但一次刷挂的集仍然能把无人值守窗口变成黑盒——那正是要消掉的东西。
+- trust cache 的量法结果：`stage.py --live out/userland/live-126 --installed-trust out/turnip-a830/stage/kernel.macho.trustcache`（= 装机 `inputs.trust` 那份，哈希逐字对上 `688a1a9b…`）报 **15 枚 NOT in the installed trust cache**，含 `piano-wifi-supplicant 89f1cad6f4b28b40`。装机行有 `mac-amfi-launch-permissive=1`，但"新哈希靠 permissive 也能跑"这句没有本机证据，所以不赌：先出 ul126（cache 装机 + 15 枚 = `d6302d49…`，见 ARTIFACTS 15:0x 段），首次启动就信任，之后再走 live layer 推那 993,280 B 的 tar。
+- 队列现状：`ul125-adcwatch-door.img`（诊断：ADC 相位戳）→ `ul126-trustlayer.img`（信任 + 同一诊断内容）。门程序 `door125` 预算到明天 15:0x。ul126 的 scp 正在跑，落盘后用 `Get-FileHash` 比 `1bcd1255…`。
+- 板上还欠的那一次人工：长按电源+音量下 15-20 s 进 ABL，之后 20 分钟一轮全自走。
 ## 2026-12-05 14:45 无人值守门落地：ul125 = ul124 的内核 + `piano-reset-after=1200`，`door-loop.ps1` 接手所有 ABL 到访
 
 - 再答一次"为什么一直要我重启"，这次是实测：14:37-14:45 在装机集上，内核串口照流（`at-us` 6884 s→6963 s 与墙钟同步），但 `ssh` 超时、WiFi 关联成功却 `0 delivered: no queue`、USB `net` `receive 727 (queue)` 全丢、COM5 发 `reset fastboot` 无应答且 22 s 内 fastboot 仍空、COM6 用户管道没人应答、COM7 只回 `n`。四个通道没有一个能进 ABL，而新启动集只能从 ABL 写 ESP —— 按键不是流程习惯，是这一版真的没有软门。
@@ -784,4 +791,5 @@ failures=0（三次冷启动、两轮往返、写盘中硬复位、槽位重新�
 
 
 - 06:00 构建机状态：`PIANO_K27_TREE=~/Codex/upstream-tip/out/k273/k27-tree bash tooling/k27/build-native-piano-dwc3.sh` 绿，`out/native-kexts/PianoDwc3` 里那 3 个对象**已经带 door**（任何从现在起的 kc 都会带上它）；`package/PianoDwc3/tests/run.sh` 全绿（含 reset_door_host）。
+
 

@@ -1,3 +1,10 @@
+## 2026-12-05 15:0x ul126-trustlayer：ul125 的全部内容 + 长大一档的 trust cache（装机 cache + 15 枚 CDHash），先把信任铺好再推 live layer
+
+| 产物 | 大小 | SHA-256 | 说明 |
+| --- | --- | --- | --- |
+| `out/persistent/ul126-trustlayer.img` | 1,073,741,824 | `1bcd12559d3fafb689e9e0a6ec407b9fef1e7d60e8e8f3e9319bab70428d7be1` | 配方与 ul125 逐字相同（同一个 `out/k27/kc-ul125-adcwatch-door.bin`、同一条 `--arg piano-reset-after=1200 --arg piano-reset-to=bootloader`），只多 `--trust out/userland/live-126/kernel.macho.trustcache`（装机那枚 `688a1a9b…` + 15 枚 CDHash = `d6302d49…`）。构建记录里 `EFI/UniXNU/Payloads/kernel.macho.trustcache` 已记为 `d6302d49…`，seed `b2583ea517732505`、`linux_data` LBA 117735999-124027647 不变，`default = macos`。`check-daily-args.py` PASS、七枚 carrier 全 CARRIED。Mac 出图 `logs/esp-ul126.log`，日志 `logs/live-126b.log`。`OFFLINE_BUILD_NOT_DEVICE_TESTED`。 |
+
+为什么先加 cache 再推 layer：`stage.py --live` 对着装机 trust cache 比出来 15 枚 `NOT in the installed trust cache`，其中就有 supplicant 修复后的 `piano-wifi-supplicant` `89f1cad6f4b28b40`。装机启动行带着 `mac-amfi-launch-permissive=1`，但这批新哈希能不能靠 permissive 跑起来还**没有本机证据**，所以顺序定为：先写 ul126（首次启动就信任），再走 live layer 推 `out/userland/live-126/userland-update.tar` + `apply-update.sh`。ESP 不动 Data seed，store 身份不变。
 ## 2026-12-05 14:4x ul125-adcwatch-door：ul124 的内核 + 无人值守门（`piano-reset-after=1200` + `piano-reset-to=bootloader` 上到默认 macos 条目）
 
 | 产物 | 大小 | SHA-256 | 说明 |
@@ -1260,4 +1267,5 @@ k27 0066 ? ADT ????? boot-args?`PE_parse_boot_argn` ???????? `MERGED_MAX` 4095??
 装机顺序：ul121 是下一次 ABL 窗口要写的那一发（flash-on-arrival -Tag ul121，预算到约 11:15），ul120 留作回退。理由记在
 `docs/results-2026-12-05-the-consoles-reset-took-the-command-and-nothing-ended-the-boot-now-the-driver-takes-the-watchdog.md`
 末段：door 只在 reset 路径上生效，不参与 0084 那些行的产生，也不会自己动健康启动的看门狗，所以两件事在一发里没有互相掩盖的风险，省一次长按。
+
 
