@@ -54,7 +54,7 @@ if (-not $AllowTouchFlip) {
   if ($good.Count) {
     $espFlip = ''
     if (Test-Path $rec) { $rt = Get-Content $rec -Raw; if ($rt -match 'piano-touch-flip=([0-9a-z]+)') { $espFlip = $Matches[1] } }
-    if (-not $espFlip) { $espFlip = 'absent' }
+    if (-not $espFlip) { $espFlip = $(if (Test-Path $rec) { 'absent' } else { 'unknown (no build record beside the image: copy it back from the build host)' }) }
     if ($espFlip -ne $good[0].flip) {
       L ('touch-flip: FAIL-0c ' + $ESP + ' runs piano-touch-flip=' + $espFlip + ' but the newest measured-good axis verdict (' + $good[0].file + ') was taken under ' + $good[0].flip + '. The reversed Y has been flashed this way four times: re-measure the axis on the new set, or pass -AllowTouchFlip when moving the knob is the point of the round.')
       exit 9

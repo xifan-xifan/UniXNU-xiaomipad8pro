@@ -39,7 +39,13 @@ function Select-DoorAction([string]$wire, [string]$unit, [bool]$onWire, [string]
   if ($want -and $actualSha -and ($want.ToLower() -ne $actualSha.ToLower())) {
     return @{ action = 'hold'; why = 'queued ' + $leaf + ' is ' + $actualSha + ', the queue asked for ' + $want }
   }
-  return @{ action = 'flash'; why = 'queued ' + $leaf; sha = $actualSha }
+  # The queue line's own 64-hex pin is the promise, and the writer re-hashes the file before it touches the ESP, so a missing
+  # local hash does not stop the round - but with nothing to name, starting the writer would only make it die on -Expect.
+  $pin = $(if ($actualSha) { $actualSha } elseif ($want) { $want } else { '' })
+  if (-not $pin) { return @{ action = 'hold'; why = 'queued ' + $leaf + ' has no hash to write it under: neither the queue line nor Get-FileHash gave one' } }
+  $why = 'queued ' + $leaf
+  if ($want -and -not $actualSha) { $why += ' under the queue pin, the writer will re-hash it' }
+  return @{ action = 'flash'; why = $why; sha = $pin }
 }
 
 # Did the write boot? Growing serial output is the only signal that does not need the tablet's cooperation, so it decides:
@@ -60,6 +66,8 @@ if ($SelfTest) {
     @{ wire = ($Unit + ' fastboot'); on = $true; pend = ('ul126-fix.img ' + $sha); exists = $true; actual = ('b' * 64); due = $true; want = 'hold' },
     @{ wire = ($Unit + ' fastboot'); on = $true; pend = 'ul999-gone.img'; exists = $false; actual = ''; due = $true; want = 'hold' },
     @{ wire = ($Unit + ' fastboot'); on = $true; pend = 'ul126-fix.img'; exists = $true; actual = $sha; due = $false; want = 'idle' },
+    @{ wire = ($Unit + ' fastboot'); on = $true; pend = ('ul126-fix.img ' + $sha); exists = $true; actual = ''; due = $true; want = 'flash' },
+    @{ wire = ($Unit + ' fastboot'); on = $true; pend = 'ul126-fix.img'; exists = $true; actual = ''; due = $true; want = 'hold' },
     @{ wire = 'e4a3f1c0 fastboot'; on = $false; pend = ''; exists = $false; actual = ''; due = $true; want = 'idle' }
   )
   $bad = 0
@@ -92,6 +100,7 @@ function SerialBytes {
 }
 function OnWire { return Test-OnWire -out ((& $F devices 2>&1 | Out-String)) -unit $Unit }
 function Write-Set([string]$leaf, [string]$sha, [string]$roundTag) {
+  if (-not $sha) { L ('  refuse to write ' + $leaf + ': no expected hash to hand the writer, so the arrival stays ABL'); return }
   L ('  writing ' + $leaf + ' (' + $sha + ') as ' + $roundTag)
   & $PS -NoProfile -ExecutionPolicy Bypass -File tooling\native\esp-write-round.ps1 -ESP $leaf -Expect $sha -Tag $roundTag -FromAbl 2>&1 |
     ForEach-Object { L ('  ' + $_) }
@@ -145,9 +154,15 @@ while ((Get-Date) -lt $end) {
       if ($exists) { $sha = (Get-FileHash -Path $path -Algorithm SHA256).Hash.ToLower() }
     }
   }
-  if ($chain -and -not $chain.HasExited) {
+  # A pass owns the board while it runs, whether this loop started it or somebody else did: the acceptance suite reboots the
+  # tablet through its own legs, and a queue item flashed under it, or a `fastboot reboot` sent to the arrival it is sitting
+  # in, both read as a broken set in that pass's own table.
+  $otherChain = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -EA SilentlyContinue |
+                  Where-Object { $_.CommandLine -match 'chain-after-write\.ps1' -and $_.ProcessId -ne $PID })
+  if (($chain -and -not $chain.HasExited) -or $otherChain.Count) {
     $chainBeats++
-    if (($chainBeats % 30) -eq 1) { L ('door: standing by, chain-after-write (pid ' + $chain.Id + ') owns the board: the queue is not served') }
+    $who = $(if ($chain -and -not $chain.HasExited) { 'pid ' + $chain.Id } else { 'pid ' + $otherChain[0].ProcessId + ' (not mine)' })
+    if (($chainBeats % 30) -eq 1) { L ('door: standing by, chain-after-write (' + $who + ') owns the board: the queue is not served') }
     Start-Sleep -Seconds $PollSeconds; continue
   }
   $d = Select-DoorAction -wire $wire -unit $Unit -onWire $onWire -pendingText $pendingText -imageExists $exists -actualSha $sha -dueNow $due
