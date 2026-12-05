@@ -2,7 +2,7 @@
 # Port 0 is the kernel's console monitor (piano-usb=2: it answers 'help'); port 1 is the user pipe (/dev/pianousb).
 # tooling/native/piano-shell.ps1 finds the user pipe by itself and refuses to send anything to the monitor; this names the port.
 #   tooling/native/piano-console.ps1 -Port COM5 -Line help -WaitSeconds 10
-param([Parameter(Mandatory=$true)][string]$Port,[Parameter(Mandatory=$true)][string]$Line,[int]$WaitSeconds=15,[string]$OutFile='')
+param([Parameter(Mandatory=$true)][string]$Port,[Parameter(Mandatory=$true)][string]$Line,[int]$WaitSeconds=15,[string]$OutFile='',[int]$PrintLines=0,[switch]$PassThrough)
 $sp=New-Object IO.Ports.SerialPort -ArgumentList @($Port,115200,'None',8,'One')
 $sp.ReadBufferSize=1048576; $sp.ReadTimeout=200; $sp.WriteTimeout=3000; $sp.DtrEnable=$true; $sp.RtsEnable=$true
 # A resident console capture (capture-com.ps1 -Resident) may be holding the ports; announce ourselves with the same
@@ -30,5 +30,17 @@ try{
   }
   $text=$sb.ToString()
   if($OutFile -ne ''){ [IO.File]::AppendAllText($OutFile,$text) }
-  $text
-} finally { $sp.Close(); if (Test-Path $pause) { Remove-Item $pause -Force -ErrorAction SilentlyContinue } }
+  # The monitor streams driver telemetry at about 35 KB/s, so a 20 s look is already hundreds of kilobytes, and every
+  # caller that only wanted one reply was paying for all of it. A round that asked for a file keeps every byte there;
+  # what it gets on stdout is the tail. A caller that reads stdout as the record (cold-boot-round's shell trigger,
+  # which matches a shutdown line that arrives early) has no -OutFile and still sees the whole capture, and
+  # -PassThrough opts back in for anyone who wants the dump even with a file.
+  $tail = $PrintLines
+  if (-not $PSBoundParameters.ContainsKey('PrintLines') -and $OutFile -ne '' -and -not $PassThrough) { $tail = 20 }
+  if ($PassThrough -or $tail -le 0) { $text }
+  else {
+    $keep = @($text -split "`r`n|`n" | Where-Object { $_.Trim() })
+    if ($keep.Count -gt $tail) { $keep = $keep[($keep.Count - $tail)..($keep.Count - 1)] }
+    $keep
+  }
+} finally { try { $sp.Close() } catch { } if (Test-Path $pause) { Remove-Item $pause -Force -ErrorAction SilentlyContinue } }
