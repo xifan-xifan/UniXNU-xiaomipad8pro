@@ -4,7 +4,7 @@
 #   by touching logs\usb-console\.busy for the duration. A spontaneous reboot is exactly the thing a round cannot catch, so
 #   between rounds run one resident capture: -Resident holds the port indefinitely, rotates the file every $RotateMinutes,
 #   and hands the ports back within a second while a foreground capture wants them.
-param([string]$OutFile='ufs227-com.log',[int]$Seconds=200,[string[]]$ExcludePorts=@(),[switch]$Resident,[int]$RotateMinutes=30,[int]$HeartbeatSeconds=30,[switch]$Supervised,[int]$StallSeconds=240,[int]$WatchSeconds=20)
+param([string]$MonitorPort='COM5',[string]$OutFile='ufs227-com.log',[int]$Seconds=200,[string[]]$ExcludePorts=@(),[switch]$Resident,[int]$RotateMinutes=30,[int]$HeartbeatSeconds=30,[switch]$Supervised,[int]$StallSeconds=240,[int]$WatchSeconds=20)
 $ErrorActionPreference='Continue'
 # Anchored on this script's own directory rather than the caller's working directory, so the marker is the same file the
 # resident capture watches even when a round is started from somewhere else.
@@ -53,6 +53,12 @@ function Segment([string]$path, [int]$secs) {
           $sp.Open()
           $ports[$name] = $sp
           Log "OPEN $name"
+          if ($name -eq $MonitorPort) {
+            # The monitor only streams when it is told to (PianoDwc3: `live on|off`). A capture that opens the port and asks
+            # for nothing gets the header and then silence, which is exactly how the ul130 cold leg recorded 475 bytes across
+            # a restart, and how a round grades a boot it never saw. Ask once, per open, on the monitor port only.
+            try { $sp.Write("live on`r"); Log "asked $name for its live stream" } catch { Log ('live-on failed on ' + $name) }
+          }
           if ($failed.Remove($name) -and $Resident) { Log "back after $name" }
         } catch {
           if ((-not $failed.ContainsKey($name)) -or (((Get-Date) - $failed[$name]).TotalSeconds -gt 20)) {
@@ -105,11 +111,35 @@ function Test-ResidentStall($lastWrite, $now, $limitSeconds, $began) {
 # it without starting anything.
 function Resolve-ResidentBranch([bool]$IsResident, [bool]$IsSupervised) {
   if (-not $IsResident) { return 'once' }
+# Is the other process part of this capture's own tree? A supervised child is the supervisor's own reader, and a guard that
+# counted the supervisor made every child stand down with exit 5 inside a minute - ten deaths and the supervisor left, which is
+# how the console went silent across the restart it was started for (2026-12-06 02:44-02:59,
+# logs/usb-console/resident/supervisor.log: ten children, every one exited with 5). The supervisor, a sibling child, and one's
+# own descendants are all the same capture, so none of them is a competitor.
+function Get-ProcessAncestors([int]$start) {
+  $out = @(); $cur = $start
+  for ($i = 0; $i -lt 12 -and $cur; $i++) {
+    $pp = (Get-CimInstance Win32_Process -Filter ('ProcessId=' + $cur) -ErrorAction SilentlyContinue).ParentProcessId
+    if (-not $pp -or $pp -eq $cur -or $out -contains $pp) { break }
+    $out += $pp; $cur = $pp
+  }
+  return $out
+}
+$script:MyAncestors = @(Get-ProcessAncestors $PID)
+function Test-OwnCaptureTree([int]$who) {
+  $a = @(Get-ProcessAncestors $who)
+  if ($a -contains $PID) { return $true }
+  foreach ($x in $a) { if ($script:MyAncestors -contains $x) { return $true } }
+  return $false
+}
+
   if ($IsSupervised) { return 'capture' }
   return 'supervisor'
 }
-# No casts in argument position: [bool]$Resident there is read as a type literal plus an argument, which fails the binding, leaves
-# $branch empty and sends the supervisor down the one-shot branch - measured on this host on 2026-12-05 07:20.
+# No casts in argument position: [bool]$Resident there is read as a type literal plus an argument, which fails the binding, leaves
+
+# $branch empty and sends the supervisor down the one-shot branch - measured on this host on 2026-12-05 07:20.
+
 $branch = Resolve-ResidentBranch $Resident $Supervised
 
 if ($branch -eq 'supervisor') {
@@ -184,6 +214,14 @@ if ($branch -eq 'supervisor') {
     Start-Sleep -Seconds $wait
   }
 } elseif ($branch -eq 'capture') {
+  # Two resident captures are worse than none: they take turns failing to open the port, and the loser writes
+  # "standing down ... no port opened" while looking healthy from the outside. One resident per machine, and say so loudly.
+  $others = @(Get-CimInstance Win32_Process -Filter "Name='pwsh.exe' or Name='powershell.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine -match 'capture-com\.ps1' -and $_.CommandLine -match '-Resident' -and -not (Test-OwnCaptureTree ([int]$_.ProcessId)) })
+  if ($others.Count) {
+    Write-Host ('another resident capture is already running (pid ' + (($others | ForEach-Object { $_.ProcessId }) -join ', ') + '); refusing to start a second one that would only lose the port')
+    exit 5
+  }
   $dir = Join-Path (Get-Location).Path 'logs\usb-console\resident'
   if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
   while ($true) {
