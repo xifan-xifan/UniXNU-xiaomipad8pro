@@ -121,6 +121,10 @@ $served = 0
 # The boot whose console is on the wire now: graded for the ADC feed (tooling/native/thermal-feed-round.ps1) at the next arrival,
 # because a frozen skin feed is what pins the Adreno at its floor and every clock row on that boot belongs to the governor.
 $lastBooted = ''
+# The acceptance pass owns the board while it runs: a queue item flashed behind the suite's back would land in the middle of a
+# switch round, and the `fastboot reboot` this loop sends to an arrival would stop the pass that is using that arrival.
+$chain = $null
+$chainBeats = 0
 L ('door: watching ' + $Unit + ' in fastboot, budget ' + $Minutes + ' min, queue ' + $Pending + ', rollback ' + $Rollback)
 while ((Get-Date) -lt $end) {
   $wire = ''
@@ -140,6 +144,11 @@ while ((Get-Date) -lt $end) {
       $exists = Test-Path $path
       if ($exists) { $sha = (Get-FileHash -Path $path -Algorithm SHA256).Hash.ToLower() }
     }
+  }
+  if ($chain -and -not $chain.HasExited) {
+    $chainBeats++
+    if (($chainBeats % 30) -eq 1) { L ('door: standing by, chain-after-write (pid ' + $chain.Id + ') owns the board: the queue is not served') }
+    Start-Sleep -Seconds $PollSeconds; continue
   }
   $d = Select-DoorAction -wire $wire -unit $Unit -onWire $onWire -pendingText $pendingText -imageExists $exists -actualSha $sha -dueNow $due
   if ($d.action -eq 'idle') { Start-Sleep -Seconds $PollSeconds; continue }
@@ -166,17 +175,17 @@ while ((Get-Date) -lt $end) {
   Set-Content -Encoding ascii -Path $Pending -Value $(if ($rest.Count) { $rest } else { '' })
   L ('  queue: ' + $rest.Count + ' image(s) left')
   $state = Wait-Comeback $roundTag
-  # A round that booted is the start of the other half of the night, not the end of this loop: the suite, the acceptance table
-  # and the audio legs hang off chain-after-write, which waits for this round by the write log the round names. It is launched
-  # hidden and detached so the door keeps watching the wire while the pass runs, and -NoChain is there for a round that must
-  # not start a suite (a diagnostic set that only has to print something).
-  if ($state -eq 'alive' -and -not $NoChain) {
+  # The last write of the queue is where the night changes hands: the suite, the acceptance table and the sound legs hang off
+  # chain-after-write, and it gets -WrittenByRound because this handoff happens after the write rather than before it. Only a
+  # drained queue hands off, since a second arrival while the pass runs would install another set underneath the suite's legs;
+  # -NoChain is there for a diagnostic round that only has to print something.
+  if ($state -eq 'alive' -and -not $NoChain -and $rest.Count -eq 0) {
     $roundPrefix = $roundTag + 'acc'
     $chainLog = 'logs\' + $roundPrefix + '-chain.log'
     $chainArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'tooling\native\chain-after-write.ps1',
-                   '-Tag', $roundTag, '-Prefix', $roundPrefix)
-    $cp = Start-Process $PS -ArgumentList $chainArgs -WindowStyle Hidden -WorkingDirectory (Get-Location).Path -PassThru
-    L ('door: round ' + $roundTag + ' booted, handed the pass to chain-after-write (pid ' + $cp.Id + ', log ' + $chainLog + ')')
+                   '-Tag', $roundTag, '-Prefix', $roundPrefix, '-WrittenByRound')
+    $chain = Start-Process $PS -ArgumentList $chainArgs -WindowStyle Hidden -WorkingDirectory (Get-Location).Path -PassThru
+    L ('door: round ' + $roundTag + ' booted on a drained queue, handed the pass to chain-after-write (pid ' + $chain.Id + ', log ' + $chainLog + ')')
   }
   if ($state -eq 'abl') {
     $rb = Join-Path 'out\persistent' $Rollback

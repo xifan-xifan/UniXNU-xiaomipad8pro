@@ -6,13 +6,15 @@
 #   tooling/native/chain-after-write.ps1 -Tag ul113                     # waits for the arrival round, then runs the pass
 #   tooling/native/chain-after-write.ps1 -Tag ul113 -NoRun              # prove the waits, run nothing
 #   tooling/native/chain-after-write.ps1 -Tag ul113 -Inject             # and hand the tablet to the injection round after
+#   tooling/native/chain-after-write.ps1 -Tag door7-2 -WrittenByRound   # the door hands off after the write, so that round's
+#                                                                       # own log is the proof even when it predates this chain
 #
 # It waits rather than assumes: the write round's own `done` line, newer than this chain's start, is what says a board is
 # sitting on the new set. A FAIL in that log stops the chain, because a suite run against a half-written ESP produces a table
 # that reads like the set failing.
 param([Parameter(Mandatory=$true)][string]$Tag, [string]$Prefix = '', [string]$Board = '192.168.31.98',
       [int]$SshPort = 2222, [string]$Key = 'retained\backups\usb-dev-key\dev2', [int]$MaxHours = 40,
-      [string]$Note = '', [switch]$Inject, [switch]$NoRun)
+      [string]$Note = '', [switch]$Inject, [switch]$NoRun, [switch]$WrittenByRound)
 . (Join-Path $PSScriptRoot 'board-up.ps1')
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
@@ -43,7 +45,7 @@ $proved = $false
 while ((Get-Date) -lt $deadline) {
   if (Test-Path $write) {
     $item = Get-Item $write
-    if ($item.LastWriteTime -gt $started) {
+    if ($WrittenByRound -or ($item.LastWriteTime -gt $started)) {
       $tail = Get-Content $write -Tail 40
       if (@($tail | Where-Object { $_ -match 'FAIL-' }) ) {
         L ('the write round stopped: ' + (($tail | Where-Object { $_ -match 'FAIL-' } | Select-Object -Last 1))); exit 5
