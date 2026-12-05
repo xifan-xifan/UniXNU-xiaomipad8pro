@@ -2890,7 +2890,7 @@ void qualificationVoteFault(void *,uint8_t requested,uint8_t bus,IOReturn error)
  * docked table; the board sets it from piano-gpu-skin-table and machdep.piano_gpu_skin_table), the external ceiling's holder (the
  * board's slots: 0 PianoThermal's passive, 1 the power profile = Low Power Mode, 2 the sweep) and the state machdep.piano_gpu_state
  * reads: two buffers, the qualification thread writes the one not published, then publishes it (a once-a-second diagnostic). */
-uint32_t gSkinTable,gCeilingHolder=4;
+uint32_t gSkinTable,gNoBoard,gCeilingHolder=4;
 char gGpuState[2][288];uint32_t gGpuStateAt;
 const char *ceilingHolderName(uint32_t client)
 {
@@ -2924,6 +2924,7 @@ void qualificationThread(void *)
             skin={};skin.version=PIANO_SKIN_TEMPS_VERSION;skinOk=adreno830_qualification_skin(&skin);
         }
         gQualification.thermal().skinTable=gQualification.isFullopp()?uint8_t(__atomic_load_n(&gSkinTable,__ATOMIC_ACQUIRE)==1):0;
+        gQualification.thermal().noBoardLevel=uint8_t(__atomic_load_n(&gNoBoard,__ATOMIC_ACQUIRE)>14u?14u:__atomic_load_n(&gNoBoard,__ATOMIC_ACQUIRE));
         gQualification.tick(now,gpu,board,ok,injectTrip,gQualification.isFullopp() && skinOk?&skin:nullptr);
         static bool dailyOpenLogged;
         if(gQualification.isDaily() && !dailyOpenLogged && gQualification.openedAt()) {
@@ -2968,7 +2969,7 @@ void qualificationThread(void *)
 #endif
                 if(external && external<cap)cap=external;
                 cap=g830.power_state.qualificationEffectiveCap(A830ExitContext::Guard,cap?cap:1);
-                static const char *const causes[]={"none","ladder","skin25","skin45","xo","skin-unknown","hard","skinband"};
+                static const char *const causes[]={"none","ladder","skin25","skin45","xo","skin-unknown","hard","skinband","no-board"};
                 A830BindIn bi;
                 bi.voted=lv;bi.cap=cap;bi.top=gQualification.top();bi.guardCap=g830.power_state.qualificationCap();
                 bi.guardStep=uint8_t(gQualification.thermalSnapshot());bi.guardCause=t.cause;
@@ -2977,10 +2978,10 @@ void qualificationThread(void *)
                 bi.externalName=ceilingHolderName(__atomic_load_n(&gCeilingHolder,__ATOMIC_ACQUIRE));
                 bi.knob=g830.dcvs.knobCeiling();
                 const char *bind=a830BindName(bi),*why=a830BindWhy(bi);
-                qualLog("R3b LV at-us=%llu lvl=%u mhz=%u cap=%u cause=%s raw=%d filt=%d skin=%d skin-ok=%u xo=%d acd=%u bind=%s why=%s tab=%u",
-                    now/1000,unsigned(lv),unsigned(lv<=14?FulloppMhz[lv]:0),unsigned(cap),causes[t.cause<=7?t.cause:0],t.raw,
+                qualLog("R3b LV at-us=%llu lvl=%u mhz=%u cap=%u cause=%s raw=%d filt=%d skin=%d skin-ok=%u xo=%d acd=%u bind=%s why=%s tab=%u noboard=%u",
+                    now/1000,unsigned(lv),unsigned(lv<=14?FulloppMhz[lv]:0),unsigned(cap),causes[t.cause<=8?t.cause:0],t.raw,
                     t.filter16/16,t.skinMilli/100,unsigned(t.skinValid),t.xoMilli/100,unsigned(g830.acd_running),bind,why,
-                    unsigned(t.skinTable));
+                    unsigned(t.skinTable),unsigned(t.boardLost));
                 {
                     const uint32_t next=(__atomic_load_n(&gGpuStateAt,__ATOMIC_ACQUIRE)+1)&1u;
                     snprintf(gGpuState[next],sizeof gGpuState[next],
@@ -3426,6 +3427,8 @@ extern "C" void adreno830_qualification_display(const PianoGpuQualificationDispl
 /* gpu/throttle1: the board's side of the skin table, the ceiling holder and machdep.piano_gpu_state (A830Bind.h). */
 extern "C" void adreno830_set_skin_table(uint32_t table) {__atomic_store_n(&gSkinTable,table==1?1u:0u,__ATOMIC_RELEASE);}
 extern "C" uint32_t adreno830_skin_table(void) {return __atomic_load_n(&gSkinTable,__ATOMIC_ACQUIRE);}
+extern "C" void adreno830_set_no_board(uint32_t level) {__atomic_store_n(&gNoBoard,level>14u?14u:level,__ATOMIC_RELEASE);}
+extern "C" uint32_t adreno830_no_board(void) {return __atomic_load_n(&gNoBoard,__ATOMIC_ACQUIRE);}
 extern "C" void adreno830_note_ceiling_holder(uint32_t client) {__atomic_store_n(&gCeilingHolder,client,__ATOMIC_RELEASE);}
 extern "C" size_t adreno830_gpu_state(char *out,size_t size)
 {

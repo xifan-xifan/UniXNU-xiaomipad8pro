@@ -33,7 +33,7 @@ struct A830R3bThermal {
     static constexpr uint8_t Skin25Level=13,Skin45Level=9;
     static constexpr int32_t Skin25On=25000,Skin25Off=23000,Skin45On=45000,Skin45Off=42000,XoOn=78000,XoOff=70000;
     static constexpr int32_t XoHard=90000;
-    enum Cause : uint8_t {CauseNone,CauseLadder,CauseSkin25,CauseSkin45,CauseXo,CauseSkinUnknown,CauseHard,CauseSkinBand};
+    enum Cause : uint8_t {CauseNone,CauseLadder,CauseSkin25,CauseSkin45,CauseXo,CauseSkinUnknown,CauseHard,CauseSkinBand,CauseNoBoard};
     /* gpu/throttle1 (private/host-checks/20261124-gpu-throttle/TABLE.md): the docked skin table (skinTable 1) replaces the normal
      * scene's two rows (25 C -> 1050, 45 C -> 734 in one jump) by one GMU level per 2 C band; each band leaves only under its own
      * clear point. XO (78 C -> 734, 90 C exit), no reading (734), the silicon ladder (95/90 C), the guard exit (raw 100 C) and the
@@ -46,6 +46,10 @@ struct A830R3bThermal {
     bool skinValid=false,skin25=false,skin45=false,xoHot=false,xoHard=false;
     int32_t skinMilli=0,xoMilli=0;
     uint8_t skinCap=14,cause=CauseNone;
+    /* noBoardLevel (piano-gpu-noboard, machdep.piano_gpu_noboard): what to cap at when the board pair is gone and the SoC
+     * tsensors are alive. 0 (the default) is the old latch: the guard is unhealthy and the floor holds for the boot. */
+    uint8_t noBoardLevel=0;
+    bool noBoard=false,boardLost=false;
     uint32_t skinChanges=0;
     // Published once after each complete guard round: cap, raw, filtered, validity and board hold.
     uint64_t snapshot=0;
@@ -107,12 +111,17 @@ struct A830R3bThermal {
         const bool fresh=board && b.rounds!=lastRound && b.sample_us[0]>samples[0] && b.sample_us[1]>samples[1];
         if(fresh) {lastRound=b.rounds;samples[0]=b.sample_us[0];samples[1]=b.sample_us[1];freshAt=now;}
         const bool boardLive=board && freshAt && now>=freshAt && now-freshAt<=10000000000ull;
-        healthy=gpu && boardLive && (!last || (now>=last && gap<=Lease));
+        /* A lost board feed is a lost sensor, not a hot tablet. With the SoC path alive and a level set, the guard keeps
+         * working from the tsensors and the cap is clamped to that level below: the bound Android's own scene uses when its
+         * virtual skin sensor reads nothing (Skin45Level). Without a level this stays the old latch and the floor holds. */
+        noBoard=running && gpu && !boardLive && noBoardLevel && raw<hardDeci;
+        boardLost=noBoard;
+        healthy=gpu && (boardLive||noBoard) && (!last || (now>=last && gap<=Lease));
         if(android)skinTick(skin);
         const bool entry=android?healthy && raw<softDeci && !xoHard:
                                  healthy && raw<800 && b.milli_c[0]<62000 && b.milli_c[1]<37000;
         if(!entry)entryRounds=0;
-        else if(fresh && entryRounds<2)++entryRounds;
+        else if((fresh||noBoard) && entryRounds<2)++entryRounds;
         ready=entry && entryRounds>=2;
         if(!android && boardLive && (b.milli_c[0]>=62000 || b.milli_c[1]>=37000)) {
             if(!boardCap)events|=4;
@@ -140,7 +149,9 @@ struct A830R3bThermal {
         const bool hard=!healthy || raw>=hardDeci || (android?xoHard:boardLive && (b.milli_c[0]>=65000 || b.milli_c[1]>=40000));
         uint8_t cap=hard?1:boardCap?3:step;
         if(android && !hard && skinCap<cap)cap=skinCap;
-        cause=hard?CauseHard:!android?(boardCap?CauseLadder:step<top?CauseLadder:CauseNone):
+        if(noBoard && !hard && cap>noBoardLevel)cap=noBoardLevel;
+        cause=hard?CauseHard:!android?(noBoard&&cap==noBoardLevel&&noBoardLevel<step?CauseNoBoard:
+              boardCap?CauseLadder:step<top?CauseLadder:CauseNone):
               skinCap<step && skinCap<top?(!skinValid?CauseSkinUnknown:skinTable==1?(xoHot && skinCap==Skin45Level &&
                   (!band || Docked[band-1].level>=Skin45Level)?CauseXo:CauseSkinBand):
                   skin45?CauseSkin45:xoHot?CauseXo:CauseSkin25):
