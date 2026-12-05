@@ -1,3 +1,11 @@
+## 2026-12-05 14:2x ul124-thermalwatch：当前 main 的一发（ADC 停摆自证 + late-stop 修复 + 0084 重启链），ul123 留作回退
+
+| 产物 | 大小 | SHA-256 | 说明 |
+| --- | --- | --- | --- |
+| `out/persistent/ul124-thermalwatch.img` | 1,073,741,824 | `c813abf1d74ffb62ee2e1575648e284b65f8aa8de2d14ca84cc35840d4458256` | 配方与 ul123 逐字相同（`--base out/persistent/ul113-budget.json --entry macos --root-part linux_rootfs --adt out/adt/piano-k27-ul113a.adt --arg piano-touch-inject=1 --expect-seed b2583ea517732505 --expect-store-lba 117735999 --expect-store-part linux_data --drop-arg native-gop-display-damage`），只把 kc 换成 `out/k27/kc-ul124-thermalwatch.bin`（重编后的 `out/k27/kc-k27-native.bin`，14:25，115,130,368 B）。构建机 `mac-lan:~/Codex/upstream-tip` 已对齐 `fork/main`@`0e5c9bbd`，带 `PIANO_UNIT_PROFILE=/Users/zhangqi/Codex/piano-unit/piano-7ccdd855-shim.json`，日志 `logs/kc-ul124-thermalwatch.log`、`logs/esp-ul124-thermalwatch.log`，`rc=0`。macos 条目 700 B 逐字节不变，store 绑定 `linux_data` LBA 117735999-124027647 与 seed `b2583ea517732505` 不变，dropped 0 files。`check-image-carriers.py` 七枚全 CARRIED：`adc-stall-line`（新，`1f68bcfa` 的停摆行）、`late-stop-run`、`audio-guard-verdict`、`audio-charger-hold`、`damage-copies-off`、`restart-arm-trace`、`console-reset-door`。scp 回本机 `Get-FileHash` 一致。`OFFLINE_BUILD_NOT_DEVICE_TESTED`。 |
+| `out/k27/kc-ul124-thermalwatch.bin`（Mac） | 115,130,368 | 与 `out/k27/kc-k27-native.bin` 同一份（14:25） | 内核仍是 ul122/ul123 那枚 `kernel-k273-0084-s0001-native.macho`，差别在 kext：`package/PianoThermal/{PmicAdc.h,PianoThermalAdc.cpp,PianoThermal.cpp}` 的相位戳与停摆报告（`acd24c7a`）。主机侧 `adc_host: all passed`，`PianoThermalAdc.cpp` 过 `-fsyntax-only`。 |
+
+supplicant 的重开会话（`d2a1aaf2`）不在这发里：装机 Data 是 flattened/resumed，seed 不会再被读，所以它走 live layer（`stage.py --live` + `apply-update.sh`，docs/userland.md 7.2-7.4），ssh 一通就能装；装之前先量一次新 CDHash 会不会被装机 trust cache 拒。看守已换：`flash-on-arrival -Tag ul124a`（预算 1440 min，`ul124-thermalwatch.img` `c813abf1...`）。ul123 仍在 `out/persistent` 作回退。
 ## 2026-12-05 08:4x ul123-flipfast：日常线去掉 damage=0（走 flip 脏区路径）+ 注入 + late-stop 修复 + reset 兜底；ul122 留作回退
 
 | 产物 | 大小 | SHA-256 | 说明 |
