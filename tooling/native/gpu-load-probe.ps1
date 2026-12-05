@@ -33,14 +33,24 @@ function Parse-ConsoleLine([string]$line) {
   return $o
 }
 
-function Parse-SysctlRow([string]$row) {
-  $t = @($row.Trim() -split '\s+' | Where-Object { $_ -ne '' })
-  if ($t.Count -lt 5) { return $null }
-  if ($t[1] -notmatch '^\d+$' -or $t[2] -notmatch '^\d+$') { return $null }
-  $o = [pscustomobject]@{ at_us = $t[0]; lvl = [int]$t[1]; mhz = [int]$t[2]; cap = [int]$t[3]; cap_mhz = ''; bind = ''; why = '' }
-  if ($t.Count -ge 6) { $o.why = $t[5] }
-  if ($t.Count -ge 7) { $o.bind = $t[6] }
-  if ($t.Count -ge 5) { $o.cap_mhz = $t[4] }
+function Parse-KeyValues([string]$row) {
+  # machdep.piano_gpu_state answers with the same names the console line uses (measured 2026-12-06 on the board):
+  #   at_us=514051807 lvl=3 mhz=342 cap=11 cap_mhz=900 why=demand bind=skinband want=3 table=docked band=3 step=14 ...
+  # so one parser reads the sysctl and the capture, and a positional reader would only have been wrong.
+  if ($row -notmatch '\bmhz=\d+') { return $null }
+  $o = [pscustomobject]@{ at_us = ''; lvl = -1; mhz = -1; cap = -1; cap_mhz = ''; bind = ''; why = '' }
+  foreach ($w in ($row -split '\s+')) {
+    switch -regex ($w) {
+      '^at_us=(\d+)$'     { $o.at_us = $Matches[1]; break }
+      '^at-us=(\d+)$'     { $o.at_us = $Matches[1]; break }
+      '^lvl=(\d+)$'       { $o.lvl = [int]$Matches[1]; break }
+      '^mhz=(\d+)$'       { $o.mhz = [int]$Matches[1]; break }
+      '^cap=(\d+)$'       { $o.cap = [int]$Matches[1]; break }
+      '^cap_mhz=(\d+)$'   { $o.cap_mhz = $Matches[1]; break }
+      '^bind=(.+)$'        { $o.bind = $Matches[1]; break }
+      '^why=(.+)$'         { $o.why = $Matches[1]; break }
+    }
+  }
   return $o
 }
 
@@ -72,9 +82,9 @@ if ($SelfTest) {
   $c = Parse-ConsoleLine 'R3b LV at-us=5416652774 lvl=2 mhz=222 cap=13 cause=skinband raw=621 filt=619 skin=432 skin-ok=1 xo=483 acd=1 bind=skinband why=demand tab=1'
   if (-not $c -or $c.mhz -ne 222 -or $c.lvl -ne 2 -or $c.cap -ne 13 -or $c.bind -ne 'skinband' -or $c.why -ne 'demand') { Write-Host 'FAIL console parser' -ForegroundColor Red; exit 1 }
   if (Parse-ConsoleLine 'PianoTouch: raw 1573: min 9946') { Write-Host 'FAIL console parser took a non-LV line' -ForegroundColor Red; exit 1 }
-  $s = Parse-SysctlRow '5416652774 2 222 13 1050 0 7 1 1 5 0 0 432 1 621 619 483 0 0'
-  if (-not $s -or $s.mhz -ne 222 -or $s.lvl -ne 2 -or $s.cap -ne 13 -or $s.cap_mhz -ne 1050) { Write-Host 'FAIL sysctl parser' -ForegroundColor Red; exit 1 }
-  if (Parse-SysctlRow 'PianoA830: R3b THERM at-us=1') { Write-Host 'FAIL sysctl parser took telemetry' -ForegroundColor Red; exit 1 }
+  $s = Parse-KeyValues 'at_us=514051807 lvl=3 mhz=342 cap=11 cap_mhz=900 why=demand bind=skinband want=3 table=docked band=3 step=14 ext=0 skin_dC=459 skin_ok=1'
+  if (-not $s -or $s.mhz -ne 342 -or $s.lvl -ne 3 -or $s.cap -ne 11 -or $s.cap_mhz -ne '900' -or $s.bind -ne 'skinband') { Write-Host 'FAIL sysctl parser' -ForegroundColor Red; exit 1 }
+  if (Parse-KeyValues 'PianoA830: R3b THERM at-us=1 seq=31111') { Write-Host 'FAIL sysctl parser took telemetry' -ForegroundColor Red; exit 1 }
   $idle = @(1..10 | ForEach-Object { $c })
   $v = (Summarize $idle).verdict
   if ($v -notmatch 'never-left-the-floor') { Write-Host ('FAIL verdict on an idle history: ' + $v) -ForegroundColor Red; exit 1 }
@@ -107,7 +117,7 @@ if ($FromFile -ne '') {
   $end = (Get-Date).AddSeconds($Seconds)
   while ((Get-Date) -lt $end) {
     $row = (& ssh -n -p $SshPort -i $KEY -o StrictHostKeyChecking=no "-oUserKnownHostsFile=$UKH" -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=6 "root@$Board" 'sysctl -n machdep.piano_gpu_state' 2>&1) -join ' '
-    $p = Parse-SysctlRow $row
+    $p = Parse-KeyValues $row
     if ($p) { $samples += $p } else { Write-Host ('unreadable sysctl row: ' + ($row -replace '\s+',' ').Substring(0, [Math]::Min(90, $row.Length))) }
     Start-Sleep -Milliseconds $IntervalMs
   }

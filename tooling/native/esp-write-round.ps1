@@ -118,7 +118,14 @@ Start-Sleep 3
 & $F -s $ID reboot 2>&1 | Out-Null
 if (-not (Wait-Board 700)) { L 'FAIL-4 board did not come back'; exit 4 }
 L ('post boottime: ' + (Board 'sysctl -n kern.boottime'))
-L ('pre marker read back: ' + (Board ('md5 -q /Users/piano/Desktop/' + $Tag + '-pre.txt')))
+if ($FromAbl) {
+  # Nothing wrote <Tag>-pre.txt: the round started in ABL, where no ssh session exists to write one, and claiming a
+  # read-back of a marker that was never written would grade the Data volume on a file that does not exist (ul130 exited 1
+  # on exactly that). The cross-boot read-back belongs to the restart legs; here the marker is written and simply named.
+  L ('marker written after the boot, not read back across it: ' + (Board ('printf "PIANO-' + $Tag + '-post\n" > /Users/piano/Desktop/' + $Tag + '-post.txt; sync; md5 -q /Users/piano/Desktop/' + $Tag + '-post.txt')))
+} else {
+  L ('pre marker read back: ' + (Board ('md5 -q /Users/piano/Desktop/' + $Tag + '-pre.txt')))
+}
 # A hash proves the bytes that went out. Only the running kernel proves which ESP answered, so compare its argument
 # line with the record that was just built: an inherited entry and a write that did not land look identical from here.
 if (Test-Path $rec) {
@@ -131,6 +138,15 @@ if ($Diag -contains 'dpu-snapshot') { L ('dpu snapshot: ' + (Board 'sysctl -n ma
 if ($Diag -contains 'shot') {
   # A shot taken while the panel is off reads the boot framebuffer, which is the same 89-90 kB black frame every time;
   # a fresh `caffeinate -u` wake is what makes the DPU flip window readable.
-  L ('shot: ' + (Board 'cd /Users/Shared && rm -f q.png && caffeinate -u -t 8 >/dev/null 2>&1; sleep 1; /usr/local/bin/gop-shot /Users/Shared/q.png 2>&1; ls -l /Users/Shared/q.png'))
+$shot = (Board 'cd /Users/Shared && rm -f q.png && caffeinate -u -t 8 >/dev/null 2>&1; sleep 1; /usr/local/bin/gop-shot /Users/Shared/q.png 2>&1; ls -l /Users/Shared/q.png')
+    if ($shot -notmatch 'q.png') {
+      # The panel is only readable between two flips, and a desktop that is animating (a login window, a video, a screensaver)
+      # says so instead of lying: one retry, then the round records SHOT-SKIPPED and leaves the exit code to what it graded.
+      Start-Sleep 6
+      $shot = (Board 'cd /Users/Shared && rm -f q.png && /usr/local/bin/gop-shot /Users/Shared/q.png 2>&1; ls -l /Users/Shared/q.png')
+    }
+    if ($shot -match 'q.png') { L ('shot: ' + $shot) } else { L ('shot SHOT-SKIPPED (the scanout kept changing): ' + $shot) }
 }
 L 'done'
+
+exit 0
