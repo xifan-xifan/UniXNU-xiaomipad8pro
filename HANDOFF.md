@@ -1,3 +1,12 @@
+## 2026-12-05 18:4x 到站被日常参数门拦下：ul126 确实带着 inject；顺带修了队列表读法和"被拒不等于没启动起来"
+
+- 18:45:33 门自己咬，板子进 ABL；door-loop 第一次真去服务队列就撞上两个洞。第一个：`$queue = Read-Pending` 在单行队列时退化成裸字符串，`$queue[0]` 拿到的是首字母，于是判决写成 `queued u is not under out\persistent`（`4631d977` 修成 `@(Read-Pending)`）。
+- 第二个更疼：`Write-Set` 被日常参数门 `FAIL-0b` 挡回（`logs/door129-1-flash.log`：`daily-args: ... MISSING piano-touch-inject`），什么都没写；loop 却把还停在 ABL 的到站读成"写完没起来"，接着就去写回退 `ul113-budget.img`。`ebcd03f5` 让拒绝归拒绝：报名字、重启装机系统、把那一行队列花掉，绝不去碰回退集。实机核对：`machdep.piano_boot_guard` 仍是 `deferred: piano-reset-after=1200 ...`，装机的还是 ul125，18:48:46 已自己回到 macOS，这一晚没有落过任何一次 ESP 写。
+- 门拦得有道理：`piano-touch-inject=1` 不在三条 entry 命令行里，而在 `boot_args_split.tail`（ADT 属性 `piano-boot-args-macos`，尾巴就是 `... piano-restart-failover=120 piano-audio-guard-recover=3 piano-touch-inject=1`），ul126 与 ul125 都带着它，所以 ul126 现在装不上，触摸判词也继续无效。
+- 队列已清空（`logs/door-pending.txt`），door-loop 换成 `-Tag door130`（pid 140400，带两处修复），以后到站只重启、不再乱写。
+- 下一发的配方线索（ul127 = 去 inject + 保留 ul126 那枚 trust）：`tooling/k273/build-k273-esp.py --base out/persistent/ul126-trustlayer.json --entry macos --name ul127-noinject --drop-arg piano-touch-inject` 这条路被存储窗门拦住——它按 seed 的 25769803776 逻辑字节算出 `data-store-lba=117998394`，而装机线绑的是 `117735999`（`store.reserve_blocks=262144`），也就是说 ul1xx 这条线根本不是 k273 包装器建的。ul125/ul126 的 `about` 与 ARTIFACTS 都写着"配方逐字相同，只多 --arg/--trust"，输入来自 `out/k27/`（kc `8348b011…`、adt `piano-k27-ul113a.adt` `ff5b2e23…`），用的应是 `tooling/persist/build-esp.py` 的 `--<input>` 覆盖口（build-esp.py:557）。**别乱加 `--replace-data`/`--seed`**：seed 身份 `b2583ea5…`、store 在 `linux_data` 117735999-124027647 必须逐字不变，否则 Data 会被重建。
+- 双向切换还欠那一刀：一次性位三次实测不吃热启动（15:16、15:59、18:25，ONCE 位连消费都没发生），而门咬的那一次带着 `piano-reset-to=bootloader` 先落 fastboot。两个可试的口子：`piano-reset-to=normal` 让硬复位走选择器，或让选择器在软复位也读位（`firmware/selector/bootflag.h:129` 那条次序，需要先把 UEFI 侧日志读出来才知道它到底跑没跑）。
+
 ## 2026-12-05 18:0x-18:3x 冷启动第二条到手（门自己咬那一条）；一次性位第三次实测不吃热启动
 
 - cold4（新 `cold-boot-round.ps1 -Mode door`，5bd2cdeb）**PASS**：18:03:12 写 marker `2b2310bd…`（pre-boot epoch 1796464992），什么都不发；`ABL reached 851 s after the marker`（18:17:13 咬，正好 uptime 1200 s），round 自己 `fastboot reboot`，新启动 `1796465866`，marker 逐字读回，18:20:30 判 healthy。装机集现在有两把门各自的冷启动 + Data 读回：cold2（串口裸 `reset`，约 100 s）与 cold4（门自己咬，851 s）。
