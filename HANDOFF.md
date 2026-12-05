@@ -1,3 +1,9 @@
+## 2026-12-05 15:16 运行时的门量到了健康启动上：能重启，选不了 ABL（`SDAM restart reason 0x00 -> 0x00 (APID 586)`）
+
+- 板子当时健康（ssh 通、ADC `11 of 11`、GPU 607 MHz），COM5 探针 `alive`，`reset fastboot` 进了内核并自己完成了重启，但那一格没写进去，ABL 又启动了 macOS。证据表、SDAM 0x40..0x4f 的形状（0x48=`00`、0x49=`a1`、0x44=`04`）与 `boot-guard.md` 成功样本的对照都在 `docs/results-2026-12-05-the-runtime-door-restarts-the-board-but-cannot-set-the-restart-reason-on-a-healthy-boot.md`。
+- `setRestartReason` 现在把读、写、回读三个状态字和 0x49 一起打出来（`29b323c0`，已 scp 到构建机并核过 blob `8c15b883`）：denied/dropped 归权限，干净但回读为 0 归这一格不落地。这发要上机才能判，所以门还是那一个：机主长按一次进 ABL，之后 ul125 每 1200 s 自己回来。
+- Mac 侧：带 GPU firmware 的 `run-a830-host-tests.py` 在跑（`logs/host-full-127.log`）。`test_r3b_noboard` 单跑已 PASS；上一轮 `test_a830regs`/`test_sha256` 的红都指向缺输入（Mesa 导出、`gen80000_sqe.fw` 拉取失败），不是 noBoard 改动。
+
 ## 2026-12-05 15:08 门现在自己出判决：每次开机回来，下一次到站先跑 thermal-feed
 
 - `door-loop.ps1` 在判到"串口重新在流"之后记住这一轮的名字，在下一次 ABL 到站、写下一套之前先跑 `tooling/native/thermal-feed-round.ps1 -Tag <轮名> -ConsoleDir logs\usb-console\resident`，把 `the GPU kept its thermal feed` 那行原文抄进 `logs\door125.log`，并留在 `logs\<轮名>-thermalfeed.log`。也就是说 ul125 起的第一轮，skin 喂数是 fresh 还是 stalled 会自己落在门程序的日志里，不需要谁去翻 4 MB 串口。`-SelfTest` 仍 11 条全过（新增的只是执行顺序，判据没变）。
