@@ -46,6 +46,13 @@
       "commit": "4343a1ae",
       "source": "package/PianoAudio/AudioLive.c speaker stop handler (and the mic's beside it)",
       "answers": "sound that dies after a few fullscreen transitions and only returns at a restart, when the churn starves the live thread rather than the charger domain blipping"
+    },
+    {
+      "id": "adc-stall-line",
+      "needle": "adc: no phase change for",
+      "commit": "1f68bcfa",
+      "source": "package/PianoThermal/PianoThermal.cpp report, phase stamped by PmicAdc.h Board::enter",
+      "answers": "a boot that holds the Adreno at 160 MHz says whether the ADC loop is between rounds or inside one conversion"
     }
   ]
 }
