@@ -1,3 +1,14 @@
+## 2026-12-06 03:5x The GPU was at 660-900 MHz while the owner called it slow; the daily line never enables CPU frequency control
+
+- Judgment: `docs/results-2026-12-06-the-gpu-clocks-rise-during-real-use-and-the-daily-line-never-turns-the-cpu-governor-on.md`.
+  Grading the evening captures with the new `tooling/native/gpu-load-probe.ps1` (self-test PASS, reads a locked capture):
+  19:24-20:22 gives p50 660 / p95 900 / max 967 MHz with `why=demand`, and GOP flip mode ran ~11 swaps/s with 0 copies and no
+  stalls. `piano-cpufreq` is absent from the loader line, the ADT tail and `configs/daily-boot-args.json`, so at its default 0
+  `PianoThermal` never sets a cluster level and this board has never read its SCMI level table.
+- Arm ready (not written yet): `out/persistent/ul131-cpufreq.img` `91edc6c3...` = ul130 + `piano-cpufreq=3`. Gates PASS, 7/7
+  carriers. Write it only after ul130's restart legs are graded, then sample `machdep.piano_cpufreq_state` and run
+  `gpu-load-probe.ps1 -Seconds 60 -Run <animation>` while something moves on screen.
+
 ## 2026-12-06 03:0x The daily restart clock was in the image and did not end the park; ul130 panics at the deadline
 
 - Judgment: `docs/results-2026-12-06-the-daily-set-carries-the-restart-clock-and-a-parked-restart-still-outlived-it.md`.
