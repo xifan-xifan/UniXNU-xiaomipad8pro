@@ -8,7 +8,7 @@
 # the router's DHCP and moves, and because after `fastboot reboot` the link-local 169.254.80.2 stops answering for minutes while
 # the Wi-Fi one keeps working. -SshPort is the root SSH port (2222 on the daily set, 22 on a plain macOS install).
 param([Parameter(Mandatory=$true)][string]$Marker,[Parameter(Mandatory=$true)][string]$Name,
-      [ValidateSet('shutdown','shell','console','abl','door')][string]$Mode='shutdown',[int]$CaptureSeconds=900,[int]$DoorWait=1500,
+      [ValidateSet('shutdown','detached','shell','console','abl','door')][string]$Mode='shutdown',[int]$CaptureSeconds=900,[int]$DoorWait=1500,
       [string]$Port='COM5',[string]$Serial='7ccdd855',[string]$Board='',[int]$SshPort=2222,[int]$HealthySeconds=900,[switch]$Quiet)
 $ErrorActionPreference='Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent   # tooling/native -> repo root
