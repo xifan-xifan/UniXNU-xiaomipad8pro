@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: UniXNU-piano
+Date: Sat, 6 Dec 2026 03:50:00 +0800
+Subject: [PATCH] k27: piano-stackshot: a task whose thread count changed mid-snapshot gives the snapshot up instead of panicking
+
+A parked restart on 2026-12-06 has a first cause that is not in the restart at all. At 03:05, while launchd was tearing
+userspace down for `shutdown -r +1`, the kernel printed
+`delta thread snapshot count mismatch while capturing snapshots for task 0xfffffff83cba57b0` - the DEBUG/DEVELOPMENT-only
+check in `kdp_stackshot_record_task` - and then `Nested panic string:` with nothing between its markers. One CPU went into
+the panic path and stayed there; every kext timer kept printing for ten more minutes, sshd was gone, no fastboot ever
+appeared, and the console's own command path died, so the board could not be reached by anything. The restart that
+followed (`reboot: pid 1 launchd opt 0`, `piano-restart: reboot_kernel entered, howto 0`, and a second nested panic)
+was only the second victim: with a panic already in progress, anything that panics again is nested, and 0080's halt-stage
+prints and 0079's deadline never got a chance to say anything at all.
+
+- The two count checks stop being fatal. A task that gained or lost a thread between being counted and being captured is
+  normal on a system being shut down - launchd's stall report snapshots processes that launchd is killing at the same
+  moment - and the kcdata it produces has no consumer on a machine that is rebooting.
+- They take the error path this function already has (`error = KERN_FAILURE; goto error_exit;`) and name the mismatch on
+  the console, so an aborted snapshot says so instead of ending the boot. Aborting one task's snapshot mid-way is already
+  what every other `kcd_exit_on_error` failure in this function does.
+- Nothing else about stackshot, the restart or the watchdog changes.
+
+Not built yet: authored against `osfmk/kern/kern_stackshot.c` in the k27 tree at the 0084 level, with the anchor checked
+in the tree and the diff taken there by `git diff` (the tree was left as it was found). It still has to be compiled,
+linked into a collection and run: `docs/halt.md`,
+`docs/results-2026-12-06-reboot-kernel-is-reached-panics-before-its-first-halt-stage-and-the-parked-boot-keeps-printing.md`
+---
+
+diff --git a/osfmk/kern/kern_stackshot.c b/osfmk/kern/kern_stackshot.c
+index 9f59b14..ab64f0f 100644
+--- a/osfmk/kern/kern_stackshot.c
++++ b/osfmk/kern/kern_stackshot.c
+@@ -5180,13 +5180,25 @@ kdp_stackshot_record_task(task_t task)
+ #endif /* STACKSHOT_COLLECTS_LATENCY_INFO */
+ 
+ #if DEBUG || DEVELOPMENT
++		/* k27 0085: a task that gained or lost a thread between counting them here and capturing them below is fatal, and
++		 * it is not rare on a tablet being shut down: launchd's stall report asks for a delta stackshot of processes that
++		 * launchd is killing at the same moment. What this did on 2026-12-06 03:05 was panic, nest inside its own panic
++		 * before the string was printed, and wedge one CPU while every kext timer kept printing for ten minutes - the
++		 * parked board nobody could reach, with no ssh, no fastboot and no working console command path. The report this
++		 * snapshot belongs to has no consumer, because the machine is rebooting. Take the error path this function already
++		 * has for every other failure: name the mismatch, give up on this one task's snapshot, let the restart go on. A
++		 * header that counts more snapshots than the buffer holds is what an aborted snapshot already means here. */
+ 		if (current_delta_snapshot_index != num_delta_thread_snapshots) {
+-			panic("delta thread snapshot count mismatch while capturing snapshots for task %p. expected %d, found %d", task,
+-			    num_delta_thread_snapshots, current_delta_snapshot_index);
++			printf("piano-stackshot: task %p captured %d of %d delta thread snapshots: giving up this snapshot\n",
++			    task, current_delta_snapshot_index, num_delta_thread_snapshots);
++			error = KERN_FAILURE;
++			goto error_exit;
+ 		}
+ 		if (current_waitinfo_index != num_waitinfo_threads) {
+-			panic("thread wait info count mismatch while capturing snapshots for task %p. expected %d, found %d", task,
+-			    num_waitinfo_threads, current_waitinfo_index);
++			printf("piano-stackshot: task %p captured %d of %d thread wait infos: giving up this snapshot\n",
++			    task, current_waitinfo_index, num_waitinfo_threads);
++			error = KERN_FAILURE;
++			goto error_exit;
+ 		}
+ #endif
+ 
