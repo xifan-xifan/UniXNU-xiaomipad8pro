@@ -461,7 +461,7 @@ else {
 }
 
 # The churn's frames have a path, and one boot can show both of them: the round writes the switch, presses, and puts it back.
-$fr = @(GrabFiles ('logs\' + $Stem + '*-efsround.log') 'flip-lossless A/B (rate):')
+$fr = @(GrabFiles ('logs\' + $Stem + '*-efsround.log') 'flip-lossless A/B \(rate\):')
 if (-not $fr) { Add 'the fullscreen churn keeps its frames on the flip path' 'missing' @('run tooling/native/element-fullscreen-round.ps1 -FlipAB (one boot, two arms, no rebuild)') }
 else { $frl = $fr | Select-Object -Last 1; Add 'the fullscreen churn keeps its frames on the flip path' (Grade-FlipRow $frl) @($frl) }
 

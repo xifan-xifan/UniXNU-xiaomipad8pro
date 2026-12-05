@@ -5,7 +5,7 @@
 # -Audio picks the two legs that make sound; the owner's quiet hours still hold them. -NowAudio is the owner saying out loud
 # that sound is fine right now, and it is the only way to run them outside 09:00-22:00.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'daily', [switch]$Audio, [switch]$NowAudio,
-      [switch]$Fullscreen, [switch]$Pulse, [switch]$Ramp, [switch]$Controls, [switch]$FlipAB, [switch]$GlassAB, [switch]$Backdrop, [switch]$Mse, [switch]$FenceAB, [int]$Toggles = 6)
+      [switch]$Fullscreen, [switch]$Pulse, [switch]$Ramp, [switch]$Controls, [switch]$FlipAB, [switch]$FlipRate, [switch]$GlassAB, [switch]$Backdrop, [switch]$Mse, [switch]$FenceAB, [int]$Toggles = 6)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
@@ -402,6 +402,22 @@ if ($Fullscreen) {
     # The owner twice suggested the glass effect as the reason the page's white bar stays invisible. Only a second arm can
     # answer that, and the suite used to ask for the churn without ever asking for the pair, so the table's glass row could
     # only read `missing` on a night nobody was at the panel. It makes sound, so it inherits the same quiet-hours gate.
+    # Which path keeps the churn's frames is a switch the boot can move (machdep.native_gop_flip_lossless), so the two arms
+    # share this boot, this page and this clock. It asks for the injected press and refuses without it, because two arms that
+    # never moved the page would print two numbers and read as a verdict.
+    if ($FlipRate) {
+      $inj = (((Board 'sysctl -n machdep.piano_touch_inject 2>&1 | head -1') -join ' ') -replace '\s+', ' ')
+      if ($inj -notmatch '[0-9]') { L ('flip rate leg: SKIPPED - machdep.piano_touch_inject is not on this boot (' + $inj + ')') }
+      else {
+        $frTag = $Tag + '-fsab'
+        $frLog = 'logs\' + $frTag + '-efsround.log'
+        Remove-Item $frLog -ErrorAction SilentlyContinue
+        & tooling\native\element-fullscreen-round.ps1 -Board $Board -SshPort $SshPort -Tag $frTag -Toggles $Toggles -PeriodMs 6000 -FlipAB | Out-Null
+        $fr = ((Get-Content $frLog -ErrorAction SilentlyContinue | Select-String -Pattern 'flip-lossless A/B \(rate\):' | Select-Object -Last 1) -join '')
+        L ('flip rate leg: ' + $(if ($fr) { ($fr -replace '^\s*', '') -replace '^.*\| ', '' } else { 'no verdict line in ' + $frLog }))
+      }
+    } else { L 'flip rate leg: not asked for (-FlipRate)' }
+
     if ($GlassAB) {
       $gTag = $Tag + '-glass'
       Remove-Item ('logs\' + $gTag + '-glass*-fsleg.log') -ErrorAction SilentlyContinue

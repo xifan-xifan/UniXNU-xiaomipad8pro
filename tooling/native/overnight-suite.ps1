@@ -99,7 +99,7 @@ if ($Legs -in @('all')) {
   # -Ramp), the fullscreen animation's frames beside the audio ledger. Leaving them out of the suite is how a choppiness or a
   # mute regression came to be something only the owner noticed. daily-checks keeps the 09:00-22:00 gate on the legs that
   # make sound, so a suite that runs past ten simply logs them as skipped.
-  $argv_ = @('-Tag', ($Prefix + '-daily'), '-SshPort', "$SshPort", '-Audio', '-Pulse', '-Fullscreen', '-Ramp', '-Controls', '-FlipAB', '-GlassAB', '-Backdrop', '-Mse', '-FenceAB')
+  $argv_ = @('-Tag', ($Prefix + '-daily'), '-SshPort', "$SshPort", '-Audio', '-Pulse', '-Fullscreen', '-Ramp', '-Controls', '-FlipAB', '-FlipRate', '-GlassAB', '-Backdrop', '-Mse', '-FenceAB')
   if ($Board) { $argv_ += @('-Board', $Board) }
   # Before anything is graded, ask the unit which of the fixes under test it actually runs. A leg that measures a driver
   # which never got the code writes a FAIL that reads as the fix failing, and that is exactly how a mute nobody had ever

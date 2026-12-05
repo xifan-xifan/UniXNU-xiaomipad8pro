@@ -8,6 +8,7 @@
 - 唯一人工步骤没变：长按电源 15-20 s 把停车那一发带回 ABL，之后刷写、整套、白天音频腿全自动。
 - 全屏动画的帧数现在有判决了：`element-fullscreen-round.ps1 -FlipAB` 在同一启动里用 `machdep.native_gop_flip_lossless` 走 flip 与 copier 两臂（`control-on-panel-check.ps1` 已验证的写法：OID 不在就 exit 1，两臂读到同一个值就判 missing，防止"同一条路测两遍"被当成平局通过），共用 `flip-rate-ab.ps1` 的 `Grade-FlipRate`/`Read-FlipArmWorst`，验收行 `the fullscreen churn keeps its frames on the flip path` 已进表（现在如实显示 missing）。注意与 daily-checks 的 `-FlipAB` 不是一条轴：那条量"控制条上不上屏"，这条量"哪条路丢帧"，也就是被 store 门卡住的那次重建值多少钱。`tests/test-flip-rate-ab.ps1` 15 条全绿，三个脚本 ParseFile 干净，`acceptance-summary -Prefix ul122` 出表 199 行。
 - 还没接的一根线：`overnight-suite` 里加一条腿真正跑 `-FlipAB`（它已经给 daily-checks 传 `-FlipAB`，那是另一条轴）。故意没现在加，因为 `suite-on-board` 稍后要以子进程读 `overnight-suite.ps1`，此刻改它等于在关键路径上换零件；板子这轮跑完再接。
+- 那条"还没接的线"接上了：daily-checks 新增 -FlipRate，在 -Fullscreen 已经开着的静音门里跑 element-fullscreen-round -FlipAB，并且先读 machdep.piano_touch_inject：OID 不在就写 SKIPPED，而不是量两臂没推动页面的数；overnight-suite 的 daily 参数表加上 -FlipRate。接完先拿一个假判决文件把表跑通，于是抓到我自己埋的错：Select-String 把 (rate) 当捕获组，验收行永远读 missing；图案转义成 \\(rate\\) 之后，同一份假文件让该行如实显示 FAIL。其它行的 (PASS|FAIL) 是有意当分支用的，只有日志文本里真带括号的图案才要转义。
 
 ## 2026-12-05 08:2x HEVC 资格给了两个可命名的开关：piano-hevc-webkit 与 piano-hevc-max-level；host 全绿且与基线日志逐字节相同，等上机
 
