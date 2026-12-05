@@ -1,3 +1,11 @@
+## 2026-12-05 14:45 无人值守门落地：ul125 = ul124 的内核 + `piano-reset-after=1200`，`door-loop.ps1` 接手所有 ABL 到访
+
+- 再答一次"为什么一直要我重启"，这次是实测：14:37-14:45 在装机集上，内核串口照流（`at-us` 6884 s→6963 s 与墙钟同步），但 `ssh` 超时、WiFi 关联成功却 `0 delivered: no queue`、USB `net` `receive 727 (queue)` 全丢、COM5 发 `reset fastboot` 无应答且 22 s 内 fastboot 仍空、COM6 用户管道没人应答、COM7 只回 `n`。四个通道没有一个能进 ABL，而新启动集只能从 ABL 写 ESP —— 按键不是流程习惯，是这一版真的没有软门。
+- 门不需要新代码：k27 0056/0057 的两个参数拼起来就是"到点自己回 ABL"，ESP 构建器早就支持（`--diag-reset-after`），只是过去只加在 `-diag` 条目上。ul125 把 `piano-reset-after=1200 piano-reset-to=bootloader` 加到**默认** `macos` 条目，构建记录里逐字确认，`check-daily-args.py` PASS、七枚 carrier 全 CARRIED，等于 ul124 的内核 + 两个参数，没有第二个变量。
+- 另一半是 `tooling/native/door-loop.ps1`：有排队镜像就 `esp-write-round -FromAbl` 写它，没排队就 `fastboot reboot` 让板子继续回 macOS，队列指向不存在的文件或哈希不符就 HOLD 而不是猜。`-SelfTest` PASS（7 种到访）。看守已换成 `door125`（1440 min），`logs/door-pending.txt` 里排的就是 ul125。
+- 从现在起只剩一次人工：把当前这具冻住的板子长按电源+音量下 15-20 s 送进 ABL。写进 ul125 之后，每 20 分钟它自己回 ABL，循环里不再需要按键；ul126 只要写进队列就会在下一次到访自动上机。
+- 下一次到访要先看的两行：`adc: ... phase=`（`1f68bcfa` 的相位戳，判 ADC 停在轮内哪一步）与 `the skin feed kept rounding all boot`（`tooling/native/thermal-feed.py`）。因为热复位启动会被钉在 160 MHz，ul125 期间不判 GPU 频率相关的观感。
+- 串口常驻抓取已重开（`logs/usb-console/resident/com-1205-1446.log`，`capture-com -Resident -Supervised`）。
 ## 2026-12-05 14:2x 构建机原来一直停在上游 tip 的 63 个提交之前，现在对齐 fork/main 并开始出 ul124；掉声那修复确实在树里
 
 - 先答"为什么一直要我重启"：判决见 `docs/results-2026-12-05-the-board-is-alive-on-the-log-stream-with-no-command-channel-and-the-supplicant-quit-before-the-ap-kicked-us.md`（板子在流串口、四个通道都不能下命令；ssh 死因是 supplicant 干净退出后 launchd 不再拉起）。已提交 `d2a1aaf2`。
@@ -776,3 +784,4 @@ failures=0（三次冷启动、两轮往返、写盘中硬复位、槽位重新�
 
 
 - 06:00 构建机状态：`PIANO_K27_TREE=~/Codex/upstream-tip/out/k273/k27-tree bash tooling/k27/build-native-piano-dwc3.sh` 绿，`out/native-kexts/PianoDwc3` 里那 3 个对象**已经带 door**（任何从现在起的 kc 都会带上它）；`package/PianoDwc3/tests/run.sh` 全绿（含 reset_door_host）。
+

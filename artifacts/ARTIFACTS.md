@@ -1,3 +1,10 @@
+## 2026-12-05 14:4x ul125-adcwatch-door：ul124 的内核 + 无人值守门（`piano-reset-after=1200` + `piano-reset-to=bootloader` 上到默认 macos 条目）
+
+| 产物 | 大小 | SHA-256 | 说明 |
+| --- | --- | --- | --- |
+| `out/persistent/ul125-adcwatch-door.img` | 1,073,741,824 | `9eaef12ede85cfcf681d5c7fed1251a6b659750744eaec8d70a7cd01ef2834e8` | 配方与 ul124 逐字相同，只多 `--arg piano-reset-after=1200 --arg piano-reset-to=bootloader`，kc 复制为 `out/k27/kc-ul125-adcwatch-door.bin`（与 `kc-ul124-thermalwatch.bin` 同一份）。构建记录 `cmdlines/macos` 749 B，含 `piano-long-boot-args=1 ... piano-reset-after=1200 piano-reset-to=bootloader`，`default = macos`，seed `b2583ea517732505`、`linux_data` LBA 117735999-124027647 不变，dropped 0 files。`check-daily-args.py` PASS、`check-image-carriers.py` 七枚全 CARRIED。Mac 出图 `logs/esp-ul125.log`，scp 回本机 `Get-FileHash` 一致。`OFFLINE_BUILD_NOT_DEVICE_TESTED`。 |
+
+诊断集而不是日常线：`piano-reset-after` 让 boot guard 让位，且到点是一次带 `data-persist=2` 的重启而非干净关机。验收轮另出没门的集。看守换成 `tooling/native/door-loop.ps1 -Tag door125`（预算 1440 min，队列 `logs/door-pending.txt` 里就是 ul125），`-SelfTest` PASS 7/7；`flash-on-arrival -Tag ul124a` 已停。判决与证据见 `docs/results-2026-12-05-the-key-is-the-only-door-on-this-boot-set-*.md`。
 ## 2026-12-05 14:2x ul124-thermalwatch：当前 main 的一发（ADC 停摆自证 + late-stop 修复 + 0084 重启链），ul123 留作回退
 
 | 产物 | 大小 | SHA-256 | 说明 |
@@ -1253,3 +1260,4 @@ k27 0066 ? ADT ????? boot-args?`PE_parse_boot_argn` ???????? `MERGED_MAX` 4095??
 装机顺序：ul121 是下一次 ABL 窗口要写的那一发（flash-on-arrival -Tag ul121，预算到约 11:15），ul120 留作回退。理由记在
 `docs/results-2026-12-05-the-consoles-reset-took-the-command-and-nothing-ended-the-boot-now-the-driver-takes-the-watchdog.md`
 末段：door 只在 reset 路径上生效，不参与 0084 那些行的产生，也不会自己动健康启动的看门狗，所以两件事在一发里没有互相掩盖的风险，省一次长按。
+
