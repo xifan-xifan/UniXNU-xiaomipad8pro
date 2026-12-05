@@ -1,3 +1,11 @@
+## 2026-12-05 18:0x-18:3x 冷启动第二条到手（门自己咬那一条）；一次性位第三次实测不吃热启动
+
+- cold4（新 `cold-boot-round.ps1 -Mode door`，5bd2cdeb）**PASS**：18:03:12 写 marker `2b2310bd…`（pre-boot epoch 1796464992），什么都不发；`ABL reached 851 s after the marker`（18:17:13 咬，正好 uptime 1200 s），round 自己 `fastboot reboot`，新启动 `1796465866`，marker 逐字读回，18:20:30 判 healthy。装机集现在有两把门各自的冷启动 + Data 读回：cold2（串口裸 `reset`，约 100 s）与 cold4（门自己咬，851 s）。
+- dv2（`device-switch-round.ps1 -Direction android -RestartConsole`）：`guard: deferred:` 这一句过了（d135dbd4 生效，不再白等 300 s）；18:23:56 串口裸 `reset`，18:25:5x 回到 macOS，**没落安卓**。读回 `flag 0xa1: default macOS, next boot once: Android` 仍然挂着 —— ONCE 位**没有被消费**。这是同一结论第三次（15:16、15:59、18:25）：热启动根本不走到 `firmware/selector/bootflag.h:129` 的第 4 步，所以一次性位不会被读、也不会被清。
+- 因此免按键 macOS->安卓只剩一条有希望的线：让**门咬的那一次**带着 normal 理由去跑选择器。17:54 门咬时 ONCE_ANDROID 是挂着的，但 `piano-reset-to=bootloader` 让选择器先落进 `PIANO_TARGET_FASTBOOT`（bootflag.h:33），一次性位排在那之后。下一发试 `--arg piano-reset-to=normal`（或按 `--drop-arg` 掉），看硬复位那一次选择器会不会按 ONCE 落安卓。
+- 装机集带着 TEST-ONLY 的 `piano-touch-inject=1`：`ioreg` 读得到、启动横幅也真打了 `PianoTouch: inject: TEST ONLY (piano-touch-inject=1)`，但它不在三条 entry 命令行里（749/748/523 B 都没有），是 RAM 基础命令行合进来的（`piano-long-boot-args=1`，merge 点在偏移 1720 附近）；所以 `--drop-arg piano-touch-inject` 正是 `build-esp.py:566` 那个"把 RAM 基础参数留下一条"的入口。已把它写进 `configs/daily-boot-args.json` 的 forbidden（2a4374dd），`test-daily-args-gate.py` 全绿 —— 以后日常集再带上它，构建记录直接被拒。
+- 下一发 ESP 的配方（还没建）：ul125 配方 + `--drop-arg piano-touch-inject`，并考虑 `--arg piano-reset-to=normal`；ul126 的 `--trust out/userland/live-126/kernel.macho.trustcache` 一起带上。ul126 仍在 `logs/door-pending.txt` 队列里没装。Mac 构建树是 `~/Codex/upstream-tip`，`PIANO_K27_TREE=$HOME/Codex/upstream-tip/out/k273/k27-tree`，构建命令没有落盘（历史里没有），重建配方要从 `out/persistent/ul126-trustlayer.json` 的 overrides 逐条抄，`--replace-data` 的 seed `b2583ea517732505` 必须原样，不然 Data 会被重建。
+
 ## 2026-12-05 17:2x-17:4x 串口那枪按授权打出去了，代价是把门的 fastboot 意图吃掉；cold2 是这套集的第一次冷启动 PASS
 
 - 17:25:35 从 COM5 发 `reset fastboot`（先发 `.busy` 让常驻抓取让路，再停掉占着 COM5 的一次性抓取 pid 141112）。串口只回两行：`machdep.piano_restart_started: SDAM restart reason 0x04 -> 0x00 (APID 586)` 和 `piano-restart-word: the restart begun at 1002366 ms ... carries normal (0)`；**没有** `restart reason: bootloader` 那行，也没有 `restarting`。请求停在 started，17:28:5x 由 1200 s 门咬掉，17:29:27 端口重新枚举，17:32 已在 macOS（ssh 在 2222，不是 22）。
