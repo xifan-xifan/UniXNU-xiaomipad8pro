@@ -11,6 +11,7 @@ param([Parameter(Mandatory=$true)][ValidateSet('android','macos')][string]$To,
       [string[]]$ExpectMd5List = @(),
       [string]$Note = "",
       [string]$Port = "COM5",
+      [int]$DoorWait = 0,
       [switch]$AlreadyInFastboot)
 $ErrorActionPreference = "Continue"
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -104,8 +105,30 @@ if ($side -ne "fastboot") {
       Say "WARN: no ssh address for the macOS side, the console reset will be unflushed"
     }
     $console = Join-Path $dir ($name + "-console.txt")
-    Say ("console reset fastboot on " + $Port + " (captured to " + (Split-Path $console -Leaf) + ")")
-    & (Join-Path $D "tooling\native\piano-console.ps1") -Port $Port -Line "reset fastboot" -WaitSeconds 14 -OutFile $console *>$null
+    # The door route (docs/boot-guard.md): a set carrying piano-reset-after=<N> and piano-reset-to=bootloader comes back to ABL
+    # by itself, and on such a set the console reset is worse than useless - k27 0081's mark clears the SDAM restart reason and
+    # claims it as normal before its own byte lands, so it eats the door's own bootloader intent too (2026-12-05 17:25,
+    # docs/results-2026-12-05-the-console-reset-took-the-doors-fastboot-intent-with-it-and-cold2-passed.md). Ask the guard: when
+    # it says the deferred door owns the restart, sync on every poll until the board bites and never touch the wire.
+    $SK2 = Join-Path $D "retained\backups\usb-dev-key\dev2"
+    $guard = ""
+    if ($macip) { $guard = ((& ssh -n -p 2222 -i $SK2 -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 "root@$macip" "sysctl -n machdep.piano_boot_guard 2>&1 | tr -s \"\n\" \" \"" 2>&1) | Out-String) }
+    if ($DoorWait -gt 0 -and $guard -match "deferred: piano-reset-after") {
+      Say ("a deferred door owns the restart on this set, so the console reset stays in its pocket; waiting up to " + $DoorWait + " s for it to bite, syncing every poll")
+      $dwell = (Get-Date).AddSeconds($DoorWait)
+      while ((Get-Date) -lt $dwell) {
+        if ((FastList) -match $SERIAL) { break }
+        if ($macip) { & ssh -n -p 2222 -i $SK2 -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=6 "root@$macip" "sync" 2>&1 | Out-Null }
+        Start-Sleep -Seconds 10
+      }
+      if ((FastList) -notmatch $SERIAL) { Say ("FAIL: the deferred door did not bring the tablet to ABL fastboot inside " + $DoorWait + " s"); exit 1 }
+      Say ("the door bit: in ABL fastboot at " + (Get-Date -Format HH:mm:ss))
+      $doorIn = $true
+    }
+    if (-not $doorIn) {
+      Say ("console reset fastboot on " + $Port + " (captured to " + (Split-Path $console -Leaf) + ")")
+      & (Join-Path $D "tooling\native\piano-console.ps1") -Port $Port -Line "reset fastboot" -WaitSeconds 14 -OutFile $console *>$null
+    }
   }
   $until = (Get-Date).AddSeconds(120)
   while ((Get-Date) -lt $until) {

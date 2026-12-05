@@ -6,7 +6,7 @@
 #   tooling/native/overnight-suite.ps1 -Prefix ul34 -Note "ul34-wb 38c38b91 (120 Hz, clean-skip, touch 19200, write-back)"
 param([string]$ConsoleLog = '',[Parameter(Mandatory=$true)][string]$Prefix,[string]$Note = "",[string]$Board = "",[int]$SshPort = 2222,
       [ValidateSet('yes','no')][string]$HardReset = 'yes',
-      [ValidateSet('all','colds','switches','hard')][string]$Legs = 'all', [switch]$NoReArm, [switch]$QuietColds, [string]$ColdModes = 'shutdown,console,abl',
+      [ValidateSet('all','colds','switches','hard')][string]$Legs = 'all', [switch]$NoReArm, [switch]$QuietColds, [string]$ColdModes = 'shutdown,console,abl', [int]$DoorWait = 0,
       [string]$ImageLeaf = '')   # the staged ESP leaf (out\persistent\NAME.img): park-exit proves the console-reset door from its bytes
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -55,7 +55,7 @@ for ($n = 1; $n -le 3 -and $Legs -in @('all','colds'); $n++) {
 for ($r = 1; $r -le 2 -and $Legs -in @('all','switches'); $r++) {
   foreach ($to in 'android', 'macos') {
     L "sw$r -> $to start"
-    $rc = OneLeg (Join-Path $D "tooling\native\switch-round.ps1") @("-To", $to, "-WriteMarker", "$Prefix-sw$r-$to", "-Note", $Note)
+    $rc = OneLeg (Join-Path $D "tooling\native\switch-round.ps1") @("-To", $to, "-WriteMarker", "$Prefix-sw$r-$to", "-Note", $Note, "-DoorWait", "$DoorWait")
     L ("sw$r-$to exit=" + $rc); if ($rc) { $fail++ }
   }
 }
