@@ -41,8 +41,8 @@ L ("=== suite on $Prefix :: $Note (legs $Legs)")
 # ssh-issued shutdown has stalled twice (ul2, then ul113acc-cold1), so the order is a knob. The default keeps the three
 # distinct paths the acceptance list asks for.
 $modes = @(($ColdModes -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }))
-$bad = @($modes | Where-Object { $_.Trim() -notin @('shutdown','detached','shell','console','abl') })
-if ($bad.Count -or $modes.Count -ne 3) { L ('ColdModes must be three of shutdown,detached,shell,console,abl and got: ' + $ColdModes); exit 2 }
+$bad = @($modes | Where-Object { $_.Trim() -notin @('shutdown','detached','shell','console','abl','door') })
+if ($bad.Count -or $modes.Count -ne 3) { L ('ColdModes must be three of shutdown,detached,shell,console,abl,door and got: ' + $ColdModes); exit 2 }
 for ($n = 1; $n -le 3 -and $Legs -in @('all','colds'); $n++) {
   $argv_ = @("-Marker", "$Prefix-cold$n", "-Name", "$Prefix-cold$n", "-Mode", $modes[$n - 1], "-SshPort", "$SshPort", "-HealthySeconds", "900")
   if ($Board) { $argv_ += @("-Board", $Board) }
