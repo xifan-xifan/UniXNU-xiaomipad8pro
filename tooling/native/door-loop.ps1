@@ -187,6 +187,20 @@ while ((Get-Date) -lt $end) {
   L ('door: arrival ' + $served + ': ' + $d.why)
   $roundTag = $Tag + ('-' + $served)
   Write-Set $leaf $d.sha $roundTag
+  # A gate that refuses has written nothing, and the tablet is still sitting in ABL: the comeback below reads that as "the
+  # written set did not boot" and asks for the rollback, which on 2026-12-05 18:47 went after ul113-budget.img for an image
+  # the writer never touched. A refusal is a refusal - put the installed system back and leave the rebuild to the queue.
+  $wlog = 'logs\' + $roundTag + '-flash.log'
+  $refused = @(Get-Content $wlog -ErrorAction SilentlyContinue | Where-Object { $_ -match 'FAIL-0' })
+  if ($refused.Count) {
+    L ('door: the writer refused ' + $leaf + ' without writing: ' + $refused[-1].Trim())
+    & $F -s $Unit reboot 2>&1 | Out-Null
+    L 'door: the installed system is booting again; that queue line is spent, a rebuilt set has to be queued again'
+    $rest0 = @($queue | Select-Object -Skip 1)
+    Set-Content -Encoding ascii -Path $Pending -Value $(if ($rest0.Count) { $rest0 } else { '' })
+    Start-Sleep -Seconds 10
+    continue
+  }
   $rest = @($queue | Select-Object -Skip 1)
   Add-Content -Path 'logs\door-served.txt' -Value ((Get-Date -Format 'MM-dd HH:mm:ss') + ' | ' + $leaf)
   Set-Content -Encoding ascii -Path $Pending -Value $(if ($rest.Count) { $rest } else { '' })
