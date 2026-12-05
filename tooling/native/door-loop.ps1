@@ -110,6 +110,7 @@ function Wait-Comeback([string]$what) {
     $d = Select-Comeback -grew $grew -onWire (OnWire) -waitedMin $waited -limitMin $ComebackMinutes
     if ($d.state -eq 'wait') { continue }
     L ('comeback after ' + $what + ': ' + $d.state + ' - ' + $d.why)
+    if ($d.state -eq 'alive') { $script:lastBooted = $what } else { $script:lastBooted = '' }
     return $d.state
   }
 }
@@ -117,6 +118,9 @@ function Wait-Comeback([string]$what) {
 $end = (Get-Date).AddMinutes($Minutes)
 $lastServe = (Get-Date).AddSeconds(-$MinGapSeconds - 5)
 $served = 0
+# The boot whose console is on the wire now: graded for the ADC feed (tooling/native/thermal-feed-round.ps1) at the next arrival,
+# because a frozen skin feed is what pins the Adreno at its floor and every clock row on that boot belongs to the governor.
+$lastBooted = ''
 L ('door: watching ' + $Unit + ' in fastboot, budget ' + $Minutes + ' min, queue ' + $Pending + ', rollback ' + $Rollback)
 while ((Get-Date) -lt $end) {
   $wire = ''
@@ -141,6 +145,12 @@ while ((Get-Date) -lt $end) {
   if ($d.action -eq 'idle') { Start-Sleep -Seconds $PollSeconds; continue }
   $lastServe = Get-Date
   $served++
+  if ($lastBooted) {
+    $feed = 'logs\' + $lastBooted + '-thermalfeed.log'
+    & $PS -NoProfile -ExecutionPolicy Bypass -File tooling\native\thermal-feed-round.ps1 -Tag $lastBooted -ConsoleDir $SerialDir 2>&1 | Out-Null
+    L ('thermal feed for ' + $lastBooted + ': ' + (@(Get-Content $feed -ErrorAction SilentlyContinue | Select-Object -Last 1) -join ''))
+    $lastBooted = ''
+  }
   if ($d.action -eq 'hold') { L ('door: HOLD - ' + $d.why + ' (served ' + $served + ')'); Start-Sleep -Seconds $PollSeconds; continue }
   if ($d.action -eq 'reboot') {
     L ('door: arrival ' + $served + ': rebooting the installed system')
@@ -149,19 +159,20 @@ while ((Get-Date) -lt $end) {
     continue
   }
   L ('door: arrival ' + $served + ': ' + $d.why)
-  Write-Set $leaf $d.sha ($Tag + ('-' + $served))
+  $roundTag = $Tag + ('-' + $served)
+  Write-Set $leaf $d.sha $roundTag
   $rest = @($queue | Select-Object -Skip 1)
   Add-Content -Path 'logs\door-served.txt' -Value ((Get-Date -Format 'MM-dd HH:mm:ss') + ' | ' + $leaf)
   Set-Content -Encoding ascii -Path $Pending -Value $(if ($rest.Count) { $rest } else { '' })
   L ('  queue: ' + $rest.Count + ' image(s) left')
-  $state = Wait-Comeback $leaf
+  $state = Wait-Comeback $roundTag
   if ($state -eq 'abl') {
     $rb = Join-Path 'out\persistent' $Rollback
     if (Test-Path $rb) {
       $rsha = (Get-FileHash -Path $rb -Algorithm SHA256).Hash.ToLower()
       L ('door: ' + $leaf + ' did not boot: writing the rollback ' + $Rollback)
       Write-Set $Rollback $rsha ($Tag + ('-' + $served + '-rollback'))
-      $again = Wait-Comeback ('rollback ' + $Rollback)
+      $again = Wait-Comeback ($Tag + ('-' + $served + '-rollback'))
       L ('door: rollback came back: ' + $again)
     } else {
       L ('door: rollback ' + $Rollback + ' is not under out\persistent: nothing to write back')

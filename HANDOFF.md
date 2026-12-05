@@ -1,3 +1,8 @@
+## 2026-12-05 15:08 门现在自己出判决：每次开机回来，下一次到站先跑 thermal-feed
+
+- `door-loop.ps1` 在判到"串口重新在流"之后记住这一轮的名字，在下一次 ABL 到站、写下一套之前先跑 `tooling/native/thermal-feed-round.ps1 -Tag <轮名> -ConsoleDir logs\usb-console\resident`，把 `the GPU kept its thermal feed` 那行原文抄进 `logs\door125.log`，并留在 `logs\<轮名>-thermalfeed.log`。也就是说 ul125 起的第一轮，skin 喂数是 fresh 还是 stalled 会自己落在门程序的日志里，不需要谁去翻 4 MB 串口。`-SelfTest` 仍 11 条全过（新增的只是执行顺序，判据没变）。
+- 回退那一腿的标签也换成不带空格的轮名（`door125-N-rollback`），免得把空格写进日志文件名。
+- 看守已按新脚本重启（`door125`，队列仍是 ul125 → ul126，回退 ul113）。板上还欠那一次长按。
 ## 2026-12-05 15:1x 门的位置逐字节量过了：`piano-reset-after` 在 749 B 加载行的第 618 字节，早在 1023 clip 之内
 
 - 昨夜留下的未跟踪工具 `tooling/k273/check-arg-readers.py`（03:40 写的，一直没提交）跑在 ul125/ul126 上报 "53 read names present, clip 1023 B, 32 unreadable"。这数字不能照读：按 `docs/boot-args-length.md` 的分工，1023 只是 k27 0066 `kern.bootargs` 那一格的 clip，kext 的参数包装走 0066 合并后的 `PE_parse_boot_argn()`（上限 4095），所以 `piano-dpu`、`piano-touch-flip`、`piano-audio` 这类 kext 参数在合并行 1023 之后照样读得到；真正会被 clip 咬到的只有早期/固定宽度读者（内核早期补丁、给 sysctl 交 1023 缓冲的插件、没有 tail 的内核）。它现在把两类混在一起报，所以先留在工作树外，等按 reader 归属分类以后再说；这期间别拿它的 PAST 当结论。
@@ -797,6 +802,7 @@ failures=0（三次冷启动、两轮往返、写盘中硬复位、槽位重新�
 
 
 - 06:00 构建机状态：`PIANO_K27_TREE=~/Codex/upstream-tip/out/k273/k27-tree bash tooling/k27/build-native-piano-dwc3.sh` 绿，`out/native-kexts/PianoDwc3` 里那 3 个对象**已经带 door**（任何从现在起的 kc 都会带上它）；`package/PianoDwc3/tests/run.sh` 全绿（含 reset_door_host）。
+
 
 
 
