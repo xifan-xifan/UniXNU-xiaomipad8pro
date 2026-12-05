@@ -219,6 +219,7 @@ if ($up) {
 }
 L ('board ' + $Board + ' up=' + $up + '; bootargs ' + $argsLine.Length + ' characters')
 foreach ($e in $CARRIERS) {
+$states = @()   # what this invocation actually read; the exit code below is only honest with it
   $read = ''
   if ($up) {
     $find = [string]$e.find
@@ -249,6 +250,11 @@ foreach ($e in $CARRIERS) {
   }
   $v = Grade-Carrier $e $argsLine $read $up $argsLine.Length
   L ('carrier ' + $e.id + ': ' + $v.State + ' | ' + $v.Why)
+  $states += $v.State
 }
 Write-Output ('carriers read into ' + $log)
+if ($states.Count -and -not ($states | Where-Object { $_ -ne 'UNREACHABLE' })) {
+  Write-Output ('exit 3: all ' + $states.Count + ' carriers read UNREACHABLE, so this pass measured nothing about this boot')
+  exit 3
+}
 exit 0
