@@ -84,5 +84,13 @@
       "value": "1",
       "why": "the multitouch path, host-tested and not yet run (docs/drivers/touch.md §17)"
     }
+  ],
+  "forbidden": [
+    {
+      "name": "native-gop-display-damage",
+      "value": "0",
+      "severity": "cost",
+      "why": "the white-control arm of 2026-12-04: 0 composes every frame whole, while the driver default 1 recomposes only the swap's dirty region (docs/drivers/native-gop-display.md, NativeGopDisplay.cpp:960). The arm answered its own question negatively (docs/results-2026-12-05-with-damage-copies-off-every-frame-is-composed-whole-so-the-white-bar-is-not-the-display-path.md: the controls stay invisible until the pointer moves onto them either way), so an inherited 0 is a slower line bought for nothing. Severity cost rather than block until docs/results-2026-12-05-a-repack-that-cannot-bind-its-own-store.md is settled: that question is what holds the ESP rebuild that could drop it, and refusing the write would hold the audio fix in ul122 with it."
+    }
   ]
 }
