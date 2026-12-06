@@ -38,7 +38,7 @@
       "needle": "damage copies off",
       "commit": "0000",
       "source": "package/NativeGopDisplay/NativeGopDisplay.cpp",
-      "answers": "white page controls that only appear once the pointer is on them, when native-gop-display-damage=0 arms it"
+      "answers": "the driver can compose every frame whole when native-gop-display-damage=0 arms it; that arm was run on 2026-12-05 and the controls stayed hidden either way, so the value is forbidden in configs/daily-boot-args.json and this carrier only proves the code travelled"
     },
     {
       "id": "restart-arm-trace",

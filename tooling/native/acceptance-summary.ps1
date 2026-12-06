@@ -464,7 +464,7 @@ function GuardVerdict([string[]]$lines) {
 $carNames = [ordered]@{
   'audio-guard-verdict' = 'the driver names which side of the line a silence is on';
   'audio-charger-hold'  = 'a charger-domain blip holds the stream instead of muting for the rest of the boot';
-  'damage-copies-off'   = 'the whole-frame recomposition arm is installed, the one suspect for controls that only show under the pointer'
+  'damage-copies-off'   = 'the whole-frame recomposition code is in the bytes (the arm itself is forbidden: it answered the controls question negatively on 2026-12-05)'
 }
 foreach ($cid in $carNames.Keys) {
   $cl = @(GrabFiles ('logs\' + $Stem + '*-carriers.log') ('carrier ' + $cid + ': '))
