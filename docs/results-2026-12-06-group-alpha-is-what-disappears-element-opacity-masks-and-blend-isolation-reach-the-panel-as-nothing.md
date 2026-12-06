@@ -64,3 +64,25 @@ mode that is three separate arguments - `-o`, `UserKnownHostsFile=`, `D:\Temp\pi
 option value plus a stray file name and the pull fails, which is why that tool can only ever report `no panel shot`. Fixed by
 passing one pre-computed `-oUserKnownHostsFile=$KH`. `tooling/native/tests/test-leg-paths.ps1` now scans every tool under
 `tooling/native` for that argument shape, alongside the folded-line signature it already pins.
+
+## 4. The same question one level down, and what is still owed there
+
+To separate a WebKit tile-renderer fault from a group and render-target fault under CoreGraphics on this GPU bridge, a PDF was
+hand-built (tooling/native/assets/make-ink-group-pdf.py, writing ink-group.pdf): a black plate with a plain white rect, the
+same rect at fill alpha .6, a form xobject declaring a /S /Transparency group drawn at ca .6, and the same form without the
+group at ca .6. Preview renders PDF through CoreGraphics and its own window does reach the panel, so the probe can be read off
+a gop-shot.
+
+Two things stopped it being read this round, recorded rather than papered over:
+
+- A tool built on the Mac and launched over ssh (launchctl asuser 501, with and without sudo -u piano, ad-hoc signature, bare
+  binary and inside an .app with CFBundleExecutable, with a run loop, and with setActivationPolicy:Regular) runs to completion
+  and reports a Metal device, but no window of it ever appears on the panel. ink-group-probe.m is checked in with that history
+  in its header so nobody spends an evening rediscovering it. open -a Preview from the same ssh session does appear, so the
+  difference is in how the app is registered with the GUI session and not in the panel path.
+- Preview restores its own zoom and scroll, so the far corner mark leaves the frame and the grader cannot size the probe box.
+  ink-ladder.py now finds the corner marks as squarish blobs sitting on black instead of by a global bounding box, which it
+  needed anyway because a sunset wallpaper is full of r>230, g<40, b<40 pixels whose bbox spans the frame. A probe whose visible
+  box is not pinned still cannot be graded, so the next attempt pins the view before it touches the detector.
+
+ink-ladder.py also gained --spec, --cols and --rows, so any probe with two corner marks reuses the one grader.
