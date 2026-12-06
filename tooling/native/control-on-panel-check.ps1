@@ -129,8 +129,13 @@ Start-Sleep -Seconds $settle
 # neither the count nor the spacing should depend on ssh latency. Seconds are enough: clicks and shots share this clock, but the harness stamps Date.now() in milliseconds and date +%s in seconds, so the click epochs are converted before the window is applied - unconverted they sit a thousand times ahead of every shot and both phases read empty.
 $gap = [Math]::Round($ShotGapMs / 1000.0, 2)
 $shots = [int]([Math]::Ceiling(($Cycles * $period / 1000.0) / $gap)) + 4
-$burst = Board ('(caffeinate -u -t ' + [int]($shots * ($gap + 2) + 20) + ' >/dev/null 2>&1 &); for k in $(seq 1 ' + $shots + '); do t=1; while [ $t -le 25 ]; do /usr/local/bin/gop-shot ' + $dir + '/' + $Tag + '-$k.png >/dev/null 2>&1 && break; t=$(($t+1)); sleep 0.1; done; echo shot-$k-' + '$(date +%s) >> ' + $dir + '/attempts.txt; sleep ' + $gap + '; done; cat ' + $dir + '/attempts.txt | tr "\n" " " ')
+$burst = Board ('(caffeinate -u -t ' + [int]($shots * ($gap + 2) + 20) + ' >/dev/null 2>&1 &); for k in $(seq 1 ' + $shots + '); do t=1; while [ $t -le 25 ]; do /usr/local/bin/gop-shot ' + $dir + '/' + $Tag + '-$k.png >/dev/null 2>&1 && break; t=$(($t+1)); sleep 0.1; done; echo shot-$k-' + '$(date +%s) >> ' + $dir + '/attempts.txt; sleep ' + $gap + '; done; cat ' + $dir + '/attempts.txt ')
 L ('burst: ' + ($burst -replace '\s+', ' '))
+# The quotes around tr's arguments do not survive the ssh hop on this bench (2026-12-07 07:13 said
+# "usage: tr [-Ccsu] string1 string2" and nothing else), and with no shot- in the burst line the round
+# used to grade 0 shots and still report a verdict about the page. A burst that left no attempts
+# behind is a broken channel, and it says so here instead of borrowing the page for the blame.
+if (-not ($burst -match 'shot-')) { L ('verdict: FAIL - the burst left no attempts on the unit, so no phase window exists to grade: ' + ($burst -replace '\s+', ' ')); exit 1 }
 $runTxt = Board "cat /Users/Shared/$Tag-run.txt 2>/dev/null"
 Board 'pkill -f ''[p]iano-fs-loop'' 2>/dev/null; echo stopped' | Out-Null
 $clicks = @([regex]::Matches($runTxt, 'fs: click issued at [0-9.]+ epoch=([0-9]+)') | ForEach-Object { [long]([math]::Ceiling([long]$_.Groups[1].Value / 1000.0)) })
