@@ -30,6 +30,21 @@ function Leg([string]$name, [string]$file, [string[]]$argv_) {
   L ('--- leg ' + $name + ' exit ' + $code)
   return $code
 }
+# No hand on the tablet means the door is the only lever that works on a boot that is alive but unreachable, and the
+# watcher is already waiting to write whatever lands in ABL fastboot. So a lost board is not the end of the window: ask the
+# door, and let the watcher do the write, then keep going. docs/results-2026-12-04-three-software-doors-*.
+function Rescue([string]$why) {
+  L ('rescue (' + $why + '): asking the console door to reset into ABL fastboot, where the watcher can reach it')
+  Leg 'rescue-door' 'park-exit.ps1' @('-Send')
+  $until = (Get-Date).AddMinutes(40)
+  while ((Get-Date) -lt $until) {
+    $b = Board
+    if ($b) { L ('rescue: the board answers at ' + $b); return $b }
+    Start-Sleep -Seconds 60
+  }
+  L 'rescue: no board within 40 min of the door ask, so the window really is over'
+  return ''
+}
 L ('=== chain ' + $Prefix + ' for set ' + $Set + ', waiting up to ' + $WaitMinutes + ' min for the board')
 $want = @($ExpectAbs -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $have = @($ExpectHas -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -66,10 +81,10 @@ Leg 'slot-rearm-pre' 'slot-rearm.ps1' @('-Board', $board, '-SshPort', "$SshPort"
 if (-not $SkipRestart) {
   # The leg every acceptance line is waiting behind: a restart asked for from a detached launchd job, timed stage by stage.
   Leg 'restart' 'restart-timeline-round.ps1' @('-Name', ($Prefix + 'rst'), '-SshPort', "$SshPort")
-  Leg 'normal-restart' 'normal-restart-round.ps1' @('-Tag', ($Prefix + 'nr'), '-Tries', '4', '-Board', $board, '-SshPort', "$SshPort", '-Witness')
-  $b2b = Board; if ($b2b) { $board = $b2b } else { L 'the board did not answer after the normal-restart leg; the remaining legs are skipped'; exit 3 }
   Leg 'slot-rearm-restarts' 'slot-rearm.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Key', $KEY)  # budget first: four restarts just spent four retries
-  $b2 = Board; if ($b2) { $board = $b2 } else { L 'the board did not answer after the restart leg; the remaining legs are skipped'; exit 3 }
+  $b2 = Board; if (-not $b2) { $b2 = Rescue 'the restart leg' }; if ($b2) { $board = $b2 } else { L 'the board did not answer after the restart leg; the remaining legs are skipped'; exit 3 }
+  Leg 'normal-restart' 'normal-restart-round.ps1' @('-Tag', ($Prefix + 'nr'), '-Tries', '4', '-Board', $board, '-SshPort', "$SshPort", '-Witness')
+  $b2b = Board; if (-not $b2b) { $b2b = Rescue 'after the normal-restart leg' }; if ($b2b) { $board = $b2b } else { L 'the board did not answer after the normal-restart leg; the remaining legs are skipped'; exit 3 }
 }
 if (-not $SkipAcceptance) {
   Leg 'acceptance' 'acceptance-rounds.ps1' @('-Prefix', $Prefix, '-Note', $(if ($Set) { $Set } else { $Prefix }))
@@ -77,11 +92,11 @@ if (-not $SkipAcceptance) {
   # (the selector's SDAM boot flag, applied and read back by the kext; the macos entry carries piano-bootflag-write=1).
   Leg 'switch-device' 'device-switch-round.ps1' @('-Direction', 'android', '-Tag', ($Prefix + 'dv1'), '-WriteMarker', ($Prefix + '-dv1-android'), '-Board', $board)
   Leg 'switch-device-back' 'device-switch-round.ps1' @('-Direction', 'macos', '-Tag', ($Prefix + 'dv1'), '-ReadMarker', ($Prefix + '-dv1-android'), '-Board', $board)
-  $b3 = Board; if ($b3) { $board = $b3 } else { L 'the board did not answer after the device switch round trip; the remaining legs are skipped'; exit 3 }
+  $b3 = Board; if (-not $b3) { $b3 = Rescue 'after the device switch round trip' }; if ($b3) { $board = $b3 } else { L 'the board did not answer after the device switch round trip; the remaining legs are skipped'; exit 3 }
   # A rewritten boot_a comes back slot-successful:a no with five retries, and the legs after this one still need that budget.
   Leg 'slot-rearm' 'slot-rearm.ps1' @('-Board', $board, '-SshPort', "$SshPort")
   Leg 'hard-reset' 'hard-reset-round.ps1' @('-Marker', ($Prefix + 'hard1'), '-Dirty', '-Board', $board, '-SshPort', "$SshPort")
-  $b4 = Board; if ($b4) { $board = $b4 } else { L 'the board did not answer after the hard-reset leg; the remaining legs are skipped'; exit 3 }
+  $b4 = Board; if (-not $b4) { $b4 = Rescue 'after the hard-reset leg' }; if ($b4) { $board = $b4 } else { L 'the board did not answer after the hard-reset leg; the remaining legs are skipped'; exit 3 }
 }
 # Daily items, in the order that costs the least when one of them needs the owner in front of the glass.
 Leg 'gpu' 'gpu-load-probe.ps1' @('-Seconds', '60', '-Board', $board, '-SshPort', "$SshPort", '-Run', '/System/Library/CoreServices/ScreenSaverEngine.app', '-OutJson', (Join-Path $D ('logs\' + $Prefix + '-gpu.json')))
