@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: UniXNU-piano
+Date: Fri, 5 Dec 2026 04:05:00 +0800
+Subject: [PATCH] k27: piano-restart-arm: every silent return says why, and reboot_kernel says it was reached
+
+The park of 2026-12-05 02:15 is the fourth one this week and the first whose cause cannot be told from the console. The boot printed `piano-restart-failover: a restart that is still here 120 s later resets on its own (0: off)` twice, so 0079 did read its budget - 0066 appends the ADT tail to the boot-args and PE_parse_boot_argn sees both, which is what its own header says; the console printed `reboot: pid 1 launchd opt 0 error 0`, which is our line inside `reboot()` and comes out before `reboot_kernel()` is called; and then PianoPower and PianoA830 kept printing for forty minutes with no halt stage, no deadline and no bite. The first statement of `reboot_kernel` is 0079's arm, and until now every way out of `piano_restart_failover_arm` printed something except the one where a clock had already been started earlier in the boot. So "reboot_kernel was never reached" and "an earlier request already started the clock" were the same line in the log, and the third possibility - the conduit is not SMC - hid inside a condition that named neither half.
+
+- `reboot_kernel` says it was entered, with its `howto`. That one line separates the two readings above, and the park has already cost four evenings of inference.
+- `piano_restart_failover_arm` names each decline: no budget, the PSCI conduit is `%u` and not SMC, and the clock already started by whom and how many ms ago. The already-armed line is printed after the unlock, because the console is not written under a spin lock.
+- Nothing about the restart itself changes: the budget, the watchdog hold, the frozen keepers and the 32 s bite stay 0079-0083's. This is the patch that turns the next park into a sentence instead of a debate.
+
+Kernel kernel-k273-0084-s0001-native.macho (docs/halt.md, docs/results-2026-12-05-ul113-did-read-its-restart-budget-and-still-parked-without-an-arm-line-what-the-console-actually-says.md)
+---
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -1256,12 +1256,28 @@
+ void
+ piano_restart_failover_arm(const char *who)
+ {
+-	if (piano_restart_failover_secs == 0 || ml_psci_conduit != ML_PSCI_CONDUIT_SMC) {
++	if (piano_restart_failover_secs == 0) {
++		printf("piano-restart-failover: no clock for the %s restart: piano-restart-failover is 0, so this restart is on its own\n",
++		    (who != NULL) ? who : "unknown");
++		return;
++	}
++	if (ml_psci_conduit != ML_PSCI_CONDUIT_SMC) {
++		printf("piano-restart-failover: no clock for the %s restart: the PSCI conduit is %u and not SMC, so no deadline could be answered\n",
++		    (who != NULL) ? who : "unknown", ml_psci_conduit);
+ 		return;
+ 	}
+ 	simple_lock(&piano_failover_lock, LCK_GRP_NULL);
+ 	if (piano_restart_failover_at != 0) {
++		/* k27 0084: this was the only silent return, and it is what made the park of 2026-12-05 02:15 unreadable. The boot
++		 * printed its piano-restart-failover=120 echo (0066 brings the tail to PE_parse_boot_argn, as it promises), the console
++		 * printed reboot(2) with opts 0, and then nothing for forty minutes: an unarmed restart and a restart whose clock had
++		 * already been started earlier in the boot looked the same. Printed after the unlock - the console is not written under
++		 * a spin lock. */
++		const char *armed_who = (piano_restart_failover_who != NULL) ? piano_restart_failover_who : "unknown";
++		const uint64_t armed_ms = piano_restart_failover_begun / NSEC_PER_MSEC;
+ 		simple_unlock(&piano_failover_lock);
++		printf("piano-restart-failover: the %s restart found the clock already started by %s %llu ms ago: one clock per boot, and its %u s budget runs from the first request\n",
++		    (who != NULL) ? who : "unknown", armed_who, armed_ms, piano_restart_failover_secs);
+ 		return;
+ 	}
+ 	const uint64_t now = piano_guard_uptime_ns();
+--- a/bsd/kern/kern_shutdown.c
++++ b/bsd/kern/kern_shutdown.c
+@@ -209,6 +209,10 @@
+ 
+ 	/* k27 0079: the failover clock starts with the request, because this is the point a restart exists. A halt is
+ 	 * not a restart: a halt that stalls stays halted, because resetting it would be a reset nobody asked for. */
++	/* k27 0084: the park of 2026-12-05 02:15 printed the reboot(2) line and then nothing, so whether this function was
++	 * ever reached had to be inferred. One line at the top makes it a fact, and the arm line below says what the clock
++	 * did with the request. */
++	printf("piano-restart: reboot_kernel entered, howto %#x\n", howto);
+ 	if ((howto & RB_HALT) == 0) {
+ 		piano_restart_failover_arm("reboot_kernel");
+ 	}
