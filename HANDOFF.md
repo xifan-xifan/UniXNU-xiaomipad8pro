@@ -1,3 +1,10 @@
+## 2026-12-06 10:2x PSCI 通道静态定死是 SMC：0084 的三种推辞里少了一种，0087 的闸门也不拦这一发
+
+- 查法：`strings` 加按字节读 `out/adt/piano-k27-ul113a.adt`（16,124 B，`mac-lan`）。偏移 13436 起是节点名 `psci`，`compatible = "arm,psci-1.0"`，紧接着 `method = "smc"`（4 字节 `smc\0`）。0053 就是从这个 `/psci` 的 `method` 取 `ml_psci_conduit`（原生变体只在缺失时退回 SMC），所以 `ml_psci_conduit == ML_PSCI_CONDUIT_SMC` 在这台机器上是成立的。
+- 后果一：0084 那三条推辞里的 `the PSCI conduit is %u and not SMC` 不会是历次停车的原因。剩下两条：`piano-restart-failover is 0`（装机横幅确实打了 `120 s later resets on its own`，排掉）和 `found the clock already started by %s %llu ms ago`（一个 boot 只有一把钟，预算从第一次请求起算）。所以 restart 腿那一发的串口里要盯的就是 `already started` 这一行——它出现就说明这一发没有自己的预算，而不是通道或看门狗的问题。
+- 后果二：0087 的 `if (ml_psci_conduit != ML_PSCI_CONDUIT_SMC)` 同样不拦，`piano_psci_reset()` 这条路在这一发是通的；它还要求 panic 时 `piano_restart_started` 已经置位（0081/0086 那条链），所以日志里先看 `piano-panic-reset: armed:` 有没有打。
+- 上游核过：`upstream/main` 最新还是 11-29 23:27 那条 README，没有要合的东西。
+
 ## 2026-12-06 10:1x 刷这一发的三个前置条件逐条量过（写入面、触摸翻转闸、span）
 
 - 写入面：`flash-on-arrival` 只是等 `7ccdd855` 上 wire，真正的写手是 `esp-write-round.ps1`，它 `fastboot erase esp` + `fastboot flash esp <span>`，只碰名字为 `esp` 的那个分区（记录里 lun0 index 37）。HyperOS 的分区一个都不动，所以"保留 3.0.309"这条在写手上是成立的。
