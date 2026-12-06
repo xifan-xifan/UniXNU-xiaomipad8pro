@@ -1,4 +1,21 @@
-﻿## 2026-12-07 01:4x main merged to upstream v0.2.0-dp2 (223b22cc, reference build w49-r5u9d); the upstream boot selector replaces the switcher research branch
+﻿## 2026-12-07 02:5x dp2 build host stood up; a derived-cache deletion that was really one aliased copy, and the recovery
+
+- Mac build host for dp2 is live: `~/Codex/dp2-main` (merged main `aca3432b`), brew nasm/mtoc/acpica installed, `~/.config/piano/env` supplies
+  `PIANO_K27_TREE=~/Codex/k27-tree` (the baseline series 0001-0054 the dp2 patch files apply onto) and the Novatek firmware dir; check-host reads
+  0 FAIL. `scripts/fetch-pins.py` is running; the Apple inputs come from `tooling/repro/fetch-ipsw.py` (the SKILL toolkit), queued next.
+- Incident, recorded honestly: freeing disk, `rm -rf ~/Codex/upstream-tip/out/inputs` removed 42 GiB that looked like the second of two copies.
+  It was the only one: `~/Codex/native-main/out/inputs` was a SYMLINK onto it, so the earlier `rsync -c` identity check had compared the directory
+  with itself. The rule this teaches: `ls -ld` both paths and check inode/link BEFORE deleting any "duplicate"; a size-identical pair can be one directory.
+- No unique data is lost, all re-staged or re-fetchable: the canonical Apple 26C5035r inputs live in `retained/apple-26C5035r` (32 GiB, decrypted
+  AEA dmgs with hash sidecars) on this machine; the seed base for the installed store (`b2583ea517732505`) survives on the Mac at
+  `~/Codex/piano-esp/out/base/b2583ea517732505/` (base.json, kernel.macho.trustcache, scratch-data.img), and its trustcache/scratch-data were copied
+  into `dp2-main/out/inputs` as real files that same night. `piano-boot.dtb` survives at `out/inputs/piano-boot.dtb`. The full set regenerates anyway from
+  Apple via `tooling/repro/fetch-ipsw.py`, which is the supported path for any second device.
+- Free space went 21 to 60 GiB with that deletion; the planned dp2 build reuses the retained copies rather than re-downloading where hashes match.
+- `native-main/out/inputs` is now a dangling symlink by the same mechanism; native-main is a frozen lineage and nothing must rebuild through it untouched;
+  its unique build outputs were never in the deleted directory (they live under out/persistent, out/k273, out/installed, untouched).
+
+## 2026-12-07 01:4x main merged to upstream v0.2.0-dp2 (223b22cc, reference build w49-r5u9d); the upstream boot selector replaces the switcher research branch
 
 - `git merge lenzhang/main` landed as `dda76f3a` (731 upstream commits). All 42 conflicted paths resolved to upstream except `.gitignore` (union);
   that makes `package/*` (kexts), `configs/userland.toml`, `tooling/persist|userland|k27|k273|bootimg|metal` the dp2 line. Windows-side tests green
