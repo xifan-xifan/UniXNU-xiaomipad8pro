@@ -111,6 +111,10 @@ Leg 'fence-ab' 'fullscreen-leg.ps1' @('-Board', $board, '-SshPort', "$SshPort", 
 if ($Audio) { Leg 'audio' 'daytime-audio-legs.ps1' @('-Prefix', $Prefix, '-Anytime') }
 Leg 'touch-axis' 'touch-axis-probe.ps1' @('-Board', $board, '-Judge', '-Axis', 'ud', '-Tag', $Prefix, '-Seconds', '70', '-Note', $(if ($Set) { $Set } else { $Prefix }))
 Leg 'touch-axis-lr' 'touch-axis-probe.ps1' @('-Board', $board, '-Judge', '-Axis', 'lr', '-Tag', ($Prefix + 'lr'), '-Seconds', '70', '-Note', $(if ($Set) { $Set } else { $Prefix }))
+# Several table rows are graded out of logs/<prefix>-daily.log - the Data read-back line with lba= and generation=, the
+# measured touch-axis lines, the flip A/B - and daily-checks is the only thing that writes that file. It lived only in
+# overnight-suite, so a board window could run every leg it owns and still leave those rows unstampable.
+Leg 'daily' 'daily-checks.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', $Prefix, '-Fullscreen', '-FlipAB')
 Leg 'summary' 'acceptance-summary.ps1' @('-Prefix', $Prefix, '-Set', $Set)
 L ('=== chain ' + $Prefix + ' done; legs graded above, summary in logs\' + $Prefix + '-summary.md')
 exit 0
