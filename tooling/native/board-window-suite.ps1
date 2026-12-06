@@ -103,6 +103,11 @@ Leg 'gpu' 'gpu-load-probe.ps1' @('-Seconds', '60', '-Board', $board, '-SshPort',
 Leg 'gpu-devices' 'gpu-device-probe.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', $Prefix, '-OutJson', (Join-Path $D ('logs\' + $Prefix + '-gpudev.json')))
 Leg 'overlay' 'overlay-controls-check.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', ($Prefix + 'ovl'), '-Fullscreen', '-GlassOff')
 Leg 'fullscreen-audio' 'fullscreen-audio-round.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', ($Prefix + 'churn'))
+# The owner's two guesses, both armed without a reflash: Reduce Transparency on and off across the same churn, and the
+# fence a swap waits on (legacy sleep versus the deadline sleep). Their table rows read logs/<prefix>-glass*-fsleg.log and
+# logs/<prefix>-fence*-fsleg.log, so the tags carry those words.
+Leg 'glass-ab' 'fullscreen-leg.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', ($Prefix + '-glass'), '-GlassAB')
+Leg 'fence-ab' 'fullscreen-leg.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', ($Prefix + '-fence'), '-FenceAB')
 if ($Audio) { Leg 'audio' 'daytime-audio-legs.ps1' @('-Prefix', $Prefix, '-Anytime') }
 Leg 'touch-axis' 'touch-axis-probe.ps1' @('-Board', $board, '-Judge', '-Axis', 'ud', '-Tag', $Prefix, '-Seconds', '70', '-Note', $(if ($Set) { $Set } else { $Prefix }))
 Leg 'touch-axis-lr' 'touch-axis-probe.ps1' @('-Board', $board, '-Judge', '-Axis', 'lr', '-Tag', ($Prefix + 'lr'), '-Seconds', '70', '-Note', $(if ($Set) { $Set } else { $Prefix }))
