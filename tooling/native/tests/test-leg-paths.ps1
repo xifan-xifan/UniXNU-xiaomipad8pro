@@ -1,4 +1,4 @@
-﻿# Can a leg that was never invoked still show up as an evidence row? The flip A/B has reported
+# Can a leg that was never invoked still show up as an evidence row? The flip A/B has reported
 # "missing ... only 0 did" in every acceptance round from ul102 to ul137 for two harness reasons:
 # tooling/native/daily-checks.ps1 read the arm's verdict from 'logs' + $fTag (a file in the working
 # directory, not in logs\), and one edit split the invocation itself across two lines ("& tooling" /
@@ -20,4 +20,7 @@ if ($split.Count) { throw ('invocation split across lines in ' + (($split | ForE
 $gpu = [IO.File]::ReadAllText('tooling\native\gpu-device-probe.ps1')
 if ($gpu -notmatch 'function BoardRaw') { throw 'the device probe has no line-preserving call, so its own output is one line' }
 if (-not $gpu.Contains([char]36 + 'out = BoardRaw ')) { throw 'the device probe joins the tool output with spaces again, which hides the verdict and the device list' }
+
+$splitopt = @(Get-ChildItem tooling\native -Filter *.ps1 | Where-Object { [IO.File]::ReadAllText($_.FullName).Contains('UserKnownHostsFile=(') })
+if ($splitopt.Count) { throw ('an scp option argument is built with a parenthesised expression, which PowerShell passes as three arguments: ' + (($splitopt | ForEach-Object { $_.Name }) -join ', ')) }
 Write-Output 'leg paths: all checks passed'

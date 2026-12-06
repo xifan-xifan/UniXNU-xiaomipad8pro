@@ -1,0 +1,45 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>ink-ladder</title>
+<style>
+html,body{margin:0;padding:0;background:#000;overflow:hidden}
+#frame{position:fixed;left:0;top:0;right:0;bottom:0;background:#000;display:grid;
+       grid-template-columns:repeat(5,1fr);grid-template-rows:repeat(3,1fr)}
+.m{position:absolute;width:24px;height:24px;z-index:9}
+#mR{left:0;top:0;background:#f00}
+#mB{right:0;bottom:0;background:#00f}
+.cell{position:relative;background:#000;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.cell span{position:absolute;left:4px;top:2px;font:11px -apple-system,sans-serif;color:#6b6b6b}
+.p{width:64px;height:64px;background:#fff}
+.o60{opacity:.6}
+.w60{opacity:.6}
+.layer{transform:translateZ(0)}
+.wc{will-change:opacity}
+.mask{-webkit-mask-image:linear-gradient(#fff,#fff 45%,rgba(0,0,0,0) 60%);mask-image:linear-gradient(#fff,#fff 45%,rgba(0,0,0,0) 60%)}
+.blur0{filter:blur(0)}
+.grad{background:radial-gradient(circle,#fff 0,#fff 38%,rgba(255,255,255,0) 72%)}
+.argb{background:rgba(255,255,255,.6)}
+.screen{mix-blend-mode:screen}
+.txt{font:40px -apple-system,sans-serif;color:#fff}
+svg{display:block;color:#fff}
+.checker{width:120px;height:120px;background:repeating-conic-gradient(#666 0 25%,#000 0 50%) 0 0/30px 30px}
+.glass{width:104px;height:104px;display:flex;align-items:center;justify-content:center;
+       background:rgba(255,255,255,.12);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+.glass .p{width:56px;height:56px}
+</style></head><body><div id="frame">
+<i id="mR" class="m"></i><i id="mB" class="m"></i>
+<div class="cell"><span>1 plain white</span><div class="p"></div></div>
+<div class="cell"><span>2 opacity .6</span><div class="p o60"></div></div>
+<div class="cell"><span>3 parent .6</span><div class="w60"><div class="p"></div></div></div>
+<div class="cell"><span>4 own layer</span><div class="p layer"></div></div>
+<div class="cell"><span>5 layer + .6</span><div class="p layer o60"></div></div>
+<div class="cell"><span>6 will-change .6</span><div class="p wc o60"></div></div>
+<div class="cell"><span>7 text</span><div class="txt">Ag</div></div>
+<div class="cell"><span>8 svg circle</span><svg width="64" height="64"><circle cx="32" cy="32" r="28" fill="currentColor"/></svg></div>
+<div class="cell"><span>9 svg symbol+use</span><svg width="64" height="64"><defs><symbol id="sym" viewBox="0 0 64 64"><rect x="6" y="6" width="52" height="52" rx="8" fill="currentColor"/></symbol></defs><use href="#sym" xlink:href="#sym" width="64" height="64"/></svg></div>
+<div class="cell"><span>10 mask-image</span><div class="p mask"></div></div>
+<div class="cell"><span>11 backdrop-filter</span><div class="checker"><div class="glass"><div class="p"></div></div></div></div>
+<div class="cell"><span>12 filter blur0</span><div class="p blur0"></div></div>
+<div class="cell"><span>13 radial fade</span><div class="p grad"></div></div>
+<div class="cell"><span>14 rgba .6 colour</span><div class="p argb"></div></div>
+<div class="cell"><span>15 blend screen</span><div class="w60"><div class="p screen"></div></div></div>
+</div></body></html>

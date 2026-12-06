@@ -1,0 +1,39 @@
+# Which drawing primitives actually reach the panel? Ink ladder as one round with no hand on the tablet.
+#
+# The owner's report of 2026-12-06: bilibili's white controls stay invisible until the pointer is on them, and the desktop
+# calendar plate shows no content. Those are two questions, and only one of them is about pixels: the calendar plate is
+# ChronoCore placeholder art because no widget content host ever ran (widget-host-check.ps1), while the page controls are
+# a paint path. This tool answers the paint-path question by drawing 15 white probes, one per primitive, in a page that
+# fills the web viewport, and grading the panel shot against the grid the page itself pins with two corner markers.
+#
+#   tooling/native/ink-ladder-check.ps1 [-Tag ladder01] [-WaitSeconds 10]
+param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Key = 'retained\backups\usb-dev-key\dev2',
+      [string]$Tag = 'ladder', [int]$WaitSeconds = 10, [string]$OutDir = 'out\shots', [string]$Log = '')
+$ErrorActionPreference = 'Continue'
+Set-Location (Join-Path $PSScriptRoot '..\..')
+$UKH = '-oUserKnownHostsFile=' + $env:TEMP + '\piano-known-hosts'
+$KH = $env:TEMP + '\piano-known-hosts'
+$SSH = @('-n','-p',"$SshPort",'-i',$Key,'-o','StrictHostKeyChecking=no',$UKH,'-o','BatchMode=yes','-o','LogLevel=ERROR','-o','ConnectTimeout=10','-o','ServerAliveInterval=5','-o','ServerAliveCountMax=2')
+if (-not $Log) { $Log = 'logs\' + $Tag + '-ink-ladder.log' }
+function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $Log -Value $line; $line }
+function SH([string]$c) { ((& ssh @SSH ('root@' + $Board) $c 2>&1) | ForEach-Object { "$_" }) }
+if ((SH 'echo LAD_UP') -notmatch 'LAD_UP') { L 'FAIL: the board does not answer ssh'; exit 2 }
+if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory -Path $OutDir | Out-Null }
+$stamp = Get-Date -Format 'MMdd-HHmmss'
+$leaf = "ink-ladder-$stamp.html"
+$remotePage = '/Users/Shared/' + $leaf
+& scp -i $Key -P $SshPort -o StrictHostKeyChecking=no -oUserKnownHostsFile=$KH -o BatchMode=yes -o LogLevel=ERROR 'tooling\native\assets\ink-ladder.html' ('root@' + $Board + ':' + $remotePage) 2>&1 | Out-Null
+L ('page: ' + ((SH ('ls -l ' + $remotePage)) -join ' '))
+L ('open: ' + ((SH ("launchctl asuser 501 open -a Safari 'file:///Users/Shared/$leaf'")) -join ' '))
+Start-Sleep -Seconds $WaitSeconds
+$shot = Join-Path $OutDir ($Tag + '-' + $stamp + '.png')
+$remote = '/tmp/' + $Tag + '-' + $stamp + '.png'
+L ('shot: ' + ((SH ('/usr/local/bin/gop-shot ' + $remote)) -join ' '))
+& scp -i $Key -P $SshPort -o StrictHostKeyChecking=no -oUserKnownHostsFile=$KH -o BatchMode=yes -o LogLevel=ERROR ('root@' + $Board + ':' + $remote) $shot 2>&1 | Out-Null
+SH ("rm -f $remote $remotePage") | Out-Null
+if (-not (Test-Path $shot)) { L 'FAIL: no panel shot'; exit 5 }
+$grade = (& python tooling\native\ink-ladder.py $shot 2>&1) | ForEach-Object { "$_" }
+$grade | ForEach-Object { L $_ }
+Copy-Item $shot ($shot -replace '\.png$', '-graded.png') -ErrorAction SilentlyContinue
+if ($grade -match '^verdict: all') { exit 0 } elseif ($grade -match '^verdict: unreadable') { exit 3 } else { exit 1 }
+

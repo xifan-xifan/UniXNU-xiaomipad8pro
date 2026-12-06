@@ -14,6 +14,7 @@ param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Key = 're
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $UKH = '-oUserKnownHostsFile=' + $env:TEMP + '\piano-known-hosts'
+$KH = $env:TEMP + '\piano-known-hosts'
 $SSH = @('-n','-p',"$SshPort",'-i',$Key,'-o','StrictHostKeyChecking=no',$UKH,'-o','BatchMode=yes','-o','LogLevel=ERROR','-o','ConnectTimeout=10','-o','ServerAliveInterval=5','-o','ServerAliveCountMax=2')
 if (-not $Log) { $Log = 'logs\' + $Tag + '-widget-host.log' }
 function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $Log -Value $line; $line }
@@ -25,7 +26,7 @@ if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory -Path $OutDir | Out
 $shot = Join-Path $OutDir ($Tag + '-desktop.png')
 $remote = '/tmp/' + $Tag + '.png'
 L ('shot: ' + ((SH ('/usr/local/bin/gop-shot ' + $remote)) -join ' '))
-& scp -i $Key -P $SshPort -o StrictHostKeyChecking=no -o UserKnownHostsFile=($env:TEMP + '\piano-known-hosts') ('root@' + $Board + ':' + $remote) $shot 2>&1 | Out-Null
+& scp -i $Key -P $SshPort -o StrictHostKeyChecking=no -oUserKnownHostsFile=$KH ('root@' + $Board + ':' + $remote) $shot 2>&1 | Out-Null
 if (-not (Test-Path $shot)) { L 'FAIL: no panel shot'; exit 5 }
 $ink = (& python tooling\native\widget-ink.py $shot --rect $Rect 2>&1) -join ' '
 L ('ink in ' + $Rect + ': ' + $ink)
