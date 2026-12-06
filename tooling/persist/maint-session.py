@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """The persistent-boot install on piano, step by step (docs/persistent-boot.md; plan option A1 of the local
 persistent-boot-plan.md, with the owner's 2026-11-11 06:42 rules).
 
@@ -68,6 +68,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import traceback
 import threading
 import time
 import uuid
@@ -383,7 +384,8 @@ def atomic_write_text(path, text):
         with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, prefix=f'.{path.name}.',
                                          suffix='.new', delete=False) as stream:
             pending = Path(stream.name)
-            if os.geteuid() == 0 and os.environ.get('SUDO_UID', '').isdigit() and os.environ.get('SUDO_GID', '').isdigit():
+            if hasattr(os, 'geteuid') and os.geteuid() == 0 and os.environ.get('SUDO_UID', '').isdigit() and \
+                    os.environ.get('SUDO_GID', '').isdigit():   # Windows has neither geteuid nor fchown, and no sudo to drop
                 os.fchown(stream.fileno(), int(os.environ['SUDO_UID']), int(os.environ['SUDO_GID']))
             stream.write(text)
             stream.flush()
@@ -812,7 +814,7 @@ class Session:
         if self.env.get('PIANO_MAINT_HOST'):
             env['PIANO_MAINT_HOST'] = self.env['PIANO_MAINT_HOST']
         try:
-            r = subprocess.run(['python3', str(MAINT_SHELL), command, str(timeout)], capture_output=True, text=True,
+            r = subprocess.run([sys.executable, str(MAINT_SHELL), command, str(timeout)], capture_output=True, text=True,
                                timeout=timeout + 30, env=env)
         except subprocess.TimeoutExpired:
             raise LinkDrop('maintenance shell timed out') from None
@@ -3085,7 +3087,7 @@ def maint_exit(s):
     """piano-maint fastboot: the maintenance image reboots into ABL fastboot."""
     s.log('  tablet# sync; piano-maint fastboot')
     if s.execute:
-        subprocess.run(['python3', str(MAINT_SHELL), 'sync; piano-maint fastboot', '20'], capture_output=True, text=True, timeout=60)
+        subprocess.run([sys.executable, str(MAINT_SHELL), 'sync; piano-maint fastboot', '20'], capture_output=True, text=True, timeout=60)
     if not s.wait(s.serial, True, 120):
         raise Stop('not back in ABL fastboot')
 
@@ -3120,7 +3122,7 @@ def ram_test(s, image, expect_uefi, reset_after):
     s.log(f'  host$ python3 tooling/native/xnu-log.py decode {name}-xnu.bin > {name}-xnu.txt')
     s.log(f'  check the Data store opens at LBA {expected_store_lba(s)}: "NativeRamBlock: Data store state ... first LBA"')
     if s.execute:
-        r = subprocess.run(['python3', str(XNU_LOG), 'decode', str(s.dir / f'{name}-xnu.bin')], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, str(XNU_LOG), 'decode', str(s.dir / f'{name}-xnu.bin')], capture_output=True, text=True)
         (s.dir / f'{name}-xnu.txt').write_text(r.stdout)
         for line in r.stdout.splitlines():
             if re.search(r'NativeRamBlock: Data store|NativeUfs:.*(root|window|store)|panic\(|launchd\[1\]', line):
@@ -3471,8 +3473,19 @@ def boot_a_step(s):
     esp = check_boot_image_pair(s, signed or f'planned:{s.a.boot_image}', f'{image.name} with the ESP on the tablet',
                                 require_esp=selector and s.layout.legacy)
     if selector and s.layout.legacy:
-        s.need(s.a.selector_r1 == [signed, esp['sha256']] if esp else False,
-               'operator R1 pass names the exact signed selector and live ESP SHA-256 values (--selector-r1)')
+        if s.a.selector_r1:
+            attest, pair = 'observed RAM-boot R1 pass', s.a.selector_r1
+        elif s.a.selector_static_r1:
+            attest, pair = 'static pass (no RAM boot taken)', s.a.selector_static_r1
+        else:
+            attest, pair = None, None
+        live_esp = esp['sha256'] if esp else None
+        if pair is None or live_esp is None:
+            s.need(False, 'a selector boot_a needs the operator attestation naming the exact signed selector and live ESP '
+                          'SHA-256 values (--selector-r1 for an observed RAM-boot pass, --selector-static-r1 for the static pass)')
+        else:
+            s.need(pair == [signed, live_esp], f'the {attest} names the exact signed selector and live ESP SHA-256 values')
+            s.log(f'selector attestation: {attest}; boot {signed[:16]}, ESP {live_esp[:16]}')
     now = s.region_sha(boot_a, 0, s.sizes['boot_a'] // MiB, MiB, name='sha-boot_a')
     if s.execute and s.layout.legacy and now == common.ANDROID_BOOT_A_SHA256:
         s.need(False, f'boot_a holds stock Android ({now[:16]}): switch to macOS first (piano-switch), then run boot-a')
@@ -4419,6 +4432,14 @@ def main():
     p.add_argument('--boot-image', default='boot-piano-macos-persistent-v4-signed.img', help='the boot_a image (out/persistent)')
     p.add_argument('--selector-r1', nargs=2, metavar=('BOOT_SHA256', 'ESP_SHA256'),
                    help='attest an observed write-free selector R1 pass for the signed boot image and live ESP')
+    p.add_argument('--selector-static-r1', nargs=2, metavar=('BOOT_SHA256', 'ESP_SHA256'),
+                   help='the same two digests as --selector-r1, for a selector write whose readiness is a static pass: the '
+                        'packed loader is proven byte for byte against the FD and the kernel field that already run on this '
+                        'tablet (tooling/switch/record-selector-boot.py), the selector passed its host tests, and the loader '
+                        'being replaced is verified on this host as the rollback. It records that no RAM boot was taken, '
+                        'which is the honest state for a combined image: fastboot boot loads it in RAM, sized for a '
+                        'partition, and the 2026-12-07 attempt lost every channel without saying anything about the '
+                        'selector (docs/results-2026-12-07-the-selector-image-booted-from-ram-took-no-partition-and-left-no-channel-to-recover-through.md)')
     p.add_argument('--companion-dir', type=Path, default=None,
                    help='step companion-pair: directory containing SHA256SUMS, vendor_boot.img and init_boot.img (a known Android companion pair)')
     p.add_argument('--dump-image', default=str(D / 'out/ram-dump/boot-piano-macos-ram-A-bundled.img'))
@@ -4471,21 +4492,26 @@ def main():
     todo = [('rollback', n) for n in a.steps[1:]] if a.steps[0] == 'rollback' else [('step', n) for n in a.steps]
     s = lock = None
     try:
+        lock_marker = False
         if not a.dry_run:
             OUT.mkdir(parents=True, exist_ok=True)
-            lock = (OUT / '.maint-session.lock').open('a')
+            lock = (OUT / '.maint-session.lock').open('a+')   # 'a' is not readable, and the fallback below has to read it
             if fcntl:
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     raise Stop('another maintenance session is active in this output directory') from None
             else:
+                # No flock here: the file itself is the only signal, so it is cleared again in the finally below. A marker left
+                # behind would block every later session on a host without flock.
                 lock.seek(0)
                 if lock.read().strip() == 'active':
-                    raise Stop('another maintenance session is active in this output directory')
-                lock.truncate()
+                    raise Stop('another maintenance session is active in this output directory (a run that did not finish '
+                               'leaves it behind; clear the file by hand)')
+                lock.truncate(0)
                 lock.write('active\n')
                 lock.flush()
+                lock_marker = True
         s = Session(a)
         s.log(f'== {time.strftime("%Y-%m-%d %H:%M:%S")} {"RUN" if s.execute else "DRY RUN"}: {" ".join(a.steps)}')
         s.log(f'  layout {a.layout.kind} ({layout_source})' +
@@ -4510,16 +4536,35 @@ def main():
                       f'{"  (" + rb["doc"] + ")" if rb else ""}')
             table[name]['run'](s)
     except (Stop, OSError) as e:
-        message = str(e) if isinstance(e, Stop) else f'host I/O failed ({e.strerror or type(e).__name__})'
+        if isinstance(e, Stop):
+            message = str(e)
+        else:
+            where = ''
+            frames = traceback.extract_tb(e.__traceback__) if e.__traceback__ else []
+            if frames:
+                last = frames[-1]
+                where = f' at {Path(last.filename).name}:{last.lineno} in {last.name}'
+            message = f'host I/O failed ({e.strerror or type(e).__name__}){where}: {e}'
         if s:
             s.log(f'\nSTOPPED: {message}')
+            if not isinstance(e, Stop):
+                s.log(traceback.format_exc().rstrip())   # an OSError with no strerror said nothing usable on 2026-12-07
         else:
             print(f'STOPPED: {message}', file=sys.stderr)
+            if not isinstance(e, Stop):
+                traceback.print_exc()
         sys.exit(3)
     finally:
         if s and s.http:
             s.http.shutdown()
         if lock:
+            if lock_marker:
+                try:
+                    lock.seek(0)
+                    lock.truncate(0)
+                    lock.flush()
+                except OSError:
+                    pass
             lock.close()
     if s.dry_failures:
         s.log(f'\ndry run: {len(s.dry_failures)} host-side check(s) would stop a real run:\n  ' + '\n  '.join(s.dry_failures))
