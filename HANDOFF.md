@@ -1,3 +1,10 @@
+## 2026-12-06 08:1x ul134 is built and gated; the third console reset took the board with it
+
+- ul134-stackshot.img `eef05ab8f825d5223a32cb2e144945226b706c3c85273db68e41caf54a267b23` built on the Mac from `--base ul133-failoverreset.json --kc kc-ul134-stackshot.bin --adt out/adt/piano-k27-ul113a.adt` (KC built 07:22 from `kernel-k273-0085-s0001-native.macho` `4af0dbcf...`, needle `piano-stackshot` x2 in the KC). Windows copy same sha; `check-daily-args` PASS, all seven image carriers CARRIED, `check-kext-imports` green when run by hand. It waits in `out\persistent\` for an ABL window; `esp-write-round -ESP ul134-stackshot.img -Expect eef05ab8... -Tag ul134 -ViaFastboot` is the one command.
+- ul133-window legs (prefix `ul133nw`): gpu probe verdict **never-left-the-floor** with the screensaver driving (`lvl=2 mhz=222 cause=skinband` in the same capture - the skin band, not the workload, is what the owner feels as lag); overlay `-Fullscreen` FAIL (neither bar reaches the panel); the audio round with `-NowAudio` graded **PASS** (full stream, clean stop, nothing to heal); touch-axis could not stamp its title (osascript -1719) so no new axis verdict; the summary wrote `logs\ul133nw-acceptance.md` (55 rows open, as expected for a legs-only pass).
+- Doors, measured today: console `reset fastboot` on a healthy ul133 boot restarted into macOS (row 92 of docs/boot-guard.md is wrong for the installed sets, second unit-time now), and the `reset`-then-`reset fastboot`-inside-the-guard-window run never got its clean test: the second line landed on the dying old boot 3 s later (its own telemetry says so), and the board rebooted at 07:43 into macOS.
+- 07:49:35 a third bare `reset` on the healthy 07:43 boot: the board went down and has not come back - no fastboot, no serial bytes (COM5-7 enumerate but every open says the device is not functioning), no wifi/RNDIS, no USB descriptor at all, 20+ minutes. The unattended-design answer for a console reset that ends in nothing is not written yet; if the unit is merely off, a short power-key press is the only door - ask the owner for the screen state first, and until the reason word is proven writable no further host-side resets from a healthy boot.
+- Tooling notes: the daytime audio shift waits for `<prefix>-acceptance.md` even with `-Anytime`, so a `-SkipAcceptance` chain parks its audio leg - kill the shift child, not the capture child (PID confusion cost a capture restart); `piano-console` without `-OutFile` throws its capture away (`| Out-Null` in esp-write-round phase 2) so the reason-word evidence of every door attempt is currently discarded - fix before the next door test; `head -N` on a Mac build pipe SIGPIPEs the python and writes a traceback that looks like a build failure (the 07:20 kc-ul134 "crash" was that).
 ## 2026-12-06 07:2x The board came back to ABL by itself, ul133 is installed, and the stackshot fix is the next kernel
 
 - 07:05 the unit answered `fastboot devices` with nobody watching: the resident capture and the ul133 arrival watcher had both died at ~04:44 with their spawning turn, and between the last parked-boot capture line (04:44:52) and 07:05 the board reached ABL fastboot. Which door took it there is not known; do not spend the window on that question, spend it on the fact that ABL answers and writes land.
@@ -983,6 +990,7 @@ failures=0（三次冷启动、两轮往返、写盘中硬复位、槽位重新�
 
 
 - 06:00 构建机状态：`PIANO_K27_TREE=~/Codex/upstream-tip/out/k273/k27-tree bash tooling/k27/build-native-piano-dwc3.sh` 绿，`out/native-kexts/PianoDwc3` 里那 3 个对象**已经带 door**（任何从现在起的 kc 都会带上它）；`package/PianoDwc3/tests/run.sh` 全绿（含 reset_door_host）。
+
 
 
 
