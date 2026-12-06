@@ -35,7 +35,23 @@ function Leg([string]$name, [string]$file, [string[]]$argv_) {
 # door, and let the watcher do the write, then keep going. docs/results-2026-12-04-three-software-doors-*.
 function Rescue([string]$why) {
   L ('rescue (' + $why + '): asking the console door to reset into ABL fastboot, where the watcher can reach it')
-  Leg 'rescue-door' 'park-exit.ps1' @('-Send')
+  $leaf = $Set + '.img'
+  Leg 'rescue-door' 'park-exit.ps1' @('-Send', '-ImageLeaf', $leaf)
+  # Two halves of this promise were not kept at 13:30: the door was asked with no image named, so park-exit refused to send,
+  # and then the window waited 40 min for an ssh answer while a board the door did take sits in ABL fastboot with nothing
+  # listening. Name the staged set to the door (the byte proof), and make sure something owns the ABL visit.
+  $rec = Join-Path $D ('out\persistent\' + $Set + '.json')
+  $sha = ''
+  if (Test-Path $rec) { $sha = (Get-Content $rec -Raw | ConvertFrom-Json).sha256 }
+  $watching = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -and $_.CommandLine -match 'flash-on-arrival\.ps1' }).Count
+  $inAbl = (((& (Join-Path $D 'out\pt33\platform-tools\fastboot.exe') devices 2>&1) | Out-String) -match '7ccdd855\s+fastboot')
+  if ($inAbl -and $watching -eq 0 -and $sha) {
+    L ('rescue: in ABL fastboot with no watcher running, so starting one for ' + $leaf + ' ' + $sha.Substring(0, 12))
+    Start-Process -WindowStyle Hidden -FilePath 'C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe' -ArgumentList @(
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'tooling\native\flash-on-arrival.ps1',
+      '-Esp', ('out\persistent\' + $leaf), '-Expect', $sha, '-Tag', $Prefix, '-PstoreTag', ($Prefix + 'park'))
+  }
   $until = (Get-Date).AddMinutes(40)
   while ((Get-Date) -lt $until) {
     $b = Board
