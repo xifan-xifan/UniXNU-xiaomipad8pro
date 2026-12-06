@@ -39,6 +39,13 @@ function Refresh-Slot([string]$why) {
   ((& $fastboot -s $Serial --set-active=a 2>&1) | Out-String) -split "`r?`n" | Where-Object { $_.Trim() } | ForEach-Object { "slot: $($_.Trim())" }
   "slot: post $(SlotGet "slot-retry-count:a") / $(SlotGet "slot-unbootable:a")"
 }
+# The round's own verdict has to survive the terminal it was typed in: acceptance-summary.ps1 reads
+# logs\*<prefix>*.log for `### round <name> PASS`, and until now this script only printed, so a cold boot that passed
+# left nothing behind and the ledger kept reading it as missing. One transcript per round, named after the round.
+$record = Join-Path $D ('logs\' + $Name + '.log')
+"record: $Name transcript at $record, started $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') (mode $Mode, board $dev)"
+try { Start-Transcript -Path $record -Force | Out-Null } catch { "record: transcript refused, the ledger will not see this round: $_" }
+
 $swaps = 0
 function SshRemote([string]$cmd,[int]$tries=1,[int]$waitS=12){
   for($i=1;$i -le $tries;$i++){
@@ -248,7 +255,8 @@ if(-not $want){ $reasons += 'the written marker md5 was never parsed' }
 elseif($r.text -notmatch [regex]::Escape($want)){ $reasons += "the marker $Marker.txt does not read back as $want" }
 if(-not $rbBoot -or [int64]$rbBoot -le $preEpoch){ $reasons += "kern.boottime $(if($rbBoot){$rbBoot}else{'unreadable'}) is not after the trigger $preEpoch" }
 if(-not $healthy -and -not $inferred){ $reasons += 'no healthy line and no ssh inference' }
-if($reasons){ "### round $Name FAIL $('; ' -join $reasons) $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"; exit 1 }
+if($reasons){ "### round $Name FAIL $('; ' -join $reasons) $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"; Stop-Transcript | Out-Null; exit 1 }
 "### round $Name PASS marker $want read back, boot $rbBoot after $preEpoch, healthy $(if($healthy){'console'}else{'inferred'}) $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
+Stop-Transcript | Out-Null
 exit 0
 
