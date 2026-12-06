@@ -16,7 +16,7 @@
 #   tooling/native/tu-debug-ab.ps1 -Tag tuab2 -Restore                  # put the value the first leg found back
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'tuab',
        [string]$Arm = 'sysmem,fbflushall', [string]$Rect = '60,160,180,240', [string]$Baseline = '',
-       [int]$SettleS = 240, [int]$RestartLimit = 900, [switch]$Restore, [string]$OutDir = 'out\shots')
+       [int]$SettleS = 240, [int]$RestartLimit = 900, [switch]$Restore, [string]$OutDir = 'out\shots', [string]$StateTag = '')
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
@@ -26,11 +26,13 @@ $log = "logs\$Tag-tu-ab.log"
 function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $log -Value $line; $line }
 function SH([string]$c) { (ssh -i $KEY -p $SshPort -o StrictHostKeyChecking=no -o UserKnownHostsFile=$UKH -o ConnectTimeout=8 "root@$Board" $c 2>&1) }
 function Alive { return [bool](SH 'echo up' | Select-String -Quiet -Pattern 'up') }
-$state = "logs\$Tag-tudebug.value"
+# The value to put back belongs to the leg that first read it, not to this leg's own tag, so the pair names the state file
+# explicitly: panel-content writes logs/<Prefix>tufb-tudebug.value, panel-content-back reads it under -StateTag.
+$state = "logs\$(if ($StateTag) { $StateTag } else { $Tag })-tudebug.value"
 if (-not (Alive)) { L 'FAIL: no macOS shell before the arm'; exit 1 }
 $before = ((SH ("cat " + $FILE + " 2>/dev/null | tr -d '\r\n'")) -join '').Trim()
 if ($Restore) {
-  if (-not (Test-Path $state)) { L "FAIL: no saved value to restore ($state)"; exit 1 }
+  if (-not (Test-Path $state)) { L "FAIL: no saved value to restore ($state; the arm leg saves it under its own tag, pass -StateTag)"; exit 1 }
   $want = (Get-Content $state -Raw).Trim()
 } else {
   Set-Content -NoNewline -Path $state -Value $before

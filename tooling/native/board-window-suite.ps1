@@ -159,7 +159,7 @@ Leg 'overlay' 'overlay-controls-check.ps1' @('-Board', $board, '-SshPort', "$Ssh
 # which WindowServer reads once when it opens the GPU, so the leg restarts and settles before it shoots, and the second leg puts
 # the value the first one found back so the arm is a pair and not a one-way change.
 Leg 'panel-content' 'tu-debug-ab.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', ($Prefix + 'tufb'), '-Arm', 'sysmem,fbflushall', '-Baseline', (Join-Path $D 'out\shots\glass-1206-1415.png'))
-Leg 'panel-content-back' 'tu-debug-ab.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', ($Prefix + 'tuoff'), '-Restore', '-Baseline', (Join-Path $D ('out\shots\' + $Prefix + 'tufb-panel.png')))
+Leg 'panel-content-back' 'tu-debug-ab.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', ($Prefix + 'tuoff'), '-Restore', '-StateTag', ($Prefix + 'tufb'), '-Baseline', (Join-Path $D ('out\shots\' + $Prefix + 'tufb-panel.png')))
 Leg 'fullscreen-audio' 'fullscreen-audio-round.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', ($Prefix + 'churn'))
 # The owner's two guesses, both armed without a reflash: Reduce Transparency on and off across the same churn, and the
 # fence a swap waits on (legacy sleep versus the deadline sleep). Their table rows read logs/<prefix>-glass*-fsleg.log and
