@@ -1,3 +1,9 @@
+## 2026-12-06 11:0x Mac 上 git 卡死的真因：macOS 系统代理 git 不读，直连 443 又不通
+
+- 现象：`ssh mac-lan` 本身 0.35 s 回，但任何 `git fetch` 都不返回。量下来 `curl https://github.com` 无论 -4 -6 都是 000，`nc 20.247.166.64 443` 直接 no，而 `scutil --proxy` 写着 HTTPEnable=1、HTTPProxy=127.0.0.1、HTTPSPort=1087。127.0.0.1:1087 和 1080 都在听，走代理 `curl -x http://127.0.0.1:1087` 拿 200。也就是说这台 Mac 出 github 必须走那个本地代理，而 curl 和 git 在非登录 ssh 会话里都不会读 macOS 的系统代理设置，于是 git 去连一个被堵的直连，就挂在那里。
+- 处置：只在 `~/Codex/upstream-tip` 这一个仓库里 `git config http.proxy http://127.0.0.1:1087`（没有动全局配置），fetch 立刻成功，工作树除 109 个未跟踪文件外干净，`merge --ff-only fork/main` 直接跟到 `135bdfb7`。顺带清掉了两个挂着的 `git-remote-https`（18625-18629）。别的 Mac 克隆要 fetch 时也照样加一条，或者在命令里带 `HTTPS_PROXY=http://127.0.0.1:1087`。
+- 这条同时解释了之前那几次"怎么总超时"：不是 ssh 掉线，是远端的 git 在等一个不会来的直连。
+
 ## 2026-12-06 10:5x 接管接口权的那个决定改成可测的函数；常驻抓取不再被一个开不了端口的前台轮次闷声
 
 - 事实：本次停车之前的接口权交接写在 `logs\usb-console\ul133-first-com.log`——07:07:39 `yielding the ports to a foreground capture`，随后连续 17 条 `standing down: ... no port opened`。前台轮次拿着 marker 却一个端口都没打开（板子 gadget 已死），常驻抓取就这么让了整个窗口，板子最后的话一个字节都没留下来。现在四散在全部 `logs\usb-console\*.log` 里也找不到停车瞬间的控制台输出。
