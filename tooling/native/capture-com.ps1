@@ -4,26 +4,49 @@
 #   by touching logs\usb-console\.busy for the duration. A spontaneous reboot is exactly the thing a round cannot catch, so
 #   between rounds run one resident capture: -Resident holds the port indefinitely, rotates the file every $RotateMinutes,
 #   and hands the ports back within a second while a foreground capture wants them.
-param([string]$MonitorPort='COM5',[string]$OutFile='ufs227-com.log',[int]$Seconds=200,[string[]]$ExcludePorts=@(),[switch]$Resident,[int]$RotateMinutes=30,[int]$HeartbeatSeconds=30,[switch]$Supervised,[int]$StallSeconds=240,[int]$WatchSeconds=20)
+param([string]$MonitorPort='COM5',[string]$OutFile='ufs227-com.log',[int]$Seconds=200,[string[]]$ExcludePorts=@(),[switch]$Resident,[int]$RotateMinutes=30,[int]$HeartbeatSeconds=30,[switch]$Supervised,[int]$StallSeconds=240,[int]$WatchSeconds=20,[double]$YieldGraceSeconds=25)
 $ErrorActionPreference='Continue'
 # Anchored on this script's own directory rather than the caller's working directory, so the marker is the same file the
 # resident capture watches even when a round is started from somewhere else.
 $pause = Join-Path (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'logs\usb-console') '.busy'
+function Resolve-PauseYield {
+  # What the marker says the resident should do, decided from its fields and nothing else. Pure, so
+  # tests/test-capture-watchdog.ps1 can grade the table without a wire: yield hands the ports to the round,
+  # capture keeps them. A foreground round advertises its open-port count as the third field, and a zero that
+  # has outlived the grace is a round standing on dead ports - the board's gadget is gone, and the silence it
+  # buys is the silence that lost the last words of the 2026-12-06 07:07 park (17 heartbeats of "no port
+  # opened" while the board was dying, nothing captured). A sender that does not advertise (piano-console,
+  # piano-shell, abl-menu-probe) keeps the old rule, because holding COM5 for its menu walk is the point.
+  param([bool]$MarkerPresent, [bool]$OwnerAlive, [double]$AgeSeconds, [bool]$AdvertisesPorts, [int]$OpenPorts,
+        [double]$GraceSeconds, [double]$StaleSeconds)
+  if (-not $MarkerPresent) { return 'capture' }
+  if (-not $OwnerAlive) { return 'capture' }
+  if ($AgeSeconds -ge $StaleSeconds) { return 'capture' }
+  if ($AgeSeconds -lt $GraceSeconds) { return 'yield' }
+  if ($AdvertisesPorts -and $OpenPorts -eq 0) { return 'capture' }
+  return 'yield'
+}
 function Pause-Wanted {
   # The marker's first field is the foreground capture's PID: a round that a guard or a killed shell left behind is not a round,
   # and waiting out the ten minutes for its marker silenced the resident capture through a whole boot (2026-12-01 09:54-10:31).
   if (-not (Test-Path $pause)) { return $false }
-  $fields = (Get-Content $pause -TotalCount 1 -ErrorAction SilentlyContinue) -split ' '
+  $fields = @((Get-Content $pause -TotalCount 1 -ErrorAction SilentlyContinue) -split ' ')
+  $owner = $true
   if ($fields.Count -gt 0 -and $fields[0] -match '^[0-9]+$') {
     if (-not (Get-Process -Id ([int]$fields[0]) -ErrorAction SilentlyContinue)) { return $false }
   }
-  return ((Get-Date) - (Get-Item $pause).LastWriteTime).TotalMinutes -lt 10      # an older marker is a crashed capture, not a round
+  $open = -1
+  foreach ($f in $fields) { if ($f -match '^ports=(\d+)$') { $open = [int]$Matches[1] } }
+  $age = ((Get-Date) - (Get-Item $pause).LastWriteTime).TotalSeconds
+  $want = Resolve-PauseYield -MarkerPresent $true -OwnerAlive $owner -AgeSeconds $age -AdvertisesPorts ($open -ge 0) -OpenPorts ([Math]::Max($open, 0)) -GraceSeconds $YieldGraceSeconds -StaleSeconds 600
+  return ($want -eq 'yield')
 }
 function Segment([string]$path, [int]$secs) {
   $sw = New-Object IO.StreamWriter($path, $false, [Text.Encoding]::UTF8)
   function Log($s) { $sw.WriteLine(('### {0:HH:mm:ss.fff} {1}' -f (Get-Date), $s)); $sw.Flush() }
   $ports = @{}
   $failed = @{}
+  $advertised = -1
   $lastBeat = Get-Date; $beatBytes = 0
   $deadline = (Get-Date).AddSeconds($secs)
   Log "capture start, ${secs}s"
@@ -43,7 +66,7 @@ function Segment([string]$path, [int]$secs) {
       }
       $ports.Clear(); Start-Sleep -Milliseconds 500; $deadline = (Get-Date).AddSeconds($secs); continue
     }
-    $yielded = $false
+    if ($yielded) { Log 'resuming: the round holding the marker has no port open'; $yielded = $false }
     foreach ($name in [IO.Ports.SerialPort]::GetPortNames()) {
       if ($ExcludePorts -contains $name) { continue }
       if (-not $ports.ContainsKey($name)) {
@@ -66,6 +89,12 @@ function Segment([string]$path, [int]$secs) {
           }
         }
       }
+    }
+    # The round and the resident decide from this count, so say it whenever it moves: a zero that outlives the grace
+    # is a round standing on a dead gadget, and Resolve-PauseYield stops the resident from being silenced by it.
+    if (-not $Resident -and $ports.Count -ne $advertised) {
+      $advertised = $ports.Count
+      try { Set-Content -Path $pause -Value ("$PID $OutFile ports=$advertised") } catch {}
     }
     foreach ($k in @($ports.Keys)) {
       $sp = $ports[$k]
@@ -105,12 +134,6 @@ function Test-ResidentStall($lastWrite, $now, $limitSeconds, $began) {
   return 'ok'
 }
 
-# Who runs what. A resident invocation supervises until it says it is the supervised child, and that child must never reach
-# the supervisor branch: on 2026-12-05 07:12 a child that did spawned a child per second - 103 in four minutes - and each of
-# them held the CDC ports a round needed. The table is a function so tooling/native/tests/test-capture-watchdog.ps1 can grade
-# it without starting anything.
-function Resolve-ResidentBranch([bool]$IsResident, [bool]$IsSupervised) {
-  if (-not $IsResident) { return 'once' }
 # Is the other process part of this capture's own tree? A supervised child is the supervisor's own reader, and a guard that
 # counted the supervisor made every child stand down with exit 5 inside a minute - ten deaths and the supervisor left, which is
 # how the console went silent across the restart it was started for (2026-12-06 02:44-02:59,
@@ -133,6 +156,12 @@ function Test-OwnCaptureTree([int]$who) {
   return $false
 }
 
+# Who runs what. A resident invocation supervises until it says it is the supervised child, and that child must never reach
+# the supervisor branch: on 2026-12-05 07:12 a child that did spawned a child per second - 103 in four minutes - and each of
+# them held the CDC ports a round needed. The table is a function so tooling/native/tests/test-capture-watchdog.ps1 can grade
+# it without starting anything.
+function Resolve-ResidentBranch([bool]$IsResident, [bool]$IsSupervised) {
+  if (-not $IsResident) { return 'once' }
   if ($IsSupervised) { return 'capture' }
   return 'supervisor'
 }
@@ -239,7 +268,7 @@ if ($branch -eq 'supervisor') {
   $guard = $null
   try {
     if (-not (Test-Path (Split-Path -Parent $pause))) { New-Item -ItemType Directory -Path (Split-Path -Parent $pause) | Out-Null }
-    Set-Content -Path $pause -Value ("$PID $OutFile")
+    Set-Content -Path $pause -Value ("$PID $OutFile ports=0")
     $guard = Start-Job -ArgumentList $PID, ($Seconds + 120) -ScriptBlock {
       param($target, $wait)
       Start-Sleep -Seconds $wait

@@ -48,5 +48,27 @@ Check 'the supervisor holds a real handle on its child' ($src -match '\[Diagnost
 Check 'a storm of children stops rather than continues' ($src -match '\$quick -ge 10') 'nothing counts children that die at once'
 Check 'the supervisor names its child segment by creation, not by last write' ($src -match 'CreationTime -ge ') 'a silent child would be invisible to the watchdog'
 
+# Who owns the console port is decided from the marker alone, so the whole decision table lives here. The shape that cost
+# the park of 2026-12-06 07:07: a foreground round whose ports were already dead kept its marker for the whole window, and
+# the resident stood down for 17 heartbeats ("no port opened") while the board died without a single byte captured.
+$py = [regex]::Match($src, "(?s)function Resolve-PauseYield.*?\r?\n\}\r?\n")
+Check "the yield decision is a function a test can load" ($py.Success) "no Resolve-PauseYield to load"
+if ($py.Success) {
+  Invoke-Expression $py.Value
+  function Y($present, $alive, $age, $adv, $open) {
+    Resolve-PauseYield -MarkerPresent $present -OwnerAlive $alive -AgeSeconds $age -AdvertisesPorts $adv -OpenPorts $open -GraceSeconds 25 -StaleSeconds 600
+  }
+  Check "no marker means the resident owns the ports" ((Y $false $true 0 $true 0) -eq "capture") "a resident that waits for nothing would miss the reboot it exists to catch"
+  Check "a marker whose owner died is not a round" ((Y $true $false 5 $true 1) -eq "capture") "a killed shell would silence the resident again (2026-12-01 09:54)"
+  Check "a round that has not had its turn yet gets the port" ((Y $true $true 8 $true 0) -eq "yield") "taking the port back before the grace would hand the round Access denied (2026-12-05 17:38)"
+  Check "a round holding two ports keeps the resident off them" ((Y $true $true 300 $true 2) -eq "yield") "the resident would steal the console from a boot it is supposed to leave alone"
+  Check "a sender that does not advertise is left alone" ((Y $true $true 120 $false 0) -eq "yield") "piano-shell and abl-menu-probe hold the port on purpose for longer than the grace"
+  Check "a round with no port after the grace is not believed" ((Y $true $true 30 $true 0) -eq "capture") "this is exactly the 07:07 park: the round stood on a dead gadget and nothing was captured"
+  Check "a stale marker is a crashed capture, not a round" ((Y $true $true 601 $true 3) -eq "capture") "the ten-minute rule still applies to a round that really holds ports"
+  Check "the grace is the caller-s parameter" ($src -match "-GraceSeconds \`$YieldGraceSeconds") "a tuned grace would not reach the predicate"
+  Check "the round advertises its port count in the marker" ($src -match "ports=\`$advertised") "the predicate would never see the zero"
+  Check "the marker starts at zero ports" ($src -match "\`$OutFile ports=0") "a marker without a count before the first poll is indistinguishable from a senders"
+}
+
 if ($script:fail) { Write-Output ('FAILURES: ' + $script:fail); exit 1 }
 Write-Output 'capture watchdog: all checks passed'

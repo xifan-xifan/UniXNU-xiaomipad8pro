@@ -1,3 +1,10 @@
+## 2026-12-06 10:5x 接管接口权的那个决定改成可测的函数；常驻抓取不再被一个开不了端口的前台轮次闷声
+
+- 事实：本次停车之前的接口权交接写在 `logs\usb-console\ul133-first-com.log`——07:07:39 `yielding the ports to a foreground capture`，随后连续 17 条 `standing down: ... no port opened`。前台轮次拿着 marker 却一个端口都没打开（板子 gadget 已死），常驻抓取就这么让了整个窗口，板子最后的话一个字节都没留下来。现在四散在全部 `logs\usb-console\*.log` 里也找不到停车瞬间的控制台输出。
+- 改法：前台轮次把自己开着的端口数写进 marker 第三个字段（`ports=<n>`，变化才重写，起始 `ports=0`）；决定是否让港成纯函数 `Resolve-PauseYield`（marker 存在、owner 活着、年龄、是否带计数、端口数、宽限 `$YieldGraceSeconds=25`、十分钟陈旧线）。带计数且宽限后仍为 0 就把端口拿回来并打 `resuming: the round holding the marker has no port open`；不带计数的发送方（piano-console、piano-shell、abl-menu-probe）规则不变，它们按住端口正是为了走 ABL 菜单。
+- 顺手修了一个 HEAD 里就红着的测试：`Get-ProcessAncestors` 与 `Test-OwnCaptureTree` 被插进了 `Resolve-ResidentBranch` 身体中间（头部注释紧跟两行之后），脚本能跑但测试按正则截取函数时截断，`Invoke-Expression` 直接报 Missing closing '”}'。块已移到函数前面，`tooling\native\tests\test-capture-watchdog.ps1` 现在 24 项全绿（含新的 10 项 marker 决定表）。
+- 另外：`park-exit.ps1` 头部写的自测命令 `tooling/native/test-park-exit.ps1` 在仓库里不存在，跑了会报 `-File` 不存在。
+
 ## 2026-12-06 10:3x ul137 的复位门已从字节证明；本次停车仍然只能实体断电
 
 - 扫描 `out\persistent\ul137-switcher.img`（1 GiB）：`usb-console reset` 命中 1 次（偏移 151,451,557），和 `piano-panic-reset` 的 6 次落在同一片区域（150.65 MB 起）——PianoDwc3 的复位门（package/PianoDwc3/ResetDoor.h, 322a3c95）确实在装机这一发里。装完之后凡是控制台还在打字的停车都能用 `park-exit -Send` 从主机结束；驱动死了的全挂（本次就是）不在它的覆盖里，`piano-panic-reset-ms=1500` 覆盖的是 panic 而不是这种 lockup。
