@@ -1,3 +1,10 @@
+## 2026-12-06 10:3x ul137 的复位门已从字节证明；本次停车仍然只能实体断电
+
+- 扫描 `out\persistent\ul137-switcher.img`（1 GiB）：`usb-console reset` 命中 1 次（偏移 151,451,557），和 `piano-panic-reset` 的 6 次落在同一片区域（150.65 MB 起）——PianoDwc3 的复位门（package/PianoDwc3/ResetDoor.h, 322a3c95）确实在装机这一发里。装完之后凡是控制台还在打字的停车都能用 `park-exit -Send` 从主机结束；驱动死了的全挂（本次就是）不在它的覆盖里，`piano-panic-reset-ms=1500` 覆盖的是 panic 而不是这种 lockup。
+- 四扇门复核（10:2x）：`fastboot devices` 空、`adb devices` 空、`find-tablet.py` 无输出、NCM 口（本机 169.254.142.124，Up 480 Mbps）ping `169.254.80.2` 不可达；COM5/6/7 在杀掉常驻抓取之后仍全部 `ERROR_GEN_FAILURE`，所以不是端口被占，而是平板侧 gadget 已死——这三个口是 `USB\VID_1209&PID_0001\PIANODBG` 复合设备的 MI_00/02/04，即板子自己的 CDC-ACM，COM3/COM4 与 `SUNUEFI-PIANO`（PID_8750）只是上次枚举的缓存。
+- 板窗链 21 条腿的参数名逐个对过（AST 取 param 名与 Leg 实际传的 `-X` 比），无缺参、无解析错误；`upstream/main` 已 fetch，tip 仍是 11-29 那条 README 且是 HEAD 的祖先。
+- 看守与验收链在 10:27 以同参数重挂（两个 log 首行时间即证据）。原因是本机一次误杀（`Stop-Process` 过滤范围写宽，把 pid 150272 / 31208 一并带走），不是脚本自己退出；重挂后镜像 SHA 仍是 `ffa1f769da624d8b9f303793a6b0882d254c3b71f0b9fb64969a994a1b18bed6`。
+
 ## 2026-12-06 10:2x PSCI 通道静态定死是 SMC：0084 的三种推辞里少了一种，0087 的闸门也不拦这一发
 
 - 查法：`strings` 加按字节读 `out/adt/piano-k27-ul113a.adt`（16,124 B，`mac-lan`）。偏移 13436 起是节点名 `psci`，`compatible = "arm,psci-1.0"`，紧接着 `method = "smc"`（4 字节 `smc\0`）。0053 就是从这个 `/psci` 的 `method` 取 `ml_psci_conduit`（原生变体只在缺失时退回 SMC），所以 `ml_psci_conduit == ML_PSCI_CONDUIT_SMC` 在这台机器上是成立的。
