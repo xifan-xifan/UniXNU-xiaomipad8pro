@@ -201,3 +201,26 @@ Read the four printed numbers together: `frame moved` says the two phases really
 arrives, `control moved` says the reported icon arrives, and `white in the control box` is the same claim in absolute levels.
 `daily-checks.ps1 -Controls` runs both arms and writes `page bar on the panel (window|element fullscreen): PASS|FAIL`, which is
 what the acceptance rows `the page raises its own bar on the panel (...)` read.
+
+## The panel's own content: tooling/native/widget-ink.py and tooling/native/tu-debug-ab.ps1
+
+The owner's report of 2026-12-06 is native chrome rather than a web page: the desktop's translucent calendar shows its frosted
+plate, its day grid and its "today" circle and no day numbers, and bilibili's control bar stays invisible until the pointer
+forces a hover state. `tooling/native/widget-ink.py` turns that into a number: inside a rectangle it compares every pixel with a
+16x box-downsample of the same rectangle enlarged back, and calls the pixel ink when a channel differs by more than --threshold.
+A wash - what a frosted plate whose content never arrived looks like - scores near zero ink; text and icons score thousands. The
+calendar plate of `out/shots/glass-1206-1415.png` measures 2367 ink in x60..240,y160..400 with each day cell contributing 20 to 40
+and the digit rows contributing nothing, while the Dock's icons on the same frame all arrived.
+
+    tooling/native/widget-ink.py out/shots/a.png out/shots/b.png --rect 60,160,180,240     # pair: content appeared / no content added
+    tooling/native/widget-ink.py --selftest                                                # wash 0 ink, detail 9407 ink
+
+`tooling/native/tu-debug-ab.ps1` asks the one mechanism that plausibly drops exactly this class of draw: Turnip 0007 cleans the
+CCU, invalidates UCHE and waits for earlier writes before a draw whose fragment shader reads an input attachment of its own
+subpass - what Core Animation's glass, backdrop and vibrancy draws do - but only where the plugin recognises the feedback loop
+(docs/drivers/gpu-userspace.md, patch 0007). `sysmem,fbflushall` puts the flush before every draw of those passes and
+`sysmem,nofbflush` takes it out, and both are a file (`/private/var/ngpu/debug/tu-debug`), not a reflash. WindowServer reads the
+file once when it opens the GPU, so the leg writes it, restarts, settles, shoots the panel with `gop-shot`, pairs the shot against
+a baseline rectangle and says which way the ink moved; `-Restore` puts back the value the first leg found. The suite runs both as
+`panel-content` and `panel-content-back`. Read the `WindowServer says:` line before believing an arm: it is the one line that
+separates "the flush moved" from "the file never reached the process".

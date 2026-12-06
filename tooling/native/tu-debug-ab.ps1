@@ -49,7 +49,6 @@ while ((Get-Date) -lt $deadline) {
   Start-Sleep 20
   if (-not (Alive)) { continue }
   $nowUptime = ((SH 'uptime') -join ' ')
-  if ($upBefore -ne '' -and $nowUptime -match 'up\s+(.{1,7}),' -and $upBefore -match 'up\s+(.{1,7}),') { }
   $back = $true
   L ('the board answers again: ' + $nowUptime.Trim())
   break

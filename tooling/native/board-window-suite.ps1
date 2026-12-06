@@ -153,6 +153,13 @@ if (-not $SkipAcceptance) {
 Leg 'gpu' 'gpu-load-probe.ps1' @('-Seconds', '60', '-Board', $board, '-SshPort', "$SshPort", '-Run', '/System/Library/CoreServices/ScreenSaverEngine.app', '-OutJson', (Join-Path $D ('logs\' + $Prefix + '-gpu.json')))
 Leg 'gpu-devices' 'gpu-device-probe.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', $Prefix, '-OutJson', (Join-Path $D ('logs\' + $Prefix + '-gpudev.json')))
 Leg 'overlay' 'overlay-controls-check.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', ($Prefix + 'ovl'), '-Fullscreen', '-GlassOff')
+# Does the content of a translucent panel reach the panel at all? The owner's report of 2026-12-06 is native chrome, not a web
+# page: the desktop's frosted calendar shows its plate and its day grid and no day numbers (out/shots/glass-1206-1415.png, graded
+# by tooling/native/widget-ink.py). The arm is Turnip 0007's framebuffer-fetch flush through /private/var/ngpu/debug/tu-debug,
+# which WindowServer reads once when it opens the GPU, so the leg restarts and settles before it shoots, and the second leg puts
+# the value the first one found back so the arm is a pair and not a one-way change.
+Leg 'panel-content' 'tu-debug-ab.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', ($Prefix + 'tufb'), '-Arm', 'sysmem,fbflushall', '-Baseline', (Join-Path $D 'out\shots\glass-1206-1415.png'))
+Leg 'panel-content-back' 'tu-debug-ab.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', ($Prefix + 'tuoff'), '-Restore', '-Baseline', (Join-Path $D ('out\shots\' + $Prefix + 'tufb-panel.png')))
 Leg 'fullscreen-audio' 'fullscreen-audio-round.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', ($Prefix + 'churn'))
 # The owner's two guesses, both armed without a reflash: Reduce Transparency on and off across the same churn, and the
 # fence a swap waits on (legacy sleep versus the deadline sleep). Their table rows read logs/<prefix>-glass*-fsleg.log and

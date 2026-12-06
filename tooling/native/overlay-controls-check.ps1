@@ -77,6 +77,11 @@ L (Str (& python 'tooling\native\overlay-pixels.py' $shotA --marker 2>&1))
 if ($GlassOff) {
   GlassPrefApply { param($c) Board $c } 1 | ForEach-Object { L $_ }
   Start-Sleep -Seconds 6
+  # The arm is applied once the first pause has already run out, so the second shoot has to pause the clip again: the pair of
+  # 2026-12-06 01:17 lost its second frame because gop-shot refuses a scanout that is still moving, and an expired ?pause= is
+  # exactly a clip that started moving again. Re-opening the same URL is how the other pairs in this file take their frames.
+  L ('second arm re-opening: ' + (Board ('launchctl asuser 501 sudo -u piano open -a Safari "' + $url + '"')))
+  Start-Sleep -Seconds ($PauseMs / 1000 + $SettleS)
   $shotB = Take-Shot ($Tag + '-overlay-glass') "/Users/Shared/$Tag-overlay-glass.png"
   if (-not $shotB) { L ($script:GlassStillText + ': the second arm never produced a frame, so the pair was never taken') }
   else {
