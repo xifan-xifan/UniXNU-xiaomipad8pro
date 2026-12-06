@@ -67,8 +67,11 @@ $pre = Get-Slot
 # maint-session's preflight stops on exactly that flag, so this tool could not repair the state the parks leave behind
 # (13:58 today: maint-session exit=3 with the board still in fastboot). --set-active=a is the ABL verb that refills the
 # retries and clears unbootable, and it writes A/B metadata only (tooling/persist/maint-session.py's own note on it).
-if ($pre['slot-unbootable:a'] -eq 'yes') {
-  Log 'slot a is marked unbootable: refilling it with --set-active=a before touching the attribute bit'
+# The budget, not only the unbootable bit, is what makes ABL refuse. maint-session's own preflight stops at retry 0
+# and names --set-active=a as the refill (18:45 today: unbootable no, retry 0, successful no, and every write round
+# died at that door), and one retry left is the same stall one boot later - so refill at 0 or 1 as well.
+if ($pre['slot-unbootable:a'] -eq 'yes' -or $pre['slot-retry-count:a'] -match '^[01]$') {
+  Log 'slot a is refused by ABL (unbootable, or the retry budget is spent or nearly): refilling it with --set-active=a first'
   Str (& $Fastboot -s $Id --set-active=a 2>&1) | Out-Null
   $pre = Get-Slot
 }
