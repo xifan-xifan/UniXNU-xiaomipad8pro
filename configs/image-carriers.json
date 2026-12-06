@@ -20,6 +20,13 @@
   ],
   "reported": [
     {
+      "id": "kernel-writer-door",
+      "needle": "written by the kernel (ABL fastboot after this reset)",
+      "commit": "a092cc7a",
+      "source": "package/PianoDwc3/PianoDwc3.cpp monitorReset's fastboot branch, whose reason word moves through patches/k27/0086 in osfmk/arm64/machine_routines.c",
+      "answers": "a `reset fastboot' that restarts into macOS because the kext's own SPMI write never landed on an installed set"
+    },
+    {
       "id": "damage-copies-off",
       "needle": "damage copies off",
       "commit": "0000",
