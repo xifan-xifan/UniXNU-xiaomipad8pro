@@ -41,7 +41,26 @@ $dir = '/Users/Shared/' + $Tag + '-ctl'
 # its number while the switch is really holding, so the boot's own flip line is read before and
 # after the round and the arm names the state it measured.
 $flipBefore = 'unset'
-function FlipLine { (((Board 'log show --style compact --last boot --predicate ''eventMessage CONTAINS "swaps flipped"'' 2>&1 | tail -1') -replace '\s+', ' ').Trim()) }
+# The predicate matches the `log` tool's own argv as much as the driver's line - the invocation of
+# `log show ... CONTAINS "swaps flipped"` is itself an event that contains that phrase - so the last
+# line of the query is often the query. Keep only the driver's own summary, or the row reads flips=?
+# forever and the A/B has no evidence that either arm landed.
+function FlipConsole {
+  # The driver's own summary is decoded on the retained serial console. The unified log keeps the same
+  # line but cannot render its counters (`<decode: mismatch for [%llu] got [STRING public sz:1]>`), so a
+  # query there returns a sentence without the numbers the A/B needs. Newest resident file first.
+  $files = @(Get-ChildItem 'logs\usb-console\resident\com-*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 3)
+  foreach ($x in $files) {
+    $hit = Select-String -Path $x.FullName -Pattern 'flip mode: .*swaps flipped' -ErrorAction SilentlyContinue | Select-Object -Last 1
+    if ($hit) { return (($hit.Line -replace '\s+', ' ').Trim()) }
+  }
+  return ''
+}
+function FlipLine {
+  $c = FlipConsole
+  if ($c) { return ($c + ' (source: resident console)') }
+  (((Board 'log show --style compact --last boot --predicate ''eventMessage CONTAINS "swaps flipped"'' 2>&1 | grep NativeGopDisplay | tail -1') -replace '\s+', ' ').Trim() + ' (source: unified log, counters undecodable)')
+}
 function Restore-Flip {
   if ($FlipLossless -ge 0 -and $flipBefore -match '^[0-9]+$' -and $flipBefore -ne [string]$FlipLossless) {
     L ('flip arm: put back to ' + ((Board ('sysctl -w machdep.native_gop_flip_lossless=' + $flipBefore + ' 2>&1 | tail -1')) -replace '\s+', ' '))

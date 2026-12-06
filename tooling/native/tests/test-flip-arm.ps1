@@ -12,6 +12,8 @@ $cop = [IO.File]::ReadAllText('tooling\native\control-on-panel-check.ps1')
 if (-not ($cop -match '\[int\]\$FlipLossless = -1')) { throw 'the board leg has no -FlipLossless to hand' }
 if (-not ($cop -match 'flip counters at the end: ')) { throw 'the board leg no longer prints the counters the row reads' }
 if (([regex]::Matches($cop, 'Restore-Flip')).Count -lt 3) { throw 'every way out of the leg has to put the switch back' }
+if ($cop -notmatch 'usb-console.resident') { throw 'the flip counters are read from the unified log, which cannot decode the driver''s %llu values, so the row cannot carry a number' }
+if ($cop -notmatch 'grep NativeGopDisplay') { throw 'the flip counter read takes the last line of a query whose predicate also matches the query itself, so it reads the log command instead of the driver' }
 if (-not ($cop -match 'sysctl -w machdep.native_gop_flip_lossless')) { throw 'the switch is not being written' }
 if ($dc -notmatch '-FlipLossless \$arm\[1\]') { throw 'daily-checks no longer runs the two arms' }
 if ($dc -notmatch 'L \(''flip A/B \('' \+ \$arm\[0\] \+ ''\): ''') { throw 'the daily line changed shape, and the row reads it by that shape' }
