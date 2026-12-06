@@ -1,3 +1,39 @@
+## 2026-12-07 00:4x the panel is measured fresh and alpha-exact, the real-page arm is disqualified, and the queue that never ran is running
+
+- Translucency is not the defect, now twice over. `daily-checks -Ramp` graded twelve shots of the page's own alpha ramp:
+  alpha 0.2/0.4/0.6/0.8 come back at panel 0.20/0.40/0.60/0.80, worst error 0.00, exponent 1.00
+  (`logs/ul141queue2-A.log` 00:07:50). Independently, bilibili's own `rgba(255,255,255,0.8)` label measured 207 on the
+  panel where arithmetic says 206 (`out/shots/lum.py` over `out/shots/alpha-desk-1206-2332.png`). Freshness was read the
+  same way: a 1 Hz clock page showed the wall-clock epoch that `date +%s` reported at the capture
+  (`out/shots/clock-warm.png`), and an idle desktop gives one distinct hash across ten shots
+  (`logs/stall/idle-desk2-1206-233858`) - so identical shots mean a still page, and only that.
+- Calendar plate: `seserviced` is registered and running, chronod was restarted, and `CalendarWidgetExtension` is still
+  0 while the plate's ink sits exactly at the placeholder's 2367 (`logs/w-cal-fix1-widget-host.log`). The chain stops at
+  PlugInKit never launching the appex, which is earlier than the App Intent 30 s timeout blamed on 12-06. The acceptance
+  row was rewritten to grade the extension and the ink rather than a `WidgetRenderer` that stock macOS does not run
+  either, and reads `missing` until `widget-host-check.ps1 -Tag ul141-widget` runs.
+- `control-on-panel-check.ps1` could not grade anything until now: millisecond click epochs against second shot epochs
+  (44d69cd3) and, before that, an scp source split into two arguments (e2dd7c80). With both fixed the arm still cannot
+  be used against bilibili: the unlogged trial ends at 30 s, `BTN 10` at the layout pass becomes `BTN 0` at every graded
+  eval, and the shots show the 登录 plate. Its FAIL rows are not evidence, and `-FlipAB` in `daily-checks` is built on
+  that arm (daily-checks.ps1:545-552), so the flipped/copied pair inherits the disqualification. Details in
+  `docs/results-2026-12-07-the-panel-is-fresh-at-one-hertz-...md`.
+- `logs/ul141queue.log` looked like a queue that listed legs and gave up: `& $script @args_` binds an array splat
+  positionally, so `-Tag ul141` landed in the callee's first parameter (`SshPort=ul141`) and legs A-J died in a second.
+  `logs/ul141queue2.ps1` hands each leg to `pwsh -File`; started 00:03, A exit=0 (shutdown tail FAIL, class A policy
+  PASS, ramp PASS, flip flipped FAIL / copied UNKNOWN), C running when this was written, J ends the queue.
+- Write preconditions re-checked against the worktree rather than memory: `boot-a-combined-ul18-sealed.img` 624535ff...,
+  `ul128-switcher.img` d68df6a7..., rollback `boot-piano-macos-persistent-v6-sealed.img` df6d5a18... and
+  `retained/backups/persistent-boot-20261128-092655-v3k3hmv5/boot_a.img` 7c444a2d... - all four hash-match
+  `docs/write-plan-2026-12-05-ul128-switcher-and-selector-boot-a.md`. `tooling/native/selector-r1-probe.ps1` is finished
+  (2e3d78ab): it names whether the RAM boot parked in a piano-uefi fastboot, stayed in ABL or left nothing, and reboots
+  onto the installed `boot_a` on every failure path. built, to be run.
+- Next, in this order, once leg J frees the board: selector R1 over COM5 with no writes; if it passes, the `boot_a`
+  write through `maint-session.py ... --selector-r1 BOOT_SHA ESP_SHA` per write-plan section 2.3 with the ESP hash taken
+  from `maint-session ... map backup --dry-run` off the medium; then `device-switch-round.ps1` both directions twice and
+  a fresh `ul129acc` cold set. One hand-waiting item is on the glass: a Safari privacy sheet (设备并收集数据,
+  不允许/允许) is up and no software path can dismiss it without `piano-touch-inject=1` in the boot args.
+
 ## 2026-12-06 23:2x three cold boots and two PC-side switch rounds pass on ul141; the tablet-decided switch fails for a reason that is already documented
 
 - ul141-gpuview acceptance so far: `cold1/2/3` PASS (marker MD5 read back, boot time advanced), and both PC-side round trips PASS in all
