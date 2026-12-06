@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Check the switcher menu patch and, with --fd, its presence in a built piano firmware volume."""
 import argparse
@@ -41,8 +41,8 @@ def main():
         parser.error('--require-efi-map requires --fd')
     if (args.require_picker or args.private_picker) and args.fd is None:
         parser.error('picker checks require --fd')
-    patch = (R / 'firmware/patches/unixnu/0003-UniXNULib-piano-boot-flag-menu-actions.patch').read_text()
-    want = (R / 'firmware/selector/bootflag.h').read_text()
+    patch = (R / 'firmware/patches/unixnu/0003-UniXNULib-piano-boot-flag-menu-actions.patch').read_text(encoding="utf-8")
+    want = (R / 'firmware/selector/bootflag.h').read_text(encoding="utf-8")
     sec = patch.split('b/package/UniXNUPkg/Library/UniXNULib/PianoBootFlag.h', 1)[1].split('\n', 1)[1]
     body = ''.join(line[1:] + '\n' for line in sec.split('\n') if line.startswith('+'))
     checks = [(body == want, 'PianoBootFlag.h in the patch = firmware/selector/bootflag.h'),
@@ -54,16 +54,16 @@ def main():
               ('PianoBootFlag.c' in patch and 'UniXNULib.inf' in patch, 'sources listed in the inf'),
               ('PianoBootFlagRead (' in patch and 'OUT UINT8  *Val' in patch,
                'the observer boot-flag reader (decision-record freshness) declared')]
-    picker_patch = (R / 'firmware/patches/unixnu/0004-UniXNULib-graphical-picker.patch').read_text()
-    pogo_patch = (R / 'firmware/patches/unixnu/0005-UniXNULib-include-pogo-keyboard-core.patch').read_text()
-    sm8750_patch = (R / 'firmware/patches/unixnu/0006-UniXNULib-include-sm8750-pogo-backend.patch').read_text()
-    pogo_wire_patch = (R / 'firmware/patches/unixnu/0007-UniXNULib-wire-sm8750-pogo-platform.patch').read_text()
-    tools_patch = (R / 'firmware/patches/unixnu/0010-UniXNULib-piano-tools-suite.patch').read_text()
-    splash_patch = (R / 'firmware/patches/mu-silicium/0002-minimal-ring-boot-splash.patch').read_text()
-    fb_banner_patch = (R / 'firmware/patches/0003-pianoPkg-silent-fastboot-banner.patch').read_text()
-    fb_yield_patch = (R / 'firmware/patches/0005-pianoPkg-fastboot-usb-yield.patch').read_text()
+    picker_patch = (R / 'firmware/patches/unixnu/0004-UniXNULib-graphical-picker.patch').read_text(encoding="utf-8")
+    pogo_patch = (R / 'firmware/patches/unixnu/0005-UniXNULib-include-pogo-keyboard-core.patch').read_text(encoding="utf-8")
+    sm8750_patch = (R / 'firmware/patches/unixnu/0006-UniXNULib-include-sm8750-pogo-backend.patch').read_text(encoding="utf-8")
+    pogo_wire_patch = (R / 'firmware/patches/unixnu/0007-UniXNULib-wire-sm8750-pogo-platform.patch').read_text(encoding="utf-8")
+    tools_patch = (R / 'firmware/patches/unixnu/0010-UniXNULib-piano-tools-suite.patch').read_text(encoding="utf-8")
+    splash_patch = (R / 'firmware/patches/mu-silicium/0002-minimal-ring-boot-splash.patch').read_text(encoding="utf-8")
+    fb_banner_patch = (R / 'firmware/patches/0003-pianoPkg-silent-fastboot-banner.patch').read_text(encoding="utf-8")
+    fb_yield_patch = (R / 'firmware/patches/0005-pianoPkg-fastboot-usb-yield.patch').read_text(encoding="utf-8")
     inf_patches = picker_patch + pogo_patch + sm8750_patch + pogo_wire_patch + tools_patch
-    setup = (R / 'tooling/firmware/setup-mu.sh').read_text()
+    setup = (R / 'tooling/firmware/setup-mu.sh').read_text(encoding="utf-8")
     sources = ('apple_picker.c', 'apple_picker.h', 'picker_font.h', 'picker_sprites.h',
                'uefi_picker_disk_detect.c', 'uefi_picker_disk_detect.h',
                'uefi_picker_glue.c', 'uefi_picker_glue.h', 'pogo_uefi_kb.c', 'pogo_uefi_kb.h',
