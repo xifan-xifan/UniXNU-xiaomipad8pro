@@ -124,6 +124,18 @@ switch($Mode){
 if($Mode -in @('abl','door')){
   # In door mode the wait is the point: the guard owns the watchdog for the whole boot, so the arrival in ABL comes when the
   # bite comes, and the round measures how long that is instead of asking for a reset the reason byte cannot carry.
+  if ($Mode -eq 'door') {
+    # The door is only real while someone else owns the watchdog. A boot whose guard reached healthy pings the 32 s bite every
+    # 10 s by itself, so nothing ends it: ul141acc-cold2 (2026-12-06 22:27) waited the whole -DoorWait for a bite that cannot
+    # come, because the installed set boots healthy. Read the state line and say so at once instead of burning the wait.
+    $g = SshRemote 'sysctl -n machdep.piano_boot_guard' 1 8
+    if ($g.ok -and $g.text -match 'pings') {
+      StopCapture $capture
+      "door: closed on this boot - $(($g.text -replace '\s+',' ').Trim()); the guard is petting its own watchdog, so only a set booted with piano-boot-guard-ping=0 can open this door"
+      exit 1
+    }
+  }
+
   $deadline=(Get-Date).AddSeconds($(if($Mode -eq 'door'){$DoorWait}else{90})); $seen=$false; $asked=(Get-Date)
   while((Get-Date) -lt $deadline){ $d = & $fastboot devices 2>&1 | Out-String; if($d -match $Serial){ $seen=$true; break }; Start-Sleep -Seconds 3 }
   if(-not $seen){ "fastboot device not seen within $DoorWait s; leaving the tablet as it is"; exit 1 }
