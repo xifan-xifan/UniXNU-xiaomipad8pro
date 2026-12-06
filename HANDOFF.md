@@ -1,3 +1,11 @@
+## 2026-12-06 17:1x 0089 建好（ul139-swapwait 3309a6e7…）：重启在 entered 与第一段之间只有两处静默，现在都会说话
+
+- ul138 的验收链还在跑，已经落地 **cold1 PASS、cold2 PASS**（`logs\ul138acc-rounds.log`：重启前写的标记 MD5 重启后原样读回、boot 号前进、健康判过），data 持久化这条在 0088 上是通的。16:12 与 16:19 两轮 `switch-round` 各刷了一次 `boot_a` 并 reboot，板子 16:19 自己回来了（`find-tablet` 又看到 192.168.31.98），中间那段"什么都枚举不到"约 7 分钟自己好了，没让人按键。
+- 0089 的依据：0088 之后串口只有 `reboot_kernel entered, howto 0` + arm 行，之后到第一个具名阶段 `notify process exit` 之间一个字都没有，而 `syncing disks...` 也没出现。中间只有两处会静默：`system_inshutdown` 已置时 `return EBUSY`；以及等 `vm_swapfile_create_thread_running||..._gc_thread_running` 的 `assert_wait(THREAD_UNINT)+thread_block`——无超时无喂狗，正好解释紧随的 `watchdog pings frozen`（`piano_watchdog_ping_stage` 只从 `piano_reboot_stage*` 走到）。补丁把 EBUSY 变成一句话、把那一等变成十轮一秒且每轮喂狗、超时打印继续，并在前面加 `stop swapfile work` 证人行。
+- 产物链见 `artifacts\ARTIFACTS.md` 末节：macho `c2fbf56b…` → KC `17cae9e2…` → ESP `ul139-swapwait.img` `3309a6e7…`，Windows 副本同 sha。**两条别再踩的坑**：`K273_KERNEL` 要给 `$T/out/k27/...` 全路径（相对 `$D` 会让 KC 步失败并静默复用上一份 KC，第一次就建出一发其实还是 0088 的镜像，靠对比 sha 才发现）；KC 里搜不到任何内核字符串（连 0084 的 `reboot_kernel entered` 都是 0，内核在 KC 里压缩），needle 只能在 macho 上验。
+- 顺序：ul138 剩下的腿（gpu / gpu-devices / overlay / panel-content 玻璃 A/B / widget-host / daily）是面板与 GPU 的证据，不依赖重启，让它跑完；跑完再用 `esp-write-round -ESP out\persistent\ul139-swapwait.img -Expect 3309a6e7… -Tag ul139` 上 0089，重启相关的腿要在 0089 上重跑才算数。别在链跑的时候挂 ul139 的看守——切换轮本来就会合法地把板子送进 fastboot，会写出不属于任何一轮的窗口。
+- 今天已推：`6439a4a9`（restart 探针不再把健康返回误判成 FAIL 且留原文）、`acc2d928`（0088 上机成立 + 墙换位置的判决）、`2a313ec1`（Rescue 先 slot-rearm 再起看守）、`e258e5bb`（widget 内容宿主判分）、`e5ba74fa`（0089 补丁入库）。
+
 ## 2026-12-06 15:5x 0088 上机成立：arm 第一次打印出来，panic 没了；重启仍然走不到 halt 段，靠看门狗把人送回 ABL
 
 - 15:29:11 那一发重启，串口第一次出现 `piano-restart-failover: armed for the machdep.piano_restart_started restart: ... at 210 s`，整份 boot 里没有 `lock_mtx.c:184`、也没有 `Nested panic string:`。**0088 的锁序在真机上成立**（锁内置表→解锁→再开线程）。
