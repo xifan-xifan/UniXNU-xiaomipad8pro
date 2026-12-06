@@ -36,7 +36,16 @@ while ($true) {
   if (-not (Test-Path (Split-Path -Parent $pause))) { New-Item -ItemType Directory -Path (Split-Path -Parent $pause) | Out-Null }
   Set-Content -Path $pause -Value ("$PID piano-console $Port")
   Start-Sleep -Milliseconds 700
-  try { $sp.Open(); break } catch { if ((Get-Date) -gt $giveup) { throw } }
+  try { $sp.Open(); break } catch {
+    if ((Get-Date) -gt $giveup) {
+      # Say it and leave with a code: a throw here travelled through the caller's & call as a terminating exception and
+      # killed slot-rearm's ABL wait at 13:56, which is the opposite of what a best-effort verb is for. A port that has
+      # stopped existing (the gadget is gone in ABL fastboot) is a normal answer for a sender that asked through the
+      # mailbox and fell back.
+      Write-Output ('cannot open ' + $Port + ' : ' + $_.Exception.Message)
+      exit 4
+    }
+  }
 }
 try{
   $sp.DiscardInBuffer()

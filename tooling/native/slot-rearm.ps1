@@ -46,6 +46,10 @@ function Get-Slot {
   return $flags
 }
 function Wait-Abl {
+  # Look before speaking: the door usually put the board here already, and asking a dead console for a reset in that
+  # case costs half a minute of grace before it fails anyway (13:56: the ask ran while the board was in fastboot, the
+  # port did not exist, and the sender threw).
+  if ((Str (& $Fastboot devices 2>&1)) -match $Id) { return $true }
   & "$PSScriptRoot\piano-console.ps1" -Port $Port -Line 'reset fastboot' -WaitSeconds 5 -NoReply | Out-Null
   $end = (Get-Date).AddSeconds(180)
   while ((Get-Date) -lt $end) {
@@ -58,6 +62,16 @@ Log ("slot re-arm start: id $Id, port $Port, check-only=$CheckOnly force=$Force"
 if (-not (Wait-Abl)) { Log 'FAIL: no fastboot device after the console reset'; exit 1 }
 Log 'ABL A/B:'
 $pre = Get-Slot
+
+# An exhausted retry budget is what puts a slot where ABL refuses to boot it (slot-unbootable:a yes with retry 0), and
+# maint-session's preflight stops on exactly that flag, so this tool could not repair the state the parks leave behind
+# (13:58 today: maint-session exit=3 with the board still in fastboot). --set-active=a is the ABL verb that refills the
+# retries and clears unbootable, and it writes A/B metadata only (tooling/persist/maint-session.py's own note on it).
+if ($pre['slot-unbootable:a'] -eq 'yes') {
+  Log 'slot a is marked unbootable: refilling it with --set-active=a before touching the attribute bit'
+  Str (& $Fastboot -s $Id --set-active=a 2>&1) | Out-Null
+  $pre = Get-Slot
+}
 $needs = ($pre['slot-successful:a'] -ne 'yes') -or ($pre['slot-retry-count:a'] -match '^[0-3]$')
 # An unreadable flag is not a reason to write the GPT. The same read comes back empty after a flaky USB reset, and the write
 # below edits both GPT copies, so an unreadable state reboots back to macOS and leaves the call to a person; -Force overrides.

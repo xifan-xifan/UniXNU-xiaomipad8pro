@@ -114,7 +114,7 @@ $CARRIERS = @(
 
 # Pure, so the host test can drive it: given what the boot was asked to print and what came back, name the state. An
 # argument-gated line cannot be absent twice, so the argument is read first and a missing argument is its own state.
-function Grade-Carrier($entry, [string]$argsLine, [string]$read, [bool]$up, [int]$argViewChars = 0, [int]$clipChars = 1015) {
+function Grade-Carrier($entry, [string]$argsLine, [string]$read, [bool]$up, [int]$argViewChars = 0, [int]$clipChars = 1015, [bool]$WholeView = $false) {
   $find = [string]$entry.find
   if (-not $find) { return [pscustomobject]@{ State = 'LEDGER'; Why = 'the entry names no line for the driver to print, so it cannot be graded' } }
   if (-not $up) { return [pscustomobject]@{ State = 'UNREACHABLE'; Why = 'the board did not answer, so nothing about this boot is known' } }
@@ -131,7 +131,7 @@ function Grade-Carrier($entry, [string]$argsLine, [string]$read, [bool]$up, [int
     # (docs/boot-args-length.md), so an argument past byte 1023 is missing from the view whether or not this boot has it.
     # Absence in a clipped view proves nothing, and calling it NOT ARMED grades a fix the image carries as a fix that was
     # never asked for. Say what was recorded, which is nothing, and name what would settle it.
-    if ($argViewChars -ge $clipChars) {
+    if ((-not $WholeView) -and $argViewChars -ge $clipChars) {
       return [pscustomobject]@{ State = 'NOT RECORDED'; Why = ($arg + ' cannot be seen in a boot-argument view ' + $argViewChars + ' characters long, which is the clip: the argument may sit past it, and no driver line named it either, so this boot is unproven rather than unfixed (the boot console capture, or the driver printing the argument, settles it)') }
     }
     return [pscustomobject]@{ State = 'NOT ARMED'; Why = ($arg + ' is in neither the boot-argument view nor the line the driver printed, so this boot runs without the fix whatever the code says') }
@@ -187,6 +187,9 @@ if ($SelfTest) {
     $noLine = ([string]$e.absent); if ([string]$e.proof) { $noLine = 'x ' + [string]$e.proof + ' x ' + $noLine }
     $s7 = (Grade-Carrier $e '' $noLine $true 1021).State
     $s8 = (Grade-Carrier $e '' $noLine $true 200).State
+    # A whole view (the sysctl line stitched with the device tree tail) may say NOT ARMED at any length: nothing sits past
+    # its end, so an argument missing from it really is not in force this boot.
+    $s9 = (Grade-Carrier $e '' $noLine $true 1717 -WholeView $true).State
     $wantClip = if ([string]$e.boot_arg) { 'NOT RECORDED' } else { 'NOT CARRIED' }
     $wantShort = if ([string]$e.boot_arg) { 'NOT ARMED' } else { 'NOT CARRIED' }
     $wantArmed = if ([string]$e.boot_arg) { 'NOT ARMED' } else { 'PRESENT' }
@@ -200,9 +203,11 @@ if ($SelfTest) {
     if ($s6 -ne 'PRESENT') { $bad++ }
     if ($s7 -ne $wantClip) { $bad++ }
     if ($s8 -ne $wantShort) { $bad++ }
+    Write-Output ('whole=' + $s9)
+    if ($s9 -ne $wantShort) { $bad++ }
   }
   if ($bad) { Write-Output ('selftest: FAIL - ' + $bad + ' wrong verdict(s)'); exit 1 }
-  Write-Output ('selftest: PASS - ' + $CARRIERS.Count + ' carriers graded, eight verdicts each'); exit 0
+  Write-Output ('selftest: PASS - ' + $CARRIERS.Count + ' carriers graded, nine verdicts each'); exit 0
 }
 
 $ConsoleFile = ''
@@ -215,7 +220,20 @@ $argsLine = ''
 if ($up) {
   # kern.bootargs is the legacy 1024-byte clip and drops the ADT tail (docs/boot-args-length.md), so an argument armed in the
   # image but past the clip used to read back as NOT ARMED. 0076's kern.piano_bootargs holds the merged line; both views are kept.
-  $argsLine = ((Board 'sysctl -n kern.piano_bootargs 2>/dev/null; sysctl -n kern.bootargs 2>/dev/null') -replace '\s+', ' ').Trim()
+  # The device tree keeps the ADT tail whole under /chosen/piano-boot-args-<profile>, so stitch it onto the sysctl view and
+  # grade the argument gates on the line the board actually runs. This is board-window-suite's Ask-Args read: the set's own
+  # identity and an argument-gated carrier are judged on one view, not one whole and one clipped.
+  $argsLine = ''
+  $argsWhole = $false
+  $rawTail = Board 'ioreg -l -w 0 | grep -m1 piano-boot-args'
+  $tail = ([regex]::Match($rawTail, '<"([^""]*)">')).Groups[1].Value.Trim()
+  if ($tail) {
+    $mark = $tail.Substring(0, [Math]::Min(48, $tail.Length))
+    $at = $argsLine.IndexOf($mark)
+    $argsLine = $(if ($at -lt 0) { ($argsLine + ' ' + $tail) } else { ($argsLine.Substring(0, $at).TrimEnd() + ' ' + $tail) })
+    $argsWhole = $true
+  }
+  $argsLine = ($argsLine -replace '\s+', ' ').Trim()
 }
 L ('board ' + $Board + ' up=' + $up + '; bootargs ' + $argsLine.Length + ' characters')
 foreach ($e in $CARRIERS) {
@@ -248,7 +266,7 @@ $states = @()   # what this invocation actually read; the exit code below is onl
       }
     }
   }
-  $v = Grade-Carrier $e $argsLine $read $up $argsLine.Length
+  $v = Grade-Carrier $e $argsLine $read $up $argsLine.Length -WholeView $argsWhole
   L ('carrier ' + $e.id + ': ' + $v.State + ' | ' + $v.Why)
   $states += $v.State
 }
