@@ -1,4 +1,4 @@
-# Does this boot decode the glass the way this unit is mounted? A person is not needed to answer that.
+﻿# Does this boot decode the glass the way this unit is mounted? A person is not needed to answer that.
 #
 #   tooling/native/touch-flip-check.ps1                     # read the boot's own line and grade it
 #   tooling/native/touch-flip-check.ps1 -Board 192.168.31.98 -Tag ul105wdt
@@ -43,7 +43,16 @@ function FlipVerdict([string]$line, [string]$stage) {
 # No double quotes anywhere in this one: Windows OpenSSH drops them at the argument boundary, so the remote grep used to
 # receive `grep -a -m2 orientation: flip` and answer "flip: No such file or directory" (2026-12-05 22:55:16), which this check
 # reported as an unreadable orientation line. `orientation:` needs no quoting and -m1 stops at the first hit.
-$found = Board 'log show --style compact --last boot 2>&1 | grep -a -m1 flip.X' 
+$found = Board 'log show --style compact --last boot 2>&1 | grep -a -m1 flip.X'
+# The driver prints the line to the serial console, and the on-board unified log never carries it (measured 0 matches
+# on a boot the resident capture recorded in full), so the capture on the host is the primary source and log show is the
+# fallback: newest resident file first, last match wins, which is the newest boot the capture covers.
+if (-not $found) {
+  foreach ($x in @(Get-ChildItem 'logs\usb-console\resident\com-*.log' -EA SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 4)) {
+    $hit = Select-String -Path $x.FullName -Pattern 'PianoTouch: orientation: flip X' -EA SilentlyContinue | Select-Object -Last 1
+    if ($hit) { $found = ($hit.Line -replace '\s+', ' ').Trim(); L ('console: ' + $x.Name + ' line ' + $hit.LineNumber); break }
+  }
+}
 $stage = (Board 'ioreg -n PianoTouch -c PianoTouch -o plane 2>/dev/null | grep -a piano-touch-stage | head -1') -replace '\s+', ' '
 $v = FlipVerdict $found $stage
 L ('FLIPCHECK: ' + $v.State + ' - ' + $v.Why)

@@ -1,4 +1,4 @@
-# Does a desktop widget have content, and does that content reach the panel? Ask in one line, with no hand on the tablet.
+﻿# Does a desktop widget have content, and does that content reach the panel? Ask in one line, with no hand on the tablet.
 #
 # Why the question had to be re-asked: the plate used to be read as a paint problem ("everything translucent is missing"). It is not -
 # what the desktop shows is ChronoCore's own placeholder art (a dashed grid and a circle with a minus), which is what appears when no
@@ -22,7 +22,19 @@ $SSH = @('-n','-p',"$SshPort",'-i',$Key,'-o','StrictHostKeyChecking=no',$UKH,'-o
 if (-not $Log) { $Log = 'logs\' + $Tag + '-widget-host.log' }
 function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $Log -Value $line; $line }
 function SH([string]$c) { ((& ssh @SSH ('root@' + $Board) $c 2>&1) | ForEach-Object { "$_" }) }
-function Hosts { (SH 'printf "calendar=%s chronod=%s notify=%s seservice=%s\n" $(pgrep -x CalendarWidgetExtension | wc -l) $(pgrep -x chronod | wc -l) $(pgrep -x NotificationCenter | wc -l) $(pgrep -x seserviced | wc -l)') -join ' ' }
+# Windows OpenSSH drops the remote double quotes at the argument boundary (the same shape touch-flip-check records),
+# which tore the printf format into words and left %s in the row. Count each host one ssh word at a time, with no
+# quoting on the remote side at all, and keep the calendar=/chronod=/notify=/seservice= keys the grader matches.
+function Hosts {
+  $out = @()
+  foreach ($pair in @('calendar=CalendarWidgetExtension', 'chronod=chronod', 'notify=NotificationCenter', 'seservice=seserviced')) {
+    $k, $p = $pair.Split('=')
+    $n = ((SH ('pgrep -x ' + $p + ' | wc -l')) -join '').Trim()
+    if (-not $n) { $n = 0 }
+    $out += ($k + '=' + $n)
+  }
+  ($out -join ' ') + "`n"
+}
 if ((SH 'echo WH_UP') -notmatch 'WH_UP') { L 'FAIL: the board does not answer ssh'; exit 2 }
 L ('hosts: ' + (Hosts).Trim())
 # The supply side. On the Mac the App Intent default values a widget timeline needs are answered by /usr/libexec/seserviced; the job
