@@ -26,6 +26,20 @@ function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add
 function Board([string]$c) { ((& ssh @SSH ('root@' + $Board) $c 2>&1) | ForEach-Object { "$_" }) -join ' ' }
 function Answers { return ((Board 'echo NR_UP') -match 'NR_UP') }
 function Parked { return (((& $FB devices 2>&1) | Out-String) -match [regex]::Escape($Serial)) }
+# A restart is only real once the board stops answering. Wait-Back answers 'macos' the moment ssh replies, and the moment
+# after `shutdown -r now` the old boot is still alive, so a round that measured with it alone read a live board as
+# 'back in 0s' and then failed it with 'the boot time did not move' (ul140nr 19:18:56 today, and the same shape in
+# try 1 at 19:14:35 where the PASS said 0s while the board was still mid-restart). Grade the edges, not one sample.
+function Wait-Down([int]$limit) {
+  $t0 = Get-Date
+  $end = $t0.AddSeconds($limit)
+  while ((Get-Date) -lt $end) {
+    if (Parked) { return @('parked', [int]((Get-Date) - $t0).TotalSeconds) }
+    if (-not (Answers)) { return @('down', [int]((Get-Date) - $t0).TotalSeconds) }
+    Start-Sleep -Seconds 5
+  }
+  return @('alive', $limit)
+}
 function Wait-Back {
   $t0 = Get-Date
   $end = $t0.AddSeconds($SettleLimit)
@@ -81,8 +95,22 @@ for ($n = 1; $n -le $Tries; $n++) {
   if (-not $pre) { L "try $n : FAIL-0 lost the board at the uptime floor"; $failed++; break }
   $t0 = Get-Date
   L ('  issuing /sbin/shutdown -r now: ' + ((Board '/sbin/shutdown -r now') -replace '\s+', ' '))
-  $back = Wait-Back
-  $state = $back[0]; $secs = $back[1]
+  $down = Wait-Down 150
+  if ($down[0] -eq 'alive') {
+    $failed++
+    L ("try $n : FAIL-6 the restart was accepted but the board was still answering after $($down[1])s: it never went down, so nothing restarted and nothing flushed")
+    & (Join-Path $PSScriptRoot 'piano-console.ps1') -Port $ConsolePort -Line $OnHang -WaitSeconds 8 `
+      -OutFile ('logs\' + $Tag + '-alive-' + $n + '.txt') | Out-Null
+    $again = Wait-Back
+    L ('  after the monitor reset: ' + $again[0] + ' after ' + $again[1] + 's')
+    continue
+  }
+  if ($down[0] -eq 'parked') { $state = 'parked'; $secs = $down[1] }
+  else {
+    $back = Wait-Back
+    $state = $back[0]; $secs = $down[1] + $back[1]
+    L ('  down after ' + $down[1] + 's, back ' + $state + ' after ' + $secs + 's from the command')
+  }
   $rescued = 'no'
   if ($state -eq 'parked') {
     $parked++
