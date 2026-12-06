@@ -14,6 +14,17 @@
 - Next: ask upstream for the two bases (UniXNU commit for `0010-0012`; the Apple revision behind `patches/xnu-12377`) and, while that is
   open, build and host-test the dp2 `package/*` drivers and kext set, which does not need either kernel rebuild; the installed FD and
   kernel keep working, so the acceptance ledger can run against a driver-level dp2 update without pretending the kernel line is done.
+
+### Ops state at hand-off (03:1x)
+
+- Nothing runs on the Mac any more: the retry/build helpers under `/tmp` were removed after six of them turned out to relaunch themselves
+  (the heredoc terminator landed inside the file, so the launch line became the script's last statement; `prep2.sh` had reached 2798
+  iterations). Write helpers from a file or with `printf` lines, and re-read the file with `tail` before launching it.
+- `~/Codex/k27-tree-dp2` is a staged baseline that is deliberately left unpatched: pinned k27 entry tree, clean Apple
+  `xnu-12377.121.6` (`ac9718f`) at `out/k27/xnu`, plus `out/k27/kdk-notb` and `out/x12377` reused from `~/Codex/k27-tree`.
+  The Apple source is also at `/tmp/xnu-12377.tar` (92 MB, from `apple-oss-distributions/xnu` tag `xnu-12377.121.6`) and
+  `D:\Temp\xnu-12377` on the Windows host, so it does not have to be fetched again.
+- `/tmp/dp2-build.log` had its 2798 duplicate `prepare rc=1` lines filtered out; the surviving tail is the real sequence.
 - Disk: 28 GiB free on the Mac; a from-source kernel needs the cleanup of `~/Codex/upstream-tip/out/{persistent,root-shim}` decided first,
   and that decision follows the inode check recorded in the section below.
 ## 2026-12-07 02:5x dp2 build host stood up; a derived-cache deletion that was really one aliased copy, and the recovery
@@ -296,6 +307,7 @@
 
 
 - 详见 `docs/results-2026-12-06-group-alpha-is-what-disappears-element-opacity-masks-and-blend-isolation-reach-the-panel-as-nothing.md`。
+
 
 
 
