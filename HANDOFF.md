@@ -1,4 +1,28 @@
-﻿## 2026-12-07 01:2x the quiet legs run on the recovered boot: the flip row closes, the thermal feed is real, and the ledger learns to read the last run
+﻿## 2026-12-07 01:4x main merged to upstream v0.2.0-dp2 (223b22cc, reference build w49-r5u9d); the upstream boot selector replaces the switcher research branch
+
+- `git merge lenzhang/main` landed as `dda76f3a` (731 upstream commits). All 42 conflicted paths resolved to upstream except `.gitignore` (union);
+  that makes `package/*` (kexts), `configs/userland.toml`, `tooling/persist|userland|k27|k273|bootimg|metal` the dp2 line. Windows-side tests green
+  (`test-leg-paths`, `test-flipcheck-verdict`); the two python host tests that need POSIX are the upstream `run-tests.sh` job, not Windows ones.
+- Everything this fork added since the last merge is kept on branch `codex/line-2026-12-07-pre-merge` (= `b899302f`), and the line-level inventory of
+  what upstream does NOT carry is inventoried in `out/merge-2026-12-07/miss-*.txt`. Re-apply candidates that the acceptance legs actually grade:
+  the audio late-stop run-counter (`late_run`/`piano-audio-guard-recover`, AudioLive.c), the Adreno tunnel/hold-line observability
+  (`native_adreno_hold_line`, `native_adreno_tunnel_opens`), and the touch boot-arg block (`piano-touch-panel/raw/reread`). None exist upstream by symbol search.
+- What dp2 fixes overlap with our open rows: touch going dead at rest (upstream keeps fast reads while the controller interrupts - same family as our axis complaint),
+  GPU locked at 160 MHz when one thermal path dies (their per-path tolerance), mic silent (`piano-audio-mic-quad=0`), PD charging stuck at 0.2 A, the on-screen
+  keyboard, and NAM `bac0381f` (Electron ES 3.0 GPU acceleration, shader cache across boots) - the last one is the most likely jump for the Safari/bilibili feel.
+- The objective multiboot answer is upstream, not our selector: `docs/STATUS.md` marks the firmware boot selector on `boot_a` as Works (installed), quiet build,
+  boots with no keyboard cover, verified 2026-12-01; `firmware/bootmenu/` is a graphical macOS/HyperOS/Ubuntu picker (docs/switch-apple-ui.md), UniXNULib maps the
+  choice, and c17.3 (built, tablet verification pending) adds the in-macOS OS switch and Startup Disk. Our two tablet-menu FAIL rows should be retired by flashing
+  their selector, not by our selector-r1 RAM gate - which the 12-07 note already proved cannot be taken unattended.
+- Known-issue match worth remembering: upstream counts an early-boot freeze returning the tablet to fastboot in 3 of ~50 boots (12-06), which is the family our
+  morning mystery (board parked overnight, back at 08:5x) belongs to. Round-6 kernel commits are not linked into the release kernel yet.
+- Tooling consequence to handle before the next build: upstream `maint-session.py` is their reference-device-gated installer, ours (ECID-aware, resume guard,
+  selector-r1 hooks) is on the pre-merge branch. Reconcile before building the dp2 ESP for THIS unit; until then the installed ul141 line stays as it is.
+- Next, unattended, in this order: `bash tooling/repro/check-host.sh` on mac-lan; diff the dp2 ESP layout against our installed one; build the dp2 line on the Mac;
+  then a planned write (authorized: the owner said flash freely, no re-asking) to the dp2 boot_a+ESP, keeping HyperOS OS3.0.309.0.WPYCNXM on the other leg,
+  and re-run the acceptance queue there - including the upstream selector legs for both switch directions.
+
+## 2026-12-07 01:2x the quiet legs run on the recovered boot: the flip row closes, the thermal feed is real, and the ledger learns to read the last run
 
 - The board is back on the installed line on its own (bootflag 0, PianoTouch active); no writes were involved. The resident console recovered with it
   (`logs/usb-console/resident/com-1207-0113.log`); a duplicate supervisor started last night was stopped after confirming the old tree owns the ports.
