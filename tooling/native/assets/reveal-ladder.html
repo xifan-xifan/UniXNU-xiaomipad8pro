@@ -1,0 +1,47 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>reveal-ladder</title>
+<style>
+html,body{margin:0;padding:0;background:#000;overflow:hidden}
+#frame{position:fixed;left:0;top:0;right:0;bottom:0;background:#000;display:grid;
+       grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(2,1fr)}
+.m{position:absolute;width:24px;height:24px;z-index:9}
+#mR{left:0;top:0;background:#f00}
+#mB{right:0;bottom:0;background:#00f}
+.cell{position:relative;background:#000;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.lb{position:absolute;left:4px;top:2px;font:11px -apple-system,sans-serif;color:#6b6b6b}
+.p{width:64px;height:64px;background:#fff}
+.o0{opacity:0}
+.tr{transition:opacity .3s linear}
+.tr5{transition:opacity .5s linear .3s}
+.wc{will-change:opacity}
+.bar{position:absolute;left:50%;top:50%;width:140px;height:18px;margin:-9px 0 0 -70px;background:#fff;
+     transform:translateY(46px);opacity:0;transition:transform .3s linear,opacity .3s linear}
+#six.off{opacity:0}
+#four{visibility:hidden}
+</style></head><body><div id="frame">
+<i id="mR" class="m"></i><i id="mB" class="m"></i>
+<div class="cell"><span class="lb">1 instant</span><div id="one" class="p o0"></div></div>
+<div class="cell"><span class="lb">2 transition</span><div id="two" class="p o0 tr"></div></div>
+<div class="cell"><span class="lb">3 transition delay</span><div id="three" class="p o0 tr5"></div></div>
+<div class="cell"><span class="lb">4 visibility</span><div id="four" class="p"></div></div>
+<div class="cell"><span class="lb">5 bar slide</span><i id="five" class="bar"></i></div>
+<div class="cell"><span class="lb">6 class swap</span><div id="six" class="p off"></div></div>
+<div class="cell"><span class="lb">7 will-change</span><div id="seven" class="p o0 wc tr"></div></div>
+<div class="cell"><span class="lb">8 waapi</span><div id="eight" class="p"></div></div>
+</div>
+<script>
+// Every cell starts invisible and is revealed once, by the page itself, on a timer. No pointer is involved:
+// the owner sees bilibili's bar only after the pointer lands on it, so a cell that stays dark here while a
+// main-thread style change (1, 4) lands is a reveal that the panel never got.
+function reveal(){
+  document.getElementById('one').style.opacity = '1';
+  document.getElementById('two').style.opacity = '1';
+  document.getElementById('three').style.opacity = '1';
+  document.getElementById('four').style.visibility = 'visible';
+  var b = document.getElementById('five').style; b.transform = 'translateY(0)'; b.opacity = '1';
+  document.getElementById('six').classList.remove('off');
+  document.getElementById('seven').style.opacity = '1';
+  document.getElementById('eight').animate([{opacity:'0'},{opacity:'1'}], {duration:400, fill:'forwards'});
+}
+setTimeout(reveal, 1500);
+</script></body></html>
