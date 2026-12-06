@@ -1381,3 +1381,12 @@ k27 0066 ? ADT ????? boot-args?`PE_parse_boot_argn` ???????? `MERGED_MAX` 4095??
 
 | `tooling/native/cold-boot-round.ps1` | (source) | - | `-Mode door` now reads `sysctl -n machdep.piano_boot_guard` before it waits and closes at once when the line reports pings: a boot that reached healthy pets its own 32 s bite every 10 s, so the door cannot open on it and `ul141acc-cold2` (22:27) spent the whole `-DoorWait` 1500 s learning that again. Verified on the tablet at 22:43 on the installed set, which answers `healthy; restart reason normal; ... holders guard; 118 pings, longest gap 10.0 s`; the round exits 1 in about 2 s with that line as the reason. |
 
+
+
+## 2026-12-07 07:1x the sealed selector is the installed boot_a, and both tablet-menu legs came back
+
+| artifact | size | SHA-256 | notes |
+| --- | --- | --- | --- |
+| `out/selector/selector-ul145.bin` | 12,528 | `63909e8c438acd61829bbdb5519987d620cff44b210783c47b838e31f0069822` | Pre-UEFI reader for the one-shot boot flag, built from the openarmboot fork on `mac-lan`; `make test` green (no FP/SIMD, all-PC-relative addressing, version tag after the 80-byte metadata). Supersedes the 11-29 selector `a93b1fa8`, which predates the `bootflag.h` v2 encoding and would read every v2 byte as foreign. |
+| `out/persistent/ul145-selector.img` (unsigned container) | 40,853,504 | `565e78607feffdb51209a4c2a4d55d34e68322af588f005e7850efea90cc6a05` | The container the selector is embedded in before signing; ESP pair rule read back from the media (boot_a + 13,310 MiB), store seed and LBA matching the installed set. |
+| `out/persistent/ul145-selector-sealed.img` | 100,663,296 | `a3dd49b06cefa8e9b78c478735baf7a459ddfec7f44d5171b38925b930102d3d` | The signed image now installed on `boot_a`. FD byte-identical to `out/fd/mac-nov28.fd` (the installed one), so ABL and the fastboot channel are unchanged; `pack-selector.py --check-signed` PASS against the local self-consistent key `aae7ce67628a4ef3252be20bc507be682ae98750` (the same key as the installed v6), rollback 1788220800. Written at 06:52 and proven by a real disk boot plus both tablet-menu directions - `docs/results-2026-12-07-the-sealed-selector-went-onto-boot_a-and-the-tablet-chose-its-own-os-both-ways.md`. Rollback stays at `out/persistent/ul141-gpuview.img` (`26069e64...`). |
