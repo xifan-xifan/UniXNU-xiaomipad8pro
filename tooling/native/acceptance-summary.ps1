@@ -608,9 +608,21 @@ $ladState = 'missing'
 if ($lad) { $ladState = if (($lad | Select-Object -Last 1) -match 'all 15 primitives') { 'PASS' } else { 'FAIL' } }
 Add 'every web compositing primitive reaches the panel (15-cell ladder)' $ladState $lad
 $wh = GrabFiles ('logs\*' + $Stem + '*widget-host*.log') 'verdict: '
+# The row used to name WidgetRenderer, a process a stock Mac on 27.2.1 does not run either: on macOS the content host is
+# the widget's own .appex, and what the glass has to show is a timeline. widget-host-check.ps1 reads the extension
+# process, the supply service and the ink on the plate, and says NO SUPPLY / extension alive / content on the panel.
+# Anything older than that reading is not evidence about this boot, so it reads as missing rather than as a FAIL.
 $whState = 'missing'
-if ($wh) { $whState = if (($wh | Select-Object -Last 1) -match 'host alive and ink') { 'PASS' } else { 'FAIL' } }
-Add 'a desktop widget has a content host (WidgetRenderer alive)' $whState $wh
+if ($wh) {
+  $whLast = ($wh | Select-Object -Last 1)
+  if ($whLast -match 'extension alive and ink') { $whState = 'PASS' }
+  elseif ($whLast -match 'NO CONTENT HOST') {
+    $whState = 'missing'
+    $wh = @('read before the content host was identified; re-run tooling/native/widget-host-check.ps1 -Tag ' + $Stem + '-widget')
+  }
+  else { $whState = 'FAIL' }
+}
+Add 'a desktop widget has a content host (its own extension, and ink on the plate)' $whState $wh
 
 $v = AcceptanceVerdict $row
 $L = @($L[0..3]) + @($v.Line, '') + @($L[4..($L.Count - 1)])
