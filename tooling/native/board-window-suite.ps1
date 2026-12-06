@@ -52,7 +52,13 @@ while ((Get-Date) -lt $deadline) {
   Start-Sleep -Seconds 45
 }
 if (-not $board) { L 'no board carrying the expected set arrived inside the window; nothing was run'; exit 1 }
-(& D:\python3\python.exe 'tooling\k273\live-args-match.py' 2>&1 | Out-String) -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 12 | ForEach-Object { L ('  args: ' + $_.Trim()) }
+if ($Set -and (Test-Path ('out\persistent\' + $Set + '.json'))) {
+  # live-args-match.py takes a record and a captured kern.bootargs; called with nothing it prints its usage line and
+  # returns 2, so the chain used to log a usage string as its argument evidence.
+  $lf = 'logs\' + $Prefix + '-live-args.txt'
+  [IO.File]::WriteAllText((Join-Path $D $lf), (Ask $board 'sysctl -n kern.bootargs').Trim())
+  (& D:\python3\python.exe 'tooling\k273\live-args-match.py' ('out\persistent\' + $Set + '.json') $lf 2>&1 | Out-String) -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 12 | ForEach-Object { L ('  args: ' + $_.Trim()) }
+} else { L 'live args: no -Set record to compare against, so the running line is left unchecked' }
 # Every macOS boot spends one ABL slot retry, and this chain asks for a dozen of them: the budget is refreshed before the
 # restart legs and again after four of them, the way resume-and-accept does it (docs/results-2026-12-03-the-a-b-retry-budget-
 # ran-out-mid-chain-and-only-a-host-refresh-opens-the-door.md).
