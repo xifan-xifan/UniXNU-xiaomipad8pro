@@ -1,3 +1,10 @@
+## 2026-12-06 10:0x 刷前抓到 ul136 少了平板端菜单：装机集换成 ul137-switcher
+
+- 抓法：把 ul133 与 ul136 的 `unixnu_toml` 逐行 diff。ul133 的 3435 B 里有 `android` / `android-default` / `macos-default` 三条 `type = "action"`，ul136 的 3134 B 整段没有——因为 ul135/ul136 那条 `build-k273-esp.py` 命令没带 `--switcher`，`config_text(..., switcher=False)` 就不拼 `SWITCH_ACTIONS`。刷 ul136 会把平板端菜单的三个动作抹掉，`device-switch-round`（设备内切换那一行）必红。
+- 于是刷前重建：`ul137-switcher.img` `ffa1f769da624d8b9f303793a6b0882d254c3b71f0b9fb64969a994a1b18bed6`，同 KC `0f5b6232…`、同 adt，命令加 `--switcher --arg piano-panic-reset-ms=1500`。第一遍漏了 `--arg`，`check-daily-args` 把 `piano-panic-reset-ms=1500` 报成 `opt_in (unset)` 才发现——`--base` 只搬基线条目，基线没有的 knob 必须重新给。现在 PASS、九条 carrier 全 CARRIED、Windows 副本同 SHA。
+- 昨天设备内切换失败的真因也在这条线上：`logs\device-switch-ul127accdv1-android-215023.log` 里 flag 写成 `0xa1: default macOS, next boot once: Android` 之后 `guard: deferred: piano-reset-after=1200 owns the watchdog and the restart reason`，于是照常重启而选择器没接手，8 分钟后 `FAIL: HyperOS did not come up`；ul137 的 `macos` 尾部没有 `piano-reset-after`（只有 `piano-bootflag-write=1`），所以这一发该由选择器接手。ul127 那条尾巴带 1200。
+- 把手已换：看守 pid 150270→150272 盯 ul137（`logs\ul137-arrival.log`），验收链 pid 31936（`logs\ul137acc-chain.log`，`-Set ul137-switcher`，预算 900 分钟）。ul136/ul135 留作回退。板子仍停车（09:52 复核）。
+
 ## 2026-12-06 09:5x 板窗链补齐：一发窗口现在覆盖整张验收表
 
 - 之前 `board-window-suite` 只跑时间线腿 + `acceptance-rounds`（冷启动、电脑切换），而验收表另有四行只认别的日志：`a restart asked for from macOS comes back on its own` 只读 `logs\*-normal-restart.log` 里的 `tally: pass=…`；设备内切换、切换后的槽预算、带写的硬复位三腿只在 `overnight-suite` 里。所以窗口里每条腿都绿、表上照样缺行。现在这四样都进了窗口（`1d05a0d1`）。
