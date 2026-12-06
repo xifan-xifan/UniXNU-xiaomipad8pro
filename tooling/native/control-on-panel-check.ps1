@@ -126,14 +126,14 @@ L ('starting the graded pass: ' + (Board ("cd /tmp; rm -f /Users/Shared/$Tag-run
 Start-Sleep -Seconds $settle
 
 # The burst belongs on the unit: gop-shot is a 20 MB copy per frame and the phase windows are a couple of seconds wide, so
-# neither the count nor the spacing should depend on ssh latency. Seconds are enough: clicks and shots share this clock.
+# neither the count nor the spacing should depend on ssh latency. Seconds are enough: clicks and shots share this clock, but the harness stamps Date.now() in milliseconds and date +%s in seconds, so the click epochs are converted before the window is applied - unconverted they sit a thousand times ahead of every shot and both phases read empty.
 $gap = [Math]::Round($ShotGapMs / 1000.0, 2)
 $shots = [int]([Math]::Ceiling(($Cycles * $period / 1000.0) / $gap)) + 4
 $burst = Board ('(caffeinate -u -t ' + [int]($shots * ($gap + 2) + 20) + ' >/dev/null 2>&1 &); for k in $(seq 1 ' + $shots + '); do t=1; while [ $t -le 25 ]; do /usr/local/bin/gop-shot ' + $dir + '/' + $Tag + '-$k.png >/dev/null 2>&1 && break; t=$(($t+1)); sleep 0.1; done; echo shot-$k-' + '$(date +%s) >> ' + $dir + '/attempts.txt; sleep ' + $gap + '; done; cat ' + $dir + '/attempts.txt | tr "\n" " " ')
 L ('burst: ' + ($burst -replace '\s+', ' '))
 $runTxt = Board "cat /Users/Shared/$Tag-run.txt 2>/dev/null"
 Board 'pkill -f ''[p]iano-fs-loop'' 2>/dev/null; echo stopped' | Out-Null
-$clicks = @([regex]::Matches($runTxt, 'fs: click issued at [0-9.]+ epoch=([0-9]+)') | ForEach-Object { [long]$_.Groups[1].Value })
+$clicks = @([regex]::Matches($runTxt, 'fs: click issued at [0-9.]+ epoch=([0-9]+)') | ForEach-Object { [long]([math]::Ceiling([long]$_.Groups[1].Value / 1000.0)) })
 L ('clicks: ' + $clicks.Count + ' issued; run says: ' + ((($runTxt -split "`n") | Where-Object { $_ -match 'done toggles|element fullscreen|fs: eval' } | Select-Object -Last 2) -join ' ;; '))
 L ('pulled: ' + (PullDir ('root@' + $Board + ':' + $dir + '/*.png') $OutDir))
 $attempts = ($burst -split 'shot-') | Where-Object { $_ -match '^\d+-(\d+)' } | ForEach-Object { $bits = ($_ -split '-'); [pscustomobject]@{ file = (Join-Path $OutDir ($Tag + '-' + $bits[0] + '.png')); at = [long]$bits[1] } }
