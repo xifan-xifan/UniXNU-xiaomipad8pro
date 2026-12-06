@@ -14,7 +14,8 @@
 # that reads like the set failing.
 param([Parameter(Mandatory=$true)][string]$Tag, [string]$Prefix = '', [string]$Board = '192.168.31.98',
       [int]$SshPort = 2222, [string]$Key = 'retained\backups\usb-dev-key\dev2', [int]$MaxHours = 40,
-      [string]$Note = '', [switch]$Inject, [switch]$NoRun, [switch]$WrittenByRound)
+      [string]$Note = '', [switch]$Inject, [switch]$NoRun, [switch]$WrittenByRound,
+      [string]$Set = '', [string]$ExpectAbs = '', [string]$ExpectHas = '', [int]$WaitMinutes = 900, [switch]$Audio)
 . (Join-Path $PSScriptRoot 'board-up.ps1')
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
@@ -73,8 +74,22 @@ if (-not $up) { L 'give up: the board never answered ssh'; exit 6 }
 $first = Get-ChildItem ('logs\usb-console\' + $Tag + '-first-com.log') -ErrorAction SilentlyContinue | Select-Object -First 1
 $suite = @('-Prefix', $Prefix, '-Note', $Note, '-Board', $Board, '-SshPort', "$SshPort", '-Legs', 'all')
 if ($first) { $suite += @('-ConsoleLog', $first.FullName) }
-$rc = Run 'tooling\native\overnight-suite.ps1' $suite
-$record = Run 'tooling\native\acceptance-summary.ps1' @('-Prefix', $Prefix)
+if ($Set) {
+  # The window suite is the one that owns the installed set's identity: its carriers leg grades the boot line against
+  # -ExpectAbs/-ExpectHas and the acceptance table reads the set name, so a chain that only knows the write tag would grade an
+  # unnamed set and leave the identity rows empty. It finds the board itself, so it takes neither -Board nor -ConsoleLog.
+  $w = @('-Prefix', $Prefix, '-Set', $Set, '-SshPort', "$SshPort", '-WaitMinutes', "$WaitMinutes")
+  if ($ExpectAbs) { $w += @('-ExpectAbs', $ExpectAbs) }
+  if ($ExpectHas) { $w += @('-ExpectHas', $ExpectHas) }
+  if ($Audio) { $w += '-Audio' }
+  $rc = Run 'tooling\native\board-window-suite.ps1' $w
+}
+else {
+  $rc = Run 'tooling\native\overnight-suite.ps1' $suite
+}
+$sumargs = @('-Prefix', $Prefix)
+if ($Set) { $sumargs += @('-Set', $Set) }
+$record = Run 'tooling\native\acceptance-summary.ps1' $sumargs
 L ('record: logs\' + $Prefix + '-acceptance.md (suite exit=' + $rc + ', summary exit=' + $record + ')')
 
 if (-not $NoRun) {
