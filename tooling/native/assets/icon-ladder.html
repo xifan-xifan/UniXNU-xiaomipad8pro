@@ -1,0 +1,30 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>icon-ladder</title>
+<style>
+html,body{margin:0;padding:0;background:#000;overflow:hidden}
+#frame{position:fixed;left:0;top:0;right:0;bottom:0;background:#000;display:grid;
+       grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(3,1fr)}
+.m{position:absolute;width:24px;height:24px;z-index:9}
+#mR{left:0;top:0;background:#f00}
+#mB{right:0;bottom:0;background:#00f}
+.cell{position:relative;background:#000;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.lb{position:absolute;left:4px;top:2px;font:11px -apple-system,sans-serif;color:#6b6b6b}
+.p{width:64px;height:64px;background:#fff}
+svg{display:block}
+path{fill:#fff}
+.ic path{}
+</style></head><body><div id="frame">
+<i id="mR" class="m"></i><i id="mB" class="m"></i>
+<div class="cell"><span class="lb">1 control</span><div class="p"></div></div>
+<div class="cell"><span class="lb">2 div + svg36</span><div><svg width="36" height="36" viewBox="0 0 36 36"><path d="M6 4 L30 18 L6 32 Z"/></svg></div></div>
+<div class="cell"><span class="lb">3 span + svg36</span><span><svg width="36" height="36" viewBox="0 0 36 36"><path d="M6 4 L30 18 L6 32 Z"/></svg></span></div>
+<div class="cell"><span class="lb">4 span + circle</span><span><svg width="40" height="40" viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" fill="#fff"/></svg></span></div>
+<div class="cell"><span class="lb">5 span css-size svg</span><span><svg style="width:40px;height:40px" viewBox="0 0 36 36"><path d="M6 4 L30 18 L6 32 Z"/></svg></span></div>
+<div class="cell"><span class="lb">6 div css-size svg</span><div><svg style="width:40px;height:40px" viewBox="0 0 36 36"><path d="M6 4 L30 18 L6 32 Z"/></svg></div></div>
+<div class="cell"><span class="lb">7 span + png</span><span><img width="64" height="64" src="data:image/svg+xml;utf8,<svg xmlns=&quot;http://www.w3.org/2000/svg&quot; width=&quot;64&quot; height=&quot;64&quot;><rect width=&quot;64&quot; height=&quot;64&quot; fill=&quot;%23fff&quot;/></svg>"/></span></div>
+<div class="cell"><span class="lb">8 span + text</span><span style="font:40px -apple-system;color:#fff">Ag</span></div>
+<div class="cell"><span class="lb">9 span.inline+svg</span><span style="display:inline"><svg width="36" height="36" viewBox="0 0 36 36"><path d="M6 4 L30 18 L6 32 Z"/></svg></span></div>
+<div class="cell"><span class="lb">10 span+svg inline</span><span><svg style="display:inline" width="36" height="36" viewBox="0 0 36 36"><path d="M6 4 L30 18 L6 32 Z"/></svg></span></div>
+<div class="cell"><span class="lb">11 span+svg relative</span><span style="position:relative"><svg width="36" height="36" viewBox="0 0 36 36"><path d="M6 4 L30 18 L6 32 Z"/></svg></span></div>
+<div class="cell"><span class="lb">12 bili full</span><span style="display:inline-flex;align-items:center"><svg style="width:24px;height:24px" viewBox="0 0 1024 1024" class="ic"><path d="M170 114 L854 512 L170 910 Z" style="color:rgba(255,255,255,.8);fill:currentColor"/></svg></span></div>
+</div></body></html>
