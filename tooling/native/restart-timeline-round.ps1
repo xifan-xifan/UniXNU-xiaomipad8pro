@@ -36,7 +36,7 @@ function FindBoard {
   }
   return ''
 }
-function Ping([string]$addr) { return [bool](Test-Connection -ComputerName $addr -Count 1 -TimeoutSeconds 1 -Quiet -ErrorAction SilentlyContinue) }
+function Ping([string]$addr) { try { $p = New-Object System.Net.NetworkInformation.Ping; return $p.Send($addr, 1000).Status -eq [System.Net.NetworkInformation.IPStatus]::Success } catch { return $false } }
 function TcpOpen([string]$addr, [int]$port) {
   $c = New-Object Net.Sockets.TcpClient
   try { $r = $c.BeginConnect($addr, $port, $null, $null); return ($r.AsyncWaitHandle.WaitOne(900) -and $c.Connected) } catch { return $false } finally { $c.Close() }
