@@ -1,3 +1,28 @@
+## 2026-12-06 22:5x two translucent complaints, two different problems: the widget plate is missing supply, and the cold round stops waiting for a bite that cannot come
+
+- Panel shot taken without a hand on the tablet (`/usr/local/bin/gop-shot` over ssh, `out/shots/glass-desk1.png`, 3200x2136). The calendar plate is not a lost repaint: it carries ChronoCore's own placeholder art (dashed grid, circle with a minus), which is what the desktop
+  shows when a timeline never arrived.
+- Corrected a wrong conclusion of ours with a stock Mac: macOS 27.2.1 / 26B131 on `mac-lan` has the same `CoreServices` widget inventory
+  (`WidgetKit Simulator.app`, `WidgetRenderer_Activities.app`), no `CoreServices/Widgets`, and the same nine `chrono|fuse|widget`
+  PrivateFrameworks including `FuseBoardServices` and no `FuseBoard`. Apple ships no Default-domain `WidgetRenderer` on macOS either, so
+  "our system volume lacks the content host" was wrong: on macOS the widget's own `.appex` process is the host, and the tablet runs
+  eighteen of them but never `CalendarWidgetExtension`.
+- Where the chain stops: chronod waits 30 s on `LNFetchOptionsDefaultValueConnectionOperation` (`INCWidgetIntentProvider ... Failed to load
+  default values`, `LNConnectionErrorDomain Code=1014`) and then parks the widget with `Lazy refresh timer fired - no pending work`. On the
+  Mac that connection is answered by `/usr/libexec/seserviced`; on the tablet the binary, the LaunchAgent and the `gui/501` job are all
+  there with `active count = 0, state = not running`, and `launchctl kickstart gui/501/com.apple.seserviced` brings it up and keeps it up.
+  `tooling/native/widget-host-check.ps1` now reports that supply state and takes `-Fix` to start the job, restart chronod and ask again.
+  Written up in `docs/results-2026-12-06-the-widget-content-host-is-the-extension-itself-and-the-calendar-is-stuck-on-app-intents-defaults.md`.
+  Built, to be run: whether a live `seserviced` actually gets content onto the plate.
+- The bilibili controls are not that problem (WebKit content, no App Intents in the path). The blocker for grading them was the harness
+  losing its probe script through ssh + a nested `sh -c`: `-E` now also takes `@path`, new binary `21374b07e05265fa20889928a9689c4b8d2171751e37e9a017ea77f07d272215`
+  recorded in `artifacts/ARTIFACTS.md`, pushed as `e2cd995f`. The real-page verdict is the first leg to run when the board is free.
+- `ul141acc-cold2` in `door` mode spent its whole 1500 s waiting for a boot-guard bite that cannot come on a boot that reached healthy
+  (`sysctl machdep.piano_boot_guard` answers `healthy ... holders guard; 118 pings, longest gap 10.0 s`). The leg now reads that line and
+  closes in about 2 s with it as the reason (`607892cf`, verified on the tablet at 22:43). The suite is resumed with `detached` for cold2
+  and cold3 (`logs/ul141acc-resume.log`): cold2 PASS 22:47 (marker `d13746c5...`, boot 1796568385 after 1796568209), cold3 running, then
+  the two switch rounds, the device-side menu rounds and the dirty hard reset.
+
 ## 2026-12-06 22:1x the GPU sandbox was the door: one boot argument and the hidden seed copy, and Safari paints all 15 primitives
 
 - Installed set is now `ul141-gpuview.img` (`26069e64...`), `ul140-failover600.img` plus `sheng-gpu-addon=1` and nothing else: the k27

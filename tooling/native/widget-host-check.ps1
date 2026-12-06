@@ -1,16 +1,19 @@
-# Does a desktop widget have a content host, and does its content reach the panel? Ask in one line, with no hand on the tablet.
+# Does a desktop widget have content, and does that content reach the panel? Ask in one line, with no hand on the tablet.
 #
-# Why this exists as its own tool: two owner reports that looked like one glass bug are two different things. The Dock, the menu bar and
-# Finder's labels reach the panel, while the calendar widget shows ChronoCore's own placeholder (a dashed grid and a minus circle), which
-# is what the desktop shows when no WidgetRenderer is alive to rasterize a timeline (docs/results-2026-11-29-the-looping-picture-was-the-
-# desktop-widgets-cross-fading-forever.md saw pgrep -x WidgetRenderer at 0 and never closed it). The ink number next to the process count
-# keeps the two explanations apart: a host that is alive but paints nothing is a panel problem, a host that is absent is not.
+# Why the question had to be re-asked: the plate used to be read as a paint problem ("everything translucent is missing"). It is not -
+# what the desktop shows is ChronoCore's own placeholder art (a dashed grid and a circle with a minus), which is what appears when no
+# timeline ever arrived. And the earlier reading that WidgetRenderer is simply absent from our image was wrong as well: a stock Mac on
+# 27.2.1 carries the same CoreServices and PrivateFrameworks widget inventory and has no Default-domain WidgetRenderer either
+# (docs/results-2026-12-06-the-widget-content-host-is-the-extension-itself-and-the-calendar-is-stuck-on-app-intents-defaults.md).
+# On macOS the content host is the widget's own .appex process, so this tool counts that, asks the supply side (seserviced, which
+# answers chronod's App Intent default-value connection on the Mac), and grades the plate from the panel shot, not from a process name.
 #
-#   tooling/native/widget-host-check.ps1                      # count the hosts, shoot the desktop, grade the calendar plate
+#   tooling/native/widget-host-check.ps1                      # count the host, report the supply, shoot the plate, grade the ink
+#   tooling/native/widget-host-check.ps1 -Fix                 # also start seserviced, restart chronod, and ask again after -WaitS
 #   tooling/native/widget-host-check.ps1 -Rect 60,160,180,240 -InkFloor 4000
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Key = 'retained\backups\usb-dev-key\dev2',
       [string]$Tag = 'widgethost', [string]$Rect = '60,160,180,240', [int]$InkFloor = 4000,
-      [string]$OutDir = 'out\shots', [string]$Log = '')
+      [string]$OutDir = 'out\shots', [string]$Log = '', [switch]$Fix, [int]$WaitS = 75)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $UKH = '-oUserKnownHostsFile=' + $env:TEMP + '\piano-known-hosts'
@@ -19,20 +22,35 @@ $SSH = @('-n','-p',"$SshPort",'-i',$Key,'-o','StrictHostKeyChecking=no',$UKH,'-o
 if (-not $Log) { $Log = 'logs\' + $Tag + '-widget-host.log' }
 function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $Log -Value $line; $line }
 function SH([string]$c) { ((& ssh @SSH ('root@' + $Board) $c 2>&1) | ForEach-Object { "$_" }) }
+function Hosts { (SH 'printf "calendar=%s chronod=%s notify=%s seservice=%s\n" $(pgrep -x CalendarWidgetExtension | wc -l) $(pgrep -x chronod | wc -l) $(pgrep -x NotificationCenter | wc -l) $(pgrep -x seserviced | wc -l)') -join ' ' }
 if ((SH 'echo WH_UP') -notmatch 'WH_UP') { L 'FAIL: the board does not answer ssh'; exit 2 }
-$hosts = (SH 'printf "renderer=%s chronod=%s host=%s\n" $(pgrep -x WidgetRenderer | wc -l) $(pgrep -x chronod | wc -l) $(pgrep -x NotificationCenter | wc -l)') -join ' '
-L ('hosts: ' + $hosts.Trim())
+L ('hosts: ' + (Hosts).Trim())
+# The supply side. On the Mac the App Intent default values a widget timeline needs are answered by /usr/libexec/seserviced; the job
+# has never been spawned here, so an intent-backed timeline sits on a 30 s timeout and chronod parks the widget instead of retrying.
+$svc = ((SH 'launchctl print gui/501/com.apple.seserviced 2>/dev/null') -join "`n")
+$svcState = if ($svc -match '(?m)^\s*state = (.+)$') { $Matches[1].Trim() } else { 'not registered' }
+L ('supply: ' + ((SH 'ls -l /usr/libexec/seserviced 2>&1 | head -1') -join ' ').Trim() + '; launchd state=' + $svcState)
+if ($Fix) {
+  L ('supply: asked launchd for it: ' + (((SH 'launchctl kickstart gui/501/com.apple.seserviced 2>&1 | head -2; sleep 2') -join ' ').Trim() + ' | ' + (Hosts).Trim()))
+  L ('supply: gave chronod a reason to retry: ' + (((SH 'pkill -x chronod; sleep 3') -join ' ').Trim() + ' | ' + (Hosts).Trim()))
+  L ('supply: waiting ' + $WaitS + ' s for a timeline, an extension, and a repaint')
+  Start-Sleep -Seconds $WaitS
+  L ('hosts after the fix: ' + (Hosts).Trim())
+  $hosts = (Hosts)
+} else { $hosts = (Hosts) }
 if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory -Path $OutDir | Out-Null }
 $shot = Join-Path $OutDir ($Tag + '-desktop.png')
+if (Test-Path $shot) { Remove-Item $shot -Force }
 $remote = '/tmp/' + $Tag + '.png'
-L ('shot: ' + ((SH ('/usr/local/bin/gop-shot ' + $remote)) -join ' '))
-& scp -i $Key -P $SshPort -o StrictHostKeyChecking=no -oUserKnownHostsFile=$KH ('root@' + $Board + ':' + $remote) $shot 2>&1 | Out-Null
+L ('shot: ' + ((SH ('/usr/local/bin/gop-shot ' + $remote + ' 2>&1 | head -1')) -join ' '))
+& scp -i $Key -P $SshPort -o StrictHostKeyChecking=no -oUserKnownHostsFile=$KH -o LogLevel=ERROR ('root@' + $Board + ':' + $remote) $shot 2>&1 | Out-Null
 if (-not (Test-Path $shot)) { L 'FAIL: no panel shot'; exit 5 }
 $ink = (& python tooling\native\widget-ink.py $shot --rect $Rect 2>&1) -join ' '
 L ('ink in ' + $Rect + ': ' + $ink)
-$renderer = ($hosts -match 'renderer=\s*0') -eq $false
+$cal = '0'
+if ($hosts -match 'calendar=\s*(\d+)') { $cal = $Matches[1] }
 $hasink = ([regex]::Match($ink, 'ink[^0-9]*(\d+)').Groups[1].Value)
 if (-not $hasink) { $hasink = '0' }
-if (-not $renderer) { L 'verdict: NO CONTENT HOST - WidgetRenderer is not running, so the plate can only show ChronoCore placeholder art' }
-elseif ([int]$hasink -lt $InkFloor) { L ('verdict: host alive, ink ' + $hasink + ' under ' + $InkFloor + ' - the content is painted somewhere and does not reach the panel') }
-else { L ('verdict: host alive and ink ' + $hasink + ' - the widget content is on the panel') }
+if ($cal -eq '0') { L 'verdict: NO SUPPLY - CalendarWidgetExtension is not running, so the plate can only show ChronoCore placeholder art (the extension itself is the content host on macOS)' }
+elseif ([int]$hasink -lt $InkFloor) { L ('verdict: extension alive, ink ' + $hasink + ' under ' + $InkFloor + ' - the content is produced somewhere and does not reach the panel') }
+else { L ('verdict: extension alive and ink ' + $hasink + ' - the widget content is on the panel') }
