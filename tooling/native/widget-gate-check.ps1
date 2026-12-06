@@ -7,6 +7,8 @@
 # from placeholder.store reload successes, counts the rejections, and names the placed families.
 # Control, a stock MacBook Pro on 27.2.1 (ssh mac-lan, sudo log show --last 3h): TS_OK 2, REJECT 0, BLOCKED 0, PKFAIL 0.
 # A board boot (4h window) reads: TS_OK 0, PS_OK 303, REJECT 18, BLOCKED 18, PKFAIL 56.
+# The gate has a cause, and it is in the same log: KB1 asks the iOS keybag whether it unlocked this boot. Board: false, KB2 unknown, KB3 ClassD.
+# Control Mac (27.2.1): true, inGracePeriod, ClassA. An entry whose widget asks for data protection stays blocked until that flips.
 # See docs/results-2026-12-07-the-three-desktop-plates-are-blocked-in-chronod-before-the-provider-is-ever-asked.md.
 #
 #   tooling/native/widget-gate-check.ps1                 # last 5 minutes; restart chronod if nothing was added in them
@@ -39,7 +41,7 @@ function RunGate([int]$win) {
   $text = $text.Replace('__WIN__', "$win" + 'm').Replace('__SUDO__', $SUDO)
   [IO.File]::WriteAllText($local, $text)
   $null = (& scp @SCPA $local ($DEST + ':' + $tmp) 2>&1)
-  $o = ((SH ('sh ' + $tmp)) | Where-Object { $_ -match '^(LINES|ADDS|BLOCKED|RELOADSTATE|REJECT|TS_OK|PS_OK|PKFAIL|HOSTS|PLACED) ' }) -join "`n"
+  $o = ((SH ('sh ' + $tmp)) | Where-Object { $_ -match '^(LINES|ADDS|BLOCKED|RELOADSTATE|REJECT|TS_OK|PS_OK|PKFAIL|HOSTS|KB1|KB2|KB3|PLACED) ' }) -join "`n"
   foreach ($l in ($o -split "`n")) { if ($l.Trim()) { L $l.Trim() | Out-Null } }
   return $o
 }
@@ -55,6 +57,8 @@ if (([int]$bl -gt 0) -and ([int]$rj -gt 0) -and ([int]$ts -eq 0)) {
   L ('verdict: BLOCKED AT THE GATE - ' + $bl + ' entries marked blocked, ' + $rj + ' initial reloads rejected, ' + $ps + ' placeholder reload successes against ' + $ts + ' timeline reload successes, so the provider is never asked and the plate cannot show anything but placeholder art')
 } elseif ([int]$ts -gt 0) {
   L ('verdict: THE GATE IS OPEN - ' + $ts + ' timeline reloads succeeded in this window, blocked ' + $bl + ', rejected ' + $rj)
+} elseif ([int]$bl -gt 0) {
+  L ('verdict: BLOCKED WITH A CAUSE - ' + $bl + ' entries blocked while the keybag says ' + (Num $out 'KB1') + ' / ' + (Num $out 'KB2') + ' / ' + (Num $out 'KB3') + '; a stock Mac reads true / inGracePeriod / ClassA and its timeline reloads succeed')
 } else {
   L ('verdict: nothing to read in this window - rerun with -Minutes covering the boot; placeholder successes ' + $ps + ', sqlite primary-key failures ' + $pk)
 }

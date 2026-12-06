@@ -13,4 +13,7 @@ echo "TS_OK $(grep 'Reload success' "$D/chrono.log" | grep -c 'timeline.store')"
 echo "PS_OK $(grep 'Reload success' "$D/chrono.log" | grep -c 'placeholder.store')"
 echo "PKFAIL $(grep -c 'extended error 787' "$D/chrono.log")"
 echo "HOSTS $(grep 'Updated - activated' "$D/chrono.log" | tail -1 | sed 's/.*configuration: //')"
+echo "KB1 $(grep "Has unlocked since boot" "$D/chrono.log" | tail -1 | cut -c1-125)"
+echo "KB2 $(grep "Transition: " "$D/chrono.log" | tail -1 | cut -c1-125)"
+echo "KB3 $(grep "Data protection level changed" "$D/chrono.log" | tail -1 | cut -c1-125)"
 awk '/^ +\[com\.apple\..*\]:$/{last=$0} /State: blocked/{sub(/^[ \t]+/,"",last); print "PLACED " last}' "$D/chrono.log" | sort -u
