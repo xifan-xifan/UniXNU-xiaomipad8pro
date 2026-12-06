@@ -16,10 +16,11 @@ $probe = (Get-Content (Join-Path $PSScriptRoot "stall-snapshot-probe.sh") -Raw).
 $tmp = Join-Path $env:TEMP "stall-probe.sh"
 [IO.File]::WriteAllText($tmp, $probe)
 Get-Content $tmp -Raw | & ssh -p $SshPort -i $key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=20 "root@$Board" "sh -s" 2>&1 | Set-Content (Join-Path $out "probe.txt")
+SshRemote "cd /Users/Shared && rm -f f-*.png frames.tgz" | Out-Null
 $loop = "cd /Users/Shared; i=1; while [ `$i -le $Frames ]; do /bin/rm -f f-`$i.png; /usr/local/bin/gop-shot /Users/Shared/f-`$i.png >/dev/null 2>&1; sleep 0.$DelayDs; i=`$((`$i+1)); done; ls /Users/Shared/f-*.png 2>/dev/null | wc -l"
 Write-Output ("frames: " + (SshRemote $loop))
 SshRemote "cd /Users/Shared && tar czf frames.tgz f-*.png 2>/dev/null" | Out-Null
-& scp -P $SshPort -i $key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR "root@$Board" ":/Users/Shared/frames.tgz" (Join-Path $out "frames.tgz") 2>&1 | Out-Null
+& scp -P $SshPort -i $key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR "root@${Board}:/Users/Shared/frames.tgz" (Join-Path $out "frames.tgz") 2>&1 | Out-Null
 SshRemote "cd /Users/Shared && rm -f f-*.png frames.tgz" | Out-Null
 $tgz = Join-Path $out "frames.tgz"
 if ((Get-Item $tgz -ErrorAction SilentlyContinue).Length -lt 1000) { Write-Output "no frames pulled"; exit 1 }
