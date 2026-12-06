@@ -85,8 +85,11 @@ older layout.
 
 One more thing was on the panel during the clock round and is worth knowing before any arm that clicks is trusted: a
 Safari privacy sheet, 设备并收集数据 with 不允许 / 允许, was up over the page (`out/shots/crop/clock-warm.png`). A
-modal like that swallows clicks, and nothing on this board can dismiss one without either a finger or a boot carrying
-`piano-touch-inject=1`.
+modal like that swallows clicks, and a scripted press cannot dismiss one: the injection argument is `ln=1`
+(package/PianoTouch/TouchInject.h, counted at PianoTouch.cpp:85) and `configs/daily-boot-args.json` forbids it in a
+daily profile precisely because a scripted frame driving the pointer stops every touch leg from measuring the glass -
+`daily-checks.ps1:160` voids its own axis verdict and `acceptance-summary.ps1:271` fails the record - so the installed
+line drops it. A modal like that needs the owner's finger, and so do the press-driven arms.
 
 ## 5. The acceptance queue was not running its legs
 

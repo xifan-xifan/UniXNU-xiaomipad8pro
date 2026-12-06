@@ -31,8 +31,13 @@
 - Next, in this order, once leg J frees the board: selector R1 over COM5 with no writes; if it passes, the `boot_a`
   write through `maint-session.py ... --selector-r1 BOOT_SHA ESP_SHA` per write-plan section 2.3 with the ESP hash taken
   from `maint-session ... map backup --dry-run` off the medium; then `device-switch-round.ps1` both directions twice and
-  a fresh `ul129acc` cold set. One hand-waiting item is on the glass: a Safari privacy sheet (设备并收集数据,
-  不允许/允许) is up and no software path can dismiss it without `piano-touch-inject=1` in the boot args.
+  a fresh `ul129acc` cold set. One hand-waiting item is on the glass: a Safari privacy sheet (设备并收集数据, 不允许/允许) is up over the page and a
+  scripted press cannot dismiss it. The injection argument is `ln=1` (package/PianoTouch/TouchInject.h), not anything
+  named piano-touch-inject, and `configs/daily-boot-args.json` forbids it in a daily profile on purpose - with a scripted
+  frame driving the pointer no touch leg measures the glass, `daily-checks.ps1:160` voids its own axis verdict and
+  `acceptance-summary.ps1:271` fails the record - so the installed line drops it. Scripted-press legs (the real-page bar
+  arm, the element-fullscreen press, the touch flip) therefore need the owner's finger or a diagnostic RAM line, and their
+  `missing` rows say that rather than pointing at a defect.
 
 ## 2026-12-06 23:2x three cold boots and two PC-side switch rounds pass on ul141; the tablet-decided switch fails for a reason that is already documented
 
