@@ -56,10 +56,21 @@ if (-not $board) { L 'no board carrying the expected set arrived inside the wind
 if (-not $SkipRestart) {
   # The leg every acceptance line is waiting behind: a restart asked for from a detached launchd job, timed stage by stage.
   Leg 'restart' 'restart-timeline-round.ps1' @('-Name', ($Prefix + 'rst'), '-SshPort', "$SshPort")
+  Leg 'normal-restart' 'normal-restart-round.ps1' @('-Tag', ($Prefix + 'nr'), '-Tries', '4', '-Board', $board, '-SshPort', "$SshPort", '-Witness')
+  $b2b = Board; if ($b2b) { $board = $b2b } else { L 'the board did not answer after the normal-restart leg; the remaining legs are skipped'; exit 3 }
   $b2 = Board; if ($b2) { $board = $b2 } else { L 'the board did not answer after the restart leg; the remaining legs are skipped'; exit 3 }
 }
 if (-not $SkipAcceptance) {
   Leg 'acceptance' 'acceptance-rounds.ps1' @('-Prefix', $Prefix, '-Note', $(if ($Set) { $Set } else { $Prefix }))
+  # The owner's acceptance names the switch taken on the tablet itself, so the chain runs that round trip too
+  # (the selector's SDAM boot flag, applied and read back by the kext; the macos entry carries piano-bootflag-write=1).
+  Leg 'switch-device' 'device-switch-round.ps1' @('-Direction', 'android', '-Tag', ($Prefix + 'dv1'), '-WriteMarker', ($Prefix + '-dv1-android'), '-Board', $board)
+  Leg 'switch-device-back' 'device-switch-round.ps1' @('-Direction', 'macos', '-Tag', ($Prefix + 'dv1'), '-ReadMarker', ($Prefix + '-dv1-android'), '-Board', $board)
+  $b3 = Board; if ($b3) { $board = $b3 } else { L 'the board did not answer after the device switch round trip; the remaining legs are skipped'; exit 3 }
+  # A rewritten boot_a comes back slot-successful:a no with five retries, and the legs after this one still need that budget.
+  Leg 'slot-rearm' 'slot-rearm.ps1' @('-Board', $board, '-SshPort', "$SshPort")
+  Leg 'hard-reset' 'hard-reset-round.ps1' @('-Marker', ($Prefix + 'hard1'), '-Dirty', '-Board', $board, '-SshPort', "$SshPort")
+  $b4 = Board; if ($b4) { $board = $b4 } else { L 'the board did not answer after the hard-reset leg; the remaining legs are skipped'; exit 3 }
 }
 # Daily items, in the order that costs the least when one of them needs the owner in front of the glass.
 Leg 'gpu' 'gpu-load-probe.ps1' @('-Seconds', '60', '-Board', $board, '-SshPort', "$SshPort", '-Run', '/System/Library/CoreServices/ScreenSaverEngine.app', '-OutJson', (Join-Path $D ('logs\' + $Prefix + '-gpu.json')))
