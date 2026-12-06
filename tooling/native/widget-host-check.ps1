@@ -32,6 +32,9 @@ $svcState = if ($svc -match '(?m)^\s*state = (.+)$') { $Matches[1].Trim() } else
 L ('supply: ' + ((SH 'ls -l /usr/libexec/seserviced 2>&1 | head -1') -join ' ').Trim() + '; launchd state=' + $svcState)
 if ($Fix) {
   L ('supply: asked launchd for it: ' + (((SH 'launchctl kickstart gui/501/com.apple.seserviced 2>&1 | head -2; sleep 2') -join ' ').Trim() + ' | ' + (Hosts).Trim()))
+  $mach = ((SH 'launchctl print gui/501/com.apple.seserviced 2>/dev/null | grep -i -A2 mach') -join ' ') -replace '\s+', ' '
+  if ($mach.Length -gt 220) { $mach = $mach.Substring(0, 220) }
+  L ('supply: the job advertises:' + $mach)
   L ('supply: gave chronod a reason to retry: ' + (((SH 'pkill -x chronod; sleep 3') -join ' ').Trim() + ' | ' + (Hosts).Trim()))
   L ('supply: waiting ' + $WaitS + ' s for a timeline, an extension, and a repaint')
   Start-Sleep -Seconds $WaitS
@@ -45,6 +48,9 @@ $remote = '/tmp/' + $Tag + '.png'
 L ('shot: ' + ((SH ('/usr/local/bin/gop-shot ' + $remote + ' 2>&1 | head -1')) -join ' '))
 & scp -i $Key -P $SshPort -o StrictHostKeyChecking=no -oUserKnownHostsFile=$KH -o LogLevel=ERROR ('root@' + $Board + ':' + $remote) $shot 2>&1 | Out-Null
 if (-not (Test-Path $shot)) { L 'FAIL: no panel shot'; exit 5 }
+# What a plate with no content measured on this unit: the placeholder's own dashed grid scored ink 2367 in the default rectangle
+# (out/shots/glass-desk1.png at 22:32), so -InkFloor 4000 sits above the placeholder and below drawn content, which the tool's own
+# docstring puts in the thousands. Re-measure this if the plate art ever changes.
 $ink = (& python tooling\native\widget-ink.py $shot --rect $Rect 2>&1) -join ' '
 L ('ink in ' + $Rect + ': ' + $ink)
 $cal = '0'
