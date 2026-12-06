@@ -46,6 +46,20 @@ function Rescue([string]$why) {
   return ''
 }
 L ('=== chain ' + $Prefix + ' for set ' + $Set + ', waiting up to ' + $WaitMinutes + ' min for the board')
+function Ask-Args([string]$b) {
+  # kern.bootargs is the legacy 1024-byte field and drops the ADT tail (docs/boot-args-length.md), so a knob that sits past
+  # byte 1024 cannot be seen there even while it is in force - which is what graded the board up to now as the wrong set.
+  # The device tree keeps that tail whole under piano-boot-args-<profile>, so the two views are stitched into the one line
+  # the board actually runs: the sysctl view up to where the tail starts, then the whole tail.
+  $view = (Ask $b 'sysctl -n kern.bootargs').Trim()
+  $tail = (Ask $b 'ioreg -l -w 0 | grep -m1 "piano-boot-args" | sed ''s/.*<"//; s/">$//''').Trim()
+  if (-not $tail) { return $view }
+  $mark = $tail.Substring(0, [Math]::Min(48, $tail.Length))
+  $at = $view.IndexOf($mark)
+  if ($at -lt 0) { return ($view + ' ' + $tail) }
+  return ($view.Substring(0, $at).TrimEnd() + ' ' + $tail)
+}
+
 $want = @($ExpectAbs -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $have = @($ExpectHas -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $deadline = (Get-Date).AddMinutes($WaitMinutes)
@@ -56,7 +70,7 @@ while ((Get-Date) -lt $deadline) {
     # Both halves matter: the arguments the kernel was handed and the reason word the boot guard is keeping.
     # `piano-boot-guard: ... (kept: piano-reset-to)` is a direct witness that the old line is still installed, even where the
     # argument itself would be hidden in the ADT tail.
-    $args_ = (Ask $b 'sysctl -n kern.bootargs machdep.piano_boot_guard').Trim()
+    $args_ = ((Ask-Args $b) + "`n" + (Ask $b 'sysctl -n machdep.piano_boot_guard').Trim()).Trim()
     if ($args_) {
       $bad = @($want | Where-Object { $args_ -match [regex]::Escape($_) })
       $missing = @($have | Where-Object { $args_ -notmatch [regex]::Escape($_) })
@@ -71,7 +85,7 @@ if ($Set -and (Test-Path ('out\persistent\' + $Set + '.json'))) {
   # live-args-match.py takes a record and a captured kern.bootargs; called with nothing it prints its usage line and
   # returns 2, so the chain used to log a usage string as its argument evidence.
   $lf = 'logs\' + $Prefix + '-live-args.txt'
-  [IO.File]::WriteAllText((Join-Path $D $lf), (Ask $board 'sysctl -n kern.bootargs').Trim())
+  [IO.File]::WriteAllText((Join-Path $D $lf), (Ask-Args $board))
   (& D:\python3\python.exe 'tooling\k273\live-args-match.py' ('out\persistent\' + $Set + '.json') $lf 2>&1 | Out-String) -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 12 | ForEach-Object { L ('  args: ' + $_.Trim()) }
 } else { L 'live args: no -Set record to compare against, so the running line is left unchecked' }
 # Whether a fix is on the unit at all is asked of the unit rather than of the build log, because a leg that measures a
