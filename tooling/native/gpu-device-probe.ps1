@@ -10,7 +10,15 @@ Set-Location (Join-Path $PSScriptRoot '..\..')
 function Str($b) { ($b | ForEach-Object { "$_" }) -join ' ' }
 function Board($c) { Str (& ssh -n -p $SshPort -i $Key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "root@$Board" $c 2>&1) }
 $BIN = '/Users/Shared/piano-metal-devices'
-if ((Board "test -x $BIN && echo yes") -notmatch 'yes') { Write-Output 'gpu devices: REFUSE - /Users/Shared/piano-metal-devices is not on the board (build tooling/native/piano-metal-devices.m on the Mac and copy it to /Users/Shared)'; exit 3 }
+if ((Board "test -x $BIN && echo yes") -notmatch 'yes') {
+  # Stage it the way the axis page is staged: the reader is built on the Mac, its bytes are recorded in
+  # artifacts/ARTIFACTS.md, and the Windows copy under out\native-tools is what goes onto the board.
+  if (-not (Test-Path 'out\native-tools\piano-metal-devices')) { Write-Output 'gpu devices: REFUSE - no out\native-tools\piano-metal-devices to stage (build it on the Mac and scp the bytes here)'; exit 3 }
+  $stage = ((& scp -P $SshPort -i $Key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=12 'out\native-tools\piano-metal-devices' ("root@" + $Board + ":/Users/Shared/") 2>&1) | Out-String)
+  Write-Output ('staging: ' + (($stage -replace '\s+', ' ').Trim()))
+  Board ("chmod 755 " + $BIN) | Out-Null
+}
+if ((Board "test -x $BIN && echo yes") -notmatch 'yes') { Write-Output 'gpu devices: REFUSE - the tool is still not executable on the board after staging'; exit 3 }
 $out = Board "launchctl asuser 501 $BIN"
 $rc = $LASTEXITCODE
 $lines = @($out -split "`r?`n" | Where-Object { $_.Trim() })
