@@ -1,3 +1,10 @@
+## 2026-12-06 11:2x 板窗前先跑一遍判分器，把三条没有生产者表和两条镜像表补上
+
+- 做法：不碰板子，直接 `acceptance-summary.ps1 -Prefix ul137acc -Set ul137-switcher` 干跑，57 行里 55 行没绿（板子没跑过，正常）。然后把 OPEN 提示里点名的工具名和链里（board-window-suite + acceptance-rounds + daily-checks）真正调用的脚本取交集求差，差出来两个没有生产者的行：`set-carriers.ps1`（installed set identity 那一族）和 `touch-flip-check.ps1`（就是业主两次点名要的"这块玻璃装反了、Y 该反着解"那一行）。两条腿已经按 resume-and-accept / overnight-suite 里的现成调用形状加进 `board-window-suite.ps1`：carriers 在参数核对之后、flip 在两次 tap 窗口之前（翻转那一行是驱动自己答的，不需要人上手）。
+- 还有两行是"关于镜像"而不是"关于某次启动"的，等板子纯属浪费：`logs\<Stem>*-flash.log` 里的 `image carrier ` 与 `daily-args: ` 两族行。esp-write-round 确实会打，但它的 log 挂在看守的 tag `ul137` 下，而表用的是窗口 tag `ul137acc`（`$Stem` 取的就是最短的那个前缀），所以永远对不上。现在窗口自己先把 `check-image-carriers.py` 和 `check-daily-args.py` 跑在 `out\persistent\<Set>.img/.json` 上再写自己的 log。当场跑的结果：九条 carrier 全 CARRIED（`console-reset-door` 第一次落在 0x906f7a5，和上一节自己扫出来的 151,451,557 是同一个位置），daily-args `PASS`。表的 OPEN 从 55 掉到 53，绿的就是这两行。
+- 一个会咬人的坑：PowerShell 变量名不区分大小写，我在新块里写的 `$d` 把脚本开头 `$D`（仓库根）覆盖了，后面所有 `Join-Path $D` 全废；已改名 `$dar` 并在注释里写明原因。
+- 链需要重启才会读到新脚本（pid 103448 已经跑在旧文本上），已用同参数重挂。
+
 ## 2026-12-06 11:0x Mac 上 git 卡死的真因：macOS 系统代理 git 不读，直连 443 又不通
 
 - 现象：`ssh mac-lan` 本身 0.35 s 回，但任何 `git fetch` 都不返回。量下来 `curl https://github.com` 无论 -4 -6 都是 000，`nc 20.247.166.64 443` 直接 no，而 `scutil --proxy` 写着 HTTPEnable=1、HTTPProxy=127.0.0.1、HTTPSPort=1087。127.0.0.1:1087 和 1080 都在听，走代理 `curl -x http://127.0.0.1:1087` 拿 200。也就是说这台 Mac 出 github 必须走那个本地代理，而 curl 和 git 在非登录 ssh 会话里都不会读 macOS 的系统代理设置，于是 git 去连一个被堵的直连，就挂在那里。

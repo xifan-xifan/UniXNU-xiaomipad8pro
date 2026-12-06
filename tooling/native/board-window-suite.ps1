@@ -74,6 +74,27 @@ if ($Set -and (Test-Path ('out\persistent\' + $Set + '.json'))) {
   [IO.File]::WriteAllText((Join-Path $D $lf), (Ask $board 'sysctl -n kern.bootargs').Trim())
   (& D:\python3\python.exe 'tooling\k273\live-args-match.py' ('out\persistent\' + $Set + '.json') $lf 2>&1 | Out-String) -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 12 | ForEach-Object { L ('  args: ' + $_.Trim()) }
 } else { L 'live args: no -Set record to compare against, so the running line is left unchecked' }
+# Whether a fix is on the unit at all is asked of the unit rather than of the build log, because a leg that measures a
+# driver which never got the code grades as a failed fix - the ul49 rule. set-carriers writes logs/<prefix>-carriers*,
+# which is where the set-identity rows read their evidence, and a board window had no producer for them at all.
+Leg 'carriers' 'set-carriers.ps1' @('-Tag', ($Prefix + '-carriers'), '-SshPort', "$SshPort", '-Board', $board, '-Key', $KEY)
+# The image is graded before the cable too, and under this window-s tag: esp-write-round runs the same scan and refuses
+# on a MISSING, but its log lands under the guard-s tag, so the table-s own row stayed unstampable. The line a
+# MISSING prints is what acceptance-summary reads, so the scan-s own output is written through untouched.
+if ($Set -and (Test-Path ('out\persistent\' + $Set + '.img'))) {
+  $ic = (& D:\python3\python.exe 'tooling\k273\check-image-carriers.py' ('out\persistent\' + $Set + '.img') 2>&1) -join "`r`n"
+  # The approved argument set travels with the build record, and the writer logs its verdict as one daily-args: line
+  # before it writes, so the table can grade a dropped knob. The same one line goes here for the image this window grades.
+  $dj = 'daily-args: no build record beside the image, not checked'
+  if (Test-Path ('out\persistent\' + $Set + '.json')) {
+    # Not $d: PowerShell names are case-insensitive, and $D is this script-s repo root, used by every Join-Path below.
+    $dar = (& D:\python3\python.exe 'tooling\k273\check-daily-args.py' ('out\persistent\' + $Set + '.json') 2>&1)
+    $dj = 'daily-args: ' + (($dar | Select-Object -Last 1))
+  }
+  [IO.File]::WriteAllText((Join-Path $D ('logs\' + $Prefix + '-flash.log')), ($ic + "`r`n" + $dj + "`r`n"))
+  $icmiss = @(($ic -split "`r`n") | Where-Object { $_ -match ': MISSING ' })
+  L ('image carriers: ' + $(if ($icmiss) { ($icmiss.Count + ' MISSING: ' + (($icmiss | Select-Object -First 2) -join ' ;; ')) } else { 'all entries carried in ' + $Set + '.img' }) + ' ;; ' + $dj)
+} else { L 'image carriers: no out\persistent\<Set>.img to grade' }
 # Every macOS boot spends one ABL slot retry, and this chain asks for a dozen of them: the budget is refreshed before the
 # restart legs and again after four of them, the way resume-and-accept does it (docs/results-2026-12-03-the-a-b-retry-budget-
 # ran-out-mid-chain-and-only-a-host-refresh-opens-the-door.md).
@@ -109,6 +130,9 @@ Leg 'fullscreen-audio' 'fullscreen-audio-round.ps1' @('-Board', $board, '-SshPor
 Leg 'glass-ab' 'fullscreen-leg.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', ($Prefix + '-glass'), '-GlassAB')
 Leg 'fence-ab' 'fullscreen-leg.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', ($Prefix + '-fence'), '-FenceAB')
 if ($Audio) { Leg 'audio' 'daytime-audio-legs.ps1' @('-Prefix', $Prefix, '-Anytime') }
+# The row the owner asked for twice - is this boot decoding the glass the way this unit is mounted. The driver answers
+# that on its own, so it runs before the tap windows, which need a hand on the panel.
+Leg 'touch-flip' 'touch-flip-check.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Key', $KEY, '-Tag', $Prefix)
 Leg 'touch-axis' 'touch-axis-probe.ps1' @('-Board', $board, '-Judge', '-Axis', 'ud', '-Tag', $Prefix, '-Seconds', '70', '-Note', $(if ($Set) { $Set } else { $Prefix }))
 Leg 'touch-axis-lr' 'touch-axis-probe.ps1' @('-Board', $board, '-Judge', '-Axis', 'lr', '-Tag', ($Prefix + 'lr'), '-Seconds', '70', '-Note', $(if ($Set) { $Set } else { $Prefix }))
 # Several table rows are graded out of logs/<prefix>-daily.log - the Data read-back line with lba= and generation=, the
