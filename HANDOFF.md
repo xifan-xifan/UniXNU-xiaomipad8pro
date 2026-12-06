@@ -1,4 +1,22 @@
-﻿## 2026-12-07 02:5x dp2 build host stood up; a derived-cache deletion that was really one aliased copy, and the recovery
+## 2026-12-07 03:0x dp2 build: the pianoPkg series is fixed, the UniXNU series and the k27 baseline are not reproducible from public pins
+
+- Fixed and pushed: `firmware/patches/0008` re-cut onto `piano-uefi 31545f9` and `0007` set aside as obsolete there (`9fc0c325`), so
+  `setup-mu.sh` now clears the pianoPkg stage it used to die in. Evidence and the porting rule:
+  [results-2026-12-07-the-pianopkg-series-meets-the-pinned-piano-uefi.md](docs/results-2026-12-07-the-pianopkg-series-meets-the-pinned-piano-uefi.md).
+- Blocked, with evidence in [results-2026-12-07-what-the-dp2-pins-reproduce-on-a-clean-host.md](docs/results-2026-12-07-what-the-dp2-pins-reproduce-on-a-clean-host.md):
+  (1) `firmware/patches/unixnu/0010-0012` do not apply at the pinned `UniXNU d830d23b`, and `0010`'s pre-image blob `5224243` is in no
+  commit of `UniXNU/UniXNU` (1839 commits, all refs) - so the FD needs the UniXNU revision the dp2 reference build used;
+  (2) the 27.3 relink needs a k27 baseline whose `patches/xnu-12377` applies; it does not take Apple tag `xnu-12377.121.6`
+  (`ac9718f`) at `0001-their-21-patches` (`make_symbol_aliasing.sh:34`, `config/MASTER:328`), and our old tree is a third variant.
+- Still true and reusable: pins 28/28 materialised, the 27.3 Apple inputs verified pin-for-pin, `kernel-k27-0066-native.macho` rebuilt
+  in `~/Codex/k27-tree` tonight, dp2-main switched onto branch `dp2-line` = the fork's `main`, and the Mac's stale local `main`
+  contributes nothing the fork lacks.
+- Next: ask upstream for the two bases (UniXNU commit for `0010-0012`; the Apple revision behind `patches/xnu-12377`) and, while that is
+  open, build and host-test the dp2 `package/*` drivers and kext set, which does not need either kernel rebuild; the installed FD and
+  kernel keep working, so the acceptance ledger can run against a driver-level dp2 update without pretending the kernel line is done.
+- Disk: 28 GiB free on the Mac; a from-source kernel needs the cleanup of `~/Codex/upstream-tip/out/{persistent,root-shim}` decided first,
+  and that decision follows the inode check recorded in the section below.
+## 2026-12-07 02:5x dp2 build host stood up; a derived-cache deletion that was really one aliased copy, and the recovery
 
 - Mac build host for dp2 is live: `~/Codex/dp2-main` (merged main `aca3432b`), brew nasm/mtoc/acpica installed, `~/.config/piano/env` supplies
   `PIANO_K27_TREE=~/Codex/k27-tree` (the baseline series 0001-0054 the dp2 patch files apply onto) and the Novatek firmware dir; check-host reads
@@ -278,6 +296,7 @@
 
 
 - 详见 `docs/results-2026-12-06-group-alpha-is-what-disappears-element-opacity-masks-and-blend-isolation-reach-the-panel-as-nothing.md`。
+
 
 
 
