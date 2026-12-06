@@ -1,3 +1,13 @@
+## 2026-12-06 09:4x ul136 已就位，看守与验收链都挂上了；板子还停在原地，只差一次长按
+
+- 校验：`out\persistent\ul136-panicreset.img` 本机 SHA `eac13b6bb780e9c845f186eed9f15c24ff2e59b28ed223601146fb4ec5afadf6`，与 Mac 产物一致；`check-daily-args` PASS，`panic-reset-during-restart`（`0xe392b9e`）与 `kernel-writer-door`（`0x906f6ad`）都 CARRIED。
+- 看守已换：ul135 那个（pid 144828）停了，现在是 `flash-on-arrival -Esp out\persistent\ul136-panicreset.img -Expect eac13b6b... -Tag ul136 -Minutes 1440`（pid 129420，`logs\ul136-arrival.log`）。`capture-com.ps1 -Resident`（pid 148324）没动，所以复位的字节一定抓得到。
+- 验收链已提前挂上，不需要人再点：`board-window-suite.ps1 -Prefix ul136acc -Set ul136-panicreset -ExpectAbs piano-reset-to,piano-restart-failover-panic -ExpectHas piano-panic-reset-ms -WaitMinutes 600 -Audio`（pid 30132，`logs\ul136acc-chain.log`）。它只认 ul136 的 `macos` 参数（`tail` 里 `piano-panic-reset-ms` 在、`piano-reset-to` 不在，逐条量过），刷完自己开跑 restart 腿、三轮冷启动、两轮切换、GPU、overlay、全屏/音频、触摸、summary。音频腿带 `-Anytime`，业主已把静音窗口撤了。
+- `artifacts/ARTIFACTS.md` 补齐内核 0087 `1c8806db…`、KC `0f5b6232…`、ul136 `eac13b6b…`（`ff0380d2`）。
+- 触摸轴那一行找到真因：judge 问 System Events 要 Safari 的窗口标题，没有 Safari 窗口就 -1719，所以那一行永远盖不了章——不是 `piano-axis-title.applescript` 缺文件（它一直被 scp 上去，115 B）。`f4a67881` 改成读 `/Users/Shared/piano-pointer` 里 WindowServer 自己动过的指针，用两段时间窗分别问两个边（watch 输出没有时钟，所以靠"什么时候问的"分边），300 px 下限；老路留在 `-Via title`，套件的 touch 腿改成跑 `-Judge`。
+- Mac 已用 bundle 跟到 `f4a67881`（`git bundle create` 的 tip 必须写 `HEAD`，给裸 SHA 会 `Refusing to create empty bundle`；顺手删了 Mac 上 `/tmp/sync-1206b.bundle` 那个旧包，它让一次 fetch 误报 `Already up to date`）。
+- 唯一出口仍是实体长按（电源+音量下 ~15 s）：08:5x 的取证是三个 COM 口控制传输全 ERROR_GEN_FAILURE、ARP Unreachable，而内核侧那扇门要靠主机发控制传输去敲，敲门的路正是已经死掉的那条。所以 ul136 之前这一次停车必须人手解；ul136 之后的停车才是它自己解（0087：重启途中的 panic 走 `piano_psci_reset()`）。
+
 ## 2026-12-06 08:5x 板子判死为停车态，ul135 已在制：内核 0086 编好，KC 正在打包
 
 - 判读（原文证据齐）：`docs/results-2026-12-06-the-third-reset-left-the-board-deaf-and-it-is-the-park-with-even-the-control-endpoint-gone.md`。要点：设备仍枚举、三个 COM 口的控制传输全部 ERROR_GEN_FAILURE、ARP Unreachable、主机侧提权才能复位这台 composite。唯一出口是一次长按（电源+音量下 ~15 s）。看守 `flash-on-arrival -Esp out\persistent\ul134-stackshot.img -Expect eef05ab8... -Tag ul134 -Minutes 240`（pid 143668，`logs\ul134-arrival.log`）与 `capture-com.ps1 -Resident`（pid 148324）都在跑；别起第二个写手。
