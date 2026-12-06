@@ -5,6 +5,8 @@ param([Parameter(Mandatory=$true)][string]$Prefix, [string]$Set = '', [string]$O
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $D
+# A log the runner is still writing is not a broken record: read what you can and move on.
+function Read-Safe([string]$path) { try { [IO.File]::ReadAllText($path) } catch { '' } }
 . (Join-Path $PSScriptRoot 'video-path.ps1')   # the decoder row below grades the words the round wrote
 . (Join-Path $PSScriptRoot 'flip-rate-ab.ps1')   # and this one grades the presentation path of the same round
 $Prefixes = @($Prefix -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -36,7 +38,9 @@ $row = [string[]]@()
 function ParkLine($filter, [string]$round) {
   $open = '(?s)### round ' + $Alt + [regex]::Escape($round) + '.*?### round ' + $Alt + [regex]::Escape($round) + '(PASS|FAIL)'
   foreach ($f in @(Get-ChildItem -Path $filter -ErrorAction SilentlyContinue)) {
-    $m = [regex]::Match([IO.File]::ReadAllText($f.FullName), $open)
+    $txt = ''
+    try { $txt = [IO.File]::ReadAllText($f.FullName) } catch { continue }   # the runner still holds its own redirect open
+    $m = [regex]::Match($txt, $open)
     if (-not $m.Success) { continue }
     $p = [regex]::Match($m.Value, '(?m)^.*slot: refreshing because.*$')
     if ($p.Success) { return ($f.Name + ': ' + ($p.Value -replace '\s+', ' ').Trim()) }
@@ -110,7 +114,7 @@ if ($chLed.Count) {
   if ($chHits.Count -eq 0) {
     Add 'command channel during the pass' 'missing' @('no channel ledger and no ssh refusal in ' + @(Get-ChildItem -Path ('logs\' + $Stem + '*.log') -ErrorAction SilentlyContinue).Count + ' control logs: this pass predates the per-step probe')
   } else {
-    Add 'command channel during the pass' 'FAIL' (@($chHits.Count + ' ssh refusals' + $chSpan) + @($chHits | Select-Object -First 2 | ForEach-Object { $_[0] + ' ' + $_[1] }))
+    Add 'command channel during the pass' 'FAIL' (("$($chHits.Count) ssh refusals$chSpan") + @($chHits | Select-Object -First 2 | ForEach-Object { $_[0] + ' ' + $_[1] }))
   }
 }
 # Installed-set identity: boot_a pin seen in the switch legs, Data store binding from the daily pass.
@@ -204,14 +208,16 @@ foreach ($n in @('-sw1-android', '-sw1-macos', '-sw2-android', '-sw2-macos')) {
   $to = if ($n -like '*android') { 'HyperOS' } else { 'macOS' }
   Add ('switch to ' + $to + ' from the PC (' + $Prefixes[0] + $n + ')') 'missing' @('no logs\switch-rounds\*-' + $Prefixes[0] + $n + '-*.md; overnight-suite runs two round trips with switch-round.ps1')
 }
-foreach ($d in @(@('android', 'HyperOS'), @('macos', 'macOS'))) {
-  $dirn = $d[0]
+# Not $d: PowerShell names are case-insensitive, and a loop variable called $d wipes the repo root in $D - which is how the
+  # skin-feed row reported no captures at all while four of them sat in logs\usb-console (2026-12-06 23:2x).
+foreach ($dvPair in @(@('android', 'HyperOS'), @('macos', 'macOS'))) {
+  $dirn = $dvPair[0]
   # Not $row: that is the accumulator Add() appends to, and naming a loop variable after it wipes every row added so far.
-  $dvRow = 'switch to ' + $d[1] + ' on the tablet menu'
+  $dvRow = 'switch to ' + $dvPair[1] + ' on the tablet menu'
   $dvs = @(Get-ChildItem ('logs\device-switch-*-' + $dirn + '-*.log') -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $Alt })
   if (-not $dvs) { Add $dvRow 'missing' @('run tooling/native/device-switch-round.ps1 -Direction ' + $dirn + ' -Tag ' + $Prefixes[0] + 'dv1 (overnight-suite runs one round trip)'); continue }
   $dvf = $dvs | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-  $dvt2 = [IO.File]::ReadAllText($dvf.FullName)
+  $dvt2 = (Read-Safe $dvf.FullName)
   $dvbad = ([regex]::Matches($dvt2, 'FAIL:')).Count
   $dvdone = ($dvt2 -match '\| done')
   $dvstate = if ($dvdone -and $dvbad -eq 0) { 'PASS' } elseif ($dvbad) { 'FAIL' } else { 'missing' }
@@ -225,7 +231,7 @@ foreach ($d in @(@('android', 'HyperOS'), @('macos', 'macOS'))) {
     # come back with the same digest after HyperOS has had the tablet.
     $wsrc = @($dvs | Where-Object { $_.Name -match '-android-' } | Sort-Object LastWriteTime -Descending)
     $wrote = @()
-    if ($wsrc) { $wrote = @([regex]::Matches([IO.File]::ReadAllText($wsrc[0].FullName), '(?m)^.*marker written: ([0-9a-f]{32}).*$') | ForEach-Object { $_.Groups[1].Value }) }
+    if ($wsrc) { $wrote = @([regex]::Matches((Read-Safe $wsrc[0].FullName), '(?m)^.*marker written: ([0-9a-f]{32}).*$') | ForEach-Object { $_.Groups[1].Value }) }
     $back = @([regex]::Matches($dvt2, '(?m)^.*read back .*?: ([0-9a-f]{32}).*$') | ForEach-Object { $_.Groups[1].Value })
     if ($wrote -and $back) {
       $dvstate = if ($wrote[-1] -eq $back[-1]) { 'PASS' } else { 'FAIL' }
@@ -369,7 +375,7 @@ $adcstall = @()
 if ($adcc.Count -gt 0) { $adcstall = @(Select-String -Path $adcc.FullName -Pattern 'adc: no phase change for' -ErrorAction SilentlyContinue | ForEach-Object { $_.Filename + ': ' + $_.Line.Trim() }) }
 if ($adcstall.Count -gt 0) { Add 'the skin feed kept rounding all boot' 'see quotes' $adcstall }
 elseif ($adcc.Count -gt 0) { Add 'the skin feed kept rounding all boot' 'PASS' @('no stall line in ' + $adcc.Count + ' captures from this set; only a kernel from acd24c7a on can print it, so a set older than that passes for the wrong reason') }
-else { Add 'the skin feed kept rounding all boot' 'missing' @('no ' + $Stem + '*-com.log capture: this boot never said anything about its ADC loop') }
+else { Add 'the skin feed kept rounding all boot' 'missing' @('no ' + $Stem + '*-com.log under ' + (Join-Path $D 'logs\usb-console') + '; looked from ' + (Get-Location).Path + '; ' + (Get-ChildItem -Path (Join-Path $D 'logs\usb-console') -EA SilentlyContinue).Count + ' files there): this boot never said anything about its ADC loop') }
 
 $rc = @(GrabFiles ('logs\' + $Stem + '*-daily.log') 'control alpha coverage: ')
 $rlast = $rc | Select-Object -Last 1

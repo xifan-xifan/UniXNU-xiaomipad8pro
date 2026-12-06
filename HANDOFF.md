@@ -1,3 +1,23 @@
+## 2026-12-06 23:2x three cold boots and two PC-side switch rounds pass on ul141; the tablet-decided switch fails for a reason that is already documented
+
+- ul141-gpuview acceptance so far: `cold1/2/3` PASS (marker MD5 read back, boot time advanced), and both PC-side round trips PASS in all
+  four legs (`logs/switch-rounds/1206-2254*`..`1206-2305*`, HyperOS still `OS3.0.309.0.WPYCNXM`, `slot a: successful=yes retry=6`).
+- `device-switch-ul141acc2dv1-android` FAILed at 23:14 (`HyperOS did not come up, the flag did not reach the selector`): the flag was
+  written and read back as `0xa1: default macOS, next boot once: Android`, and the board came back into macOS eight minutes later. This is
+  the condition recorded in `docs/results-2026-12-05-the-installed-boot_a-carries-no-selector-so-the-one-shot-flag-has-no-reader-and-the-switch-goes-through-the-pc-side-boot_a-swap.md`:
+  the installed `boot_a` (`df6d5a18...`) is the v6 persistent loader with BootShim + FD only, so the one-shot SDAM flag has no reader on the
+  device side. Making the tablet decide for itself means packing the selector into `boot_a`'s kernel field (`tooling/switch/pack-selector.py`)
+  plus the FD patch its menu actions need, and flashing that - a persistent write on the previously attempted `--selector-r1` gate, not a
+  leg that can be re-run.
+- Three bugs in the acceptance record itself, all fixed and host-tested: PowerShell names are case-insensitive, so the tablet-menu loop's
+  `$d` wiped the repo root in `$D` and the skin-feed row claimed there were no console captures while four were on disk (it reads PASS now);
+  a pass with any ssh refusal crashed on `$chHits.Count + ' ssh refusals'` (int + string converts the string); and `ReadAllText` threw on a
+  log the runner still holds open, which is why the record died mid-write at 23:1x.
+- A queue is wired to the acceptance runner and starts the moment the board is free: `daily-checks -Tag ul141daily2 -Fullscreen -FlipAB -Ramp`,
+  the real-page white-control verdict with the `@file` harness, the widget supply experiment (`seserviced` + chronod restart), the churn audio
+  arm, the GPU thermal feed, the carrier ledger, the touch flip, element fullscreen with both flip arms, the backdrop arm, and one more cold
+  boot so the restart-budget row quotes `kern.bootargs`.
+
 ## 2026-12-06 22:5x two translucent complaints, two different problems: the widget plate is missing supply, and the cold round stops waiting for a bite that cannot come
 
 - Panel shot taken without a hand on the tablet (`/usr/local/bin/gop-shot` over ssh, `out/shots/glass-desk1.png`, 3200x2136). The calendar plate is not a lost repaint: it carries ChronoCore's own placeholder art (dashed grid, circle with a minus), which is what the desktop
