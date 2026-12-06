@@ -48,7 +48,12 @@ call runs with -s SERIAL.
 """
 import argparse
 import errno
-import fcntl
+try:
+    import fcntl
+except ModuleNotFoundError:
+    # Windows has no fcntl, so the host-side read-backs go through the file cache and the session says so in its log.
+    # What a write step proves about the medium is read back by the tablet itself, and that path does not change.
+    fcntl = None
 import gzip
 import hashlib
 import http.server
@@ -73,6 +78,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common  # noqa: E402
 import localnet  # noqa: E402
 import unit_profile  # noqa: E402
+
+# A session log is full of tablet replies where a hex dump or a kernel console line held bytes that are not UTF-8, and
+# they arrive here already decoded to U+FFFD. Redirected on Windows, stdout defaults to the console codepage (cp936 on
+# this host), so printing one of those characters killed the session mid-step - after a map, before any write.
+if hasattr(sys.stdout, 'reconfigure'):
+    try:
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    except (ValueError, OSError):
+        pass
 
 D = common.DEVICE
 # PIANO_PERSIST_OUT: the out/persistent this session's images, records, installed.json and (by default) session/ live in. Default
@@ -425,7 +439,8 @@ def read_nocache(path, digest=None):
     DIGEST (a hashlib object) is fed them."""
     fd = os.open(path, os.O_RDONLY)
     try:
-        fcntl.fcntl(fd, fcntl.F_NOCACHE, 1)
+        if fcntl:
+            fcntl.fcntl(fd, fcntl.F_NOCACHE, 1)
         while chunk := os.read(fd, 4 * MiB):
             if digest is not None:
                 digest.update(chunk)
@@ -1034,7 +1049,8 @@ class Session:
         h = hashlib.sha256()
         fd = os.open(path, os.O_RDONLY)
         try:
-            fcntl.fcntl(fd, fcntl.F_NOCACHE, 1)
+            if fcntl:
+                fcntl.fcntl(fd, fcntl.F_NOCACHE, 1)
             while chunk := os.read(fd, 4 * MiB):
                 h.update(chunk)
         finally:
@@ -4184,7 +4200,8 @@ def range_sha_nocache(path, at, length):
     h, left = hashlib.sha256(), length
     fd = os.open(path, os.O_RDONLY)
     try:
-        fcntl.fcntl(fd, fcntl.F_NOCACHE, 1)
+        if fcntl:
+            fcntl.fcntl(fd, fcntl.F_NOCACHE, 1)
         os.lseek(fd, at, os.SEEK_SET)
         while left:
             chunk = os.read(fd, min(4 * MiB, left))
@@ -4457,10 +4474,18 @@ def main():
         if not a.dry_run:
             OUT.mkdir(parents=True, exist_ok=True)
             lock = (OUT / '.maint-session.lock').open('a')
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise Stop('another maintenance session is active in this output directory') from None
+            if fcntl:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise Stop('another maintenance session is active in this output directory') from None
+            else:
+                lock.seek(0)
+                if lock.read().strip() == 'active':
+                    raise Stop('another maintenance session is active in this output directory')
+                lock.truncate()
+                lock.write('active\n')
+                lock.flush()
         s = Session(a)
         s.log(f'== {time.strftime("%Y-%m-%d %H:%M:%S")} {"RUN" if s.execute else "DRY RUN"}: {" ".join(a.steps)}')
         s.log(f'  layout {a.layout.kind} ({layout_source})' +

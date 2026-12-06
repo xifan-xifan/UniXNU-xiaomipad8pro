@@ -4,7 +4,13 @@
 import argparse
 import base64
 import binascii
-import fcntl
+try:
+    import fcntl
+except ModuleNotFoundError:
+    # Windows has no fcntl: a read-back here goes through the file cache instead of around it, and there is no
+    # flock. Every guarded call checks this name, so the byte expectations stay the same on a host that has it.
+    fcntl = None
+
 import hashlib
 import json
 import math
@@ -142,7 +148,8 @@ def fetch(transport, source, destination, expected, timeout):
     checkpoint = part.with_name(part.name + '.resume')
     next_checkpoint = checkpoint.with_name(checkpoint.name + '.new')
     with part.open('a+b') as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if fcntl:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         stream.seek(0)
         offset, received = resume(stream, checkpoint, size, tablet_sha)
         print(f'fetch bytes={size} resume={offset} budget={seconds}s', file=sys.stderr)
@@ -167,7 +174,8 @@ def fetch(transport, source, destination, expected, timeout):
         if actual != tablet_sha:
             raise FetchError('complete received SHA-256 differs from tablet')
         with part.open('rb', buffering=0) as disk:
-            fcntl.fcntl(disk, F_NOCACHE, 1)
+            if fcntl:
+                fcntl.fcntl(disk, F_NOCACHE, 1)
             disk_hash = hashlib.sha256()
             for chunk in iter(lambda: disk.read(1 << 20), b''):
                 disk_hash.update(chunk)

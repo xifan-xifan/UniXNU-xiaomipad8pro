@@ -13,7 +13,13 @@
   test-persist.py [--keep DIR]
 """
 import argparse
-import fcntl
+try:
+    import fcntl
+except ModuleNotFoundError:
+    # Windows has no fcntl: a read-back here goes through the file cache instead of around it, and there is no
+    # flock. Every guarded call checks this name, so the byte expectations stay the same on a host that has it.
+    fcntl = None
+
 import hashlib
 import http.client
 import importlib.util
