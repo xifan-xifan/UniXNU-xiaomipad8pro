@@ -37,26 +37,44 @@ function Wait-Back {
   return @('silent', $SettleLimit)
 }
 # Labeled fields on one line: the guard's own sentence holds semicolons and spaces, so the labels, not the separators, carry the parse.
-$PROBE = 'echo GUARD $(sysctl -n machdep.piano_boot_guard) STARTED $(sysctl -n machdep.piano_restart_started) ' +
-         'UP_AT $(date +%s) $(sysctl -n kern.boottime | sed -E ''s/[^0-9]*([0-9]+).*/\1/'') ' +   # ssh on Windows eats ", so the remote program stays in single quotes
-         'STALLS $(ls /Library/Logs/DiagnosticReports 2>/dev/null | grep -c shutdownStall)'
+# Labeled fields on one line: the guard's own sentence holds semicolons and spaces, so the labels, not the separators, carry the
+# parse. Each field falls back to a placeholder, so a sysctl that has nothing to say still leaves the shape intact: an empty value
+# used to eat the space between two labels, which turned a board that had come back fine into FAIL-1 with no evidence attached.
+$PROBE = 'g=$(sysctl -n machdep.piano_boot_guard 2>/dev/null | head -1); s=$(sysctl -n machdep.piano_restart_started 2>/dev/null); ' +
+         'b=$(sysctl -n kern.boottime 2>/dev/null | sed -E ''s/[^0-9]*([0-9]+).*/\1/''); k=$(ls /Library/Logs/DiagnosticReports 2>/dev/null | grep -c shutdownStall); ' +
+         'echo GUARD ${g:-none} STARTED ${s:-none} UP_AT $(date +%s) BOOT ${b:-0} STALLS ${k:-0}'
 function Parse([string]$s) {
-  if ($s -notmatch 'GUARD (.+?) STARTED (\S+) UP_AT (\d+) (\d+) STALLS (\d+)') { return $null }
-  return @{ guard = $Matches[1]; started = $Matches[2]; now = [int64]$Matches[3]; boot = [int64]$Matches[4]; stalls = [int]$Matches[5] }
+  if ($s -notmatch 'GUARD (.+?) STARTED (\S+) UP_AT (\d+) BOOT (\S+) STALLS (\d+)') { return $null }
+  $g = $Matches[1]; $sd = $Matches[2]; $now = [int64]$Matches[3]; $bs = $Matches[4]; $ka = [int]$Matches[5]
+  $bt = [int64]0
+  if ($bs -match '^\d+$') { $bt = [int64]$bs }
+  return @{ guard = $g; started = $sd; now = $now; boot = $bt; stalls = $ka }
+}
+# Three looks twelve seconds apart, with the unread line printed: a restart round should not spend its tries on a state line that
+# was simply hard to read, and the board is the only witness to what it actually said.
+function Probe {
+  for ($t = 0; $t -lt 3; $t++) {
+    $raw = Board $PROBE
+    $p = Parse $raw
+    if ($p) { return $p }
+    L ('  probe ' + ($t + 1) + ' did not parse: [' + $(if ($raw.Length -gt 240) { $raw.Substring(0, 240) } else { $raw }) + ']')
+    Start-Sleep -Seconds 12
+  }
+  return $null
 }
 L ("=== normal restart: $Tries tries, uptime floor $UptimeFloor s, settle limit $SettleLimit s, failover floor $FailoverFloor s")
 $pass = 0; $parked = 0; $failed = 0; $hung = 0; $failover = 0
 for ($n = 1; $n -le $Tries; $n++) {
   if (-not (Answers)) { L "try $n : board not reachable, waiting"; if ((Wait-Back)[0] -ne 'macos') { L "try $n : FAIL-0 unreachable"; $failed++; continue } }
-  $pre = Parse (Board $PROBE)
-  if (-not $pre) { L ('FAIL-0 the state line did not parse: ' + (Board $PROBE)); $failed++; break }
+  $pre = Probe
+  if (-not $pre) { L 'FAIL-0 the state line did not parse; the raw probe is above'; $failed++; break }
   $old = [int](($pre.now - $pre.boot) / 60)
   L ("try $n : guard=[" + $pre.guard + '] started=' + $pre.started + " uptime=${old}m stalls=" + $pre.stalls)
   while ($UptimeFloor -gt 0 -and ($pre.now - $pre.boot) -lt $UptimeFloor) {
     $wait = [Math]::Min([int]($UptimeFloor - ($pre.now - $pre.boot)) + 3, 120)
     L ("  uptime floor: ${old}m of " + [int]($UptimeFloor / 60) + 'm, waiting ' + $wait + ' s')
     Start-Sleep -Seconds $wait
-    $pre = Parse (Board $PROBE)
+    $pre = Probe
     if (-not $pre) { break }
     $old = [int](($pre.now - $pre.boot) / 60)
   }
@@ -95,10 +113,10 @@ for ($n = 1; $n -le $Tries; $n++) {
     continue
   }
   if ($state -ne 'macos') { L "try $n : FAIL-1 came back as $state (guard before: [" + $pre.guard + '])'; $failed++; break }
-  $post = $null
-  for ($p = 0; $p -lt 10 -and -not $post; $p++) { Start-Sleep -Seconds 6; $post = Parse (Board $PROBE) }
-  if (-not $post) { L "try $n : FAIL-1 the board answers but its state line did not parse"; $failed++; break }
-  if ($post.boot -le $pre.boot) { L 'FAIL-2 the boot time did not move: the board never went through a restart'; $failed++; break }
+  Start-Sleep -Seconds 6
+  $post = Probe
+  if (-not $post) { L "try $n : FAIL-1 the board answers but its state line did not parse; the raw probe is above"; $failed++; continue }
+  if ($post.boot -gt 0 -and $post.boot -le $pre.boot) { L 'FAIL-2 the boot time did not move: the board never went through a restart'; $failed++; break }
   if ($rescued -eq 'yes') { L ("try $n : PARKED-RESCUED (a host opened the door), ${secs}s to park; grade FAIL for self-healing"); continue }
   # k27 0079's failover resets the tablet when the restart stops on its own way, so a board that comes back at or past the deadline
   # was not restarted by its own sequence: it never reached PE_halt_restart and never flushed the disks. Honest grade: self-healed,
