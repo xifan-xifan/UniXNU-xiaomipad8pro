@@ -5,7 +5,7 @@
 #   tooling/native/flash-on-arrival.ps1 -SelfTest     # grade the watcher with no wire, no board and no write
 param([string]$Esp = 'out\persistent\ul110-audioguard.img',
       [string]$Expect = '', [string]$Tag = 'arrival', [string]$Unit = '7ccdd855',
-      [int]$Minutes = 120, [switch]$SelfTest)
+      [int]$Minutes = 120, [string]$PstoreTag = '', [switch]$SelfTest)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $PS = 'C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -31,6 +31,12 @@ if ($SelfTest) {
   )
   $bad = 0
   foreach ($c in $cases) { $got = (Test-OnWire $c.wire); if ($got -ne $c.want) { $bad++; Write-Output ('watcher: FAIL on ' + ($c.wire -replace "`r`n", '/')) } }
+  # When a tag is asked for, the mailbox is read before the write: the boot that follows flashes into runs over the same
+  # ring (k27 0055 keeps it through the reset, the next kernel fills it again), so after the write there is nothing left
+  # of the boot that died. Order is the whole of the requirement, so the order is what is graded.
+  $src = Get-Content $PSCommandPath -Raw
+  $rd = $src.IndexOf('pstore-capture.ps1'); $wr = $src.IndexOf('esp-write-round.ps1 -ESP')
+  if ($rd -lt 0 -or $wr -lt 0 -or $rd -gt $wr) { $bad++; Write-Output 'watcher: FAIL the pstore read is not ahead of the ESP write' }
   if ($bad) { Write-Output ('selftest: FAIL - ' + $bad + ' wrong verdict(s)'); exit 1 }
   Write-Output ('selftest: PASS - ' + $cases.Count + ' wire samples'); exit 0
 }
@@ -54,6 +60,14 @@ while ((Get-Date) -lt $until) {
   Start-Sleep -Seconds 15
 }
 if (-not $onWire) { L 'the unit never came onto the wire: nothing was written'; exit 4 }
+if ($PstoreTag) {
+  # A park already costs one hand on the buttons, so that forced fastboot entry has to buy the evidence as well: the dead
+  # boot's console lives in no-map RAM (k27 0055) until the next kernel starts writing over it. A board whose ABL does not
+  # answer oem dump is flashed anyway - the read is a chance, not a gate.
+  L ('reading the pstore mailbox as ' + $PstoreTag + ' before the write')
+  & $PS -NoProfile -ExecutionPolicy Bypass -File tooling\native\pstore-capture.ps1 -Unit $Unit -Tag $PstoreTag -WaitSeconds 20 2>&1 |
+    ForEach-Object { L ('  pstore: ' + $_) }
+}
 L ('the unit is in fastboot: writing ' + (Split-Path $Esp -Leaf))
 & $PS -NoProfile -ExecutionPolicy Bypass -File tooling\native\esp-write-round.ps1 -ESP $EspLeaf -Expect $Expect -Tag $Tag -FromAbl 2>&1 |
   ForEach-Object { Add-Content -Path $log -Value ('    ' + ($_ -replace '\s+', ' ')) }
