@@ -153,6 +153,9 @@ if (-not $SkipAcceptance) {
 Leg 'gpu' 'gpu-load-probe.ps1' @('-Seconds', '60', '-Board', $board, '-SshPort', "$SshPort", '-Run', '/System/Library/CoreServices/ScreenSaverEngine.app', '-OutJson', (Join-Path $D ('logs\' + $Prefix + '-gpu.json')))
 Leg 'gpu-devices' 'gpu-device-probe.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', $Prefix, '-OutJson', (Join-Path $D ('logs\' + $Prefix + '-gpudev.json')))
 Leg 'overlay' 'overlay-controls-check.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', ($Prefix + 'ovl'), '-Fullscreen', '-GlassOff')
+# The pair below asks for two restarts of its own, so the slot budget is refilled first for the same reason the restart legs
+# ask for it: an A/B that runs out of retries mid-way leaves the board in fastboot and the window is over.
+Leg 'slot-rearm-glass' 'slot-rearm.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Key', $KEY)
 # Does the content of a translucent panel reach the panel at all? The owner's report of 2026-12-06 is native chrome, not a web
 # page: the desktop's frosted calendar shows its plate and its day grid and no day numbers (out/shots/glass-1206-1415.png, graded
 # by tooling/native/widget-ink.py). The arm is Turnip 0007's framebuffer-fetch flush through /private/var/ngpu/debug/tu-debug,
