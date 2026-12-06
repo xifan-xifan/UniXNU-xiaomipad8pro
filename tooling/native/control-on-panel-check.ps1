@@ -149,6 +149,24 @@ foreach ($a in $attempts) {
 L ('phases: ' + $shown.Count + ' shown shot(s), ' + $hidden.Count + ' hidden shot(s) of ' + $attempts.Count + ' taken')
 Restore-Flip
 if ($shown.Count -lt 1 -or $hidden.Count -lt 1) { L 'verdict: FAIL - the burst did not cover both phases, so the panel cannot be graded this round'; exit 1 }
+# The boxes have to come from the same pass as the shots. bilibili reflows its player between the two passes (a trial
+# popup, a resize, the 16:9 letterbox settling at a different height), and a box carried over from the older layout
+# lands beside the bar: there it grades a patch of page that cannot move, so the control reads as missing while its
+# neighbours, which happen to sit over the moving video, read as arriving. That is what produced the first FAIL.
+$geoLine = (($runTxt -split "`n") | Where-Object { $_ -match 'BTN \S+ css=' } | Sort-Object { ([regex]::Matches($_, 'BTN \S+ css=')).Count } -Descending | Select-Object -First 1)
+$geoView = (($runTxt -split "`n") | Where-Object { $_ -match 'fs: view backing' } | Select-Object -Last 1)
+if ($geoLine -and $geoView -and $geoLine.Contains($name)) {
+  $btns2 = @{}
+  foreach ($m in [regex]::Matches($geoLine, 'BTN (\S+) css=([0-9]+,[0-9]+,[0-9]+x[0-9]+)')) { $btns2[$m.Groups[1].Value] = $m.Groups[2].Value }
+  if ($btns2.ContainsKey($name)) {
+    if ($btns2[$name] -ne $css) { L ('geometry: the graded pass reflowed the page: ' + $name + ' ' + $css + ' -> ' + $btns2[$name] + ' among ' + $btns2.Count + ' controls') }
+    $css = $btns2[$name]
+    $peers = (@($btns2.Keys | Where-Object { $_ -ne $name } | ForEach-Object { $btns2[$_] }) -join ';')
+    $viewArgs = ($geoView -replace '.*fs: view backing ', '') -replace ' at [0-9.]+.*', ''
+  }
+} else {
+  L 'geometry: the graded pass never reported the named control, so the layout-pass boxes stand and a reflow would show as a control that does not move'
+}
 $grade = Str (& python 'tooling\native\control-box.py' '--view' $viewArgs '--css' $css '--peers' $peers '--shown' ($shown | Select-Object -First 4) '--hidden' ($hidden | Select-Object -First 4) 2>&1)
 L ('control box: ' + $name + ' css ' + $css + '; peers ' + (@($peers -split ';').Count) + ' box(es)')
 foreach ($ln in ($grade -split "`n")) { if ($ln.Trim()) { L ('  ' + $ln) } }
