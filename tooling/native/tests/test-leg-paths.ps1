@@ -23,4 +23,12 @@ if (-not $gpu.Contains([char]36 + 'out = BoardRaw ')) { throw 'the device probe 
 
 $splitopt = @(Get-ChildItem tooling\native -Filter *.ps1 | Where-Object { [IO.File]::ReadAllText($_.FullName).Contains('UserKnownHostsFile=(') })
 if ($splitopt.Count) { throw ('an scp option argument is built with a parenthesised expression, which PowerShell passes as three arguments: ' + (($splitopt | ForEach-Object { $_.Name }) -join ', ')) }
+# The same family bites a remote leg: `SH 'text' + $n + ' more'` is argument mode, not an expression,
+# so the function binds only the first quoted chunk and the rest is passed as separate arguments. On
+# ink-host-check.ps1 that silently cut the settle sleep, and the panel was shot before the app had
+# drawn - which reads as "our probe is invisible" instead of "the leg never waited".
+$argmode = @(Get-ChildItem tooling\native -Filter *.ps1 | Where-Object {
+  [regex]::IsMatch([IO.File]::ReadAllText($_.FullName), "(?m)\b(?:SH|Board|BoardRaw|Str) '(?:[^']|'')+'\s*\+") })
+if ($argmode.Count) { throw ('a leg concatenates onto a bare quoted argument, which PowerShell passes as separate arguments: ' + (($argmode | ForEach-Object { $_.Name }) -join ', ')) }
+
 Write-Output 'leg paths: all checks passed'
