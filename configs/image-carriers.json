@@ -20,6 +20,13 @@
   ],
   "reported": [
     {
+      "id": "panic-reset-during-restart",
+      "needle": "PSCI SYSTEM_RESET returned: spinning as before",
+      "commit": "dbeed289",
+      "source": "osfmk/arm64/machine_routines.c piano_panic_reset_here, called from osfmk/kern/debug.c panic_spin_forever (patches/k27/0087)",
+      "answers": "a panic inside a restart that spun for ten minutes with the console printing and nothing reachable - the three parks of 12-06 03:04, 12-05 16:31, 12-06 07:49"
+    },
+    {
       "id": "kernel-writer-door",
       "needle": "written by the kernel (ABL fastboot after this reset)",
       "commit": "a092cc7a",

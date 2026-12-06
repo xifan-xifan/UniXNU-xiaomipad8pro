@@ -84,11 +84,11 @@ image_ids = {e["id"] for e in REQUIRED + SPEC.get("reported", [])}
 check("every board-side carrier has an image-side needle", board_ids and board_ids <= image_ids,
       "missing from configs/image-carriers.json: " + ", ".join(sorted(board_ids - image_ids)))
 # Some ids name a line that only prints when its defect happens, so a healthy boot cannot be asked about them and a board
-# carrier would cry wolf: for those the bytes are the proof, and they are exempt by name. Two belong to a restart (the console
-# reset's watchdog door and reboot_kernel's arm line), one to a stalled ADC (the stall line only prints once the loop has been
-# quiet for three periods, and the acceptance row reads the captures for it). A required daily fix may never be exempt, and
-# that is graded here too.
-restart_only = {"restart-arm-trace", "console-reset-door"}
+# carrier would cry wolf: for those the bytes are the proof, and they are exempt by name. Four belong to a restart (the console
+# reset's watchdog door, reboot_kernel's arm line, the door's kernel-side reason write, and the panic reset that only fires when
+# a restart is panicking), one to a stalled ADC (the stall line only prints once the loop has been quiet for three periods, and
+# the acceptance row reads the captures for it). A required daily fix may never be exempt, and that is graded here too.
+restart_only = {"restart-arm-trace", "console-reset-door", "kernel-writer-door", "panic-reset-during-restart"}
 silent_until_needed = {"adc-stall-line"}
 exempt = restart_only | silent_until_needed
 check("no image-side id the board never grades", image_ids - board_ids <= exempt,
