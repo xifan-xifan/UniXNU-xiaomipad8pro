@@ -4,7 +4,7 @@
   function t(b) { return Math.round(b.x) + ',' + Math.round(b.y) + ',' + Math.round(b.w) + 'x' + Math.round(b.h); }
   var btns = document.querySelectorAll('.bpx-player-ctrl-btn');
   var out = [], band = null;
-  for (var i = 0; i < btns.length && i < 8; i++) {
+  for (var i = 0; i < btns.length && i < 16; i++) {
     var s = getComputedStyle(btns[i]), b = r(btns[i]);
     if (b.w < 2 || b.h < 2) continue;
     if (!band) { band = { x: b.x, y: b.y, w: b.w, h: b.h }; }
