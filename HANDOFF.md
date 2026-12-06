@@ -1,3 +1,20 @@
+﻿## 2026-12-07 01:1x the icon family lands to the quantum, the ladder gained the SVG-at-alpha cells, and two probe pages disqualified themselves
+
+- New leg `icon01` PASS: `ink-ladder-check.ps1 -Page tooling\native\assets\icon-ladder.html -Spec "control,...,bili full" -Cols 4 -Rows 3 -InkFloor 300`
+  grades the exact bilibili control mechanisms (span wrapper, CSS-sized `svg viewBox`, `path fill=currentColor` at .8) on a static page:
+  all twelve cells reach the panel, every .8 cell measures 204 = 0.8x255 (`logs/icon01-ink-ladder.log`). The tool now takes
+  `-Page/-Spec/-Cols/-Rows/-InkFloor`; defaults unchanged; `tests/test-leg-paths.ps1` green.
+- The `opacity:.6` leaf and `mask-image` cells that `ink-ladder02` recorded at ink 0 paint fine on the installed line now
+  (153, 255) - that fast-path family is closed by the set this board runs, and the ladder will say so on every future boot.
+- Self-detection: the first two rounds missing cells were the probe grading itself - the label CSS `.cell span{position:absolute}`
+  grabbed the probe wrapper spans (text inside a span also "vanished"). Asset fixed to a `.lb` label class. A desktop gop-shot
+  needs Safari closed first: the restored tab replays the trial clip and gop-shot refuses moving frames by design.
+- Plate re-shot (`logs/alpha-desk-0903.png`): placeholder art on the panel under working vibrancy - unchanged, supply row stays
+  (PlugInKit never launches the appex). Glass effects are out as a cause for both symptoms.
+- The live-page check is now the only open half of the controls row: scripted press legs cannot raise the bar on this line and the
+  unlogged page swaps its controls for the login wall at 30 s, so the row waits on the owner reopening bilibili on this boot.
+  Written up in `docs/results-2026-12-07-the-web-icon-family-fits-and-two-of-its-three-first-fails-were-the-page-grading-itself.md`.
+
 ## 2026-12-07 00:4x the panel is measured fresh and alpha-exact, the real-page arm is disqualified, and the queue that never ran is running
 
 - Translucency is not the defect, now twice over. `daily-checks -Ramp` graded twelve shots of the page's own alpha ramp:
