@@ -1,0 +1,19 @@
+﻿# Can a leg that was never invoked still show up as an evidence row? The flip A/B has reported
+# "missing ... only 0 did" in every acceptance round from ul102 to ul137 for two harness reasons:
+# tooling/native/daily-checks.ps1 read the arm's verdict from 'logs' + $fTag (a file in the working
+# directory, not in logs\), and one edit split the invocation itself across two lines ("& tooling" /
+# "ative\control-on-panel-check.ps1"), so neither arm ever ran. Both read as absent evidence instead
+# of a broken harness, which is the failure this pins.
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tooling/native/tests/test-leg-paths.ps1
+$ErrorActionPreference = 'Stop'
+Set-Location (Join-Path $PSScriptRoot '..\..\..')
+$dc = [IO.File]::ReadAllText('tooling\native\daily-checks.ps1')
+$cop = [IO.File]::ReadAllText('tooling\native\control-on-panel-check.ps1')
+$read = "'logs\' + `$fTag + '-ctlpanel.log'"
+if (-not $dc.Contains($read)) { throw 'the daily leg reads the flip verdict from a path that logs\ is not part of' }
+$write = '$log = "logs\$Tag-ctlpanel.log"'
+if (-not $cop.Contains($write)) { throw 'the board leg no longer writes its log under logs\, so the arm has nothing to read' }
+if ($dc.Contains('& tooling' + [char]10 + 'ative')) { throw 'a leg is invoked through a path split across two lines' }
+$split = @(Get-ChildItem tooling\native -Filter *.ps1 | Where-Object { [regex]::IsMatch([IO.File]::ReadAllText($_.FullName), '(?m)^ *& tooling\r?$') })
+if ($split.Count) { throw ('invocation split across lines in ' + (($split | ForEach-Object { $_.Name }) -join ', ')) }
+Write-Output 'leg paths: all checks passed'

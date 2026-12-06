@@ -540,10 +540,9 @@ if ($Mse) {
 if ($FlipAB) {
   foreach ($arm in @(@('flipped', 1), @('copied', 0))) {
     $fTag = $Tag + '-ctlf-' + $arm[1]
-    $fLog = 'logs' + $fTag + '-ctlpanel.log'
+    $fLog = 'logs\' + $fTag + '-ctlpanel.log'
     Remove-Item $fLog -ErrorAction SilentlyContinue
-    & tooling
-ative\control-on-panel-check.ps1 -Board $Board -SshPort $SshPort -Tag $fTag -Fullscreen -FlipLossless $arm[1] | Out-Null
+    & tooling\native\control-on-panel-check.ps1 -Board $Board -SshPort $SshPort -Tag $fTag -Fullscreen -FlipLossless $arm[1] | Out-Null
     $bs = ((Get-Content $fLog -ErrorAction SilentlyContinue | Select-String -Pattern 'bar on the panel: ' | Select-Object -Last 1) -join '')
     $fl = ((Get-Content $fLog -ErrorAction SilentlyContinue | Select-String -Pattern 'flip counters at the end: ' | Select-Object -Last 1) -join '')
     $fs = 'UNKNOWN'; if ($bs -match 'bar on the panel: PASS') { $fs = 'PASS' } elseif ($bs -match 'bar on the panel: FAIL') { $fs = 'FAIL' }
