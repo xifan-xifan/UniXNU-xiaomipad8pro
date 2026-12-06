@@ -64,3 +64,26 @@ table names, and that is the input still missing for a dp2 kernel: the tree's `p
   `[pin."xnu"]`; the `K27_BUILD_ROOT` path in `tooling/kernel/build-kernel.py` therefore cannot run for anyone but the author.
   Exporting `PIANO_K27_TREE` avoids that path entirely, which is what `~/.config/piano/env` alone does not do (it assigns without
   exporting, and the dispatch in `tooling/k273/prepare-k27-tree.sh` reads the exported value).
+
+## Measured at 03:0x — how far the dp2 kernel series gets on the tree we already have
+
+Three probes, each on a copy-on-write clone of `~/Codex/k27-tree` so the source tree stayed untouched
+(`/Users/zhangqi/Codex/k27-probe{,2,3}`, logs `/tmp/series-probe{,2,3}.log`). Each step tries
+`git apply --reverse --check` first, so a patch our tree already carries is reported `ALREADY` rather than double-applied.
+
+| Probe | Series | Result |
+|---|---|---|
+| above the tree top | `patches/k273` + `patches/k27` 0067-0129 | 43 in, 10 fail: 0081, 0083, 0085, 0086 restart-word, 0086 sleep-rpmh, 0087 panic-reset, 0087 sleep-rpmh, 0088 sleep-sched, 0097 persistent-halt-trace, 0098 previous-console-tail |
+| below the tree top | `patches/k27` up to 0066 | 6 already present, 3 applied, 6 fail: 0053, 0055, 0060, 0061, 0062, 0063 |
+| repair attempt | whole series, reverse-applying the historic revision our tree actually holds before re-applying the current one | `PORTED 0`, `UNPORTED 27`: no historic revision of those files reverse-applies, and after the first failure the rest cascade |
+
+What this settles: the tree is a third variant on sixteen patches (six below the top, ten above), and no older committed form of
+them reverse-applies, so patch-by-patch reconciliation is not the way. The kernel line needs the clean base, and that base is
+itself a pinned input the repository does not ship: `tooling/repro/k27-baseline-patches.json` (the manifest
+`inputs.baseline_pin()` reads for the ordered 0001-0049 series and its `upstream_commit`) is absent, alongside
+`tooling/kernel/xnu.json` and `[pin."xnu"]`. With those three, `tooling/kernel/build-kernel.py` can materialise the source,
+`patch_plan()` can order the series, and the dp2 kernel stops depending on any author-side checkout.
+
+Still open on the clean base, running as `/tmp/base_reject.sh` (log `/tmp/base-reject.log`): how many hunks of the pinned entry
+tree's `patches/xnu-12377` 0001-0054 the verified Apple `xnu-12377.121.6` source actually needs, patch by patch. Its first
+failure is `0001-their-21-patches` at `bsd/sys/make_symbol_aliasing.sh:34` and `config/MASTER:328`.
