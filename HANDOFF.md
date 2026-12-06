@@ -1,4 +1,22 @@
-﻿## 2026-12-07 01:1x the icon family lands to the quantum, the ladder gained the SVG-at-alpha cells, and two probe pages disqualified themselves
+﻿## 2026-12-07 01:2x the quiet legs run on the recovered boot: the flip row closes, the thermal feed is real, and the ledger learns to read the last run
+
+- The board is back on the installed line on its own (bootflag 0, PianoTouch active); no writes were involved. The resident console recovered with it
+  (`logs/usb-console/resident/com-1207-0113.log`); a duplicate supervisor started last night was stopped after confirming the old tree owns the ports.
+- Touch flip row PASSES with the instrument fixed: the orientation line reaches only the serial console (on-board unified log carries 0 kernel matches
+  on a boot the capture recorded in full), so `touch-flip-check.ps1` now reads the resident capture first (`ul141-flipcheck.log` 01:24:33 PASS, Y 1 / X 0,
+  as this BOE glass is mounted). `acceptance-summary.ps1` grades that row on the last run, not on every stale FAIL in the file system.
+- Thermal feed row PASSES (`ul141b2-thermalfeed.log`): rounds 190->284 over 470 s, 466 LV rows since boot+120 s, none hard-limited. It needs `-Console`
+  pointed at the resident capture; the cold-round capture it picked by default predates the boot.
+- Widget row re-graded on this boot: `hosts: calendar=0 chronod=1 notify=1 seservice=1` and plate ink 2348 = placeholder - NO SUPPLY stands, and the
+  supply probe itself was fixed (Windows OpenSSH drops the remote quotes, so its printf printed `%s`; hosts are now counted one ssh word at a time).
+- The switch rows were a naming miss, not a gap: ul141acc2 ran both PC round trips green (`1206-225444..230038-to-macos`, target checks PASS);
+  read the ledger with `-Prefix "ul141,ul141acc,ul141acc2,ul141-gpuview"`. Open rows now: 31.
+- Morning queue (09:00 window or the owners standing offer of audio): `fullscreen-audio-round -Tag ul141 -NowAudio` (D died only on the hour guard),
+  `fullscreen-leg`, the two overlay arms with `-Audio`, the streamed-clip arm (`-Mse`), `element-fullscreen-round -FlipAB`. The press-driven arms
+  (real page bar, element fullscreen presses) still need the owner finger or a diagnostic RAM line; the selector re-pack is the unattended path there.
+- Owner check owed from the icon work: does bilibili still hide its white controls on this boot (30 s trial window), and does the 自动 label sit visible?
+
+## 2026-12-07 01:1x the icon family lands to the quantum, the ladder gained the SVG-at-alpha cells, and two probe pages disqualified themselves
 
 - New leg `icon01` PASS: `ink-ladder-check.ps1 -Page tooling\native\assets\icon-ladder.html -Spec "control,...,bili full" -Cols 4 -Rows 3 -InkFloor 300`
   grades the exact bilibili control mechanisms (span wrapper, CSS-sized `svg viewBox`, `path fill=currentColor` at .8) on a static page:

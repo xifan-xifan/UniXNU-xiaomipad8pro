@@ -1,4 +1,4 @@
-# Build the acceptance record for one installed set out of the logs the legs already wrote, so the requirement table is
+﻿# Build the acceptance record for one installed set out of the logs the legs already wrote, so the requirement table is
 # produced from evidence rather than from memory. Read-only: it opens logs and writes one markdown file.
 #   tooling/native/acceptance-summary.ps1 -Prefix ul39 [-Set ul39-120] [-Out logs\ul39-acceptance.md]
 param([Parameter(Mandatory=$true)][string]$Prefix, [string]$Set = '', [string]$Out = '', [switch]$RequireGreen)
@@ -292,8 +292,11 @@ Add 'touch axes match the picture (ud and lr, on the configured flip)' $astate (
 # finger row above, but "the touch is upside down again" - which the owner has reported three times - becomes a named FAIL here
 # without anyone standing at the panel.
 $fc = GrabFiles ('logs\' + $Stem + '*-flipcheck.log') 'FLIPCHECK: (PASS|FAIL)'
-$fcf = @($fc | Where-Object { $_ -match 'FLIPCHECK: FAIL' })
-if ($fcf) { Add 'the glass decodes Y reversed, as this unit is mounted' 'FAIL' (@($fcf) + @($fc | Select-Object -Last 1)) }
+# The last run of the check grades this row, not every FAIL the file system remembers: the instrument itself was fixed
+# on 2026-12-07 (the orientation line never reached the on-board unified log, so every boot read FAIL), and a row that
+# held the old FAILs forever would report the instrument, not the glass.
+$fcLast = ($fc | Select-Object -Last 1)
+if ($fcLast -match 'FLIPCHECK: FAIL') { Add 'the glass decodes Y reversed, as this unit is mounted' 'FAIL' @($fcLast) }
 elseif ($fc) { Add 'the glass decodes Y reversed, as this unit is mounted' 'PASS' ($fc | Select-Object -Last 2) }
 else { Add 'the glass decodes Y reversed, as this unit is mounted' 'missing' @('run tooling/native/touch-flip-check.ps1 -Tag ' + $Prefixes[0]) }
 # Whether the driver got to the glass at all. The stage line is the machine-readable half of the touch row: a collection linked
