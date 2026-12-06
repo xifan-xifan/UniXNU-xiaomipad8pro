@@ -14,6 +14,18 @@ if (-not $Prefixes.Count) { $Prefixes = @($Prefix) }
 # The legs are named per group (ul42colds, ul42hard, ul42sw2) while one record covers a whole installed set, so a record may
 # span them: the shortest stem picks the files up and an alternation picks the verdict lines out of them.
 $Stem = ($Prefixes | Sort-Object Length | Select-Object -First 1)
+# One installed set accumulates log families: the pass that installed it names its legs after the set (ul141-*) while a
+# later rerun names them after its own prefix (ul144-*). Reading only the shortest stem pinned the record to one family and
+# every row the other family had already measured came up missing, so a stem is dropped only when a shorter prefix of the
+# same record already globs it, and the surviving stems are all read.
+$Stems = @($Prefixes | Where-Object { $me = $_; -not @($Prefixes | Where-Object { $_ -ne $me -and $_.Length -lt $me.Length -and $me.StartsWith($_) }).Count } | Select-Object -Unique)
+if (-not ($Stems -contains $Stem)) { $Stems = @($Stem) + $Stems }
+function Expand-Stems([string]$filter) {
+  if ($Stems.Count -le 1 -or [string]::IsNullOrEmpty($filter) -or $filter.IndexOf($Stem) -lt 0) { return @($filter) }
+  @($Stems | ForEach-Object { $filter.Replace($Stem, $_) })
+}
+function Unique-Files($items) { @($items | Group-Object FullName | ForEach-Object { $_.Group[0] }) }
+
 $Alt = '(?:' + (($Prefixes | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')'
 $Any = @($Prefixes | ForEach-Object { 'logs\switch-rounds\*-' + $_ + '-*.md' })
 if (-not $Set) { $Set = $Prefix }
@@ -26,7 +38,7 @@ function GrabFiles($filter, [string]$pattern) {
   # Ascending on purpose: the callers read a verdict with Select-Object -Last 1, and Select-String walks the files in the
   # order handed to it, so a newest-first list made -Last 1 the OLDEST log and pinned every row to the first pass that
   # ever ran (2026-12-05: a leg that graded nothing because its shots outran the fixture window kept shadowing the rerun).
-  $files = @(Get-ChildItem -Path $filter -ErrorAction SilentlyContinue) | Sort-Object LastWriteTime
+  $files = @(Unique-Files @(Get-ChildItem -Path (Expand-Stems $filter) -ErrorAction SilentlyContinue)) | Sort-Object LastWriteTime
   if (-not $files) { return @() }
   (Select-String -Path $files.FullName -Pattern $pattern | ForEach-Object { ($_.Filename + ': ' + $_.Line.Trim()) })
 }
@@ -37,7 +49,7 @@ $row = [string[]]@()
 # stalled shutdown in front of it, and each --set-active=a put the retry budget back to 7.
 function ParkLine($filter, [string]$round) {
   $open = '(?s)### round ' + $Alt + [regex]::Escape($round) + '.*?### round ' + $Alt + [regex]::Escape($round) + '(PASS|FAIL)'
-  foreach ($f in @(Get-ChildItem -Path $filter -ErrorAction SilentlyContinue)) {
+  foreach ($f in @(Unique-Files @(Get-ChildItem -Path (Expand-Stems $filter) -ErrorAction SilentlyContinue))) {
     $txt = ''
     try { $txt = [IO.File]::ReadAllText($f.FullName) } catch { continue }   # the runner still holds its own redirect open
     $m = [regex]::Match($txt, $open)
@@ -84,7 +96,7 @@ $L += '|---|---|---|'
 # looked like thirteen hardware failures (docs/results-2026-12-04-the-acceptance-table-was-blind-and-the-four-hops-added-an-age-of-hours.md).
 # resume-and-accept probes the channel before every step and keeps logs\<tag>-channel.log, so this reads the measurement rather
 # than guessing; a pass from before that ledger falls back to the ssh words the leg logs happen to carry.
-$chLed = @(Get-ChildItem -Path ('logs\' + $Stem + '*-channel.log') -ErrorAction SilentlyContinue)
+$chLed = @(Unique-Files @(Get-ChildItem -Path (Expand-Stems ('logs\' + $Stem + '*-channel.log')) -ErrorAction SilentlyContinue))
 $chDown = @(); $chUp = 0
 foreach ($f in $chLed) {
   foreach ($m in @(Select-String -Path $f.FullName -Pattern '^(\d\d-\d\d \d\d:\d\d:\d\d) \| ([^|]+) \| (UP|DOWN)')) {
@@ -103,7 +115,7 @@ if ($chLed.Count) {
   }
 } else {
   $chHits = @()
-  foreach ($f in @(Get-ChildItem -Path ('logs\' + $Stem + '*.log') -ErrorAction SilentlyContinue)) {
+  foreach ($f in @(Unique-Files @(Get-ChildItem -Path (Expand-Stems ('logs\' + $Stem + '*.log')) -ErrorAction SilentlyContinue))) {
     foreach ($m in @(Select-String -Path $f.FullName -Pattern 'Connection refused|banner exchange|REFUSE: nothing answers|No route to host|Connection timed out')) {
       $mm = [regex]::Match($m.Line, '(\d{2}:\d{2}:\d{2})')
       $chHits += , @($f.Name, $(if ($mm.Success) { $mm.Groups[1].Value } else { '' }))
@@ -112,7 +124,7 @@ if ($chLed.Count) {
   $chTimes = @($chHits | ForEach-Object { $_[1] } | Where-Object { $_ } | Sort-Object)
   $chSpan = if ($chTimes.Count) { ' between ' + $chTimes[0] + ' and ' + $chTimes[-1] } else { '' }
   if ($chHits.Count -eq 0) {
-    Add 'command channel during the pass' 'missing' @('no channel ledger and no ssh refusal in ' + @(Get-ChildItem -Path ('logs\' + $Stem + '*.log') -ErrorAction SilentlyContinue).Count + ' control logs: this pass predates the per-step probe')
+    Add 'command channel during the pass' 'missing' @('no channel ledger and no ssh refusal in ' + @(Unique-Files @(Get-ChildItem -Path (Expand-Stems ('logs\' + $Stem + '*.log')) -ErrorAction SilentlyContinue)).Count + ' control logs: this pass predates the per-step probe')
   } else {
     Add 'command channel during the pass' 'FAIL' (("$($chHits.Count) ssh refusals$chSpan") + @($chHits | Select-Object -First 2 | ForEach-Object { $_[0] + ' ' + $_[1] }))
   }
@@ -373,7 +385,7 @@ Add 'the GPU kept its thermal feed, so its clocks on this boot are real' $tfs @(
 # The same stall seen from the sampler itself, which is the half the row above cannot say: whether the ADC loop is sitting between
 # rounds or inside one conversion, and on which channel. The line comes from PianoThermal's 30 s report (PianoThermal.cpp), and a
 # boot where it never printed is a boot where the feed was alive; a boot without any capture says nothing, so that stays missing.
-$adcc = @(Get-ChildItem (Join-Path $D 'logs\usb-console') -Filter ($Stem + '*-com.log') -ErrorAction SilentlyContinue)
+$adcc = @(Unique-Files @(Get-ChildItem -Path (Expand-Stems (((Join-Path $D 'logs\usb-console') + '\') + $Stem + '*-com.log')) -ErrorAction SilentlyContinue))
 $adcstall = @()
 if ($adcc.Count -gt 0) { $adcstall = @(Select-String -Path $adcc.FullName -Pattern 'adc: no phase change for' -ErrorAction SilentlyContinue | ForEach-Object { $_.Filename + ': ' + $_.Line.Trim() }) }
 if ($adcstall.Count -gt 0) { Add 'the skin feed kept rounding all boot' 'see quotes' $adcstall }
