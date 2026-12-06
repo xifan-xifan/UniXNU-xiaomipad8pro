@@ -32,6 +32,7 @@ function Busy {
 $deadline = $started.AddHours($MaxHours)
 L ('=== audio shift for ' + $Prefix + ': waiting for ' + $Record + ', then the chains, then the owner audio window')
 while (-not (Test-Path $Record)) {
+  if ($Anytime) { L ($Record + ' is not on disk; -Anytime says the owner asked for these legs now, so the wait is skipped'); break }
   if ((Get-Date) -gt $deadline) { L ('give up: ' + $Record + ' never appeared within ' + $MaxHours + ' h'); exit 4 }
   Start-Sleep -Seconds 180
 }
@@ -67,3 +68,4 @@ L ('daily-checks exit=' + $LASTEXITCODE + ' -> logs\' + $tag + '-daily.log')
   ForEach-Object { Add-Content -Path $log -Value ('    ' + ($_ -replace '\s+', ' ')) }
 L ('acceptance-summary exit=' + $LASTEXITCODE + ' -> ' + $Record)
 L 'audio shift done'
+

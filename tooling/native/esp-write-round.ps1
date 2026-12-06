@@ -72,7 +72,7 @@ if ($FromAbl) {
   L ('pre boottime: ' + (Board 'sysctl -n kern.boottime'))
   L ('pre marker: ' + (Board ('printf "PIANO-' + $Tag + '-pre\n" > /Users/piano/Desktop/' + $Tag + '-pre.txt; sync; md5 -q /Users/piano/Desktop/' + $Tag + '-pre.txt')))
   L 'phase 2: into ABL over the console'
-  & tooling\native\piano-console.ps1 -Port COM5 -Line 'reset fastboot' -WaitSeconds 5 | Out-Null
+  & tooling\native\piano-console.ps1 -Port COM5 -Line 'reset fastboot' -WaitSeconds 5 -OutFile (Join-Path 'logs' ($Tag + '-door-com.log')) | Out-Null
   $ok = $false; $e = (Get-Date).AddSeconds(180); while ((Get-Date) -lt $e) { if (Fb) { $ok = $true; break }; Start-Sleep 3 }
   if (-not $ok) { L 'FAIL-2 no fastboot after the console reset'; exit 2 }
   foreach ($v in 'current-slot', 'slot-retry-count:a', 'slot-successful:a') { L ('pre ' + $v + ' = ' + ((Str (& $F -s $ID getvar $v 2>&1)) -replace ' Finished.*','')) }
