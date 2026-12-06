@@ -1,3 +1,34 @@
+## 2026-12-07 05:1x a fixture arm that was never asked: Safari drops the query on a file:// URL, and what the first arm that ran said
+
+- The GitHub sign-in the owner saw (`http://127.0.0.1:3901/?code=...`) was Git Credential Manager's GitHub OAuth
+  (Chrome history at 02:41, `client_id=0120e057bd645470c1ed`), provoked by an HTTPS `git` operation against
+  `https://github.com/UniXNU/UniXNU.git` in the `D:\Temp` clones used for the FD-patch hunt. Both that repository and
+  `apple-oss-distributions/xnu` answer an anonymous `ls-remote`, so nothing was needed: no credential was stored
+  (`cmdkey /list` has no GitHub entry), and the callback's listener had already exited, which is why the page came up dead.
+  Every remote of this repository is SSH and `gh` is not installed here; `credential.https://github.com.interactive=false`
+  is now set globally so a future HTTPS fetch fails instead of opening a browser at 03:00.
+- Windows is usable again for the install path: `maint-session.py`, `fetch-chunks.py` and `test-persist.py` no longer die on
+  `import fcntl` (e5e86c2e). `maint-session.py --list` and `test-prepared-maint-image.py` pass here; the pad2, pool, k273-only,
+  data-store and partition suites still spawn POSIX helpers and stay the `run-tests.sh` job.
+- A set carrying `native-gop-display-damage=0` was built, copied, and abandoned at phase 0: that value is in the daily
+  profile's forbidden list with a measured round behind it. No boot of it happened; the ledger wording that invited the repeat
+  is fixed (2e057aa6, docs/results-2026-12-07-the-damage-arm-was-about-to-be-re-armed-for-a-question-already-answered.md).
+- Why `overlay-controls-check.ps1 -Backdrop` graded UNKNOWN twice: `open -a Safari "file:///...?pause=9000&thin=1"` reaches
+  Safari as the bare path - the query and the fragment both go - so the clip never paused (the fixture's own status line read
+  `playing ... t=29`), `gop-shot` refused the moving scanout, and the grader found no thin tints because no arm had been asked.
+  The leg now stages one copy of the fixture per arm with its parameters baked in (`window.PIANO_PARAMS`; a real URL parameter
+  still wins), and one array-literal precedence bug fell out with it: inside `@(@('thin', 'pause=' + $PauseMs + '&thin=1'))` the
+  comma binds tighter than `+`, so the element arrived as the bare `pause=`.
+- The first arm that actually ran is a result, not a tooling note: `logs/ul143bk-overlay.log` 03:52 grades
+  **PASS - both bars are on the panel over the clip (red 16112, green 16960, ratio 1.05), glyphs included**. A page's own
+  overlay chrome and its white glyphs do reach the glass on the installed set, and the `backdrop-filter` bar is not the one
+  that disappears. `osascript` is not a way to navigate Safari here: telling Safari to set a URL hangs on Apple Events
+  consent, which is a hand at the keyboard.
+- Next: the backdrop pair from `ul143bk2` (in flight at the time of writing), then the same staging for the other legs that
+  open this fixture with a query (`element-fullscreen-round.ps1`, `control-on-panel-check.ps1`), then the widget supply
+  question: `CalendarWidgetExtension` never starts and `widget-host-check.ps1 -Fix` does not start it
+  (`logs/ul142fix1-widget-host.log`, 03:26).
+
 ## 2026-12-07 03:0x dp2 build: the pianoPkg series is fixed, the UniXNU series and the k27 baseline are not reproducible from public pins
 
 - Fixed and pushed: `firmware/patches/0008` re-cut onto `piano-uefi 31545f9` and `0007` set aside as obsolete there (`9fc0c325`), so

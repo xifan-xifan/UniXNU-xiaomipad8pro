@@ -28,9 +28,12 @@ from PIL import Image
 # Where the page put a tint: rgba(0,120,255,.25) over the clip takes a quarter of the red away and adds to blue, which reads the
 # same whatever the clip is showing. The reference frame is what makes that a delta rather than a guess about the video's colour.
 def tinted(ref, px, x, y):
+    # The tint adds a quarter of 255 to blue whatever is underneath, so the blue step is the signal. Requiring red to fall by a
+    # visible amount only works over a bright clip: on a paused frame that is mostly dark (the fixture's clip is), there is no red
+    # to take away, every candidate row failed, and the pair read "0 thin tint boxes" over a panel that plainly showed both bands.
     r0, g0, b0 = ref[x, y]
     r, g, b = px[x, y]
-    return (b - b0) >= 20 and (r0 - r) >= 6
+    return (b - b0) >= 20 and r <= r0 + 2
 
 
 def clusters(ref, px, w, h, step=2):

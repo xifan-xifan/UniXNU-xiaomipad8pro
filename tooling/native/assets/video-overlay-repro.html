@@ -73,7 +73,10 @@ video{width:900px;display:block;background:#000}
 // The three bars are read off the panel by tooling/native/overlay-pixels.py: the red bar over the top of the clip, the
 // green bar with backdrop-filter over its bottom, the magenta status line. Each answers a different question.
 // Parameters may follow the ? or a #, because an & that survives ssh is not guaranteed: the leg hands #pause=... to avoid one.
-const q=new URLSearchParams(location.search.slice(1)+"&"+location.hash.replace(/^#/,"")), v=document.querySelector("video"), st=document.getElementById("state");
+// A leg that stages this file per arm bakes its parameters into the copy (window.PIANO_PARAMS), because macOS `open`
+// drops everything after ? and # on a file:// URL: the arms arrived as no arms, the clip never paused, and the round
+// graded a page that had never been asked to do anything. The URL still wins when it does carry something.
+const q=new URLSearchParams((window.PIANO_PARAMS||"")+"&"+location.search.slice(1)+"&"+location.hash.replace(/^#/,"")), v=document.querySelector("video"), st=document.getElementById("state");
 let n=0; const say=t=>{st.textContent=t+" step="+n+" t="+Math.round(performance.now())};
 if(q.get("sound")==="1"){v.muted=false;v.volume=1}
 if(q.get("bars")==="0"){document.querySelectorAll(".bar,#glass").forEach(e=>{e.style.display="none"});say("fixture bars off")}

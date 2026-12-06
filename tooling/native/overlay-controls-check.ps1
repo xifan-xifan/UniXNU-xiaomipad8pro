@@ -26,6 +26,30 @@ function Board([string]$c) { (Str (& ssh -n -p $SshPort -i $KEY -o StrictHostKey
 function BoardFile([string]$src, [string]$dst) { (& scp -P $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$UKH -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=15 $src "root@${Board}:$dst" 2>&1) -join ' ' }
 function PullFile([string]$src, [string]$dst) { (& scp -P $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$UKH -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=20 "root@${Board}:$src" $dst 2>&1) -join ' ' }
 function Run([string]$c) { Board $c }
+
+
+# One staged copy of the fixture per arm, parameters baked into the file. `open -a Safari file:///...?pause=9000&thin=1`
+# reaches Safari as the bare path (the query and the fragment are both gone), so every arm of this round used to grade the
+# un-asked page: the clip kept playing, gop-shot refused the moving scanout, and the backdrop pair read "0 thin tint boxes".
+# A distinct file name per arm also removes the "Safari kept the old tab" failure, because the URL genuinely changes.
+# Everything this function logs goes to Out-Null: its return value is handed straight to Safari as the URL, and a
+# logged line in front of it made the open command read "The file 03:50:09 does not exist".
+function Stage-Arm([string]$name, [string]$params) {
+  $html = [IO.File]::ReadAllText((Join-Path (Get-Location) 'tooling\native\assets\video-overlay-repro.html'))
+  $i = $html.IndexOf('<script>')
+  if ($i -lt 0) { L ("stage " + $name + ": FAIL - the fixture has no <script> to precede") | Out-Null; return '' }
+  $baked = $html.Substring(0, $i) + ('<script>window.PIANO_PARAMS="' + $params + '";</script>') + $html.Substring($i)
+  $local = Join-Path $env:TEMP ('piano-fixture-' + $name + '.html')
+  [IO.File]::WriteAllText($local, $baked, (New-Object Text.UTF8Encoding $false))
+  $remote = '/Users/Shared/video-overlay-repro-' + $name + '.html'
+  BoardFile $local $remote | Out-Null
+  if ((Board ('stat -f%z ' + $remote + ' 2>/dev/null || echo 0')) -notmatch ('^' + (Get-Item $local).Length + '$')) {
+    L ('stage ' + $name + ': FAIL - ' + $remote + ' is not the staged ' + (Get-Item $local).Length + ' bytes') | Out-Null
+    return ''
+  }
+  L ('staged ' + $name + ': ' + $remote + ' with ' + $params) | Out-Null
+  return 'file://' + $remote
+}
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Remove-Item $log -ErrorAction SilentlyContinue
 L "=== overlay controls check on $Board (pause ${PauseMs} ms, fullscreen: $Fullscreen, glass off: $GlassOff) ==="
@@ -67,7 +91,8 @@ if ($GlassOff) { $glassBefore = GlassPrefRead { param($c) Board $c }; L ('glass:
 $qs = @()
 if ($PauseMs -gt 0) { $qs += 'pause=' + $PauseMs }
 if ($Fullscreen) { $qs += 'fullscreen=1' }
-$url = 'file:///Users/Shared/video-overlay-repro.html' + $(if ($qs.Count) { '?' + ($qs -join '&') } else { '' })
+$url = Stage-Arm 'base' ($qs -join '&')
+if (-not $url) { $url = 'file:///Users/Shared/video-overlay-repro.html' }
 L ('opening: ' + (Board ('launchctl asuser 501 sudo -u piano open -a Safari "' + $url + '"') + ' (open returns before Safari paints)'))
 Start-Sleep -Seconds ($PauseMs / 1000 + $SettleS)
 $shotA = Take-Shot ($Tag + '-overlay') "/Users/Shared/$Tag-overlay.png"
@@ -80,7 +105,9 @@ if ($GlassOff) {
   # The arm is applied once the first pause has already run out, so the second shoot has to pause the clip again: the pair of
   # 2026-12-06 01:17 lost its second frame because gop-shot refuses a scanout that is still moving, and an expired ?pause= is
   # exactly a clip that started moving again. Re-opening the same URL is how the other pairs in this file take their frames.
-  L ('second arm re-opening: ' + (Board ('launchctl asuser 501 sudo -u piano open -a Safari "' + $url + '"')))
+  $url2 = Stage-Arm ($Tag + '-glass') ($qs -join '&')
+if (-not $url2) { $url2 = $url }
+L ('second arm re-opening: ' + (Board ('launchctl asuser 501 sudo -u piano open -a Safari "' + $url2 + '"')))
   Start-Sleep -Seconds ($PauseMs / 1000 + $SettleS)
   $shotB = Take-Shot ($Tag + '-overlay-glass') "/Users/Shared/$Tag-overlay-glass.png"
   if (-not $shotB) { L ($script:GlassStillText + ': the second arm never produced a frame, so the pair was never taken') }
@@ -93,8 +120,11 @@ if ($GlassOff) {
 if ($Backdrop) {
   # The same paused instant twice: once with the two thin tints up, once with every fixture layer hidden so the clip is
   # itself the reference. If the clip parks at a different frame the two shots are not comparable, and the tool says so.
-  foreach ($arm in @(@('thin', '?pause=' + $PauseMs + '&thin=1'), @('thinref', '?pause=' + $PauseMs + '&bars=0'))) {
-    $u = 'file:///Users/Shared/video-overlay-repro.html' + $arm[1]
+  # Each arm's parameter string is parenthesised: inside an array literal the comma binds tighter than +, so an
+  # unparenthesised 'pause=' + $PauseMs + '&thin=1' element arrives as the bare "pause=" and the arm is unasked.
+  foreach ($arm in @(@('thin', ('pause=' + $PauseMs + '&thin=1')), @('thinref', ('pause=' + $PauseMs + '&bars=0')))) {
+    $u = Stage-Arm $arm[0] $arm[1]
+    if (-not $u) { $u = 'file:///Users/Shared/video-overlay-repro.html' }
     L ($arm[0] + ' opening: ' + (Board ('launchctl asuser 501 sudo -u piano open -a Safari "' + $u + '"')))
     Start-Sleep -Seconds ($PauseMs / 1000 + $SettleS)
     $p = Take-Shot ($Tag + '-' + $arm[0]) ('/Users/Shared/' + $Tag + '-' + $arm[0] + '.png')
@@ -107,7 +137,8 @@ if ($Mse) {
   # Same page, same bars, same paused frame, one thing different: the clip arrives through MediaSource the way a streaming
   # site hands a clip over, instead of through <video src>. A bar that survives the plain file and not the streamed one was
   # never an alpha question, and the round then names the video path instead of the glass.
-  $mUrl = 'file:///Users/Shared/video-overlay-repro.html?pause=' + $PauseMs + '&mse=1'
+  $mUrl = Stage-Arm 'mse' ('pause=' + $PauseMs + '&mse=1')
+  if (-not $mUrl) { $mUrl = 'file:///Users/Shared/video-overlay-repro.html?pause=' + $PauseMs + '&mse=1' }
   L ('mse opening: ' + (Board ('launchctl asuser 501 sudo -u piano open -a Safari "' + $mUrl + '"') + ' (the fixture again, fed by MediaSource)'))
   Start-Sleep -Seconds ($PauseMs / 1000 + $SettleS + 6)
   $shotM = Take-Shot ($Tag + '-mse') "/Users/Shared/$Tag-mse.png"
