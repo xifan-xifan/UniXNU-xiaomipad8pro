@@ -1,3 +1,10 @@
+## 2026-12-06 10:1x 刷这一发的三个前置条件逐条量过（写入面、触摸翻转闸、span）
+
+- 写入面：`flash-on-arrival` 只是等 `7ccdd855` 上 wire，真正的写手是 `esp-write-round.ps1`，它 `fastboot erase esp` + `fastboot flash esp <span>`，只碰名字为 `esp` 的那个分区（记录里 lun0 index 37）。HyperOS 的分区一个都不动，所以"保留 3.0.309"这条在写手上是成立的。
+- 触摸翻转闸：`esp-write-round` 会拿镜像记录的 `piano-touch-flip` 和"最近一次测好的轴判定"比，不同就 `FAIL-0c` 拒绝刷（历史上反的 Y 被这样刷进去过四次）。本机 `logs\touch-axis-ud-live.json` 与 `-lr-live.json` 都是 `state=normal flip=2`（owner-hand，boot 1796300397），ul137 的 macos 线是 `piano-touch-flip=2`，两边一致，这一闸不会把窗口卡住。
+- span：写手刷的是 `esp-span.py` 生成的跨度镜像，本机先跑了一遍 `out\persistent\ul137-switcher-espspan.img`，sha256 `7c68b617e5209fd0be5e3bdc7d8f7bd923e517b8b14cdc5a340f6525b1343078`，报"fits the download buffer"。刷的时候它会重建，届时 SHA 应当与这个相同（不同就说明镜像被动过）。
+- 判分器 `live-args-match.py` 不带参数会打印用法并返回 2，链里那条 `args:` 因此一直是用法字符串；链现在把板子的 `kern.bootargs` 落到 `logs\<前缀>-live-args.txt` 再拿 `-Set` 记录比（`01cf4b81`）。
+
 ## 2026-12-06 10:0x 刷前抓到 ul136 少了平板端菜单：装机集换成 ul137-switcher
 
 - 抓法：把 ul133 与 ul136 的 `unixnu_toml` 逐行 diff。ul133 的 3435 B 里有 `android` / `android-default` / `macos-default` 三条 `type = "action"`，ul136 的 3134 B 整段没有——因为 ul135/ul136 那条 `build-k273-esp.py` 命令没带 `--switcher`，`config_text(..., switcher=False)` 就不拼 `SWITCH_ACTIONS`。刷 ul136 会把平板端菜单的三个动作抹掉，`device-switch-round`（设备内切换那一行）必红。
