@@ -53,11 +53,16 @@ while ((Get-Date) -lt $deadline) {
 }
 if (-not $board) { L 'no board carrying the expected set arrived inside the window; nothing was run'; exit 1 }
 (& D:\python3\python.exe 'tooling\k273\live-args-match.py' 2>&1 | Out-String) -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 12 | ForEach-Object { L ('  args: ' + $_.Trim()) }
+# Every macOS boot spends one ABL slot retry, and this chain asks for a dozen of them: the budget is refreshed before the
+# restart legs and again after four of them, the way resume-and-accept does it (docs/results-2026-12-03-the-a-b-retry-budget-
+# ran-out-mid-chain-and-only-a-host-refresh-opens-the-door.md).
+Leg 'slot-rearm-pre' 'slot-rearm.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Key', $KEY)
 if (-not $SkipRestart) {
   # The leg every acceptance line is waiting behind: a restart asked for from a detached launchd job, timed stage by stage.
   Leg 'restart' 'restart-timeline-round.ps1' @('-Name', ($Prefix + 'rst'), '-SshPort', "$SshPort")
   Leg 'normal-restart' 'normal-restart-round.ps1' @('-Tag', ($Prefix + 'nr'), '-Tries', '4', '-Board', $board, '-SshPort', "$SshPort", '-Witness')
   $b2b = Board; if ($b2b) { $board = $b2b } else { L 'the board did not answer after the normal-restart leg; the remaining legs are skipped'; exit 3 }
+  Leg 'slot-rearm-restarts' 'slot-rearm.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Key', $KEY)  # budget first: four restarts just spent four retries
   $b2 = Board; if ($b2) { $board = $b2 } else { L 'the board did not answer after the restart leg; the remaining legs are skipped'; exit 3 }
 }
 if (-not $SkipAcceptance) {
