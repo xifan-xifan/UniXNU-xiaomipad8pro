@@ -14,6 +14,7 @@
  * every reference PC-relative (the Makefile refuses an object with a relocation). No linker is needed.
  */
 #include "bootflag.h"
+#include "halt_site.h"
 #include "selector_fdt.h"
 
 typedef unsigned char u8;
@@ -248,8 +249,14 @@ static void restart_bootloader(struct apid sdam)
 	u8 old = 0;
 	if (!spmi_read8(sdam.apid, 0x48, &old))
 		(void)spmi_write8(sdam, 0x48, (u8)((old & 1u) | (REASON_BOOTLOADER << 1)));
+	u8 previous;
+	if (!spmi_read8(sdam.apid, PIANO_FW_SITE_OFFSET, &previous) &&
+	    (!previous || piano_fw_ours(previous)))
+		(void)spmi_write8(sdam, PIANO_FW_SITE_OFFSET, PF_SELECTOR);
 	register u64 x0 __asm__("x0") = PSCI_SYSTEM_RESET;
 	__asm__ volatile("smc #0" : "+r"(x0) : : "x1", "x2", "x3", "memory");
+	if (!spmi_read8(sdam.apid, PIANO_FW_SITE_OFFSET, &previous) && previous == PF_SELECTOR)
+		(void)spmi_write8(sdam, PIANO_FW_SITE_OFFSET, 0);
 	for (;;)
 		__asm__ volatile("wfe");
 }
@@ -268,8 +275,13 @@ static void fb_clean(void)
 }
 
 /*
- * The decision record, for the RAM test: the last page of the FD's Piano_Log reservation (0xD7F00000 + 1 MiB), read with
- * `fastboot oem dump D7F00000 100000` from the FD. Written only on the UEFI path (the stock kernel owns that memory otherwise).
+ * The decision record, for the RAM test and for the FD's picker: the last page of the FD's Piano_Log reservation
+ * (0xD7F00000 + 1 MiB), read by UniXNULib before the picker runs. Written only on the UEFI path (the stock kernel owns that
+ * memory otherwise). Layout: r[1] version (1), r[2] flag_ok << 8 | flag read, r[3] the decision (piano_target: 2 macOS,
+ * 4 Ubuntu; the picker prefers that OS when the entry exists), r[4] the keys, r[5] wrote << 32 | the flag byte as it is now
+ * (the consumed value when a one-shot was written, else the byte read at entry). The picker confirms freshness by comparing
+ * r[5]'s low byte with a live SDAM read: equal means the record is this boot's; different or unreadable means the FD booted
+ * without the selector (fastboot boot) and the record is stale - the config default applies.
  */
 #define SEL_RECORD	0xD7FFF000UL
 #define SEL_MAGIC	0x4C45535753504950UL	/* "PIPSWSEL" */
@@ -321,9 +333,11 @@ static __attribute__((used)) int piano_sel_main(void *fdt, const struct piano_me
 		if (!wrote)
 			o.target = o.if_write_fails;
 	}
-	if (o.target == PIANO_TARGET_MACOS) {
+	if (o.target == PIANO_TARGET_MACOS || o.target == PIANO_TARGET_UBUNTU) {
 		fb_clean();
-		record(&in, &o, wrote, back);
+		/* The record's flag byte must be the byte as it is now: the read-back after a write, else the entry read
+		 * (nothing changed it since). The FD's picker compares it with a live SDAM read for freshness. */
+		record(&in, &o, wrote, wrote ? back : (u32)v);
 		return 1;
 	}
 	return 0;

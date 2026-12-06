@@ -1,0 +1,26 @@
+Copyright (c) 2026, Leo Zhang. All rights reserved.
+
+SPDX-License-Identifier: GPL-2.0-or-later
+
+This licence covers tooling/k27: the k27/k273 native-kext build recipes,
+host-test harnesses and policy headers of this directory and its
+subdirectories (piano-guard, piano-halt, piano-pm, piano-uva47). It is free
+software; you can redistribute it and/or modify it under the terms of the
+GNU General Public License as published by the Free Software Foundation;
+either version 2 of the License, or (at your option) any later version. It
+applies unless a file's SPDX header, a subdirectory's licence or the
+UPSTREAM file in this directory says otherwise: third-party and vendored
+parts keep their own copyright holders and licences (see NOTICE.md and the
+root LICENSE).
+
+Derived files keep their upstream attribution alongside this licence where
+their own header or the UPSTREAM file in this directory says so:
+build-native-kext.py and NativeKextGlue.cpp are from Droid-VM/macOS-DroidVM
+11ac316b789d81fc9f734e15645456f536c05141 (the owner's own project per the
+2026-12-01 decision; GPL-2.0-or-later here, the UniXNU-droidvm contributors
+attribution kept), changed here only as the UPSTREAM file records.
+
+This program is distributed in the hope that it will be useful, but
+WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License
+for more details.

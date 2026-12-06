@@ -10,15 +10,18 @@
  * throughout; the annibale profile runs the same restart (operations and register writes), and its next slumber releases
  * the OOB_GPU the restart kept. */
 #include "A830PowerFakes.h"
+#include "NativeAdrenoPublish.h"
+#include <cstring>
 
 static A830PowerState gPower;
 static A830Recovery gRecovery;
 
-static void boot(const A830RecoveryConfig &config=A830RecoveryConfig{},const A830PowerConfig &power=A830PowerConfig{})
+static void boot(const A830RecoveryConfig &config=A830RecoveryConfig{},const A830PowerConfig &power=A830PowerConfig{},
+                 const A830RecoveryOps &rops=gRecoveryOps,const A830PowerOps &ops=gPowerOps)
 {
     resetAll();
-    CHECK(gPower.init(power,gIo,gPowerEnv,gPowerOps)==kIOReturnSuccess);
-    CHECK(gRecovery.init(config,gIo,gPowerEnv,gPowerOps,gRecoveryOps,&gPower)==kIOReturnSuccess);
+    CHECK(gPower.init(power,gIo,gPowerEnv,ops)==kIOReturnSuccess);
+    CHECK(gRecovery.init(config,gIo,gPowerEnv,ops,rops,&gPower)==kIOReturnSuccess);
     gPower.start(4,3);
     gOps.lastSubmitted=120;gOps.retired=117;gOps.jobs=3;
     gHw.at(A830PowerWinGpu,G(A8XX_RBBM_STATUS))=0x00800004u;
@@ -74,9 +77,8 @@ static void testMinimalRecovery()
     CHECK(s.int0Status==A8XX_RBBM_INT_0_HANG_DETECT && s.cpRptr==0x140 && s.cpWptr==0x1c0 && s.ib1Base==0x20004000 &&
           s.ib1Rem==0x30 && s.fence==117 && s.lastSubmitted==120 && s.smmuFsr[0]==2);
     CHECK(adreno830_status.reg==A830_GPU_REG_PHYS(A8XX_RBBM_STATUS) && adreno830_status.expect==(uint64_t(120)<<32|117));
-    /* Status: LOST, RECOVER S5/S6/S7, RUN; counters. */
-    CHECK(gStatus.lost.size()==1 && gStatus.lost[0][0]==A830SRunning && gStatus.lost[0][1]==A830FaultHang &&
-          gStatus.lost[0][2]==A830ReasonHang);
+    /* A recoverable report never advertises a lost device. */
+    CHECK(gStatus.lost.empty() && !gStatus.recovering.empty());
     bool s5=false,s6=false,s7=false;
     for(const auto &r:gStatus.recovering) {s5|=r[0]==A830SGmu;s6|=r[0]==A830SCp;s7|=r[0]==A830SZap;}
     CHECK(s5 && s6 && s7 && gStatus.running==1 && adreno830_status.state==A830Done);
@@ -102,7 +104,7 @@ static void testGxOff()
     CHECK(!gxTouched && !gRecovery.snapshot().gxOn && gRecovery.snapshot().rbbmStatus==0);
     CHECK(gHw.writeAt(A830PowerWinGpu,G(A8XX_RBBM_GBIF_HALT),A8XX_RBBM_GBIF_HALT_GX,before)<0);
     CHECK(gHw.writeAt(A830PowerWinGpu,G(A8XX_RBBM_INT_0_MASK),0,before)<0);
-    CHECK(gStatus.lost[0][2]==A830ReasonGmuFault && adreno830_status.hangs==0);
+    CHECK(gStatus.lost.empty() && gRecovery.snapshot().cause==A830FaultGmuWatchdog && adreno830_status.hangs==0);
 }
 
 static void testRateLimit()
@@ -150,20 +152,37 @@ static void testCauseMatrix()
                         {A830FaultWatchdog,A830ReasonHang,true,true},{A830FaultGmu,A830ReasonGmuFault,false,false},
                         {A830FaultGmuWatchdog,A830ReasonGmuFault,false,false},{A830FaultWptrFence,A830ReasonTimeout,false,false},
                         {A830FaultSelfTest,A830ReasonHang,true,false},{A830FaultSlumber,A830ReasonUnexpectedState,false,false},
-                        {A830FaultWake,A830ReasonUnexpectedState,false,false},{A830FaultHfi,A830ReasonHfiStatus,false,false}};
+                        {A830FaultWake,A830ReasonUnexpectedState,false,false},{A830FaultHfi,A830ReasonHfiStatus,false,false},
+                        {A830FaultClientExit,A830ReasonUnexpectedState,false,false},
+                        {A830FaultPageFault,A830ReasonSmmuFault,false,false}};
     static_assert(sizeof cases/sizeof cases[0]==A830FaultCount-1,"every cause");
     for(const Case &c:cases) {
         boot();
         CHECK(gRecovery.recover(c.cause,7)==kIOReturnSuccess && !gRecovery.lost());
-        CHECK(gStatus.lost.size()==1 && gStatus.lost[0][1]==c.cause && gStatus.lost[0][2]==c.reason);
+        CHECK(gStatus.lost.empty() && gRecovery.snapshot().cause==c.cause);
         CHECK(adreno830_status.hangs==(c.hang?1u:0u) && adreno830_status.recoveries==1 && gStatus.running==1);
         CHECK(gOps.gates.front()==A830GateRecovering && gOps.gates.back()==A830GateOpen);
         CHECK(gOps.gateCauses==std::vector<uint8_t>(gOps.gates.size(),c.cause));
         CHECK(A830FaultBlamesClient(c.cause)==c.blame);
+        gRecovery.declareLost(c.cause,8,kIOReturnIOError);
+        CHECK(gStatus.lost.size()==1 && gStatus.lost[0][2]==c.reason);
     }
     CHECK(!A830FaultBlamesClient(A830FaultNone) && !A830FaultBlamesClient(A830FaultCount));
     boot();
     CHECK(gRecovery.recover(A830FaultNone,0)==kIOReturnBadArgument && gRecovery.recover(A830FaultCount,0)==kIOReturnBadArgument);
+}
+
+static void testCauseNames()
+{
+    for(unsigned cause=A830FaultNone;cause<=A830FaultCount;++cause) {
+        const char *name=A830FaultCauseName(uint8_t(cause));
+        CHECK(name && *name && !std::strchr(name,'?') && std::strcmp(name,"unknown cause"));
+    }
+    CHECK(!std::strcmp(A830FaultCauseName(A830FaultClientExit),"client exit"));
+    CHECK(!std::strcmp(A830FaultCauseName(A830FaultPageFault),"page fault"));
+    CHECK(!std::strcmp(A830FaultCauseName(A830FaultCount),"publishing"));
+    CHECK(!std::strcmp(A830FaultCauseName(A830FaultCount+1),"unknown cause"));
+    CHECK(!std::strcmp(A830FaultCauseName(UINT8_MAX),"unknown cause"));
 }
 
 static void testFailedRecovery()
@@ -187,6 +206,70 @@ static void testFailedRecovery()
     CHECK(!gOps.lastArgs.rsccWake);
 }
 
+static void testColdRecovery()
+{
+    A830PowerOps ops=gPowerOps;
+    ops.prepareCxCollapse=[](void *) {return gOps.hit("prepareCxCollapse");};
+    A830RecoveryOps rops=gRecoveryOps;
+    rops.qualificationQuiesce=[](void *) {return gOps.hit("strictQuiesce");};
+    for(bool revive:{false,true})for(bool fail:{false,true}) {
+        boot({}, {},rops,ops);
+        CHECK(gPower.cxOn());
+        if(revive) {
+            gRecovery.declareLost(A830FaultGmu,0,kIOReturnIOError);
+            CHECK(NativeAdrenoOpenRefusal(gRecovery.lost(),0,0)==NativeAdrenoReturnNotResponding);
+            gStatus.lost.clear();
+            gEnv.now+=A830Recovery::ReviveDelayNs;
+        }
+        gOps.fail["gmuForceOff"]=kIOReturnNotReady;
+        if(fail) {
+            gOps.fail["gmuStart"]=kIOReturnIOError;
+            gOps.failStep=0x41;
+        }
+        gOps.during=[](const std::string &name) {
+            if(name=="cxPowerOn")CHECK(!gPower.cxOn() && gPower.cxLost() && adreno830_recovery_gate()!=A830GateOpen);
+        };
+        if(revive)CHECK(gRecovery.reviveTick(gEnv.now));
+        else CHECK(gRecovery.recover(A830FaultGmu,0)==(fail?kIOReturnIOError:kIOReturnSuccess));
+        CHECK(gOps.count("prepareCxCollapse")==1 && gOps.count("cxPowerOff")==1 && gOps.count("cxPowerOn")==1);
+        CHECK(gOps.index("gmuForceOff")<gOps.index("prepareCxCollapse") &&
+              gOps.index("prepareCxCollapse")<gOps.index("cxPowerOff") && gOps.index("cxPowerOff")<gOps.index("cxPowerOn"));
+        CHECK(gOps.index("cxPowerOn")<gOps.index("smmuRestore") && gOps.index("smmuRestore")<gOps.index("cxTimerSeed") &&
+              gOps.index("cxTimerSeed")<gOps.index("gmuStart") && gOps.lastArgs.cxLost && !gOps.lastArgs.rsccWake);
+        CHECK(gOps.count("gmuStart")==1 && gRecovery.stats().revives==unsigned(revive));
+        if(fail) {
+            CHECK(gRecovery.lost() && adreno830_recovery_gate()==A830GateLost && gOps.count("cpStart")==0);
+            CHECK(gRecovery.stats().failures==1 && gRecovery.stats().recoveries==0 && gStatus.lost.size()==1);
+            CHECK(gStatus.lost.back()[0]==A830SGmu && gStatus.lost.back()[1]==0x41);
+            CHECK(NativeAdrenoOpenRefusal(gRecovery.lost(),0,0)==NativeAdrenoReturnNotResponding);
+            CHECK(!gRecovery.reviveTick(gEnv.now));
+        } else {
+            CHECK(!gRecovery.lost() && adreno830_recovery_gate()==A830GateOpen && gPower.phase()==A830PowerActive);
+            CHECK(gOps.fence==120 && gOps.count("fenceSignal")==1 && gOps.index("fenceSignal")<gOps.index("gate:0"));
+            CHECK(gRecovery.stats().failures==0 && gRecovery.stats().recoveries==1 && gStatus.lost.empty());
+            CHECK(NativeAdrenoOpenRefusal(gRecovery.lost(),0,0)==kIOReturnSuccess);
+        }
+    }
+
+    boot({}, {},rops,ops);
+    gRecovery.qualificationR3b();
+    gOps.fail["gmuForceOff"]=kIOReturnNotReady;
+    CHECK(gRecovery.recover(A830FaultGmu,0)==kIOReturnSuccess && !gRecovery.lost());
+    CHECK(gOps.index("strictQuiesce")<gOps.index("gmuForceOff") && gOps.count("cxPowerOff")==1 && gOps.lastArgs.cxLost);
+
+    boot({}, {},rops,ops);
+    gOps.fail["gmuForceOff"]=kIOReturnNotReady;
+    gOps.warnings=Sm8750GpuOffCxStillOn;
+    CHECK(gRecovery.recover(A830FaultGmu,0)==kIOReturnNotReady && gRecovery.lost() && gPower.cxOn());
+    CHECK(gOps.count("cxPowerOff")==1 && !gOps.count("cxPowerOn") && !gOps.count("gmuStart"));
+
+    rops.cxAccessible=[](void *) {return false;};
+    boot({}, {},rops,ops);
+    const size_t before=gHw.log.size();
+    CHECK(gRecovery.recover(A830FaultGmu,0)==kIOReturnSuccess && !gRecovery.lost());
+    CHECK(!gOps.count("gmuForceOff") && gHw.log.size()==before && gOps.count("cxPowerOff")==1 && gOps.lastArgs.cxLost);
+}
+
 static void testReports()
 {
     boot();
@@ -198,7 +281,7 @@ static void testReports()
     gRecovery.report(A830FaultHang,0x800000);
     CHECK(gRecovery.stats().coalesced==1 && gEnv.wakes==1);
     CHECK(gRecovery.runPending()==kIOReturnSuccess && !gRecovery.pending());
-    CHECK(gRecovery.snapshot().cause==A830FaultCpHwError && gRecovery.snapshot().detail==0x200 && gStatus.lost[0][2]==A830ReasonCpFault);
+    CHECK(gRecovery.snapshot().cause==A830FaultCpHwError && gRecovery.snapshot().detail==0x200 && gStatus.lost.empty());
     CHECK(gRecovery.runPending()==kIOReturnSuccess && gRecovery.stats().recoveries==1);
     /* A report from inside a running recovery is coalesced into it. */
     gOps.during=[&](const std::string &name) {if(name=="cpStart")gRecovery.report(A830FaultWptrFence,0);};
@@ -247,6 +330,43 @@ static void testWatchdog()
     CHECK(!gRecovery.watchdogTick(gEnv.now) && gHw.log.size()==logged);
 }
 
+static void testWatchdogBv()
+{
+    struct Bv {uint32_t remaining=0,reads=0;bool readable=true;};
+    for(const bool enabled:{false,true}) {
+        Bv bv;
+        A830RecoveryConfig config;
+        config.watchdogBv=enabled;
+        A830RecoveryOps ops=gRecoveryOps;
+        ops.context=&bv;
+        ops.readPipe=[](void *context,uint8_t pipe,uint32_t reg,uint32_t *value) -> IOReturn {
+            if(pipe==A8XX_PIPE_BR)return opReadPipe(nullptr,pipe,reg,value);
+            CHECK(pipe==A8XX_PIPE_BV);
+            auto &state=*static_cast<Bv *>(context);
+            ++state.reads;
+            *value=reg==A8XX_CP_IB1_REM_SIZE?state.remaining:0;
+            return !state.readable && reg==A8XX_CP_IB2_REM_SIZE?kIOReturnIOError:kIOReturnSuccess;
+        };
+        boot(config,A830PowerConfig{},ops);
+        for(unsigned i=0;i<8 && !gRecovery.pending();++i) {
+            bv.remaining=1000-i;
+            CHECK(gRecovery.watchdogTick(gEnv.now)==(!enabled && i==4));
+            gEnv.now+=500000000ull;
+        }
+        CHECK((bv.reads!=0)==enabled && gRecovery.pending()!=enabled);
+        if(enabled) {
+            /* An incomplete BV sample must not keep the watchdog alive. */
+            bv.readable=false;
+            for(unsigned i=0;i<4;++i) {
+                --bv.remaining;
+                CHECK(gRecovery.watchdogTick(gEnv.now)==(i==3));
+                gEnv.now+=500000000ull;
+            }
+            CHECK(gRecovery.pending());
+        }
+    }
+}
+
 /* An idle GPU: no pending interrupt, RBBM_STATUS idle, everything retired. */
 static void quiet()
 {
@@ -272,7 +392,7 @@ static void testSlumberInteraction()
     CHECK(gOps.count("gmuForceOff")==1 && gOps.lastArgs.level==1 && gRecovery.snapshot().cause==A830FaultWake);
     CHECK(gOps.count("smmuRestore")==0 && gOps.count("cxTimerSeed")==0 && gOps.count("cxPowerOn")==0);   /* done by the wake */
     CHECK(gOps.lastArgs.cxLost);   /* but the GMU start after the collapse still reloads the whole firmware */
-    CHECK(gStatus.lost.back()[2]==A830ReasonUnexpectedState);
+    CHECK(gStatus.lost.empty());
     CHECK(gPower.acquire()==kIOReturnSuccess);
     gPower.release();
     /* CX power-up itself failed during the wake: the recovery powers up, restores SMMU and timer (CX was lost). */
@@ -293,6 +413,29 @@ static void testSlumberInteraction()
     CHECK(gPower.enterSlumber(A830SlumberFull)==kIOReturnTimeout && gRecovery.pending());
     gHw.at(A830PowerWinGmu,M(A8XX_GMUAO_GPU_CX_BUSY_STATUS))=0;
     CHECK(gRecovery.runPending()==kIOReturnSuccess && gPower.phase()==A830PowerActive && gRecovery.snapshot().cause==A830FaultSlumber);
+}
+
+static void testDisplayWakeRecovery()
+{
+    A830PowerConfig screen;
+    screen.screenSlumber=A830SlumberCxKeep;
+    boot(A830RecoveryConfig{},screen);
+    quiet();
+    gPower.setScreenOff(true,gEnv.now);
+    gPower.tick(gEnv.now);
+    gEnv.now+=uint64_t(screen.screenIdleMs)*1000000;
+    gPower.tick(gEnv.now);
+    CHECK(gPower.phase()==A830PowerSlumber && gPower.screenSlept());
+
+    gOps.fail["gmuStart"]=kIOReturnTimeout;
+    gPower.setScreenOff(false,gEnv.now);
+    gPower.tick(gEnv.now);
+    CHECK(gPower.phase()==A830PowerRecovering && gPower.stats().screenBlocked && gRecovery.pending());
+    CHECK(gRecovery.runPending()==kIOReturnSuccess && !gRecovery.lost());
+    CHECK(gRecovery.snapshot().cause==A830FaultWake && gPower.phase()==A830PowerActive);
+    CHECK(gOps.gates.back()==A830GateOpen && !gPower.screenSlept());
+    CHECK(gPower.acquire()==kIOReturnSuccess);
+    gPower.release();
 }
 
 /* The bring-up profile: A830Recovery runs the same steps in both (what the annibale profile changes lives in the
@@ -331,6 +474,70 @@ static void testProfiles()
     adreno830_profile_value=A830ProfileDesign;
 }
 
+/* The loss persists until the full restart succeeds. A failed attempt restarts the 60-second delay. */
+static void testRevive()
+{
+    boot();
+    const unsigned recoveries0=gRecovery.stats().recoveries;
+    gRecovery.declareLost(A830FaultWptrFence,0,kIOReturnTimeout);
+    CHECK(gRecovery.lost() && gRecovery.stats().revives==0);
+    CHECK(!gRecovery.reviveTick(gEnv.now));   // the delay gates: nothing before 60 s of loss
+    CHECK(!gRecovery.reviveTick(gEnv.now+1));
+    CHECK(!gRecovery.reviveTick(gEnv.now+A830Recovery::ReviveDelayNs-1));
+    gEnv.now+=A830Recovery::ReviveDelayNs;
+    CHECK(gRecovery.reviveTick(gEnv.now));
+    CHECK(!gRecovery.lost() && gRecovery.stats().revives==1 && !gRecovery.pending());
+    CHECK(gRecovery.stats().recoveries==recoveries0+1 && gRecovery.snapshot().cause==A830FaultWptrFence);
+    CHECK(gOps.gates.back()==A830GateOpen && adreno830_recovery_gate()==A830GateOpen);
+    /* a new fault whose restart fails loses the GPU again; the next attempt follows a delay later */
+    gOps.fail["gmuStart"]=kIOReturnTimeout;
+    gRecovery.report(A830FaultHang,0);
+    CHECK(gRecovery.runPending()!=kIOReturnSuccess && gRecovery.lost());
+    gOps.fail.erase("gmuStart");
+    CHECK(!gRecovery.reviveTick(gEnv.now));
+    gEnv.now+=A830Recovery::ReviveDelayNs;
+    CHECK(gRecovery.reviveTick(gEnv.now) && gRecovery.stats().revives==2);
+    CHECK(gRecovery.runPending()==kIOReturnSuccess && !gRecovery.lost());
+    /* the M7-M9 line (enabled=false) never revives: its loss is final by design (a fresh init's counters start at 0) */
+    A830RecoveryConfig off;off.enabled=false;
+    boot(off);
+    gRecovery.declareLost(A830FaultGmu,0,kIOReturnTimeout);
+    gEnv.now+=2*A830Recovery::ReviveDelayNs;
+    CHECK(gRecovery.lost() && !gRecovery.reviveTick(gEnv.now) && gRecovery.stats().revives==0);
+}
+
+static void testClientExitRevive()
+{
+    A830RecoveryConfig config;
+    config.maxInWindow=0;   /* Force the regular restart budget to be exhausted. */
+    A830RecoveryOps ops=gRecoveryOps;
+    bool cancelled=false;
+    ops.context=&cancelled;
+    ops.cancelledJobs=[](void *context) {return *static_cast<bool *>(context);};
+    boot(config,A830PowerConfig{},ops);
+    CHECK(gRecovery.recoverClientExit()==kIOReturnSuccess && gOps.count("gmuForceOff")==0);
+    cancelled=true;
+    CHECK(gRecovery.recoverClientExit()==kIOReturnSuccess && !gRecovery.lost());
+    CHECK(gOps.gates==std::vector<uint8_t>({A830GateRecovering,A830GateOpen}) && gRecovery.stats().revives==0);
+
+    boot(config,A830PowerConfig{},ops);
+    CHECK(gRecovery.recover(A830FaultHang,0)==A830ReturnNotResponding && gRecovery.lost());
+    CHECK(NativeAdrenoOpenRefusal(gRecovery.lost(),0,0)==NativeAdrenoReturnNotResponding);
+    CHECK(adreno830_recovery_client_exit()==kIOReturnSuccess && !gRecovery.lost());
+    CHECK(gRecovery.stats().revives==1 && gRecovery.stats().recoveries==1 && gOps.count("gmuForceOff")==1);
+    CHECK(gOps.gates.back()==A830GateOpen && gPower.phase()==A830PowerActive);
+    CHECK(gRecovery.stats().lastCause==A830FaultClientExit && NativeAdrenoOpenRefusal(gRecovery.lost(),0,0)==kIOReturnSuccess);
+
+    boot();
+    gRecovery.declareLost(A830FaultWake,0,kIOReturnTimeout);
+    gOps.fail["gmuStart"]=kIOReturnTimeout;
+    CHECK(gRecovery.recoverClientExit()==kIOReturnTimeout && gRecovery.lost());
+    CHECK(gRecovery.recoverClientExit()==A830ReturnNotResponding && gRecovery.stats().revives==1);
+    CHECK(NativeAdrenoOpenRefusal(gRecovery.lost(),0,0)==NativeAdrenoReturnNotResponding);
+    gEnv.now+=A830Recovery::ReviveDelayNs;
+    CHECK(gRecovery.reviveTick(gEnv.now) && !gRecovery.lost() && gRecovery.stats().revives==2);
+}
+
 int main()
 {
     /* The design profile for the cases written for it; testProfiles compares the annibale one (the boot default). */
@@ -340,14 +547,21 @@ int main()
     testGxOff();
     testRateLimit();
     testCauseMatrix();
+    testCauseNames();
     testFailedRecovery();
+    testColdRecovery();
     testReports();
+    testRevive();
+    testClientExitRevive();
     testWatchdog();
+    testWatchdogBv();
     testSlumberInteraction();
+    testDisplayWakeRecovery();
     testProfiles();
     std::printf("PASS: A830 recovery: gate, mask, snapshot, jobs failed, GBIF halt GX/client/arbiter, forceOff, S4-S7 "
                 "without timer re-seed or SMMU while CX stayed up, fence waiters, irq restore; 3rd in 60 s and failed "
-                "restarts final; reports coalesce; 2 s watchdog; slumber/wake faults recover; the same restart in the "
+                "restart failures lose the device; successful client-exit or 60 s restart permits opens again (disabled never retries); "
+                "reports coalesce; 2 s watchdog; slumber/wake faults recover; the same restart in the "
                 "annibale and design profiles, the annibale slumber after it releasing the kept OOB_GPU (%u checks)\n",gChecks);
     return 0;
 }

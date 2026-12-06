@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
-// PianoThermal's uplow-interrupt hook (PianoThermalIrq.cpp, piano-thermal-irq=1): the calls PianoThermal.cpp makes. Every call is
-// today's behaviour unchanged while piano-thermal-irq is 0 (the default). docs/drivers/thermal.md section 13.
+// SPDX-License-Identifier: GPL-2.0-or-later
+// PianoThermal's uplow-interrupt hook (PianoThermalIrq.cpp, on unless piano-thermal-irq=0): the calls PianoThermal.cpp makes. Every
+// call is today's behaviour unchanged while piano-thermal-irq is 0. docs/drivers/thermal.md section 13.
 #ifndef PIANO_THERMAL_IRQ_HOOK_H
 #define PIANO_THERMAL_IRQ_HOOK_H
 #include <stdint.h>
@@ -9,7 +9,7 @@
 class IOService;
 
 namespace pianothermal::irq {
-// piano-thermal-irq (0 off, the default; 1 the TSENS upper/lower threshold interrupts).
+// piano-thermal-irq (0 off; otherwise — the default, no argument — the TSENS upper/lower threshold interrupts).
 uint32_t hookLevel();
 // From the poll thread once the TM windows are mapped (tm[c]: controller c's TM range, 0 when not mapped): the boot arguments, the
 // lock; the proof and the arming follow on the first poll. baseMs: the loop's base period; governing: that base is the governor's
@@ -28,6 +28,12 @@ bool hookHolding(uint64_t nowMs);
 // The poll thread's wait while the interrupt is live: up to ms, ended at once by an uplow interrupt or when *stop is set (the
 // system-sleep park request, which also calls hookKick). False when the path is not live: the caller waits its own way (today's).
 bool hookSleep(uint32_t ms, const volatile bool *stop);
+// The governor captures this before handling work. The wait then also handles events
+// received while working, even when the TSENS IRQ path is unavailable.
+uint32_t hookEpoch();
+bool hookPending();
+bool hookCoversSensors(int32_t maxUpperDeci);
+void hookSleep(uint32_t ms, const volatile bool *stop, uint32_t epoch);
 // Ends a hookSleep in progress (any context).
 void hookKick();
 // The suspend hooks while the interrupt is live: every lower interrupt masked, the upper ones kept armed; the number of controllers,

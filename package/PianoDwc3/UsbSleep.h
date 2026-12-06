@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
+// SPDX-License-Identifier: GPL-2.0-or-later
 // PianoDwc3 across a system sleep (docs/power.md 4, PianoPowerContract.h): what setPowerState(off) and (on) do to the gadget, and
 // the guard that keeps every QSCRATCH write (the VBUS/session override, the UTMI clock select) away from a glue that may be
 // unclocked. Ubuntu's K:7dffd78b342d: a VBUS-override write that ran while the DWC3 glue's clocks were off during s2idle never
@@ -6,7 +6,7 @@
 // (tests/usb_sleep_host.cpp); the USB thread carries the steps out, setPowerState waits for off.
 //
 //   off, the takeover done:
-//     keep     piano-sleep-usb=1 (the default) and a host has configured the device: the gadget stays as it is, so the console
+//     keep     piano-sleep-usb=1 and a host has configured the device: the gadget stays as it is, so the console
 //              survives (the Mac sees a device that does not answer while frozen and gets the backlog after the wake). The core's
 //              interrupt is masked at its source (GEVNTSIZ) and the thread goes on polling until the freeze: no USB event can end a
 //              suspend.

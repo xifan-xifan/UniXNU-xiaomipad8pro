@@ -104,12 +104,16 @@ levels (9 V opt-in), charge current conservative, battery state on the console; 
   re-sends it to stop a DSP crash on dock unplug), float voltage/termination, sleep notifications.
 
 Boot arguments: `piano-power=0|1|2` (default 0: probe declines, nothing mapped), `piano-power-period=S` (30),
-`piano-power-gauge=0`, `piano-power-write=0` (level 2 without writes), `piano-power-hv=1`, `piano-power-pdo-mca=1` (with the policy: a PD sink status takes the charger firmware's source list, since this PPM offers no UCSI PDOs; [charging-buck-session.md](charging-buck-session.md)), `piano-power-b4pd=1` (attended first step: policy + fixed-PDO/PPS/QC3 requests), `piano-power-fw=DIR`,
+`piano-power-gauge=0`, `piano-power-write=0` (level 2 without writes), `piano-power-hv=1`, `piano-power-pdo-mca=1` (with the policy: a PD sink status takes the charger firmware's source list, since this PPM offers no UCSI PDOs; [charging-buck-session.md](charging-buck-session.md)), `piano-power-pdo-canon=1` (with `pdo-mca`, default off: a firmware list that is not in source object order, such as the APDO-first list seen after MiPPS, is read by its fixed objects in voltage order instead of refused, so fixed 5 V and 9 V contracts validate on it; APDO objects never decode through it, and a 9 V request that lands on another object falls back to 5 V; `tests/fastcharge_host.cpp` `firmwareListOrder`), `piano-power-b4pd=1` (attended first step: policy + fixed-PDO/PPS/QC3 requests), `piano-power-fw=DIR`,
 `piano-power-policy=1` (with `piano-power-rp=1`, `piano-power-ramp=0|1`, `piano-power-rp-max=MA`, `piano-power-write-ms=MS`,
 `piano-power-health=1`, `-health-stop=N`, `-health-resume=N`, `piano-power-kick=0|1`: charging-policy.md §8, §15, §17),
 `piano-power-wdog=0|1|2` (the charger watchdog: read only, pet, pet and clear the bite's charging stop (default); §18), and for the DSP
 bring-up (§5a): `piano-power-delay=S` (30: seconds before the bring-up), `piano-power-stop=N` (stop before step N),
-`piano-power-rpmh=0` (no lcx/lmx proxy votes), `piano-power-qmp=0` (no AOSS load_state), `piano-power-trace=0`.
+`piano-power-rpmh=0` (no lcx/lmx proxy votes), `piano-power-qmp=0` (no AOSS load_state), `piano-power-trace=0`,
+`piano-adsp-irq=0` (the IPCC receive doorbell, SPI 229/INTID 261, stays polled; default 1 attaches it and the handler wakes
+the DSP thread, so charger/UCSI/BATTMGR messages are taken at once and the 20/2/1/200 ms poll slices stand down to a 1 s
+bound while the line is live — a storm or three missed edges return the ladder; `AdspIpcc.h`,
+`tests/adsp_irq_host.cpp`; `power-irq.md` §2.2).
 
 ## 4. Build (done here) and the kernel collection
 
@@ -154,6 +158,8 @@ sha256 `ec5267bc9e40a74e…` (`com.unixnu.driver.PianoPower: linked, header at 0
 4. Later: `piano-power-hv=1` on a 9 V PD charger (`asking the PD source for its fixed 9 V PDO`, `9 V on`, limit 1600 mA).
 
 Fails safe: RAM boot; `piano-reset-after` resets; without `piano-power` nothing is mapped.
+
+MiPPS packaging: `piano-power-mipps=1` does nothing unless the kext was built with the private key file (`PIANO_POWER_MIPPS_KEYS`, or `PIANO_POWER_MIPPS=require` to make a missing file an error; a git worktree has no `private/` of its own) and the ESP carries `EFI/UniXNU/firmware/PianoPower/mipps-keys.bin` (`build-k273-esp.py --firmware-dir out/firmware`). `tooling/k27/check-mipps-packaging.sh KC ESP 'ARGS'` checks both against the boot arguments.
 
 ## 5a. Level 2 hang (2026-11-11 06:22) and the bisecting build
 
@@ -381,6 +387,20 @@ is 1 in every native image). So a low battery gives macOS's notices but no sleep
 the console line marks a clamped value `(floor)`. The tablet itself still cuts off at the real empty point: watch the
 `battery:` line, not the menu bar, in long sessions.
 
+**Critical battery (2026-11-29, `piano-power-crit`; host-tested, not run on the tablet).** An orderly shutdown instead of the cut
+off (`CriticalBattery.h`, `tests/critical_host.cpp`; needs `piano-power-ps=1` for its readings). On battery, the raw charge at or
+below `piano-power-crit-pct` (3 %) or the lower pack's voltage at or below `piano-power-crit-mv` (3350 mV, the stock firmware's
+`qcom,shutdown-voltage`; its own cut-off is 3250 mV) for 60 s and at least three readings, the last one below, asks IOPMrootDomain
+for the shutdown (k27 0088 `"piano-critical-shutdown"`: powerd's shutdown first, the kernel's orderly halt
+`piano-power-crit-grace` = 60 s later). A reading in the band just above a limit (+2 %, +100 mV) neither counts nor resets; one
+clearly above, a missing or implausible reading, or external power resets; external power after the request cancels it while the
+kernel's halt is still in its grace. Never on external power. While a confirmation runs a CPU assertion holds the system awake, so
+the dark wake of the battery check (every `piano-power-crit-period` = 1800 s while asleep on battery, k27 0088 with
+`piano-sleep-sched=1`) does not sleep again before it decides. `piano-power-crit=0` off (default), `1` everything but the request
+(logged `WOULD ask`), `2` act. Live (root): `machdep.piano_power_crit`, `_pct` (0..20), `_mv` (0 or 3000..3700); read:
+`machdep.piano_power_crit_state`. RAM tests only, with `piano-power-crit-test=1`: `machdep.piano_power_crit_sim_pct` / `_sim_mv`
+(-1 off) replace the reading's values and `_sim_battery=1` takes external power as battery. Lines `crit: ...`.
+
 **powerd's percentage anchor (2026-11-15, CHGUI).** On one installed boot `pmset` showed 12 % for the whole boot while this node
 tracked 95 → 90 % and powerd's own charging flag, adapter fields and time estimate followed it; the next boot showed the correct
 percent. Inferred: powerd anchors the displayed percentage on what the node carried around discovery and never re-derives it, so
@@ -392,7 +412,7 @@ firmware's live contract at level 2 (bus voltage, the fixed PDO the bus sits on 
 the `ps:` line says which (`adapter PD contract` / `adapter Rp`). One line per charger generation logs the source's PDO list
 (`mca: the source's PDOs (N): …`, read-only): on the wall PD charger the firmware contracts at 5 V by itself (`type PD`, PD state 2
 SNK_Ready) and higher fixed PDOs wait for the host's 0x21018 request (`piano-power-hv=1`); mid-session that contract dropped
-(PD state 1, type SDP) as the Rp ramp passed ~2 A at 5 V. Evidence and the fix: `private/host-checks/20261115-chgui/FIX.md` (local).
+(PD state 1, type SDP) as the Rp ramp passed ~2 A at 5 V. Evidence and the fix: the private evidence notes (local).
 
 **Test image** (owner present or the installed config; in the main checkout):
 

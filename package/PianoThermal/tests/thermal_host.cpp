@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Host tests of PianoThermal's portable parts:
 //   - Tsens.h: the TSENS v2 status/threshold/version/ctrl decode (sign, units, VALID), the deci-degree text, the sensor map's shape,
 //     the poll against a register model (VALID retries, implausible readings, stale stand-ins, unmapped controllers, hottest);
@@ -9,6 +9,7 @@
 //     without PianoThermal's own work and without the clock measurement's window (P9, 2026-11-12).
 //   - Cluster.h: a cluster against its stock trips and against the 90 C ceiling (capped at each zone's stock trip), the near-trip
 //     test, the poll tiers (the fast-clock rule fast only when warm); Tsens.h's interrupt encoders and the suspend mask.
+//   - Perf.h's launch clamp and power states (floor, Low Power cap, battery balance; 2026-11-29) against a model of cpuTick's full-table branch;
 //   thermal_host         run the tests
 //   thermal_host --map   print the sensor map for tooling/k27/check-thermal-map.py
 // Build: c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I.. thermal_host.cpp -o /tmp/thermal_host && /tmp/thermal_host
@@ -27,8 +28,8 @@
 #include <vector>
 
 using namespace pianothermal;
-static int failures;
-#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
+static int failures, checks;
+#define CHECK(c) do { ++checks; if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
 
 // ------------------------------------------------------------------------------------------------------------- decode
 static uint32_t statusWord(int32_t deci, bool valid) { return (uint32_t(deci) & 0xfff) | (valid ? kStatusValid : 0); }
@@ -219,6 +220,15 @@ static void testPolicy()
     CHECK(e.after == State::passive && e.criticalPending);
   }
   CHECK(f.step(1, 1, 1200).after == State::critical);      // 50 x 20 ms after the first
+  Scene stalled;
+  PolicyConfig stallConfig;
+  stallConfig.criticalMaxGapMs = 100;
+  stalled.p = Policy(stallConfig);
+  CHECK(stalled.step(1, 1, 1150).criticalPending);
+  CHECK(stalled.step(1, 1, 1150).criticalPending);  // An unobserved 1 s gap cannot prove continuous heat.
+  stalled.stepMs = 100;
+  for (unsigned i = 0; i < 9; ++i) CHECK(stalled.step(1, 1, 1150).criticalPending);
+  CHECK(stalled.step(1, 1, 1150).after == State::critical);
   // unknown: no usable sensor for 5 s (and two updates); the state is kept meanwhile
   Scene z;
   CHECK(z.step(0, 5, 900).after == State::warm);
@@ -371,6 +381,81 @@ struct Cpucp {
   }
 };
 
+static void testActivityCadence()
+{
+  constexpr uint64_t ms = 1000000ull;
+  ActivityCadence cadence;
+  CHECK(cadence.period(100 * ms, 20, 0, 0, 0, 0) == 100);
+  CHECK(cadence.period(100 * ms, 250, 100 * ms, 200, 0, 0) == 250);
+  CHECK(cadence.period(100 * ms, 20, 100 * ms, 200, 0, 0) == 20);
+  CHECK(cadence.period(300 * ms, 20, 100 * ms, 200, 0, 0) == 100);
+  CHECK(cadence.period(800 * ms, 20, 0, 0, 300 * ms, 600) == 20);
+  cadence.observe(800 * ms, 349, 10);
+  CHECK(cadence.period(800 * ms, 20, 0, 0, 0, 0) == 100);
+  cadence.observe(900 * ms, 10, 350);
+  CHECK(cadence.period(1099 * ms, 20, 0, 0, 0, 0) == 20);
+  CHECK(cadence.period(1100 * ms, 20, 0, 0, 0, 0) == 100);
+  cadence.observe(1100 * ms, -1, 0);
+  CHECK(cadence.period(1101 * ms, 20, 0, 0, 0, 0) == 20);
+  cadence.reset();
+  CHECK(cadence.period(1101 * ms, 20, 0, 0, 0, 0) == 100);
+  CHECK(pollDelayMs(40 * ms + 900000, 20 * ms, 100) == 80);
+  CHECK(pollDelayMs(120 * ms, 20 * ms, 100) == 1);
+  CHECK(pollDelayMs(10 * ms, 20 * ms, 100) == 1);
+
+  constexpr uint32_t khz[] = {384000, 960000, 1958000};
+  Governor g;
+  g.init(CpuMode::govern, {}, khz, 3, 2, 2);
+  CHECK(g.tick({0, PowerSource::external, 0, 20 * ms, 100 * ms}) == 2);
+  CHECK(g.tick({0, PowerSource::external, 0, 79 * ms, 100 * ms}) == 2);
+  CHECK(g.tick({0, PowerSource::external, 0, ms, 100 * ms}) == 0);
+  g.setLevel(2);
+  CHECK(g.tick({0, PowerSource::external, 0, 80 * ms, 100 * ms}) == 2);
+  g.resetLoadHistory();
+  CHECK(g.tick({0, PowerSource::external, 0, 20 * ms, 100 * ms}) == 2);
+  CHECK(g.tick({0, PowerSource::external, 0, 20 * ms, 0}) == 0);
+}
+
+static void testScmiSleep()
+{
+  Cpucp firmware;
+  scmi::Channel ch;
+  ch.io = firmware.io();
+  ch.io.sleep = [](void *c, uint32_t ms) {
+    auto &fw = *static_cast<Cpucp *>(c);
+    fw.now += uint64_t(ms) * 1000;
+    fw.neverAnswer = false;
+    fw.serve();
+    --fw.rings;  // firmware consumed the original doorbell
+  };
+  scmi::Domain domain;
+  CHECK(scmi::describeDomain(ch, firmware.version, 0, domain) == 0);
+  CHECK(scmi::levelSet(ch, domain, 0, 1, true) == 0 && ch.levelSetSleeps == 0 && ch.levelSetSpinUs == 0);
+
+  firmware.neverAnswer = true;
+  const unsigned rings = firmware.rings;
+  CHECK(scmi::levelSet(ch, domain, 0, 2, true) == 0 && firmware.current[0] == 2);
+  CHECK(ch.levelSetSleeps == 1 && ch.levelSetSpinUs == 50 && firmware.rings == rings + 1);
+
+  firmware.neverAnswer = true;
+  firmware.wrongHeader = true;
+  CHECK(scmi::levelSet(ch, domain, 0, 3, true) == scmi::kErrWrongAnswer && ch.levelSetSleeps == 2);
+
+  firmware.neverAnswer = true;
+  ch.replyWaitUs = 1000;
+  CHECK(scmi::levelSet(ch, domain, 0, 4) == scmi::kErrTimeout && ch.levelSetSleeps == 2 && ch.levelSetSpinUs == 1100);
+  firmware.mem[scmi::kChanStatus / 4] = scmi::kStatusFree;
+  firmware.neverAnswer = false;
+  firmware.wrongHeader = false;
+  CHECK(scmi::levelSet(ch, domain, 0, 5) == 0 && firmware.current[0] == 5);
+
+  firmware.neverAnswer = true;
+  ch.replyWaitUs = 3050;
+  ch.io.sleep = [](void *c, uint32_t ms) { static_cast<Cpucp *>(c)->now += uint64_t(ms) * 1000; };
+  CHECK(scmi::levelSet(ch, domain, 0, 6, true) == scmi::kErrTimeout);
+  CHECK(ch.levelSetSleeps == 5 && ch.levelSetSpinUs == 1150 && firmware.current[0] == 5);
+}
+
 static void testScmi()
 {
   CHECK(scmi::header(scmi::kLevelSet, scmi::kProtocolPerf, 0x3ff) == (0x7u | 0x13u << 10 | 0x3ffu << 18));
@@ -428,7 +513,7 @@ static void testScmi()
     cp.setStatus = -3;
     CHECK(scmi::levelSet(ch, dom, 1, 2) == -3 && !ch.lastError && ch.failures == 2);
   }
-  // transport failures, bounded in (virtual) time and sticky
+  // Transport failures are bounded. A valid response clears the transport error.
   struct Case {
     bool neverFree, neverAnswer, errorBit, wrongHeader;
     int32_t expect;
@@ -458,6 +543,18 @@ static void testScmi()
     unsigned n = 1;
     CHECK(ch.call(scmi::kVersion, nullptr, 0, out, &n) == scmi::kErrBusy && cp.rings == 0 && cp.writes.empty());
     CHECK(cp.now >= ch.freeWaitUs && cp.now <= ch.freeWaitUs + 20);
+    cp.mem[scmi::kChanStatus / 4] = scmi::kStatusFree;
+    n = 1;
+    CHECK(!ch.call(scmi::kVersion, nullptr, 0, out, &n) && !ch.lastError && n == 1);
+  }
+  {
+    Cpucp cp;
+    cp.neverAnswer = true;
+    scmi::Channel ch;
+    ch.io = cp.io();
+    ch.io.nowUs = [](void *) -> uint64_t { return 0; };
+    CHECK(ch.call(scmi::kVersion, nullptr, 0, nullptr, nullptr) == scmi::kErrTimeout);
+    CHECK(cp.now == ch.replyWaitUs + 5 && cp.rings == 1);
   }
   {
     scmi::Channel ch;   // no io
@@ -505,6 +602,15 @@ static void testLoadWindow()
   // the 10 ms scheduler-tick quantisation of the idle time (PianoThermal.cpp idleNs) shows as up to 10 % on an idle core; no wrap when
   // a later reading's idle exceeds the wall time
   CHECK(c.read(700 * ms, 455 * ms + 90 * ms, 2 * ms, false) == 100 && c.read(800 * ms, 545 * ms + 110 * ms, 2 * ms, false) == 0);
+  CHECK(c.read(900 * ms, 0, 2 * ms, false) == -1);                   // idle counter wrapped or reset
+  CHECK(c.read(1000 * ms, 99 * ms, 3 * ms, false) == 0);
+  CHECK(c.read(1100 * ms, 199 * ms, 0, false) == -1);                // self-time counter reset
+  CHECK(c.read(1200 * ms, 299 * ms, 0, false) == 0);
+  CHECK(c.read(60000 * ms, 299 * ms, 0, true) == -1);                // first reading after wake
+  CHECK(c.read(60100 * ms, 399 * ms, 0, false) == 0);
+  CHECK(c.read(60000 * ms, 400 * ms, 0, false) == -1);               // backwards wall clock
+  CHECK(c.read(60100 * ms, 500 * ms, 0, false) == 0);
+  CHECK(busyPermille(UINT64_MAX, 0) == 1000);
   // the governor: a tick without a busy figure is no decision (enforce only); the old code made it a 0 % tick, a step down
   GovernorConfig gv;
   gv.externalKhz = capKhz(4089);
@@ -546,6 +652,10 @@ static void testGovernor()
   g.thermal(cool(), t += 2000);
   g.thermal(cool(), t += 2000);
   CHECK(g.limit() == 1 && g.thermal(none, t += 1) && g.limit() == 0);   // no reading: the slowest at once
+  CHECK(!g.thermal(cool(), t += 20));
+  g.resetCooling();   // A cool poll before sleep does not start the post-wake dwell.
+  CHECK(!g.thermal(cool(), t += 1000) && !g.thermal(cool(), t += 999));
+  CHECK(g.thermal(cool(), t += 1) && g.limit() == 1);
   // report: never moves
   g.init(CpuMode::report, gc, kNcc1, 16, 14, 15);
   g.thermal(cut(), 5000);
@@ -606,6 +716,147 @@ static void testGovernor()
   g.init(CpuMode::govern, none2, kNcc1, 16, 14, 0);
   for (int i = 0; i < 20; ++i) g.tick(tick(1000));
   CHECK(g.level() == 14);
+}
+
+static void testScmiRetry()
+{
+  Cpucp firmware;
+  scmi::Channel channel;
+  channel.io = firmware.io();
+  scmi::Domain domain;
+  CHECK(scmi::describeDomain(channel, firmware.version, 1, domain) == 0);
+  auto &current = firmware.current[1];
+  current = domain.sustained;
+  const unsigned high = current;
+  const unsigned middle = 2;
+  const uint64_t gap = ScmiRetry::kBackoffNs;
+  uint64_t now = 0;
+  ScmiRetry retry, otherDomain;
+  firmware.setStatus = -3;
+  for (unsigned i = 1; i <= ScmiRetry::kRefusalLimit; ++i) {
+    CHECK(retry.shouldRequest(current, 0, high, now));
+    CHECK(scmi::levelSet(channel, domain, 1, 0) == -3 && !channel.lastError);
+    CHECK(retry.refused(now) == (i == ScmiRetry::kRefusalLimit));
+    if (i < ScmiRetry::kRefusalLimit) ++now;
+  }
+  CHECK(current == high);
+  CHECK(!retry.shouldRequest(current, 0, high, now - 1));
+  CHECK(!retry.shouldRequest(current, 0, high, now + gap - 1));
+  CHECK(otherDomain.shouldRequest(current, 0, high, now));
+  CHECK(!otherDomain.shouldRequest(current, middle + 1, middle, now));
+  CHECK(retry.shouldRequest(current, 0, high, now + gap));
+  CHECK(!retry.shouldRequest(current, current, high, now + gap));
+  firmware.setStatus = 0;
+  CHECK(scmi::levelSet(channel, domain, 1, 0) == 0 && current == 0);
+  ScmiRetry recovered = retry;
+  recovered.accepted();
+  CHECK(recovered.shouldRequest(current, middle, high, now));
+  current = high;
+  firmware.setStatus = -3;
+  CHECK(scmi::levelSet(channel, domain, 1, 0) == -3 && current == high);
+  CHECK(!retry.refused(now += gap));
+  CHECK(!retry.shouldRequest(current, 0, high, now + gap - 1));
+  CHECK(!retry.shouldRequest(current, middle + 1, middle, now));
+  CHECK(retry.shouldRequest(current, middle, middle, now));         // passive / source ceiling
+  CHECK(retry.shouldRequest(current, 0, 0, now));                    // hard thermal cut
+  CHECK(scmi::levelSet(channel, domain, 1, 0) == -3 && !channel.lastError);
+  CHECK(!retry.refused(++now) && retry.shouldRequest(current, 0, 0, now));
+  firmware.setStatus = 0;
+  CHECK(scmi::levelSet(channel, domain, 1, 0) == 0 && current == 0);
+  retry.accepted();
+  CHECK(retry.shouldRequest(current, middle, high, now));           // recovery without reboot
+  // Isolated refusals never accumulate into a lockout.
+  for (unsigned i = 0; i < 2 * ScmiRetry::kRefusalLimit; ++i) {
+    CHECK(!retry.refused(now));
+    CHECK(retry.shouldRequest(current, middle, high, now));
+    retry.accepted();
+  }
+
+  // A lost acknowledgement can leave the CPU at the requested high OPP with the cache still at zero.
+  firmware.wrongHeader = true;
+  const unsigned cached = current;
+  CHECK(scmi::levelSet(channel, domain, 1, high) == scmi::kErrWrongAnswer && current == high);
+  retry.transportFailed(now, high);
+  CHECK(retry.exceedsCeiling(cached, middle));
+  CHECK(retry.shouldRequest(cached, cached, middle, now));          // limit violation despite target == cached
+  CHECK(!retry.shouldRequest(cached, high, high, now + gap - 1));
+  firmware.wrongHeader = false;
+  CHECK(!scmi::levelSet(channel, domain, 1, cached) && !channel.lastError && current == cached);
+  retry.accepted();
+  CHECK(!retry.exceedsCeiling(cached, middle) && retry.shouldRequest(cached, middle, high, now));
+  retry.transportFailed(now, high);
+  retry.rebase(10);
+  CHECK(!retry.shouldRequest(cached, high, high, 10 + gap - 1));
+  CHECK(retry.shouldRequest(cached, high, high, 10 + gap));
+  CHECK(retry.shouldRequest(cached, 0, 0, 10));
+}
+
+static void testThermalBoostHandoffs()
+{
+  const uint32_t levels[] = {384000, 748800, 1363200, 1785600, 2400000, 2745600, 3532800};
+  Governor g;
+  GovernorConfig config;
+  g.init(CpuMode::report, config, levels, 7, 6, 5);
+  ScmiRetry retry;
+  for (unsigned i = 0; i < ScmiRetry::kRefusalLimit; ++i) retry.refused(100);
+  const unsigned boostCap = g.boostLevel(0, 4);
+  CHECK(boostCap == 4 && g.limit() == 6);
+  CHECK(retry.shouldRequest(5, boostCap, boostCap, 100));            // sticky heat step below the die limit
+  CHECK(boostStep(10, 100, false, true) == BoostStep::end);
+  CHECK(boostStep(10, 100, true, true) == BoostStep::none);
+  CHECK(g.thermal(cut(), 110));
+  CHECK(g.boostRestoreLevel(5) == 0 && retry.shouldRequest(4, 0, 0, 100));
+  CHECK(!g.thermal(cool(), 120));
+  CHECK(!g.thermal(cool(), 10));                                      // a clock jump cannot release a hot cap
+  CHECK(!g.thermal(cool(), 1009));
+  CHECK(g.thermal(cool(), 1010) && g.boostRestoreLevel(5) == 1);
+
+  perf::BurstConfig bc{levels[6], 100, 50, 48000};
+  perf::Burst burst;
+  CHECK(!burst.tick(bc, 100, true, true, true, 47000, false));        // sensor-only poll cannot start a burst
+  CHECK(burst.tick(bc, 101, true, true, true, 47000));
+  CHECK(!burst.tick(bc, 102, true, true, true, 48000, false));        // hard skin cutoff between load ticks
+  perf::SocLimit soc;
+  CHECK(soc.update(1) == 2);
+  g.init(CpuMode::govern, config, levels, 7, 6, 5);
+  g.setRuntimeCaps(false, 0, perf::fullCapKhz(levels[4], soc.khz(0)));
+  const unsigned ceiling = g.ceiling(PowerSource::battery);
+  CHECK(g.khz(ceiling) == 1363200 && retry.shouldRequest(5, g.enforce(PowerSource::battery), ceiling, 100));
+  CHECK(!burst.tick(bc, 160, false, true, true, 40000));
+  CHECK(burst.tick(bc, 161, true, true, true, 40000));
+  CHECK(!burst.tick(bc, 261, true, true, true, 40000, false));        // expiry between load ticks
+  CHECK(!burst.tick(bc, 311, false, true, true, 40000));
+  CHECK(burst.tick(bc, 312, true, true, true, 40000));
+  CHECK(!burst.tick(bc, 30, true, true, true, 40000, false));         // backwards clock expires the old window
+  CHECK(burst.openMs(30) == 101);
+  burst.cancel(31);
+  CHECK(!burst.tick(bc, 100, true, true, true, 40000, false));        // first poll after wake only rebases
+}
+
+static void testWakeLoadHistory()
+{
+  GovernorConfig config;
+  config.downTicks = 2;
+  Governor g;
+  g.init(CpuMode::govern, config, kNcc1, 16, 14, 14);
+  CHECK(g.tick(tick(600, PowerSource::external)) == 14 && g.rawWant() > 0);
+  perf::WaltCore walt;
+  CHECK(walt.push(4089600) == 4089600 && walt.push(0) == 2044800);
+  perf::Burst burst;
+  perf::BurstConfig boost;
+  boost.khz = 4089600;
+  CHECK(burst.tick(boost, 10, g.rawWant() > 0, true, true, 30000));
+  g.resetLoadHistory();
+  walt.reset();
+  CHECK(g.rawWant() == 0);
+  CHECK(!burst.tick(boost, 20, g.rawWant() > 0, true, true, 30000));
+  CHECK(g.enforce(PowerSource::external) == 14);                    // no cross-sleep load decision
+  CHECK(walt.push(0) == 0);
+  CHECK(g.tick(tick(0, PowerSource::external)) == 14);              // first post-wake low sample
+  CHECK(g.tick(tick(0, PowerSource::external)) == 0);               // drops directly to floor
+  CHECK(g.thermal(cut(), 100));
+  g.resetLoadHistory();
+  CHECK(g.limit() == 0 && g.enforce(PowerSource::external) == 0);
 }
 
 // ------------------------------------------------------------------------------------------------------------- profile, sleep
@@ -698,6 +949,31 @@ static void testProfileAndSleep()
   const PowerSource sources[3] = {PowerSource::unknown, PowerSource::battery, PowerSource::external};
   for (PowerSource p : sources) {
     CHECK(profilePower(p, Profile::bySource) == p);
+    // The GPU's power policy state (combined7: Perf.h gpuPowerState of the CPU's PowerState, one computation for both), each of the
+    // owner states on each source, released or not on external power (BalanceGate, testBalanceGate; Perf.h acReleased). The values
+    // are PianoA830's PianoGpuCeiling.h kPowerGovernor 0 / kPowerFloor 1 / kPowerLowCap 2.
+    CHECK(uint8_t(perf::GpuPowerState::governor) == 0 && uint8_t(perf::GpuPowerState::floor) == 1 &&
+          uint8_t(perf::GpuPowerState::lowCap) == 2);
+    for (bool strong : {false, true}) {
+      for (Profile q : {Profile::saver, Profile::bySource, Profile::balanced, Profile::performance}) {
+        // PianoThermal's highNow (AndroidCpuSelection.highPower, not armed: High Power)
+        const bool high = androidCpuSelection(AndroidCpuInput{false, false, false, false, false, false, p, q, -1}).highPower;
+        const bool gpuHigh = q == Profile::performance;
+        CHECK(high == gpuHigh);
+        const perf::PowerState st = perf::powerState(p == PowerSource::external, p == PowerSource::battery, strong,
+                                                     q == Profile::saver, high);
+        const perf::GpuPowerState want =
+            q == Profile::saver ? perf::GpuPowerState::lowCap                                                     // low-power, any source
+            : p == PowerSource::external ? (strong || gpuHigh ? perf::GpuPowerState::floor : perf::GpuPowerState::governor)
+            : p == PowerSource::battery && q == Profile::performance ? perf::GpuPowerState::floor               // battery-high
+                                                                     : perf::GpuPowerState::governor;           // battery-auto, unknown
+        CHECK(perf::gpuPowerState(st, gpuHigh) == want);
+        // the CPU's battery-low maps to the ceiling (PianoThermal sends the state underneath it: PianoA830 has its own rule)
+        if (p == PowerSource::battery)
+          CHECK(perf::gpuPowerState(perf::powerState(false, true, strong, q == Profile::saver, high, true), gpuHigh) ==
+                perf::GpuPowerState::lowCap);
+      }
+    }
     CHECK(profilePower(p, Profile::saver) == PowerSource::battery);
     CHECK(profilePower(p, Profile::balanced) == PowerSource::external);
     CHECK(profilePower(p, Profile::performance) == PowerSource::external);   // High Power: the external caps on battery too
@@ -1055,6 +1331,56 @@ static void testAndroidCpuStep()
   g.selectAndroidCap(kAndroidNextKhz[1]);
   CHECK(g.khz(g.tick(tick(1000, PowerSource::external))) == 2649600);
 
+  // Performance profiles cannot override the measured-power and LPM gates of the armed experiment.
+  for (unsigned d = 0; d < 2; ++d) {
+    const uint32_t *levels = d ? prime : little;
+    config.capKhz = kAndroidBaseKhz[d];
+    config.batteryKhz = levels[1];
+    g.init(CpuMode::govern, config, levels, d ? 6 : 5, 4, 4);
+    g.setRuntimeCaps(false, 0, levels[4], true);
+    for (Profile profile : {Profile::balanced, Profile::performance}) {
+      in = {true, true, true, true, false, false, PowerSource::external, profile, 0};
+      auto apply = [&] {
+        const auto state = androidCpuSelection(in, true);
+        g.selectAndroidCap(state.enabled ? kAndroidNextKhz[d] : kAndroidBaseKhz[d]);
+        return g.khz(g.ceiling(state.power));
+      };
+      CHECK(apply() == kAndroidNextKhz[d]);
+      in.requested = false;
+      CHECK(apply() == kAndroidBaseKhz[d]);
+      g.setRuntimeCaps(true, levels[4], 0);
+      CHECK(apply() == kAndroidBaseKhz[d]);                          // a higher legacy cap cannot replace the base pair
+      g.setRuntimeCaps(true, levels[1], 0);
+      CHECK(apply() == levels[1]);                                   // keep a stricter legacy cap
+      g.setRuntimeCaps(false, 0, levels[4], true);
+      in.requested = true;
+      in.lpm = 1;
+      CHECK(apply() == levels[1]);
+      CHECK(!androidCpuSelection(in, true).highPower);
+      in.lpm = -1;
+      CHECK(apply() == levels[1] && !androidCpuSelection(in, true).highPower);
+      in.source = PowerSource::battery;
+      in.lpm = 0;
+      CHECK(apply() == levels[1]);
+      in.source = PowerSource::unknown;
+      CHECK(apply() == levels[1]);
+      in.armed = false;
+      CHECK(androidCpuSelection(in, true).power == PowerSource::external);
+      CHECK(androidCpuSelection(in, false).power == PowerSource::unknown);
+      in.armed = true;
+      in.source = PowerSource::external;
+      CHECK(androidCpuSelection(in, true).highPower == (profile == Profile::performance));
+      perf::SocLimit soc;
+      CHECK(soc.update(1) == 2);
+      g.setRuntimeCaps(false, 0, perf::fullCapKhz(levels[4], soc.khz(d)));
+      CHECK(apply() <= soc.khz(d));
+      g.setRuntimeCaps(false, 0, levels[4], true);
+      CHECK(apply() == kAndroidNextKhz[d]);
+    }
+    g.thermal(cut(), 1000);
+    CHECK(g.ceiling(PowerSource::external) == 0);
+  }
+
   Cpucp firmware;
   firmware.khz[0].assign(little, little + 5);
   firmware.khz[1].assign(prime, prime + 6);
@@ -1238,9 +1564,19 @@ static void testBoosts()
   CHECK(!isAppLaunchPath("/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.WebContent.xpc/Contents/MacOS/com.apple.WebKit.WebContent"));
   CHECK(!isAppLaunchPath("/Applications/X.app/Contents/XPCServices/Y.xpc/Contents/MacOS/Y"));
   CHECK(!isAppLaunchPath(nullptr));
+  // 2026-11-29 (w7): System Settings panes are ExtensionKit .appex launches; a framework's or an XPC service's stay out; appex=false: .app only
+  CHECK(isAppLaunchPath("/System/Library/ExtensionKit/Extensions/DesktopSettings.appex/Contents/MacOS/DesktopSettings"));
+  CHECK(isAppLaunchPath("/Applications/X.app/Contents/PlugIns/Share.appex/Contents/MacOS/Share"));
+  CHECK(!isAppLaunchPath("/System/Library/ExtensionKit/Extensions/DesktopSettings.appex/Contents/MacOS/DesktopSettings", false));
+  CHECK(isAppLaunchPath("/System/Applications/Calculator.app/Contents/MacOS/Calculator", false));
+  CHECK(!isAppLaunchPath("/System/Library/PrivateFrameworks/X.framework/PlugIns/Y.appex/Contents/MacOS/Y"));
+  CHECK(!isAppLaunchPath("/Applications/X.app/Contents/XPCServices/Y.xpc/Contents/MacOS/Y", true));
+  CHECK(!isAppLaunchPath("/tmp/x.appexe/Contents/MacOS/y"));
   char n[40];
   appName("/System/Applications/Utilities/Activity Monitor.app/Contents/MacOS/Activity Monitor", n, sizeof n);
   CHECK(!strcmp(n, "Activity Monitor"));
+  appName("/System/Library/ExtensionKit/Extensions/DesktopSettings.appex/Contents/MacOS/DesktopSettings", n, sizeof n);
+  CHECK(!strcmp(n, "DesktopSettings"));
   appName("/usr/bin/true", n, sizeof n);
   CHECK(!n[0]);
   appName("/Applications/A.app/Contents/MacOS/A", n, 2);
@@ -1249,9 +1585,24 @@ static void testBoosts()
   CHECK(boostAt(10000000000ull, 9000000000ull, 1500, 9990000000ull, 200) == BoostKind::launch);
   CHECK(boostAt(10600000000ull, 9000000000ull, 1500, 10500000000ull, 200) == BoostKind::input);
   CHECK(boostAt(10800000000ull, 9000000000ull, 1500, 10500000000ull, 200) == BoostKind::none);
-  CHECK(boostAt(10000000000ull, 10000000500ull, 1500, 0, 200) == BoostKind::launch);
+  CHECK(boostAt(10000000000ull, 10000000500ull, 1500, 0, 200) == BoostKind::none);
   CHECK(boostAt(10000000000ull, 0, 1500, 0, 200) == BoostKind::none);
   CHECK(boostAt(10000000000ull, 9000000000ull, 0, 0, 200) == BoostKind::none);
+  const uint64_t event = 9000000000ull, end = event + 1500000000ull;
+  CHECK(gpuBoostHoldMs(event, event, 1500) == 1500);
+  CHECK(gpuBoostHoldMs(event - 1, event, 1500) == 0);
+  CHECK(gpuBoostHoldMs(event + 250000000ull, event, 1500) == 1250);
+  CHECK(gpuBoostHoldMs(end - 1999999, event, 1500) == 1);
+  CHECK(gpuBoostHoldMs(end - 1000000, event, 1500) == 1);
+  CHECK(gpuBoostHoldMs(end - 999999, event, 1500) == 0);
+  CHECK(boostAt(end - 1, event, 1500, 0, 200) == BoostKind::launch);
+  CHECK(gpuBoostHoldMs(end, event, 1500) == 0);
+  CHECK(gpuBoostHoldMs(end + 1, event, 1500) == 0);
+  CHECK(gpuBoostHoldMs(event, 0, 1500) == 0);
+  CHECK(gpuBoostHoldMs(event, event, 0) == 0);
+  CHECK(gpuBoostHoldMs(event + 150000000ull, event, 200) == 50);
+  CHECK(gpuBoostHoldMs(UINT64_MAX, UINT64_MAX - 1000000ull, 2) == 1);
+  CHECK(gpuBoostHoldMs(event, event, UINT32_MAX) == UINT32_MAX);
   // the Governor's boost floor: applied at once by enforce, under the ceiling and the thermal limit, gone when cleared
   const uint32_t ncc1[] = {1017600, 1209600, 1401600, 1689600, 1958400, 2246400, 2438400, 2649600, 2841600, 3072000, 3283200,
                            3513600, 3801600, 4089600, 4204800, 4320000};
@@ -1373,6 +1724,737 @@ static void testFullopp()
   CHECK(q.khz(q.enforce(PowerSource::battery)) == 1958400);   // the power cap (Power Saver) stays on top of a pin
 }
 
+// ------------------------------------------------------------------------------------------------------------- launch clamp
+// A model of PianoThermal::cpuTick's full-table branch for one cluster (PianoThermal.cpp, 2026-11-29): a sensor poll every 5 ms
+// (the fast tier) with the thermal limit (95 C: one level down per 5 ms; released under 87 C one level per 100 ms), a load decision
+// every 20 ms (busy per mille, 1000 = the launching main thread), the scene's skin step, the launch pin (Perf.h fullBoost; legacy
+// = the expression before 2026-11-29), Android's boost_limit latch, the pin's telemetry and the AC + High Power floor.
+namespace launchsim {
+using namespace pianothermal::perf;
+constexpr uint32_t kNcc1[] = {1017600, 1209600, 1401600, 1689600, 1958400, 2246400, 2438400, 2649600, 2841600, 3072000, 3283200,
+                              3513600, 3801600, 4089600, 4204800, 4320000};
+constexpr uint32_t kNcc0[] = {384000, 556800, 748800, 960000, 1152000, 1363200, 1555200, 1785600, 1996800, 2227200, 2400000, 2745600,
+                              2918400, 3072000, 3321600, 3532800};
+constexpr uint64_t kT0 = 1000, kEndMs = 3000, kPollMs = 5;   // the launch at 1 s of the model
+constexpr unsigned kPolls = unsigned(kEndMs / kPollMs);
+enum class Heat { none, oneStep, severalSteps, sustained, cut };
+inline ThermalInput heatAt(Heat h, uint64_t ms)
+{
+  const ThermalInput hot{true, 5, 85, false}, between{true, -30, 50, false}, cool{true, -150, -70, false};
+  const int64_t t = int64_t(ms) - int64_t(kT0);
+  switch (h) {
+    case Heat::oneStep: return t >= 400 && t < 405 ? hot : t >= 405 && t < 900 ? between : cool;            // 4320 -> 4204.8
+    case Heat::severalSteps: return t >= 400 && t < 425 ? hot : t >= 425 && t < 700 ? between : cool;       // -> 3283.2, released
+    case Heat::sustained: return t >= 400 && t < 700 ? hot : t >= 700 && t < 1600 ? between : cool;         // -> the slowest, held
+    case Heat::cut: return t >= 500 && t < 1600 ? ThermalInput{true, -100, -20, true} : cool;               // the critical cut
+    default: return cool;
+  }
+}
+struct Opt {
+  unsigned cluster = 1;
+  bool clamp = true, legacy = false, fullGate = false, highPower = false, external = true, latchedBefore = false;
+  Heat heat = Heat::none;
+  int32_t skinMilli = 40500;   // the c5 band: c1 step 1401.6 (normal scene)
+  const char *path = "/System/Applications/Calculator.app/Contents/MacOS/Calculator";
+  bool appex = true;
+  uint32_t busy = 1000, acFloorMhz = 0, socKhz = 0;
+  bool acCode = true;          // false: the power states' floor and cap skipped (the branch before 2026-11-29)
+  // the power states (Perf.h PowerState): the measured source is external above; the battery-balance verdict (BalanceGate, unit-
+  // tested on its own minutes-long scale in testBalanceGate; from releasedSwitchMs on, released2), Low Power (the profile's power is
+  // then battery: the Power Saver caps, no boosts), the Low Power cap, the floor in Automatic too
+  bool released = true, released2 = true;
+  uint32_t lpmCapMhz = 0;
+  uint64_t releasedSwitchMs = 0;
+  bool lowPower = false, autoFloor = true;   // autoFloor: piano-cpufreq-ac-floor-auto (default 1)
+  // the battery's strict range (Perf.h BatteryStrict): the state of charge (constant, or socAt(ms)), the threshold
+  int32_t soc = 80;
+  int32_t (*socAt)(uint64_t ms) = nullptr;
+  uint32_t strictPct = 30;
+};
+struct Run {
+  uint32_t khz[kPolls] = {}, limitKhz[kPolls] = {};
+  uint64_t windowMsAt[2] = {};  // ms inside [T0, T0 + 1500) at the skin step's level / at the pin's level
+  uint64_t pinLimitedMs = 0;
+  uint32_t cancels = 0;
+  bool aboveLimit = false, latched = false;
+  perf::PowerState stateAtT0 = perf::PowerState::batteryAuto;
+  uint32_t at(uint64_t ms) const { return ms < kEndMs ? khz[ms / kPollMs] : 0; }
+  uint32_t limitAt(uint64_t ms) const { return ms < kEndMs ? limitKhz[ms / kPollMs] : 0; }
+};
+inline Run run(const Opt &o)
+{
+  Run r;
+  const uint32_t *t = o.cluster ? kNcc1 : kNcc0;
+  GovernorConfig gc;
+  gc.externalKhz = capKhz(o.cluster ? 4320 : 3532);
+  gc.batteryKhz = capKhz(o.cluster ? 1958 : 1785);   // the Power Saver caps (piano-cpufreq-bat0/1)
+  const PowerSource profilePower = o.lowPower ? PowerSource::battery : PowerSource::external;
+  BatteryStrict strictGate;
+  gc.hispeedKhz = o.cluster ? 1800000 : 1500000;
+  gc.stepMs = 5;
+  Governor g;
+  g.init(CpuMode::govern, gc, t, 16, o.cluster ? 13 : 15, 0);
+  g.setRiseMs(100);
+  const perf::Scene scene = sceneFor(o.highPower);
+  const SceneTable st = sceneTable(scene);
+  SceneCaps caps;
+  BoostLatch latch;
+  PinStats stats;
+  if (o.latchedBefore) latch.update(true, st.boostLimitMilli + 500, st.boostLimitMilli, st.boostClearMilli);
+  const Skin skin{true, o.skinMilli, kSkinMask};
+  const uint32_t launchMhz = o.cluster ? 4089 : 2745, inputMhz = o.cluster ? 1958 : 1152;
+  const uint32_t stepKhzAtSkin = [&] { SceneCaps c; c.update(o.cluster, skin); return c.khz(scene); }();
+  for (unsigned i = 0; i < kPolls; ++i) {
+    const uint64_t ms = uint64_t(i) * kPollMs, nowNs = ms * 1000000ull;
+    g.thermal(heatAt(o.heat, ms), ms);
+    caps.update(o.cluster, skin);
+    latch.update(skin.valid, skin.milliC, st.boostLimitMilli, st.boostClearMilli);
+    const bool clampNow = o.clamp && !o.legacy;
+    const bool boostsAllowed = profilePower == PowerSource::external && skin.valid &&
+                               !skinHoldsBoosts(clampNow, latch.latched(), skin.milliC, st.boostLimitMilli);
+    const bool strong = o.releasedSwitchMs && ms >= o.releasedSwitchMs ? o.released2 : o.released;
+    const bool strict = strictGate.update(!o.external, o.socAt ? o.socAt(ms) : o.soc, o.strictPct);
+    const PowerState ps = powerState(o.external, !o.external, strong, o.lowPower, o.highPower, strict);
+    if (ms == kT0) r.stateAtT0 = ps;
+    const uint64_t launchNs = ms >= kT0 && isAppLaunchPath(o.path, o.appex) ? kT0 * 1000000ull : 0;
+    const BoostKind bk = boostsAllowed ? boostAt(nowNs, launchNs, 1500, 0, 200) : BoostKind::none;
+    const bool gateOk = g.limit() >= g.count() - 1u;
+    uint32_t boostFloor = 0, boostCap = 0;
+    bool refused = false;
+    if (o.legacy) {   // PianoThermal.cpp before 2026-11-29
+      if (bk != BoostKind::none && gateOk && !o.socKhz && caps.allowsBoost(scene)) {
+        const uint32_t mhz = bk == BoostKind::launch ? launchMhz : inputMhz;
+        boostFloor = mhz * 1000u;
+        if (bk == BoostKind::launch) boostCap = capKhz(mhz);
+      }
+    } else {
+      const FullBoost fb = fullBoost({bk, gateOk, clampNow, o.fullGate, o.socKhz != 0, caps.allowsBoost(scene), launchMhz, inputMhz});
+      boostFloor = fb.floorKhz;
+      boostCap = capKhz(fb.capMhz);
+      refused = bk == BoostKind::launch && fb.gateRefused;
+    }
+    const uint32_t stepKhz = caps.khz(scene);
+    const uint32_t capNow = fullCapKhz(stepKhz ? stepKhz : capKhz(o.cluster ? 4320 : 3532), o.socKhz);
+    uint32_t perfKhz = capNow;
+    if (boostCap > perfKhz) perfKhz = boostCap;
+    const uint32_t floorKhz = o.acCode ? perfFloorKhz(o.cluster, o.acFloorMhz, 1555, ps, o.highPower, o.autoFloor) : 0;
+    if (o.acCode) perfKhz = fullCapKhz(perfKhz, capKhz(lowPowerCapMhz(o.cluster, o.lpmCapMhz, 1555, ps, 1958, 1785)));
+    g.setBoostFloor(boostFloor > floorKhz ? boostFloor : floorKhz);
+    g.setDownTicks(downTicksFor(100, 20));
+    g.setRuntimeCaps(false, 0, perfKhz, true);
+    const unsigned level = ms % 20 == 0 ? g.tick({o.busy, profilePower}) : g.enforce(profilePower);
+    stats.tick(nowNs, boostCap && g.limit() < g.fastestAtMost(boostCap), refused, launchNs);
+    r.khz[i] = g.khz(level);
+    r.limitKhz[i] = g.khz(g.limit());
+    r.aboveLimit |= level > g.limit();
+    if (ms >= kT0 && ms < kT0 + 1500) {
+      if (r.khz[i] == stepKhzAtSkin) r.windowMsAt[0] += kPollMs;
+      if (r.khz[i] == g.khz(g.fastestAtMost(capKhz(launchMhz)))) r.windowMsAt[1] += kPollMs;
+    }
+  }
+  r.pinLimitedMs = stats.limitedMs();
+  r.cancels = stats.cancels();
+  r.latched = latch.latched();
+  return r;
+}
+inline bool sameTrace(const Run &a, const Run &b)
+{
+  for (unsigned i = 0; i < kPolls; ++i)
+    if (a.khz[i] != b.khz[i] || a.limitKhz[i] != b.limitKhz[i]) return false;
+  return true;
+}
+}  // namespace launchsim
+
+// The launch clamp (Perf.h, 2026-11-29 skin-bands): the boost_limit's clear points and latch, the pin held under the thermal limit
+// instead of cancelled at its first step, the pin never above the silicon limit, the switch off = the rule before, the appex launch.
+static void testLaunchClamp()
+{
+  using namespace pianothermal::perf;
+  using launchsim::Heat, launchsim::Opt, launchsim::run, launchsim::kT0;
+  // Android's [MONITOR-BOOST_LIMIT]: normal 48 / clear 45 C, nolimits 51 / 49 C
+  CHECK(sceneTable(perf::Scene::normal).boostClearMilli == 45000 && sceneTable(perf::Scene::nolimits).boostClearMilli == 49000);
+  CHECK(sceneTable(perf::Scene::normal).boostClearMilli < sceneTable(perf::Scene::normal).boostLimitMilli &&
+        sceneTable(perf::Scene::nolimits).boostClearMilli < sceneTable(perf::Scene::nolimits).boostLimitMilli);
+  BoostLatch l;
+  CHECK(!l.update(true, 47999, 48000, 45000));
+  CHECK(l.update(true, 48000, 48000, 45000));      // set at the limit
+  CHECK(l.update(true, 46000, 48000, 45000));      // held between
+  CHECK(l.update(true, 45000, 48000, 45000));      // 45.0 is not under 45
+  CHECK(l.update(false, 0, 48000, 45000));         // no reading: kept
+  CHECK(!l.update(true, 44999, 48000, 45000));     // cleared under the clear point
+  CHECK(!l.update(true, 47000, 48000, 45000));     // not set again under the limit
+  CHECK(l.update(true, 51000, 51000, 49000) && l.update(true, 49000, 51000, 49000) && !l.update(true, 48999, 51000, 49000));
+  // an Energy Mode change while latched: judged on the new scene's points
+  l.reset();
+  CHECK(l.update(true, 48200, 48000, 45000) && l.update(true, 47000, 48000, 45000));
+  CHECK(!l.update(true, 47000, 51000, 49000));     // normal -> nolimits at 47 C: under nolimits' clear point, cleared
+  CHECK(l.update(true, 51500, 51000, 49000) && l.update(true, 49500, 51000, 49000));
+  CHECK(l.update(true, 49500, 48000, 45000));      // nolimits -> normal at 49.5 C: over normal's limit, held
+  CHECK(l.update(true, 45500, 48000, 45000) && !l.update(true, 44900, 48000, 45000));
+  // the skin's hold on boosts: with the clamp the latch, without it the bare limit (before 2026-11-29)
+  CHECK(skinHoldsBoosts(true, true, 46000, 48000) && !skinHoldsBoosts(false, true, 46000, 48000));
+  CHECK(skinHoldsBoosts(false, false, 48000, 48000) && !skinHoldsBoosts(false, false, 47999, 48000) && !skinHoldsBoosts(true, false, 47999, 48000));
+  // fullBoost: switch off (and fullopp-gate=1, and the input boost) = the expression before 2026-11-29, for every input
+  for (unsigned k = 0; k < 3; ++k)
+    for (unsigned bits = 0; bits < 32; ++bits) {
+      const BoostKind kind = BoostKind(k);
+      const bool gate = bits & 1, clamp = bits & 2, fullGate = bits & 4, soc = bits & 8, allows = bits & 16;
+      const FullBoost b = fullBoost({kind, gate, clamp, fullGate, soc, allows, 4089, 1958});
+      uint32_t oldFloor = 0, oldCap = 0;
+      if (kind != BoostKind::none && gate && !soc && allows) {
+        oldFloor = (kind == BoostKind::launch ? 4089 : 1958) * 1000u;
+        if (kind == BoostKind::launch) oldCap = 4089;
+      }
+      const bool clamped = kind == BoostKind::launch && clamp && !fullGate && !soc && allows && !gate;
+      CHECK(clamped ? (b.floorKhz == 4089000 && b.capMhz == 4089 && !b.gateRefused) : (b.floorKhz == oldFloor && b.capMhz == oldCap));
+      CHECK(b.gateRefused == (kind != BoostKind::none && !gate && !soc && allows && !clamped));
+    }
+  // PinStats: an interval counts by the decision that began it; one cancel per launch event
+  PinStats ps;
+  ps.tick(1000000000ull, true, false, 0);
+  ps.tick(1020000000ull, true, false, 0);
+  ps.tick(1040000000ull, false, true, 900000000ull);
+  ps.tick(1060000000ull, false, true, 900000000ull);
+  CHECK(ps.limitedMs() == 40 && ps.cancels() == 1);
+  ps.tick(1080000000ull, false, true, 1070000000ull);
+  ps.tick(1100000000ull, false, true, 0);           // no event: not counted
+  CHECK(ps.limitedMs() == 40 && ps.cancels() == 2);
+
+  // the model at a 40.5 C virtual skin (normal scene: c1 step 1401.6), the launch at T0 for 1.5 s, the main thread 100 % busy
+  Opt on, off;
+  off.clamp = false;
+  // no heat: both arms pin c1 at 4089.6 for the window, then the skin step
+  {
+    const auto a = run(on), b = run(off);
+    CHECK(a.at(kT0 + 10) == 4089600 && a.at(kT0 + 1490) == 4089600 && a.at(kT0 + 1600) == 1401600 && a.at(kT0 - 100) == 1401600);
+    CHECK(launchsim::sameTrace(a, b) && a.cancels == 0 && a.pinLimitedMs == 0 && !a.aboveLimit);
+  }
+  // one limit step (4320 -> 4204.8, which does not constrain 4089.6): clamp holds 4089.6 all window; off falls to 1401.6 (c5)
+  {
+    on.heat = off.heat = Heat::oneStep;
+    const auto a = run(on), b = run(off);
+    CHECK(a.limitAt(kT0 + 500) == 4204800 && a.at(kT0 + 500) == 4089600 && a.windowMsAt[1] >= 1490 && a.windowMsAt[0] == 0);
+    CHECK(a.pinLimitedMs == 0 && a.cancels == 0 && !a.aboveLimit);
+    CHECK(b.at(kT0 + 500) == 1401600 && b.cancels == 1 && b.windowMsAt[0] >= 550 && b.windowMsAt[0] <= 650);
+    CHECK(b.at(kT0 + 1100) == 4089600);   // off: the limit back at its top re-pins (the saw-tooth)
+  }
+  // several steps (-> 3283.2), released inside the window: clamp = min(4089.6, the limit), back to 4089.6, never the skin step
+  {
+    on.heat = off.heat = Heat::severalSteps;
+    const auto a = run(on), b = run(off);
+    CHECK(a.limitAt(kT0 + 500) == 3283200 && a.at(kT0 + 500) == 3283200);
+    CHECK(a.at(kT0 + 1050) == 4089600 && a.at(kT0 + 1490) == 4089600 && a.windowMsAt[0] == 0 && !a.aboveLimit);
+    CHECK(a.pinLimitedMs >= 550 && a.pinLimitedMs <= 620 && a.cancels == 0);
+    CHECK(b.at(kT0 + 500) == 1401600 && b.cancels == 1 && b.windowMsAt[0] >= 700 && b.pinLimitedMs == 0);
+    // the .appex launch (a System Settings pane) the same; appex off or an XPC service: no launch, the skin step
+    Opt x = on;
+    x.path = "/System/Library/ExtensionKit/Extensions/DesktopSettings.appex/Contents/MacOS/DesktopSettings";
+    CHECK(launchsim::sameTrace(run(x), a));
+    x.appex = false;
+    CHECK(run(x).at(kT0 + 100) == 1401600);
+    x = on;
+    x.path = "/Applications/X.app/Contents/XPCServices/Y.xpc/Contents/MacOS/Y";
+    CHECK(run(x).at(kT0 + 100) == 1401600);
+    // piano-cpufreq-fullopp-gate=1 keeps the pin's gate: the rule before
+    x = on;
+    x.fullGate = true;
+    const auto g1 = run(x);
+    CHECK(g1.at(kT0 + 500) == 1401600 && g1.cancels == 1 && launchsim::sameTrace(g1, b));
+  }
+  // over the silicon limit: the pin never holds a level above the thermal limit; at the slowest level / the cut it is the slowest
+  {
+    on.heat = Heat::sustained;
+    const auto a = run(on);
+    CHECK(a.limitAt(kT0 + 600) == 1017600 && a.at(kT0 + 600) == 1017600 && a.at(kT0 + 1400) == 1017600 && !a.aboveLimit);
+    on.heat = Heat::cut;
+    const auto c = run(on);
+    CHECK(c.at(kT0 + 505) == 1017600 && c.at(kT0 + 1400) == 1017600 && !c.aboveLimit);
+    Opt e = on;   // cpu0-5 the same: the pin 2745.6 under the thermal limit
+    e.cluster = 0;
+    e.heat = Heat::severalSteps;
+    const auto c0 = run(e);
+    CHECK(c0.at(kT0 + 100) == 2745600 && c0.at(kT0 + 500) == c0.limitAt(kT0 + 500) && c0.limitAt(kT0 + 500) < 2745600 && !c0.aboveLimit);
+    e.heat = Heat::none;
+    CHECK(run(e).at(kT0 + 1600) == 1996800);   // after the window: c0's 40.5 C step
+  }
+  // the switch off = the code before 2026-11-29 (legacy expression), trace for trace, in every heat scenario and both clusters
+  for (unsigned h = 0; h < 5; ++h)
+    for (unsigned c = 0; c < 2; ++c) {
+      Opt a = off, b = off;
+      a.heat = b.heat = Heat(h);
+      a.cluster = b.cluster = c;
+      b.legacy = true;
+      CHECK(launchsim::sameTrace(run(a), run(b)));
+      a.skinMilli = b.skinMilli = 46000;   // between the clear point and the limit after an excursion: boosts as before
+      a.latchedBefore = b.latchedBefore = true;
+      CHECK(launchsim::sameTrace(run(a), run(b)));
+    }
+  // the latch with the clamp: after an excursion over 48 C no pin at 46 C (Android), with the switch off the pin as before
+  {
+    Opt a = on, b = off;
+    a.heat = b.heat = Heat::none;
+    a.skinMilli = b.skinMilli = 46000;
+    a.latchedBefore = b.latchedBefore = true;
+    const auto ra = run(a), rb = run(b);
+    CHECK(ra.latched && ra.at(kT0 + 100) == 1017600 && rb.at(kT0 + 100) == 4089600);
+    a.skinMilli = 44900;
+    CHECK(!run(a).latched && run(a).at(kT0 + 100) == 4089600);   // cleared under 45 C
+    a.skinMilli = 48000;
+    a.latchedBefore = false;
+    CHECK(run(a).at(kT0 + 100) == 1017600);                      // at the limit: none in both arms
+    b.skinMilli = 48000;
+    b.latchedBefore = false;
+    CHECK(run(b).at(kT0 + 100) == 1017600);
+    // nolimits (High Power): 51 / 49 C; at 49.5 C after 51.5 the scene's step has cleared (under 50) but the latch holds (an idle
+    // thread, so the pin's floor shows: the nolimits cap is the 4320 top)
+    a = on;
+    a.highPower = true;
+    a.busy = 0;
+    a.skinMilli = 49500;
+    a.latchedBefore = true;
+    CHECK(run(a).at(kT0 + 100) == 1017600 && run(a).latched);   // no pin
+    b = a;
+    b.clamp = false;
+    CHECK(run(b).at(kT0 + 100) == 4089600);                     // off: the pin's floor as before
+    a.skinMilli = 48900;
+    CHECK(!run(a).latched && run(a).at(kT0 + 100) == 4089600);
+  }
+  // bursts take the latch as their allowed term (PianoThermal.cpp: burstAllowed && !latchHolds)
+  {
+    BurstConfig bc;
+    bc.khz = 4089999;
+    Burst b;
+    BoostLatch bl;
+    bl.update(true, 48100, 48000, 45000);
+    const bool latchHolds = bl.update(true, 46000, 48000, 45000);
+    CHECK(!b.tick(bc, 0, false, !latchHolds, true, 46000) && !b.tick(bc, 20, true, !latchHolds, true, 46000));
+    Burst c;
+    CHECK(!c.tick(bc, 0, false, true, true, 46000) && c.tick(bc, 20, true, true, true, 46000));   // switch off: opens at 46 C
+  }
+}
+
+// The battery-balance latch (Perf.h BalanceGate, owner 2026-11-29 13:1x + addendum): released on external power while the battery is
+// not draining; >= 80 % always; under it dropped after a 60 s mean under -300 mA (70-80 %) / -100 mA (under 70 %); back after 30 s of
+// charging or holding, or at 80 %; never from a source under 5 W; the flapping guard. One reading a second, as PianoThermal reads.
+static bool feedAll(pianothermal::perf::BalanceGate &g, uint64_t &t, uint64_t untilMs, int32_t ma, int32_t soc, uint32_t mw = 27000,
+                    bool external = true, bool valid = true, bool *any = nullptr)
+{
+  using pianothermal::perf::BalanceConfig;
+  bool all = true;
+  for (; t <= untilMs; t += 1000) {
+    const bool r = g.update(t, external, mw, soc, valid, ma, BalanceConfig());
+    all &= r;
+    if (any) *any |= r;
+  }
+  return all;
+}
+static void testBalanceGate()
+{
+  using namespace pianothermal::perf;
+  const BalanceConfig c;
+  CHECK(c.minSourceMw == 5000 && c.deadbandMa == 100 && c.graceMa == 300 && c.holdPct == 80 && c.dropPct == 70 && c.windowMs == 60000 &&
+        c.returnMs == 30000);
+  // a source that holds the battery (charging, then the hold at ~0 mA) at 60 %: released all along
+  {
+    BalanceGate g;
+    uint64_t t = 0;
+    CHECK(feedAll(g, t, 300000, 500, 60) && feedAll(g, t, 900000, 0, 60) && feedAll(g, t, 1200000, -100, 60));   // -100 = the deadband
+  }
+  // a source that lets it drain at heavy load, 60 %: released for the first 60 s, dropped at 60 s, back after 30 s of charging
+  {
+    BalanceGate g;
+    uint64_t t = 0;
+    CHECK(feedAll(g, t, 59000, -800, 60) && !feedAll(g, t, 60000, -800, 60) && !g.released());
+    bool any = false;
+    feedAll(g, t, 119000, -800, 60, 27000, true, true, &any);
+    CHECK(!any && !feedAll(g, t, 149000, 200, 60) && feedAll(g, t, 150000, 200, 60));   // charging from 120 s: back at 150 s
+    CHECK(feedAll(g, t, 200000, 0, 60));
+  }
+  // just past the deadband (-101 mA, a slow drain) under 70 %: dropped after 60 s
+  {
+    BalanceGate g;
+    uint64_t t = 0;
+    CHECK(feedAll(g, t, 59000, -101, 60) && !feedAll(g, t, 60000, -101, 60));
+  }
+  // a PC USB port (2.5 W): never released, also full; a 5 W source is
+  {
+    BalanceGate g;
+    uint64_t t = 0;
+    bool any = false;
+    feedAll(g, t, 600000, 0, 95, 2500, true, true, &any);
+    feedAll(g, t, 900000, 300, 50, 2500, true, true, &any);
+    CHECK(!any);
+    BalanceGate f;
+    t = 0;
+    CHECK(feedAll(f, t, 60000, 0, 50, 5000));
+  }
+  // the addendum: 95 % taper at 0 mA -> released; 85 % with -300 mA spikes (and a -1000 mA load) -> released
+  {
+    BalanceGate g;
+    uint64_t t = 0;
+    CHECK(feedAll(g, t, 600000, 0, 95));
+    BalanceGate s;
+    t = 0;
+    bool all = true;
+    for (unsigned i = 0; i < 60; ++i) {   // 10 min: 5 s at -300 mA in every 10 s
+      all &= feedAll(s, t, t + 4000, -300, 85);
+      all &= feedAll(s, t, t + 4000, 50, 85);
+    }
+    CHECK(all && feedAll(s, t, t + 300000, -1000, 85));
+  }
+  // 75 % sustained -800 mA: dropped at 60 s; charging 30 s: released; at 75 % a -250 mA drain (inside the 300 mA grace) is not
+  {
+    BalanceGate g;
+    uint64_t t = 0;
+    CHECK(feedAll(g, t, 59000, -800, 75) && !feedAll(g, t, 60000, -800, 75));
+    CHECK(!feedAll(g, t, 90000, 300, 75) && feedAll(g, t, 91000, 300, 75));   // charging from 61 s: 30 s -> 91 s
+    BalanceGate q;
+    t = 0;
+    CHECK(feedAll(q, t, 600000, -250, 75));
+    BalanceGate u;   // the same -250 mA under 70 %: no extra grace
+    t = 0;
+    CHECK(feedAll(u, t, 59000, -250, 65) && !feedAll(u, t, 60000, -250, 65));
+  }
+  // 65 % sustained drain: dropped right after the 60 s window
+  {
+    BalanceGate g;
+    uint64_t t = 0;
+    CHECK(feedAll(g, t, 59000, -500, 65) && !feedAll(g, t, 60000, -500, 65));
+  }
+  // dropped at 75 %, the state of charge back at 80 % while still draining: released at once; the drain counts again only under 80 %
+  {
+    BalanceGate g;
+    uint64_t t = 0;
+    CHECK(!feedAll(g, t, 60000, -800, 75) && feedAll(g, t, 61000, -800, 80) && feedAll(g, t, 300000, -800, 85));
+    CHECK(feedAll(g, t, 359000, -800, 79) && !feedAll(g, t, 360000, -800, 79));   // 60 s of the drain under 80 % (from 301 s)
+  }
+  // the flapping guard: a drop within 5 min of the release before it doubles the return hold (30 -> 60 -> 120 s); 5 min released
+  // sets it back to 30 s
+  {
+    BalanceGate g;
+    uint64_t t = 0;
+    CHECK(!feedAll(g, t, 60000, -800, 60) && g.returnHoldMs() == 30000);
+    CHECK(!feedAll(g, t, 90000, 200, 60) && feedAll(g, t, 91000, 200, 60));          // charging from 61 s: back at 91 s
+    CHECK(feedAll(g, t, 151000, -800, 60) && !feedAll(g, t, 152000, -800, 60));      // 60 s of continuous drain (from 92 s)
+    CHECK(g.returnHoldMs() == 60000);
+    CHECK(!feedAll(g, t, 212000, 200, 60) && feedAll(g, t, 213000, 200, 60));        // 60 s now (from 153 s)
+    CHECK(feedAll(g, t, 273000, -800, 60) && !feedAll(g, t, 274000, -800, 60) && g.returnHoldMs() == 120000);
+    CHECK(!feedAll(g, t, 394000, 200, 60) && feedAll(g, t, 395000, 200, 60));        // 120 s (from 275 s)
+    CHECK(feedAll(g, t, 694000, 200, 60) && g.returnHoldMs() == 120000 && feedAll(g, t, 695000, 200, 60) && g.returnHoldMs() == 30000);
+    // after 5 min released no doubling; a heavy drain after a long charge drops only after 60 s of continuous draining
+    CHECK(feedAll(g, t, 755000, -800, 60) && !feedAll(g, t, 756000, -800, 60) && g.returnHoldMs() == 30000);
+  }
+  // continuous, not a rolling mean: 10 min of charging, then -800 mA at 65 % -> still released at +59 s, dropped at +60 s; a drain
+  // broken by a charge / hold reading every 30 s never drops
+  {
+    BalanceGate g;
+    uint64_t t = 0;
+    CHECK(feedAll(g, t, 600000, 500, 65) && feedAll(g, t, 660000, -800, 65) && !feedAll(g, t, 661000, -800, 65));   // drain from 601 s
+    BalanceGate h;
+    t = 0;
+    bool all = true;
+    for (unsigned i = 0; i < 20; ++i) {
+      all &= feedAll(h, t, t + 28000, -1500, 65);
+      all &= feedAll(h, t, t, 0, 65);
+    }
+    CHECK(all);
+  }
+  // unplugged: off and reset; plugged again: released at once; no current reading: the latch holds; soc unknown: under 70 %
+  {
+    BalanceGate g;
+    uint64_t t = 0;
+    CHECK(!feedAll(g, t, 60000, -800, 60) && !feedAll(g, t, 70000, 0, 60, 27000, true, false));   // no reading: still dropped
+    CHECK(!feedAll(g, t, 71000, 0, 60, 27000, false) && feedAll(g, t, 72000, -800, 60));          // unplug, replug: released
+    CHECK(feedAll(g, t, 200000, 0, 60, 27000, true, false));                                      // no reading: still released
+    BalanceGate u;
+    t = 0;
+    CHECK(feedAll(u, t, 59000, -150, -1) && !feedAll(u, t, 60000, -150, -1));
+  }
+  // ac_hold_pct 101: never always-released (a 95 % drain drops); ac_drop_pct 0: the grace band down to 0 %
+  {
+    BalanceConfig h;
+    h.holdPct = 101;
+    BalanceGate g;
+    bool r = true;
+    for (uint64_t t = 0; t <= 60000; t += 1000) r = g.update(t, true, 27000, 95, true, -800, h);
+    CHECK(!r);
+    BalanceConfig d;
+    d.dropPct = 0;
+    BalanceGate e;
+    for (uint64_t t = 0; t <= 600000; t += 1000) r = e.update(t, true, 27000, 20, true, -250, d);
+    CHECK(r);
+  }
+  CHECK(acReleased(PowerState::acStrong) && !acReleased(PowerState::acWeak) && !acReleased(PowerState::batteryHigh));
+}
+
+// The battery's strict range (Perf.h BatteryStrict, owner 2026-11-29 12:4x): on battery under 30 % (left at 33 %) the Low Power cap
+// whatever the mode, no floor, no launch pin above the cap; at or above it the mode decides; machdep.piano_cpufreq_battery_strict_pct.
+static int32_t socFall(uint64_t ms) { return ms < 500 ? 35 : ms < 1500 ? 29 : ms < 2200 ? 31 : 33; }
+static void testBatteryStrict()
+{
+  using namespace pianothermal::perf;
+  using launchsim::Opt, launchsim::run, launchsim::kT0;
+  BatteryStrict b;
+  CHECK(!b.update(true, 35, 30) && !b.update(true, 30, 30));              // 30 % is not under 30
+  CHECK(b.update(true, 29, 30));                                          // entered under 30
+  CHECK(b.update(true, 30, 30) && b.update(true, 32, 30) && b.update(true, -1, 30));   // held to 32, and without a reading
+  CHECK(!b.update(true, 33, 30) && !b.update(true, 31, 30));              // left at 33; 31 after that: not strict
+  CHECK(b.update(true, 29, 30) && !b.update(false, 29, 30));              // external power: off at once
+  CHECK(!b.update(true, 31, 30) && b.update(true, 10, 30) && !b.update(true, 10, 0));   // pct 0: off
+  CHECK(b.update(true, 49, 50) && b.update(true, 52, 50) && !b.update(true, 53, 50));   // another threshold: left at +3 %
+  CHECK(powerState(false, true, false, false, true, true) == PowerState::batteryLow && powerState(false, true, false, true, false, true) ==
+        PowerState::batteryLow && powerState(true, false, true, false, true, true) == PowerState::acStrong);
+  CHECK(!strcmp(powerStateName(PowerState::batteryLow), "battery-low"));
+  CHECK(!perfFloorKhz(1, 1958, 1555, PowerState::batteryLow, true, true) && lowPowerCapMhz(1, 1958, 1555, PowerState::batteryLow) == 1958 &&
+        lowPowerCapMhz(0, 1958, 1555, PowerState::batteryLow) == 1555 && lowPowerCapMhz(0, 0, 1555, PowerState::batteryLow, 1958, 1785) == 1785);
+  // the model on battery, skin 30 C (normal scene c1 3072, c0 2745.6), the floor 1958 / 1555 and the Low Power cap 1958 / 1555
+  Opt o;
+  o.external = false;
+  o.skinMilli = 30000;
+  o.acFloorMhz = 1958;
+  o.lpmCapMhz = 1958;
+  o.path = nullptr;
+  for (unsigned mode = 0; mode < 3; ++mode) {   // High Power, Automatic, Low Power
+    Opt m = o;
+    m.highPower = mode == 0;
+    m.lowPower = mode == 2;
+    for (int32_t soc : {29, 30, 33}) {
+      m.soc = soc;
+      Opt idle = m, busy = m, e = m;
+      idle.busy = 0;
+      e.cluster = 0;
+      const auto ri = run(idle), rb = run(busy), re = run(e);
+      if (soc == 29) {   // strict whatever the mode: no floor, the cap 1958.4 / 1555.2
+        CHECK(ri.stateAtT0 == PowerState::batteryLow && ri.at(kT0) == 1017600 && rb.at(kT0) == 1958400 && re.at(kT0) == 1555200);
+      } else if (mode == 0) {   // High Power: the floor, no cap (nolimits: the 4320 top under load)
+        CHECK(ri.stateAtT0 == PowerState::batteryHigh && ri.at(kT0) == 1958400 && rb.at(kT0) == 4320000);
+      } else if (mode == 1) {   // Automatic: today's (no floor; the normal scene's 3072 / 2745.6)
+        CHECK(ri.stateAtT0 == PowerState::batteryAuto && ri.at(kT0) == 1017600 && rb.at(kT0) == 3072000 && re.at(kT0) == 2745600);
+      } else {                  // Low Power: the just-usable cap
+        CHECK(ri.stateAtT0 == PowerState::lowPower && rb.at(kT0) == 1958400 && re.at(kT0) == 1555200);
+      }
+      Opt l = m;   // a launch: never above the cap while strict (High Power and Automatic keep their pin otherwise)
+      l.busy = 0;
+      l.path = "/System/Library/ExtensionKit/Extensions/DesktopSettings.appex/Contents/MacOS/DesktopSettings";
+      const auto rl = run(l);
+      CHECK(rl.at(kT0 + 100) == (soc == 29 || mode == 2 ? (mode == 2 ? 1017600u : 1958400u) : 4089600u));
+    }
+  }
+  // transitions in one run, High Power idle: 35 % floor -> 29 % strict -> 31 % held -> 33 % the floor again
+  {
+    Opt t = o;
+    t.highPower = true;
+    t.busy = 0;
+    t.socAt = socFall;
+    const auto r = run(t);
+    CHECK(r.at(400) == 1958400 && r.at(1000) == 1017600 && r.at(2000) == 1017600 && r.at(2400) == 1958400);
+    t.highPower = false;   // Automatic under load: 3072 -> the 1958.4 cap -> held at 31 % -> 3072 at 33 %
+    t.busy = 1000;
+    const auto a = run(t);
+    CHECK(a.at(400) == 3072000 && a.at(1000) == 1958400 && a.at(2000) == 1958400 && a.at(2400) == 3072000);
+  }
+  // external power at 20 %: not strict (ac-strong takes the floor); the threshold 0: never strict; the cap switch 0: Power Saver caps
+  {
+    Opt a = o;
+    a.external = true;
+    a.highPower = true;
+    a.busy = 0;
+    a.soc = 20;
+    CHECK(run(a).stateAtT0 == PowerState::acStrong && run(a).at(kT0) == 1958400);
+    Opt z = o;
+    z.highPower = true;
+    z.busy = 0;
+    z.soc = 10;
+    z.strictPct = 0;
+    CHECK(run(z).stateAtT0 == PowerState::batteryHigh && run(z).at(kT0) == 1958400);
+    Opt c = o;
+    c.soc = 20;
+    c.lpmCapMhz = 0;
+    CHECK(run(c).at(kT0) == 1958400);
+    c.cluster = 0;
+    CHECK(run(c).at(kT0) == 1785600);
+  }
+}
+
+// The power states (Perf.h PowerState, owner 2026-11-29 12:00): ac-strong (external, >= 10 W held, off under 8 W), ac-weak,
+// battery-high, battery-auto, low-power; the floor in ac-strong + High Power and battery-high; the Low Power cap; the thermal limit,
+// skin steps and battery limit on top; both switches 0 = the rules before.
+static void testPowerStates()
+{
+  using namespace pianothermal::perf;
+  using launchsim::Heat, launchsim::Opt, launchsim::run, launchsim::kT0;
+  // the states and their names (the GPU side uses the same names)
+  // powerState(measured external, measured battery, input strong, Low Power, High Power)
+  CHECK(powerState(true, false, true, false, true) == PowerState::acStrong && powerState(true, false, false, false, true) == PowerState::acWeak);
+  CHECK(powerState(true, false, true, false, false) == PowerState::acStrong && powerState(false, true, true, false, true) == PowerState::batteryHigh);
+  CHECK(powerState(false, true, false, false, false) == PowerState::batteryAuto && powerState(false, true, false, true, true) == PowerState::lowPower);
+  CHECK(powerState(true, false, true, true, false) == PowerState::lowPower);    // Low Power wins on external power too
+  CHECK(powerState(false, false, false, false, true) == PowerState::batteryAuto);   // source not known yet: no floor in High Power
+  CHECK(powerState(false, false, false, true, false) == PowerState::lowPower);
+  CHECK(!strcmp(powerStateName(PowerState::acStrong), "ac-strong") && !strcmp(powerStateName(PowerState::acWeak), "ac-weak") &&
+        !strcmp(powerStateName(PowerState::batteryHigh), "battery-high") && !strcmp(powerStateName(PowerState::batteryAuto), "battery-auto") &&
+        !strcmp(powerStateName(PowerState::lowPower), "low-power"));
+  // the charger's capability: a fresh PD contract (voltage x the source object's current) or VBUS x AppliedICL, the larger
+  CHECK(chargerCapabilityMw(true, 9000, 3000, 9000, 2000) == 27000 && chargerCapabilityMw(true, 5000, 3000, 5000, 1500) == 15000);
+  CHECK(chargerCapabilityMw(false, 9000, 3000, 5000, 1500) == 7500 && chargerCapabilityMw(false, 0, 0, 5000, 500) == 2500);   // DCP, SDP
+  CHECK(chargerCapabilityMw(false, 0, 0, 9000, 2000) == 18000);                        // QC 9 V 2 A (no PD contract)
+  CHECK(chargerCapabilityMw(false, 9000, 3000, 9000, 1000) == 9000);                   // a stale contract: the ICL figure only
+  CHECK(chargerCapabilityMw(true, 9000, 3000, 3900, 3000) == 27000 && chargerCapabilityMw(false, 0, 0, 3900, 3000) == 0);   // no VBUS
+  CHECK(chargerCapabilityMw(true, 21000, 5000, 21000, 10000) == 210000);
+  // the floor: ac-strong with High Power (Automatic only with autoToo), battery-high; never ac-weak, battery-auto, low-power
+  CHECK(perfFloorKhz(1, 1958, 1555, PowerState::acStrong, true) == 1958000 && perfFloorKhz(0, 1958, 1555, PowerState::acStrong, true) == 1555000);
+  CHECK(perfFloorKhz(1, 1958, 1555, PowerState::batteryHigh, true) == 1958000);
+  CHECK(!perfFloorKhz(1, 1958, 1555, PowerState::acStrong, false) && perfFloorKhz(1, 1958, 1555, PowerState::acStrong, false, true) == 1958000);
+  CHECK(!perfFloorKhz(1, 1958, 1555, PowerState::acWeak, true) && !perfFloorKhz(1, 1958, 1555, PowerState::batteryAuto, false) &&
+        !perfFloorKhz(1, 1958, 1555, PowerState::lowPower, true) && !perfFloorKhz(1, 0, 1555, PowerState::batteryHigh, true));
+  CHECK(kAcFloorMaxMhz == 3072);
+  // the Low Power cap: low-power only
+  CHECK(lowPowerCapMhz(1, 1958, 1555, PowerState::lowPower) == 1958 && lowPowerCapMhz(0, 1958, 1555, PowerState::lowPower) == 1555);
+  CHECK(!lowPowerCapMhz(1, 1958, 1555, PowerState::batteryAuto) && !lowPowerCapMhz(1, 0, 1555, PowerState::lowPower));
+  // the proposed values are levels of the tables: the floors the hispeed levels (1800 / 1500 MHz -> 1958.4 / 1555.2)
+  {
+    GovernorConfig gc;
+    Governor g1, g0;
+    g1.init(CpuMode::govern, gc, launchsim::kNcc1, 16, 13, 0);
+    g0.init(CpuMode::govern, gc, launchsim::kNcc0, 16, 15, 0);
+    CHECK(g1.khz(g1.slowestAtLeast(1800000)) == 1958400 && g1.khz(g1.slowestAtLeast(1958000)) == 1958400);
+    CHECK(g0.khz(g0.slowestAtLeast(1500000)) == 1555200 && g0.khz(g0.slowestAtLeast(1555000)) == 1555200);
+    CHECK(g1.khz(g1.fastestAtMost(capKhz(1958))) == 1958400 && g0.khz(g0.fastestAtMost(capKhz(1555))) == 1555200);
+  }
+  // the model, idle (no launch): High Power on a 12 W source = ac-strong -> c1 1958.4, c0 1555.2
+  Opt hp;
+  hp.highPower = true;
+  hp.busy = 0;
+  hp.path = nullptr;
+  hp.acFloorMhz = 1958;
+  hp.lpmCapMhz = 1958;
+  {
+    const auto r = run(hp);
+    CHECK(r.stateAtT0 == PowerState::acStrong && r.at(kT0) == 1958400);
+    Opt e = hp;
+    e.cluster = 0;
+    CHECK(run(e).at(kT0) == 1555200);
+    // ac-weak (the battery-balance latch dropped): no floor; dropped at 500 ms: the floor goes; released at 500 ms: it comes
+    Opt w = hp;
+    w.released = false;
+    CHECK(run(w).stateAtT0 == PowerState::acWeak && run(w).at(kT0) == 1017600);
+    w.released = true;
+    w.released2 = false;
+    w.releasedSwitchMs = 500;
+    CHECK(run(w).stateAtT0 == PowerState::acWeak && run(w).at(400) == 1958400 && run(w).at(kT0 + 200) == 1017600);
+    w.released = false;
+    w.released2 = true;
+    CHECK(run(w).stateAtT0 == PowerState::acStrong && run(w).at(400) == 1017600 && run(w).at(kT0) == 1958400);
+    // battery: High Power -> the floor; Automatic -> today's (the slowest when idle)
+    Opt b = hp;
+    b.external = false;
+    CHECK(run(b).stateAtT0 == PowerState::batteryHigh && run(b).at(kT0) == 1958400);
+    b.highPower = false;
+    CHECK(run(b).stateAtT0 == PowerState::batteryAuto && run(b).at(kT0) == 1017600);
+    // Automatic on a >= 10 W charger: the floor too (piano-cpufreq-ac-floor-auto=1, the default), under the normal scene's step (at
+    // 30 C virtual skin 3072 / 2745.6 the floor shows; at 40.5 C the 1401.6 step wins); -ac-floor-auto=0: today's
+    Opt a = hp;
+    a.highPower = false;
+    a.skinMilli = 30000;
+    CHECK(run(a).stateAtT0 == PowerState::acStrong && run(a).at(kT0) == 1958400);
+    a.skinMilli = 40500;
+    CHECK(run(a).at(kT0) == 1401600);
+    a.autoFloor = false;
+    a.skinMilli = 30000;
+    CHECK(run(a).at(kT0) == 1017600);
+    a.autoFloor = true;
+    a.released = false;   // Automatic with the battery draining: no floor
+    CHECK(run(a).stateAtT0 == PowerState::acWeak && run(a).at(kT0) == 1017600);
+  }
+  // battery-high keeps the launch pin (the user chose performance), clamped under the thermal limit as on power
+  {
+    Opt b = hp;   // idle, so the pin's floor shows (High Power's cap is the 4320 top)
+    b.external = false;
+    b.path = "/System/Library/ExtensionKit/Extensions/DesktopSettings.appex/Contents/MacOS/DesktopSettings";
+    b.heat = Heat::severalSteps;
+    const auto r = run(b);
+    CHECK(r.at(kT0 + 100) == 4089600 && r.at(kT0 + 500) == r.limitAt(kT0 + 500) && r.limitAt(kT0 + 500) < 4089600 && !r.aboveLimit);
+  }
+  // low-power (either source): the cap 1958.4 / 1555.2 under load, no launch pin above it; 0 = the Power Saver caps alone (today)
+  {
+    Opt l = hp;
+    l.lowPower = true;
+    l.highPower = false;   // Low Power's profile is Power Saver: the normal scene
+    l.busy = 1000;
+    l.path = "/System/Applications/Calculator.app/Contents/MacOS/Calculator";
+    l.skinMilli = 30000;
+    const auto r = run(l);
+    CHECK(r.stateAtT0 == PowerState::lowPower && r.at(kT0 + 100) == 1958400 && r.at(kT0 - 100) == 1958400);
+    bool above = false;
+    for (unsigned i = 0; i < launchsim::kPolls; ++i) above |= r.khz[i] > 1958400;
+    CHECK(!above);
+    Opt e = l;
+    e.cluster = 0;
+    CHECK(run(e).at(kT0 + 100) == 1555200);
+    e.lpmCapMhz = 0;
+    CHECK(run(e).at(kT0 + 100) == 1785600);   // the Power Saver cap alone (before 2026-11-29)
+    e.external = false;
+    e.lpmCapMhz = 1958;
+    CHECK(run(e).stateAtT0 == PowerState::lowPower && run(e).at(kT0 + 100) == 1555200);
+    Opt h = l;
+    h.heat = Heat::sustained;   // the thermal limit under the cap wins
+    CHECK(run(h).at(kT0 + 600) == 1017600 && !run(h).aboveLimit);
+  }
+  // the floor yields to the thermal limit, the skin step (nolimits 51 C) and the battery limit
+  {
+    Opt t = hp;
+    t.heat = Heat::sustained;
+    const auto r = run(t);
+    CHECK(r.at(kT0 + 600) == 1017600 && r.limitAt(kT0 + 600) == 1017600 && !r.aboveLimit);
+    t.heat = Heat::severalSteps;
+    CHECK(run(t).at(kT0 + 500) == 1958400);   // a limit above the floor: the floor holds
+    t = hp;
+    t.external = false;   // battery-high under the thermal limit too
+    t.heat = Heat::sustained;
+    CHECK(run(t).at(kT0 + 600) == 1017600);
+    Opt s = hp;
+    s.skinMilli = 51500;
+    CHECK(run(s).at(kT0) == 1017600);
+    s.cluster = 0;
+    CHECK(run(s).at(kT0) == 748800);
+    Opt b = hp;
+    b.socKhz = 1401600;
+    CHECK(run(b).at(kT0) == 1401600);
+    b.cluster = 0;
+    b.socKhz = 1785600;
+    CHECK(run(b).at(kT0) == 1555200);
+  }
+  // a launch pin above the floor wins in its window; the floor after it
+  {
+    Opt l = hp;
+    l.path = "/System/Library/ExtensionKit/Extensions/DesktopSettings.appex/Contents/MacOS/DesktopSettings";
+    const auto r = run(l);
+    CHECK(r.at(kT0 + 100) == 4089600 && r.at(kT0 + 1700) == 1958400 && r.at(kT0 - 100) == 1958400);
+  }
+  // both switches 0 = the branch before (the floor's and the cap's code skipped), trace for trace, in every state, heat and cluster
+  for (unsigned h = 0; h < 5; ++h)
+    for (unsigned c = 0; c < 2; ++c)
+      for (unsigned v = 0; v < 6; ++v) {
+        Opt a;
+        a.heat = Heat(h);
+        a.cluster = c;
+        a.busy = h & 1 ? 1000 : 300;
+        a.highPower = v == 0 || v == 2 || v == 4;
+        a.external = v <= 2;
+        a.released = v != 2;
+        a.lowPower = v == 5;
+        Opt b = a;
+        b.acCode = false;
+        CHECK(launchsim::sameTrace(run(a), run(b)));                     // switches 0
+        a.acFloorMhz = 1958;
+        a.lpmCapMhz = 1958;
+        const bool changes = v == 0 || v == 1 || v == 4 || v == 5;       // ac-strong (both modes), battery-high, low-power
+        if (!changes) CHECK(launchsim::sameTrace(run(a), run(b)));     // ac-weak, battery-auto: today's
+      }
+  testBatteryStrict();
+  testBalanceGate();
+}
+
 int main(int argc, char **argv)
 {
   if (argc > 1 && !strcmp(argv[1], "--map")) {
@@ -1384,8 +2466,13 @@ int main(int argc, char **argv)
   testPoll();
   testPolicy();
   testScmi();
+  testScmiSleep();
+  testActivityCadence();
   testLoadWindow();
   testGovernor();
+  testScmiRetry();
+  testThermalBoostHandoffs();
+  testWakeLoadHistory();
   testAndroidCpuStep();
   testBoost();
   testProfileAndSleep();
@@ -1395,10 +2482,12 @@ int main(int argc, char **argv)
   testPerf();
   testBoosts();
   testFullopp();
+  testLaunchClamp();
+  testPowerStates();
   if (failures) {
-    std::printf("thermal_host: %d FAILED\n", failures);
+    std::printf("thermal_host: %d of %d checks FAILED\n", failures, checks);
     return 1;
   }
-  std::printf("thermal_host: all passed\n");
+  std::printf("thermal_host: all %d checks passed\n", checks);
   return 0;
 }

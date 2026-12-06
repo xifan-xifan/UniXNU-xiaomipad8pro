@@ -30,11 +30,13 @@ struct Bench {
   piano_board_temps board{};
   GaugeAlerts alerts;
   uint64_t now = 1000, control = 0;
-  uint32_t rdo = fixedRdo(1, 3000), bus = 5000, icl = 100, fcc = 500, enable = 1;
+  uint32_t rdo = fixedRdo(1, 3000), bus = 5000, icl = 100, fcc = 500, enable = 1, fv = 4400;
+  unsigned fixed9RdoMa = 1600;
   // the firmware's decoded source list: 5 V 3 A, 9 V 2 A, PPS 3.3-11 V 3 A
   uint32_t fw[7][3] = {{5000, 5000, 3000}, {9000, 9000, 2000}, {3300, 11000, 3000}};
   unsigned fwN = 3;
   unsigned features = 0;          // the PPM's bmOptionalFeatures (16: GET_PDOS)
+  enum {PdosPresent, PdosEmpty, PdosUnsupported} pdoReply = PdosPresent;
   bool pd = true, connected = true, fwReady = true;
   bool mcaPdos = false;           // ChargeLink also sees the cycle's 0x21011 list itself (position true), as on the tablet
   bool mcaOwn = false;            // ... a 0x21011 list other than the offered one (mca/mcaN)
@@ -50,12 +52,13 @@ struct Bench {
   int flipRdoAfterStatus = -1;    // change the RDO after this many status reads (Verify disagreement)
   std::vector<PianoChargeWrite> writes;
 
-  explicit Bench(bool fallback, unsigned hv = 1, bool rp = false) {
+  explicit Bench(bool fallback, unsigned hv = 1, bool rp = false, bool caps = false) {
     piano_contract_init(&contract);
     piano_contract_allow_firmware_pdos(&contract, fallback);
     piano_contract_link(&contract, 1);
     piano_mca_init(&m, 1, hv != 0); m.links = 1; m.board_allowed = 1; m.board_done = 7;
     LinkOptions o; o.strictContract = true; o.health = true; o.hv = hv; o.kick = false;
+    o.hvCaps = caps;
     o.rp = rp; o.ramp = rp; o.rpMax = rp ? 3000 : 0;
     link.configure(m, o);
     alerts.sampled(0x1e);
@@ -69,7 +72,7 @@ struct Bench {
     auto put = [&](int field, int32_t value) {m.valid |= 1u << field; m.value[field] = value;};
     put(McaBusVoltage, int32_t(bus * 1000)); put(McaBusCurrent, int32_t(icl * 1000));
     put(McaType, pd ? type : PIANO_CHG_T_SDP); put(McaIcl, int32_t(icl)); put(McaChargeEnable, int32_t(enable));
-    put(McaTermVolt, 5200); put(McaVerify, verify); put(McaTbat, 30); put(McaPdState, fwReady && pd ? 2 : 1); put(McaLpd, 0);
+    put(McaTermVolt, piano_charge_fv_raw(fv)); put(McaVerify, verify); put(McaTbat, 30); put(McaPdState, fwReady && pd ? 2 : 1); put(McaLpd, 0);
     if (mcaPdos && pd) {
       const unsigned n = mcaOwn ? mcaN : fwN;
       put(McaPdos, int32_t(n)); m.pdos = uint8_t(n);
@@ -101,13 +104,14 @@ struct Bench {
       switch (w.property) {
       case PIANO_CHG_ICL: icl = w.value; break;
       case PIANO_CHG_FCC: fcc = w.value; break;
+      case PIANO_CHG_FV: fv = w.value; break;
       case PIANO_CHG_ENABLE: enable = w.value; for (auto &g : packs) g.currentMa = enable ? 300 : 0; break;
       case PIANO_CHG_PD_FIXED: {
         bus = w.value;
         unsigned obj = 1;
         for (unsigned i = 0; i < fwN; ++i) if (fw[i][0] == w.value && fw[i][1] == w.value) obj = i + 1;
         if (wrongObject && bus == 9000) obj = wrongObject;
-        rdo = wrongPps && bus == 9000 ? ppsRdo(obj) : fixedRdo(obj, bus == 9000 ? 1600 : 3000);
+        rdo = wrongPps && bus == 9000 ? ppsRdo(obj) : fixedRdo(obj, bus == 9000 ? fixed9RdoMa : 3000) | 0x03000000u;
         break;
       }
       case PIANO_CHG_PPS: bus = (w.value >> 16) * 20; rdo = ppsRdo(wrongObject ? wrongObject : 3, (w.value & 0xffff) * 50); break;
@@ -115,8 +119,8 @@ struct Bench {
       }
       piano_charge_ack(&link.st, w.property, w.value, 0);
     }
-    CHECK(fcc <= 1500 && icl <= 3000);
-    if (bus >= 6000) CHECK(icl <= 1600);
+    CHECK(fcc <= (link.cfg.hv_caps ? 4000u : 1500u) && icl <= 3000);
+    if (bus >= 6000) CHECK(icl <= (link.cfg.hv_caps ? 2500u : 1600u));
   }
   int wire() {
     uint8_t request[PIANO_CONTRACT_REQUEST_MAX];
@@ -144,11 +148,15 @@ struct Bench {
           piano_contract_put32(msg, (connected ? 1u << 19 : 0) | (pd && connected ? 3u : 1u) << 16);
           piano_contract_put32(msg + 4, pd && connected ? rdo : 0);
         } else if (command == 0x10) {
-          // only the UCSI-PDO PPM answers GET_PDOS: the same list as raw words
-          cci |= 12u << 8;
-          uint32_t raw[7] = {};
-          piano_contract_firmware_pdos(fw, fwN, raw);
-          for (unsigned i = 0; i < 3; ++i) piano_contract_put32(msg + 4 * i, raw[i]);
+          if (pdoReply == PdosUnsupported) cci |= 1u << 25;
+          if (pdoReply == PdosPresent) {
+            const unsigned offset = (control >> 24) & 0xffu;
+            const unsigned count = offset ? fwN - offset : (fwN < 4 ? fwN : 4);
+            cci |= (count * 4u) << 8;
+            uint32_t raw[7] = {};
+            piano_contract_firmware_pdos(fw, fwN, raw);
+            for (unsigned i = 0; i < count; ++i) piano_contract_put32(msg + 4 * i, raw[offset + i]);
+          }
         }
       }
       piano_contract_put32(response + 16, cci);
@@ -176,15 +184,68 @@ struct Bench {
   }
 };
 
-// Today's daily path on this PPM: a PD charger gets no contract, the strict policy holds the input at the firmware's 100 mA
-// and never asks for 9 V even with hv=1 (the owner's 67 W try-out: AC attached, not charging, packs about -3 A).
+static void pad1FixedPd() {
+  for (const auto reply : {Bench::PdosPresent, Bench::PdosEmpty, Bench::PdosUnsupported}) {
+    for (const auto firmwareMa : {1600u, 3000u}) {
+      Bench b(true, 1, true, true);
+      b.fwN = 2;
+      b.fw[1][2] = 3000;
+      b.rdo = 0x1304b12cu;
+      b.fixed9RdoMa = firmwareMa;
+      b.features = 16;
+      b.pdoReply = reply;
+      b.fwReady = false;
+      b.mcaPdos = true;
+      b.mcaOwn = true;  // the early 0x21011 read was empty
+      b.tick();
+      const bool direct = reply == Bench::PdosPresent;
+      CHECK(b.contract.rdo == 0x1304b12cu && b.contract.valid == direct && b.contract.pdos == (direct ? 2u : 0u));
+      if (!direct) CHECK(b.contract.last_error == PIANO_CONTRACT_NO_PDOS && !b.voltageRequests);
+      b.fwReady = true;
+      b.mcaOwn = direct;  // a good GET_PDOS remains authoritative even with the empty MCA list
+      b.tick();
+      CHECK(b.contract.valid && b.contract.protocol == PIANO_CONTRACT_FIXED && b.contract.object == 1);
+      CHECK(b.contract.mv == 5000 && b.contract.ma == 3000 && b.link.in.fixed9_ma == 3000);
+      CHECK(b.contract.pdo_origin == (direct ? PIANO_CONTRACT_PDO_UCSI : PIANO_CONTRACT_PDO_FIRMWARE));
+      for (unsigned i = 0; i < 12 && b.link.st.hv != PIANO_CHG_HV_ON; ++i) b.tick();
+      CHECK(b.pdoQueries && b.voltageRequests == 1 && b.wrote(PIANO_CHG_PD_FIXED, 9000));
+      CHECK(b.bus == 9000 && b.contract.object == 2 && b.contract.mv == 9000 && b.contract.ma == firmwareMa);
+      if (firmwareMa == 1600) CHECK(b.contract.rdo == 0x230280a0u);
+      CHECK(b.icl == (firmwareMa == 3000 ? 2500u : 1600u) && b.link.plan.icl_why == PIANO_CHG_ICL_9V);
+    }
+  }
+  // The recorded PPM advertises no GET_PDOS. It still validates the same RDO
+  // as soon as the first nonempty SNK_Ready firmware list is offered.
+  Bench pad(true, 1);
+  pad.rdo = 0x1304b12cu;
+  pad.fwN = 2;
+  pad.fw[1][2] = 3000;
+  pad.fwReady = false;
+  pad.tick();
+  CHECK(!pad.contract.valid && pad.contract.last_error == PIANO_CONTRACT_NO_PDOS);
+  pad.fwReady = true;
+  piano_contract_sample_pdos(&pad.contract, pad.fw, pad.fwN, true, false);
+  CHECK(pad.contract.wanted);
+  pad.observe();
+  CHECK(!pad.pdoQueries && pad.contract.pdo_origin == PIANO_CONTRACT_PDO_FIRMWARE && pad.contract.ma == 3000);
+  const uint32_t malformed[][3] = {{9000, 9000, 3000}, {5000, 5000, 3000}};
+  piano_contract_sample_pdos(&pad.contract, malformed, 2, true, false);
+  CHECK(pad.contract.offer_n == 2 && !pad.contract.offer_rejects && !pad.contract.offer_misses);
+  piano_contract_offer_pdos(&pad.contract, malformed, 2, true);
+  CHECK(pad.contract.offer_n == 2 && pad.contract.offer_rejects == 1 && pad.contract.offer_misses == 1);
+}
+
+// The daily path on this PPM since 2026-12-02: a PD charger whose RDO never decodes gets no contract; the strict
+// policy degrades one tier — the source's own 5 V row (500 here, nothing known of a list) — and never holds the input
+// at the firmware's power-on 100 mA while the charger is attached (it used to: "AC attached; not charging", packs
+// about -3 A). No 9 V is asked even with hv=1.
 static void baselineWithoutFallback() {
   for (unsigned hv : {0u, 1u, 2u}) {
     Bench b(false, hv, true);
     for (unsigned i = 0; i < 16; ++i) b.tick();
     CHECK(b.contract.status_valid && b.contract.pd && !b.contract.valid && !b.contract.pdos);
-    CHECK(b.contract.last_error == PIANO_CONTRACT_RDO && !b.pdoQueries);
-    CHECK(!b.voltageRequests && b.bus == 5000 && b.icl <= 100);
+    CHECK(b.contract.last_error == PIANO_CONTRACT_NO_PDOS && !b.pdoQueries);
+    CHECK(!b.voltageRequests && b.bus == 5000 && b.icl == 500);   // tier 4: the class's 5 V row, never the detach 100 mA
     CHECK(!(b.link.in.valid & PIANO_CHG_IN_CONTRACT) && !b.contract.offer_n && !b.contract.offers);
   }
 }
@@ -241,7 +302,7 @@ static void fiveVoltContract() {
   CHECK(b.icl >= 2000 && b.icl <= 3000 && !b.voltageRequests && b.bus == 5000);
   Bench off(false, 0, true);
   for (unsigned i = 0; i < 16; ++i) off.tick();
-  CHECK(off.icl <= 100);
+  CHECK(off.icl == 500);   // no list, no contract: still the tier-4 5 V row while attached, never the 100 mA clamp
 }
 
 static void withdrawal() {
@@ -256,7 +317,7 @@ static void withdrawal() {
   b.tick();
   CHECK(!b.contract.offer_n && b.contract.offer_withdrawals == 1);
   b.tick(); b.tick();
-  CHECK(!b.contract.valid && b.wrote(PIANO_CHG_PD_FIXED, 5000, start) && b.bus == 5000 && b.icl <= 100);
+  CHECK(!b.contract.valid && b.wrote(PIANO_CHG_PD_FIXED, 5000, start) && b.bus == 5000 && b.icl == 500);   // then the tier-4 5 V row (the codec no longer serves the list), never 100 mA
   // ready again: a new contract, 9 V only through the full barrier again
   b.fwReady = true;
   const auto asks = b.voltageRequests;
@@ -281,7 +342,7 @@ static void badLists() {
     b.fwN = sizes[k]; b.rdo = fixedRdo(1, 3000);
     for (unsigned i = 0; i < 8; ++i) b.tick();
     CHECK(!b.contract.valid && !b.contract.offer_n && b.contract.offer_rejects >= 4);
-    CHECK(!b.voltageRequests && b.bus == 5000 && b.icl <= 100);
+    CHECK(!b.voltageRequests && b.bus == 5000 && b.icl == 500);   // the rejected list never reaches the codec: the tier-4 row, never 100 mA
   }
   uint32_t raw[7];
   const uint32_t eight[8][3] = {{5000, 5000, 3000}, {9000, 9000, 2000}};
@@ -425,11 +486,11 @@ static void mippsVendorObject() {
     for (unsigned i = 0; i < 4; ++i) {b.tick(); b.bus = b.bus == 5000 ? 5000 : 6220; b.rdo = r;}
     CHECK(!b.wrote(PIANO_CHG_PD_FIXED, 9000) && !b.count(PIANO_CHG_PPS));
   }
-  // (b) no list read at all: still the firmware's 100 mA (nothing known of the source)
+  // (b) no list read at all: the tier-4 5 V row (500, nothing known of the source) — never the 100 mA clamp
   {
     Bench b(true, 1, true); b.fwN = 2; b.rdo = kVendorRdo7;
     for (unsigned i = 0; i < 12; ++i) b.tick();
-    CHECK(!(b.link.in.valid & PIANO_CHG_IN_PD_UNMAPPED) && b.icl <= 100);
+    CHECK(!(b.link.in.valid & PIANO_CHG_IN_PD_UNMAPPED) && b.icl == 500);
   }
   // (c) an RDO whose object is in the list but does not fit it (cp-first2: 0x21011 positions are not the source's objects): the
   //     same 5 V row as any undecodable RDO (Ubuntu's 5 V PD input never reads the RDO), still never a contract and no 9 V
@@ -483,11 +544,10 @@ static void cpFirst2Replay() {
   for (const Case &k : cases) {
     Bench b(true, 1, true);
     b.fw[1][2] = 3000; b.fw[2][0] = b.fw[2][1] = b.fw[2][2] = 0; b.fwN = 2; b.mcaPdos = true; b.rdo = fixedRdo(1, 3000);
-    // 1. the valid 5 V / 3 A contract, MiPPS pending (the ladder holds 9 V), then MiPPS running (0x21002 = 1)
-    b.mippsPending = true;
+    // 1. the valid 5 V / 3 A contract while MiPPS is running (0x21002 = 1)
+    b.mippsPending = true; b.verify = 1;
     for (unsigned i = 0; i < 4; ++i) b.tick();
     CHECK(b.contract.valid && b.contract.object == 1 && b.contract.mv == 5000 && b.link.st.ladder == PIANO_CHG_LAD_MIPPS);
-    b.verify = 1;
     for (unsigned i = 0; i < 2; ++i) b.tick();
     CHECK(!b.voltageRequests && b.bus == 5000);
     // 2. MiPPS done (MiPPSState 3, MiPPSActive 0)
@@ -498,7 +558,7 @@ static void cpFirst2Replay() {
     b.fwN = 4;
     for (unsigned i = 0; i < 16; ++i) b.tick();
     // the tablet's line: error 6, fresh PD status, object 7, the codec holding 4 entries
-    CHECK(b.contract.status_valid && b.contract.pd && !b.contract.valid && b.contract.last_error == PIANO_CONTRACT_RDO);
+    CHECK(b.contract.status_valid && b.contract.pd && !b.contract.valid && b.contract.last_error == (b.contract.pdos ? PIANO_CONTRACT_RDO : PIANO_CONTRACT_NO_PDOS));
     CHECK(((b.contract.rdo >> 28) & 15u) == 7 && b.m.pdos == 4 && !(b.link.in.valid & PIANO_CHG_IN_CONTRACT));
     // the fix: the vendor object is unmapped (no 100 mA), never a contract: no 9 V, no PPS word, the bus stays at 5 V
     CHECK((b.link.in.valid & PIANO_CHG_IN_PD_UNMAPPED) && b.link.in.rdo_object == 7);
@@ -510,8 +570,7 @@ static void cpFirst2Replay() {
   }
 }
 
-// charge/mipps2: the charging ladder in the Ubuntu port's order (UBUNTU-COMPARE.md section 4): 5 V, MiPPS at 5 V, then the pump from
-// 5 V when it would start, else the buck's 9 V on an object the latest 0x21011 list advertises, confirmed by the contract's object.
+// The buck can ask for a listed 9 V object while MiPPS is pending. An armed pump can take the 5 V session first.
 static bool seen(const std::vector<uint8_t> &v, std::initializer_list<uint8_t> order) {
   size_t at = 0;
   for (uint8_t want : order) {
@@ -521,16 +580,12 @@ static bool seen(const std::vector<uint8_t> &v, std::initializer_list<uint8_t> o
   return true;
 }
 static void ladderOrder() {
-  // 1. the order: MiPPS pending holds the 9 V request (no barrier, no write), then 9 V on the listed object 2
+  // 1. MiPPS can stay pending through the whole standard 9 V transition.
   {
     Bench b(true, 1, true); b.mcaPdos = true; b.mippsPending = true;
-    for (unsigned i = 0; i < 10; ++i) b.tick();
-    CHECK(!b.voltageRequests && b.bus == 5000 && b.link.st.ladder == PIANO_CHG_LAD_MIPPS);
-    CHECK(b.link.plan.ladder_refusal == PIANO_CHG_LREF_ORDER && b.link.st.hv == PIANO_CHG_HV_OFF);
-    b.mippsPending = false;
     for (unsigned i = 0; i < 12 && b.link.st.hv != PIANO_CHG_HV_ON; ++i) b.tick();
     CHECK(b.link.st.hv == PIANO_CHG_HV_ON && b.voltageRequests == 1 && b.link.st.ladder_obj == 2 && b.contract.object == 2);
-    CHECK(seen(b.ladders, {PIANO_CHG_LAD_MIPPS, PIANO_CHG_LAD_5V_READY, PIANO_CHG_LAD_9V_ASKED, PIANO_CHG_LAD_9V}));
+    CHECK(b.link.in.mipps_pending && seen(b.ladders, {PIANO_CHG_LAD_5V_READY, PIANO_CHG_LAD_9V_ASKED, PIANO_CHG_LAD_9V}));
   }
   // 2. the pump first: an armed pump that would start from this 5 V holds the buck's 9 V (cp_try_start before apply_policy)
   {
@@ -599,6 +654,7 @@ int main() {
   cpFirst2Replay();
   codecList();
   baselineWithoutFallback();
+  pad1FixedPd();
   fixedNineThenPps();
   fiveVoltContract();
   withdrawal();

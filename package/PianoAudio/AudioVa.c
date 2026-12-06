@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: BSD-2-Clause-Patent */
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The VA macro's DMIC path: see AudioVa.h. */
 #include "AudioVa.h"
 
@@ -11,6 +11,12 @@ uint8_t audio_va_gain_register(unsigned gain)
 {
     if (gain > AUDIO_VA_GAIN_MAX) gain = AUDIO_VA_GAIN_MAX;
     return (uint8_t)((int)gain - 84);
+}
+
+unsigned audio_va_gain_pick(unsigned boot_gain, unsigned request)
+{
+    if (request >= 1u && request <= AUDIO_VA_GAIN_MAX) return request;
+    return boot_gain >= 1u && boot_gain <= AUDIO_VA_GAIN_MAX ? boot_gain : AUDIO_VA_GAIN_DEFAULT;
 }
 
 /* A decimator powered up: its clock, the high-pass zero gate on, the 150 Hz cut-off asked for (a change request around it), the

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The board temperatures PianoThermal reads from piano's PMIC ADC (B6, docs/drivers/thermal.md section 12): the battery's, the
 // charger's and the two connector thermistors, for charging safety (PianoPower) and any other kext. C and C++.
 //
@@ -58,18 +58,26 @@ int piano_thermal_board_temps(struct piano_board_temps *t);
 }
 #endif
 // Separate versioned API: preserve the charging ABI. Board thermistors, not calibrated skin limits.
-#define PIANO_GPU_TEMPS_VERSION 1u
+#define PIANO_GPU_TEMPS_VERSION_1 1u
+#define PIANO_GPU_TEMPS_VERSION 2u
+#define PIANO_GPU_TEMPS_TRANSITION_MARGIN_MS 100u
 struct piano_gpu_temps {
   uint32_t version, state, valid, disabled, period_ms, rounds;
   int32_t milli_c[2]; // msm, quiet
   uint32_t age_ms[2];
   uint64_t sample_us[2];
+  // Version 2 only. Nonzero during a cadence change: use this period and the transition margin for freshness.
+  uint32_t transition_period_ms;
 };
-// gpu/fullopp1 (private/host-checks/20261122-gpu-fullopp/ANALYSIS.md 3.3): the inputs of Android's virtual skin sensor (mi_thermald's
+// gpu/fullopp1 (private evidence notes 3.3): the inputs of Android's virtual skin sensor (mi_thermald's
 // normal scene: battery, quiet, charger, wifi, cpu_therm) and the XO thermistor, for PianoA830's guard. Separate versioned API: the two
 // structures above stay as they are. callPlatformFunction("piano-thermal-skin-temps", false, &t, ...) on PianoThermal; lock-free, the
 // last round's readings, never touches the SPMI bus. Board thermistors, not a calibrated skin bound.
-#define PIANO_SKIN_TEMPS_VERSION 1u
+// Version 2 (2026-11-29, the hardware safety envelope): skin_policy appended, PianoThermal's machdep.piano_cpufreq_skin_policy (1 the
+// envelope, 0 the stock comfort scenes) so one switch drives the CPU and the GPU skin curves. PianoThermal still fills a version-1
+// structure (without the field) for an older caller.
+#define PIANO_SKIN_TEMPS_VERSION 2u
+#define PIANO_SKIN_TEMPS_VERSION_1 1u
 enum piano_skin_temp_index {
   PIANO_SKIN_BATTERY = 0, PIANO_SKIN_QUIET = 1, PIANO_SKIN_CHARGER = 2, PIANO_SKIN_WIFI = 3, PIANO_SKIN_MSM = 4, PIANO_SKIN_XO = 5,
   PIANO_SKIN_COUNT = 6
@@ -83,5 +91,8 @@ struct piano_skin_temps {
   // records each input included in the sum.
   int32_t virtual_milli_c;
   uint32_t virtual_valid, virtual_used;
+  // version 2: the skin policy in force (machdep.piano_cpufreq_skin_policy; its boot default piano-cpufreq-skin-policy while the CPU
+  // governor does not run): 1 = the hardware safety envelope (PianoA830's skin table 2), 0 = the stock scenes (machdep.piano_gpu_skin_table)
+  uint32_t skin_policy;
 };
 #endif

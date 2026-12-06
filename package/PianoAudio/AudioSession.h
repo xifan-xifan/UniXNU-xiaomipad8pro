@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: BSD-2-Clause-Patent */
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* PianoAudio's levels 4-7 (docs/drivers/audio.md section 8) as one state machine over the pieces below it, run after level 2's DSP
  * link reached "APM ready" (or, without the DSP, level 5 alone):
  *   4  the LPASS clocks through the DSP's resource manager (PRM): the TDM bit clock requested and released; the VA macro's two votes
@@ -32,6 +32,7 @@ extern "C" {
 #define AUDIO_SPK_SLOTS 8u
 #define AUDIO_SPK_DEPTH 6u                                         /* 60 ms queued at the DSP */
 #define AUDIO_MIC_PERIOD_BYTES (AUDIO_PERIOD_FRAMES * 2u * 2u)     /* two channels of S16: 1920 */
+#define AUDIO_MIC_PERIOD_BYTES_QUAD (AUDIO_PERIOD_FRAMES * 4u * 2u) /* mic-quad1: four channels of S16: 3840 */
 #define AUDIO_MIC_SLOTS 8u
 /* The buffers in PianoAudio's slice of the DSP-addressable memory (PianoDspMemory.h PIANO_DSP_MEMORY_AUDIO, 16 MiB at 0x9da00000):
  * the speaker periods at +0, the capture periods at +64 KiB; the kext maps the first AUDIO_DMA_BYTES of the slice. */
@@ -42,6 +43,33 @@ extern "C" {
  * GET) at +32 KiB, after the speaker periods; that plan maps [+0, +64 KiB) as one region, the periods at its start. */
 #define AUDIO_DMA_PARAM 0x08000u
 #define AUDIO_DMA_PARAM_BYTES 0x08000u
+/* mic-ns1 (AudioMicNs.h): its out-of-band payloads (the device-pp GRAPH_OPEN, the Endfire model parameters too big for a packet) in
+ * their own 32 KiB at +96 KiB, after the capture periods (they end at +80 KiB, so nothing between). Speaker protection and the
+ * device-pp stage their payloads before their plans' first command names them: two disjoint areas, so a speaker start and a Mic
+ * start in the same tick can never overwrite the other's pending payload. The capture plan maps [+0, +128 KiB) as one region.
+ * mic-quad1 widens the capture periods to 3840 B (8 slots = 24 KiB, ending at +88 KiB): still below the device-pp area. */
+#define AUDIO_DMA_MIC_NS_PARAM 0x18000u
+#define AUDIO_DMA_MIC_NS_PARAM_BYTES 0x08000u
+#ifndef __cplusplus
+/* Both period widths keep the capture region disjoint from the mic-ns staging area, statically. */
+_Static_assert(AUDIO_DMA_MIC + AUDIO_MIC_SLOTS * AUDIO_MIC_PERIOD_BYTES <= AUDIO_DMA_MIC_NS_PARAM,
+               "the two-channel capture periods end below the mic-ns parameter area");
+_Static_assert(AUDIO_DMA_MIC + AUDIO_MIC_SLOTS * AUDIO_MIC_PERIOD_BYTES_QUAD <= AUDIO_DMA_MIC_NS_PARAM,
+               "the quad capture periods end below the mic-ns parameter area");
+_Static_assert(AUDIO_DMA_MIC + AUDIO_MIC_SLOTS * AUDIO_MIC_PERIOD_BYTES <= AUDIO_DMA_BYTES,
+               "the two-channel capture periods stay inside the mapped slice");
+_Static_assert(AUDIO_DMA_MIC + AUDIO_MIC_SLOTS * AUDIO_MIC_PERIOD_BYTES_QUAD <= AUDIO_DMA_BYTES,
+               "the quad capture periods stay inside the mapped slice");
+#else
+static_assert(AUDIO_DMA_MIC + AUDIO_MIC_SLOTS * AUDIO_MIC_PERIOD_BYTES <= AUDIO_DMA_MIC_NS_PARAM,
+              "the two-channel capture periods end below the mic-ns parameter area");
+static_assert(AUDIO_DMA_MIC + AUDIO_MIC_SLOTS * AUDIO_MIC_PERIOD_BYTES_QUAD <= AUDIO_DMA_MIC_NS_PARAM,
+              "the quad capture periods end below the mic-ns parameter area");
+static_assert(AUDIO_DMA_MIC + AUDIO_MIC_SLOTS * AUDIO_MIC_PERIOD_BYTES <= AUDIO_DMA_BYTES,
+              "the two-channel capture periods stay inside the mapped slice");
+static_assert(AUDIO_DMA_MIC + AUDIO_MIC_SLOTS * AUDIO_MIC_PERIOD_BYTES_QUAD <= AUDIO_DMA_BYTES,
+              "the quad capture periods stay inside the mapped slice");
+#endif
 #define AUDIO_LATE_MS 250u                 /* a period out longer than this stops the stream */
 #define AUDIO_ANSWER_MS 2000u              /* each DSP command's answer (sheng's) */
 #define AUDIO_SILENCE_MAX_MS 10000u
@@ -107,6 +135,11 @@ typedef struct {
     const uint8_t *spk_dolby;
     uint32_t spk_dolby_bytes;
     const char *spk_dolby_why;
+    /* mic-ns1 (AudioMicNs.h, piano-audio-mic-ns=1): the Endfire device-pp's private file mic-ns.bin as the loader checked it
+     * against its pin (null: not there, mic_ns_why says why); without it the capture plan runs as the direct passthrough. */
+    const uint8_t *mic_ns;
+    uint32_t mic_ns_bytes;
+    const char *mic_ns_why;
 } AudioSessionOps;
 
 enum {AudioLevelNotRun = 0, AudioLevelPassed = 1, AudioLevelFailed = 2, AudioLevelSkipped = 3};

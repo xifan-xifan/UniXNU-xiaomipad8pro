@@ -44,6 +44,25 @@ static void step(bool heartbeat=true) {
     if(heartbeat)qual.tick(gEnv.now,gpu(),board(3),true);
     gHw.busyTicks+=A830_XO_HZ*16/1000;dcvs.noteSubmit();dcvs.serviceTick(gEnv.now);
 }
+/* gpu-nolatch (the owner's 12-01 directive): the legacy R3a line's latch releases too - after the fault's recovery came
+ * back (its low transaction confirmed), 30 s of readings the fault block cannot re-fault on lift the latch and the armed
+ * permit re-opens; a re-trip latches again. 29 s of cool readings keep it (the dwell is continuous). */
+static void legacyLatchRelease() {
+    boot();openPermit();for(unsigned i=0;i<10;++i)step();
+    qual.fault(A830QualVote,gEnv.now);
+    CHECK(recovery.runPending()==kIOReturnSuccess);
+    CHECK(qual.reason()==A830QualVote && power.qualificationLatched());
+    step();CHECK(dcvs.level()<=3);   // the service tick syncs the restart's low vote under the latch's clamp
+    for(unsigned i=0;i<29;++i) {gEnv.now+=1000000000ull;qual.tick(gEnv.now,gpu(),board(uint32_t(gEnv.now/5000000ull)+9),true);}
+    CHECK(power.qualificationLatched() && qual.reason()==A830QualVote && !qual.high());   // 29 s: the dwell is not done
+    gEnv.now+=1000000000ull;qual.tick(gEnv.now,gpu(),board(uint32_t(gEnv.now/5000000ull)+9),true);
+    CHECK(!power.qualificationLatched() && !qual.reason() && qual.high());   // 30.0 s: released, the armed permit re-opened
+    for(unsigned i=0;i<100;++i)step();CHECK(dcvs.level()==7);   // back to the top
+    qual.fault(A830QualSensor,gEnv.now);CHECK(recovery.runPending()==kIOReturnSuccess);
+    CHECK(qual.reason()==A830QualSensor && power.qualificationLatched());   // a re-trip latches again
+    for(unsigned i=0;i<31;++i) {gEnv.now+=1000000000ull;qual.tick(gEnv.now,gpu(),board(uint32_t(gEnv.now/5000000ull)+9),true);}
+    CHECK(!power.qualificationLatched() && !qual.reason() && qual.high());
+}
 int main() {
     // Recorded R3a2: valid TSENS, fresh/in-bound ADC, but max >=70C. This is not a5s cadence/lease failure.
     boot();auto recorded=board(4);recorded.milli_c[0]=57753;recorded.milli_c[1]=33079;
@@ -96,12 +115,12 @@ int main() {
     CHECK(recovery.lost() && recovery.safeOff() && gOps.gates.back()==A830GateLost); // recovery budget exhausted still powers off
     boot();openPermit();for(unsigned i=0;i<100;++i)step();
     gEnv.now+=3000000000ull;step(false);
-    CHECK(qual.reason()==A830QualSensor && power.qualificationLatched() && recovery.stats().recoveries==1);
+    CHECK(qual.reason()==A830QualSensor && power.qualificationLatched() && recovery.stats().recoveries==0);
     // A short-lived hot sample seen only by DCVS cannot reopen high when the next heartbeat is cool.
     boot();openPermit();for(unsigned i=0;i<10;++i)step();raw=Sm8750TsensValidBit|700;step(false);
     raw=Sm8750TsensValidBit|590;for(unsigned i=0;i<10;++i)step(false);
     CHECK(power.qualificationLatched() && qual.reason()==A830QualGpuHot && dcvs.ceiling()<=3);
-    // Each temperature/freshness failure closes the actual ring, requests immediate low restart and cannot re-arm.
+    // Every policy exit keeps the ring open and prevents re-arming through its dwell.
     for(unsigned fault=0;fault<9;++fault) {
         boot();openPermit();auto s=gpu();auto b=board(3);
         if(fault==0)s.max_deci=s.deci[0]=700;
@@ -114,9 +133,9 @@ int main() {
         if(fault==7)b.valid=1;
         if(fault==8)gEnv.now+=602000000000ull;
         qual.tick(gEnv.now,s,b,true);CHECK(qual.reason() && !qual.high() && !qual.arm() && power.qualificationLatched());
-        CHECK(recovery.pending() && gOps.gates.back()==A830GateRecovering);
-        CHECK(qual.deadlineMissed(gEnv.now+5000000000ull)); // independent wall deadline before service runs
-        CHECK(recovery.runPending()==kIOReturnSuccess && gOps.lastArgs.level==1 && !unsafe);
+        CHECK(!recovery.pending() && gOps.gates.empty() && !power.qualificationBlocked());
+        dcvs.serviceTick(gEnv.now);
+        CHECK(power.votedLevel()<=power.guardLimit() && !unsafe);
         CHECK(!qual.deadlineMissed(gEnv.now+5000000000ull));
     }
     // Force-off and each restart stage fail closed. A failed strict stop escalates; no new M9 follows it.
@@ -137,6 +156,36 @@ int main() {
     piano_gpu_temps b={};b.version=1;CHECK(fillGpuTemps(s,10001000,&b) && b.valid==3);
     CHECK(fillGpuTemps(s,10002000,&b) && !b.valid);
     s.state=3;CHECK(fillGpuTemps(s,1000,&b) && !b.valid);
-    std::printf("PASS: C5 qualification: two fresh rounds, partial/invalid/hot/expired guards, independent deadline, actual gate closure, strict recovery refusal/escalation, low M9, sticky wake/thermal/external/park and mutable160 (%u checks)\n",gChecks);
+    legacyLatchRelease();
+#ifdef ADRENO830_MACOS
+    // gpu-lease-resume: the same resume refresh guards the non-R3b qualification's 2.5 s lease across a system sleep.
+    boot();openPermit();
+    A830PowerState::SuspendInfo sinfo{};
+    CHECK(power.suspend(1000000,&sinfo)==kIOReturnSuccess);
+    gEnv.now+=30000000000ull;
+    uint32_t wakeUs2=0;
+    CHECK(power.resume(false,&wakeUs2)==kIOReturnSuccess);
+    qual.checkLease(gEnv.now);
+    CHECK(qual.high() && !qual.reason() && !power.qualificationLatched());
+    gEnv.now+=2500000001ull;
+    qual.checkLease(gEnv.now);
+    CHECK(qual.reason()==A830QualSensor && !qual.high() && power.qualificationLatched());
+    // LEASE-FIX2: the daily image has no gate - the board's power-tree membership marks the sleep (systemSleep) and refreshes the
+    // guard at the wake (systemWake) before the marker clears; the same 2.5 s lease crosses a 30 s sleep untouched.
+    boot();openPermit();
+    const uint64_t sleptAt=gEnv.now;
+    power.systemSleep();
+    gEnv.now+=30000000000ull;
+    qual.checkLease(gEnv.now);   // the DCVS look, thawed before the board's kOn ran
+    CHECK(qual.high() && !qual.reason() && !power.qualificationLatched());
+    power.systemWake();
+    CHECK(qual.resumeRefreshes()==1 && qual.lastResumeAsleepNs()==gEnv.now-sleptAt);
+    qual.checkLease(gEnv.now);
+    CHECK(qual.high() && !qual.reason() && !power.qualificationLatched());
+    gEnv.now+=2500000001ull;
+    qual.checkLease(gEnv.now);
+    CHECK(qual.reason()==A830QualSensor && !qual.high() && power.qualificationLatched());
+#endif
+    std::printf("PASS: C5 qualification: two fresh rounds, partial/invalid/hot/expired guards, independent deadline, actual gate closure, strict recovery refusal/escalation, low M9, sticky wake/thermal/external/park and mutable160, gpu-nolatch: the legacy latch releases after the 30 s cool-down dwell (%u checks)\n",gChecks);
     return 0;
 }

@@ -34,10 +34,15 @@ line on this non-coherent stream. Region A holds slots 0 to 15 (slot 0 keeps the
 original layout), region B slots 16 to 31. The last slot serves the panic path;
 a full pool hands a freed slot to its oldest waiter.
 
-Completion uses the controller interrupt (GIC SPI 265) with UTRCE and the UTRD
-interrupt bit, as Linux ufshcd. The handler wakes the waiters of the commands
-whose doorbell bits cleared. A wait polls for its first 200 microseconds, then
-sleeps. Bring-up and the panic path poll.
+Completion is polled by default (a 2 microsecond spin per waiting command).
+With `native-ufs-irq=1` it uses the controller interrupt (GIC SPI 265) with
+UTRCE, the fatal status bits and the UTRD interrupt bit, as Linux ufshcd in
+legacy doorbell mode (`CompletionIrq.h`). The handler wakes the waiters of the
+commands whose doorbell bits cleared. A wait polls for its spin budget
+(`native-ufs-irq-spin=US`, default 200), then sleeps until its entry is
+announced or a timeout of 1 to 8 ms; it always rechecks its own doorbell bit
+and status, so a lost interrupt costs time and never a command. Bring-up, the
+panic path, a system sleep's link commands and a caller that cannot block poll.
 
 Page-aligned buffers are read and written by DMA straight into their pages
 through a PRDT of up to 64 entries and 1 MiB per command; other buffers use the
@@ -72,10 +77,30 @@ ShengUfs b11de87 (`UPSTREAM`) with the piano/SM8750 deltas, built as a k27 nativ
   (`NATIVE_UFS_SM8750=1`), the 1 MiB apps-SMMU window and the TLB sync after the stream bypass (as the SM8750 UniXNU ports).
 - Root partition `UFS_ROOT_PARTITION` = `linux_rootfs` (SHNGROOT manifest, `tooling/native/make-root-manifest.py`).
 - Development build: no `NATIVE_VERIFIED_BLOCK` (windows published read-only without owner-signed block policies).
-- `NATIVE_UFS_POLL_ONLY=1`: k27's ArmCpu has no `armcpu_spi_attach`; completion by polling.
+- Completion interrupt (opt-in, off by default): `native-ufs-irq=1` attaches SPI 265 through the kernel's `armcpu_spi_attach`
+  (`package/common/PianoIrq.h`'s `SpiLine`; this kernel has no mask call, so the source is masked with IE and a storm at the
+  distributor) and proves it with one TEST UNIT READY; refused or unproven, completion stays polled. Live: `machdep.native_ufs_irq`
+  (0/1), `machdep.native_ufs_irq_spin` (microseconds), `machdep.native_ufs_irq_stats` (interrupts, completions per interrupt,
+  sleeps and slept time, wake latency, misses). Eight lost interrupts in a row, a storm or a fatal status switch back to polling.
+  MCQ is not used (no ITS in ArmCpu, and it needs a controller re-initialisation the takeover does not do).
+  Host tests: `tests/CompletionIrq.cpp` (the model), `tests/CompletionIrqRace.cpp` (threads, also under TSan).
 - `gScratch` allocated at start (the KC has no gap for a 128 KiB `__bss`).
 - Power (`RootPower.h`, opt-in): `native-ufs-suspend=1` puts the link into Hibern8 for a system sleep and undoes everything on any
   failure; `native-ufs-ahit=MS` the controller's auto-hibernate at run time. [docs/drivers/ufs.md](../../docs/drivers/ufs.md) §12.
+- Auto-hibernate with error recovery (`RootRecover.h`, 2026-11-29; off by default): `machdep.native_ufs_ahit` (live timer, ms),
+  the auto-hibernate / UIC error rule at every poll, a link tier (Hibern8 exit) and a host reset (HCE, link start-up, power mode,
+  device init) behind a doorbell gate, the commands in flight rung again; `native-ufs-recover=N` / `machdep.native_ufs_recover`,
+  `_recover_test`, `_ah8_clk`, `_ahit_stats`. Host tests: `tests/RootRecover.cpp`. [docs/drivers/ufs.md](../../docs/drivers/ufs.md) §12.10.
+- Interrupt aggregation (`RootQueue.h`/`CompletionIrq.h`, 2026-12-02; off by default): `native-ufs-iacr=1` writes UTRIACR (0x4c)
+  with Linux ufshcd's legacy doorbell parameters — 31 completions or 2 x 40 us = 80 us per batch, whichever first — where the
+  takeover otherwise keeps the hard disable; the read-back verifies IAEN and the parameters only (IAPWEN is write-only and never
+  reads back), and a genuine mismatch disables aggregation again and falls back for this boot to the normal unaggregated IRQ
+  mode — a boot-log notice, never a refused takeover. While active, the SCSI entries carry no I bit (one would bypass the
+  coalescing; admin commands keep it) and the counter and timer reset before every handled batch; the word is re-written after
+  a host reset (RootRecover.h's tier 2) and on the wake (RootPower.h), each re-arm verified the same way. Only meaningful with
+  `native-ufs-irq=1`. Host tests: `tests/RootCommands.cpp` (the encodings, the enable, the fallbacks),
+  `tests/CompletionIrq.cpp` (the per-batch reset, the I-bit rule), `tests/RootPower.cpp` (the wake).
+  [docs/drivers/ufs.md](../../docs/drivers/ufs.md) §18.
 - Read path speed (opt-in, all off by default): `native-ufs-perf=1` (per-second timing with `native-ufs-iolog`),
   `native-ufs-async=N` (read workers), `native-ufs-bounce=KiB` (up to 1 MiB per command), `native-ufs-maxio=KiB`,
   `native-ufs-nap=US`, `native-ufs-direct=1` (DMA into the client's pages), `native-ufs-fast=1`.

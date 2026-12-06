@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: BSD-2-Clause-Patent */
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The piano audio DSP (ADSP) client contract: what PianoPower offers the other native kexts that talk to the running DSP (PianoAudio's
  * adsp_apps, PianoSensors' fastrpcglink-apps-dsp and its sensor QMI client, PianoDp's USB-C port events), and the rules they keep. Include it as
  * <PianoAdspContract.h> (tooling/k27/build-native-kext.py puts package/include on every kext's include path); name
@@ -91,6 +91,9 @@ typedef struct {
     char crash[80];                    /* the SMEM crash reason (item 423) read at the last fatal report; empty when none */
 } PianoAdspHealth;
 void piano_adsp_health(PianoAdspHealth *out);
+
+/* Monotonic uptime in ms when step 18 completed, or 0 if it has never completed this boot. */
+uint64_t piano_adsp_ready_at_ms(void);
 
 /* Nonzero while PianoPower asks clients to hold their traffic: PIANO_ADSP_QUIET_CHARGER while it configures a charger generation (the
  * board configuration, the port enable and the first policy writes; at most 60 s per generation). */

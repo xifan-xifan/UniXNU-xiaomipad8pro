@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: BSD-2-Clause-Patent */
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* UniXNU-sheng package/ShengAudioReach.c (UPSTREAM): the writer, graph_open, the graph, memory, buffer and PRM commands and ar_parse
  * as there; piano's graphs, the logger, MFC and TDM parameters, the channel maps and the DSP address are this file's. */
 #include "PianoAudioReach.h"
@@ -205,6 +205,17 @@ uint32_t ar_open_capture_stream(uint8_t *out, uint32_t capacity, uint32_t port, 
     return graph_open(out, capacity, port, token, &sg, &c, m, 5, l, 5, 0);
 }
 
+uint32_t ar_open_capture_stream_direct(uint8_t *out, uint32_t capacity, uint32_t port, uint32_t token)
+{
+    static const Sg sg = {AR_SG_CAPTURE, PERF_LOW_LATENCY, DIR_TX, SCENARIO_RECORD};
+    static const Container c = {AR_SG_CAPTURE, POS_GLOBAL_DEV};
+    static const Module m[] = {{AR_MOD_LOG, AR_IID_CAP_LOG, 1, 1}, {AR_MOD_MFC, AR_IID_CAP_MFC, 1, 1}, {AR_MOD_PCM_CNV, AR_IID_CAP_CNV, 1, 1},
+                               {AR_MOD_PCM_ENC, AR_IID_CAP_ENC, 1, 1}, {AR_MOD_RD_SHMEM, AR_IID_CAP_SHMEM, 1, 0}};
+    static const Link l[] = {{AR_IID_CAP_LOG, AR_IID_CAP_MFC}, {AR_IID_CAP_MFC, AR_IID_CAP_CNV},
+                             {AR_IID_CAP_CNV, AR_IID_CAP_ENC}, {AR_IID_CAP_ENC, AR_IID_CAP_SHMEM}};
+    return graph_open(out, capacity, port, token, &sg, &c, m, 5, l, 4, 0);
+}
+
 static void hw_ep_mf(W *w, uint32_t iid, const ArFormat *f)
 {
     const uint32_t at = param_begin(w, iid, PARAM_HW_EP_MF);
@@ -274,14 +285,20 @@ uint32_t ar_config_speaker_tdm(uint8_t *out, uint32_t capacity, uint32_t port, u
 
 uint32_t ar_config_mic_device(uint8_t *out, uint32_t capacity, uint32_t port, uint32_t token, const ArFormat *f, uint32_t channel_mask)
 {
-    if (!format_ok(f) || !channel_mask) return 0;
+    return ar_config_mic_device_intf(out, capacity, port, token, f, channel_mask, LPAIF_VA);
+}
+
+uint32_t ar_config_mic_device_intf(uint8_t *out, uint32_t capacity, uint32_t port, uint32_t token, const ArFormat *f, uint32_t channel_mask,
+                                   uint32_t lpaif_type)
+{
+    if (!format_ok(f) || !channel_mask || (lpaif_type != LPAIF_VA && lpaif_type != 1u)) return 0;   /* 1 = RXTX (mic-quad1) */
     W w;
     begin(&w, out, capacity, port, AR_APM_IID, token, AR_OP_SET_CFG);
     const uint32_t cmd = cmd_payload_start(&w);
     hw_ep_mf(&w, AR_IID_MIC_DMA, f);
     frame_size_factor(&w, AR_IID_MIC_DMA);
     uint32_t at = param_begin(&w, AR_IID_MIC_DMA, PARAM_CODEC_DMA_INTF);
-    put32(&w, LPAIF_VA); put32(&w, CODEC_TX0); put32(&w, channel_mask);
+    put32(&w, lpaif_type); put32(&w, CODEC_TX0); put32(&w, channel_mask);
     param_end(&w, at);
     at = param_begin(&w, AR_IID_MIC_DMA, PARAM_HW_EP_POWER_MODE);
     put32(&w, 0);

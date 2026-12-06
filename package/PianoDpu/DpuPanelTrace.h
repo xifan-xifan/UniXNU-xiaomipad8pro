@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
+// SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include "DpuSlices.h"
 
@@ -9,7 +9,8 @@ using namespace slices;
 enum class TraceStep {
   displayOff, displayOffDone, sleepIn, sleepInDone, stopSlave, stopMaster, fetchOff,
   undo, fetchOn, enable, align, start, flush, rate, sleepOut, displayOn,
-  drain, ctlReset, handoff, routeOn, dsiReset, after29, afterMode, afterRoute, afterEnable, end
+  drain, ctlReset, handoff, routeOn, dsiReset, after29, afterMode, afterRoute, afterEnable, pixelLatch, powerRead, end,
+  onCommand, ppsDone
 };
 
 inline bool isHostTraceStep(TraceStep step)
@@ -45,6 +46,10 @@ inline const char *traceStepName(TraceStep step)
   case TraceStep::afterMode:      return "after-mode";
   case TraceStep::afterRoute:     return "after-route";
   case TraceStep::afterEnable:    return "after-enable";
+  case TraceStep::pixelLatch:     return "pixel-latch";
+  case TraceStep::powerRead:      return "pm-read";
+  case TraceStep::onCommand:      return "on-cmd";
+  case TraceStep::ppsDone:        return "pps";
   case TraceStep::end:            return "end";
   }
   return "?";

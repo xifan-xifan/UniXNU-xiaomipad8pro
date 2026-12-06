@@ -7,13 +7,13 @@
 #include "A830Qualification.h"
 
 // Only used for the opt-in fault-exit commands. Sample age bounds this test
-// independently of the faster ADC cadence required for the 607 MHz permit.
+// independently of the guard's published-period rule.
 inline bool a830ExitTestAllowed(uint32_t command, const Sm8750TsensSample &gpu,
                                 const piano_gpu_temps &board, bool boardOk,
                                 const A830Qualification &qualification,
                                 const A830PowerState &power, const A830Recovery &recovery)
 {
-    const bool cool = boardOk && board.version == PIANO_GPU_TEMPS_VERSION &&
+    const bool cool = boardOk && (board.version == PIANO_GPU_TEMPS_VERSION || board.version == PIANO_GPU_TEMPS_VERSION_1) &&
         board.state == PIANO_BOARD_TEMPS_RUNNING && board.valid == 3 && !board.disabled &&
         board.sample_us[0] && board.sample_us[1] && board.age_ms[0] <= 10000 && board.age_ms[1] <= 10000 &&
         board.milli_c[0] >= -40000 && board.milli_c[0] < 62000 &&
@@ -23,11 +23,12 @@ inline bool a830ExitTestAllowed(uint32_t command, const Sm8750TsensSample &gpu,
         recovery.pending() || recovery.busy()) return false;
 
     if (command == 3) {
-        // An idle control can already be at 160 MHz. The exit still requires a fresh HFI ACK.
+        // An idle control can already be at 160 MHz before the injected board trip.
         const uint8_t level = power.votedLevel();
         return !qualification.reason() && level >= 1 && level <= 3;
     }
-    return command == 4 && qualification.reason() == A830QualBoardHot && recovery.qualificationLowConfirmed();
+    return command == 4 && qualification.reason() == A830QualBoardHot &&
+           power.votedLevel() == 1 && power.votedBus() == 2;
 }
 
 #endif

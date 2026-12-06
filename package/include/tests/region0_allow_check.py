@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: BSD-2-Clause-Patent
+# SPDX-License-Identifier: GPL-2.0-or-later
 # firmware/patches/darwinboot/region0-allow.json (what DarwinBoot publishes for region0) and package/include/PianoExtraRam.h (what the
 # kexts accept) must agree: every allowed run with its use tag and stage, every never-use span. Also checks the JSON itself: 2 MiB
 # alignment, sizes, no overlap between allowed runs and never spans, everything inside region0.
@@ -35,10 +35,41 @@ def main():
     patch = next(PATCH_DIR.glob("0002-*.patch")).read_text()
     fw0 = re.search(r"DarwinExtraRamRegion0\[\] = \{(.*?)\n\+\};", patch, re.S).group(1)
     fw1 = re.search(r"DarwinExtraRamRegion1\[\]\[2\] = \{(.*?)\n\+\};", patch, re.S).group(1)
-    firmware_allow = re.findall(r'\{\{(0x[0-9a-f]+)ULL, (0x[0-9a-f]+)ULL, (\d+), (\d+)\}, (\d+), "([^"]+)"\}', fw0)
+    row = r'\{\{(0x[0-9a-f]+)ULL, (0x[0-9a-f]+)ULL, (\d+), (\d+)\}, (\d+), "([^"]+)"\}'
+    firmware_allow = re.findall(row, fw0)
+    # The compiled table as the whole series leaves it: 0002 defines it, later patches (0005: the stage-3 rows an S3 FD publishes
+    # after ExitBootServices, docs/drivers/ram-extra.md) add or remove rows. Every JSON row ("firmware": "0002" or "S3") must be in it.
+    for later in sorted(PATCH_DIR.glob("0*.patch")):
+        if later.name.startswith(("0001-", "0002-")):
+            continue
+        for line in later.read_text().splitlines():
+            if line.startswith(("+++", "---")):
+                continue
+            hit = re.search(row, line)
+            if hit and line[:1] == "+" and hit.groups() not in firmware_allow:
+                firmware_allow.append(hit.groups())
+            elif hit and line[:1] == "-" and hit.groups() in firmware_allow:
+                firmware_allow.remove(hit.groups())
     json_allow = [(r["base"], r["size"], str(r["bank"]), str(r["use"]), str(r["stage"]), r["name"]) for r in d["allow"]]
     if firmware_allow != json_allow:
-        errors.append("allow: JSON and DarwinBoot region0 table disagree")
+        errors.append("allow: JSON %s and the DarwinBoot region0 table %s disagree" % (json_allow, firmware_allow))
+    for r in d["allow"]:
+        if r.get("firmware", "0002") not in ("0002", "S3"):
+            errors.append("%s: unknown firmware %r" % (r["name"], r.get("firmware")))
+        if r.get("firmware") == "S3" and r["stage"] != 3:
+            errors.append("%s: an S3 row must be stage 3" % r["name"])
+    # The kernel's Normal WC list (k27 0089) must name exactly the region0 GPU rows and region1's spans.
+    wc = sorted(ROOT.glob("patches/k27/0089-*.patch"))
+    if wc:
+        # The new side of the diff (added and context lines), where the table is whole.
+        text = "\n".join(l[1:] for l in wc[0].read_text().splitlines() if l[:1] in "+ " and not l.startswith("+++"))
+        m = re.search(r"allowed\[\] = \{(.*?)\n\t\};", text, re.S)
+        rows = re.findall(r"\{(0x[0-9A-Fa-f]+)ULL, (0x[0-9A-Fa-f]+)ULL, (\d)\}", m.group(1)) if m else []
+        kernel = sorted((int(a, 16), int(b, 16), int(bank)) for a, b, bank in rows)
+        want = sorted([(a, b, 0) for a, b, bank, use, *_ in table(src, "kAllowed") if bank == "Region0" and use == 1] +
+                      [(a, b, 1) for a, b, bank, use, *_ in table(src, "kAllowed") if bank == "Region1" and use == 1])
+        if kernel != want:
+            errors.append("0089: kernel WC list %s != header GPU rows %s" % ([tuple(map(hex, k)) for k in kernel], [tuple(map(hex, w)) for w in want]))
     firmware_region1 = [(int(a, 16), int(b, 16)) for a, b in re.findall(r"\{(0x[0-9a-f]+)ULL, (0x[0-9a-f]+)ULL\}", fw1)]
     if firmware_region1 != [(a, b) for a, b, bank, *_ in table(src, "kAllowed") if bank == "Region1"]:
         errors.append("allow: DarwinBoot and PianoExtraRam.h region1 bounds disagree")

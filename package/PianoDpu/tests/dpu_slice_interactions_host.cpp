@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Startup policy and serialized M2/M3/M4/M5 transactions on the timed DPU model.
 // Build: c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -I.. dpu_slice_interactions_host.cpp -o /tmp/dpu_slice_interactions_host && /tmp/dpu_slice_interactions_host
 #include "DpuClockRead.h"
@@ -78,32 +78,35 @@ void testStartup()
   for (unsigned level : {1u, 2u, 3u}) {
     for (const auto &row : cases) {
       BootArgs boot{{{"piano-dpu", level}}};
-      if (row.panel) boot.numbers["piano-dpu-panel"] = 1;
+      boot.numbers["piano-dpu-panel"] = row.panel ? 1u : 0u;
       if (row.pcc) boot.numbers["piano-dpu-pcc"] = 1;
-      if (row.modes) boot.numbers["piano-dpu-modes"] = 1;
+      boot.numbers["piano-dpu-modes"] = row.modes ? 1u : 0u;   // the governed default is 120; 0 keeps the row's no-mode case
+      boot.numbers["native-gop-display-night-shift"] = 0u;   // the governed default is on; 0 keeps the row's pcc case (one PCC)
       for (int explicitVote : {-1, 0, 1, 2}) {
         if (explicitVote >= 0) boot.numbers["piano-dpu-ahb-vote"] = unsigned(explicitVote);
         const auto args = boot.slices();
         CHECK(args.level == level && args.refresh == kRefreshOff && !args.nightShift);
         CHECK(args.panel == row.panel && args.panelTrace == row.panel && args.pcc == row.pcc);
-        CHECK(!args.panelVideoOnly);
+        CHECK(args.panelVideoOnly && args.panelMode == 1);   // m5ab1 video-only and the wake latch by default (2026-11-29)
         CHECK(args.modeHz == (row.modes ? 60u : 0u) && args.modesEnabled() == row.modes);
         CHECK(args.wanted() == (row.panel || row.pcc || row.modes));
         const unsigned expectedVote = explicitVote >= 0 ? unsigned(explicitVote) : level >= 2 ? row.ahbVote : 0;
         CHECK(args.ahbVote == expectedVote);
-        CHECK(!boot.cleanSkip(1) && !boot.cleanSkip(4));
+        CHECK(!boot.cleanSkip(1) && boot.cleanSkip(4));   // piano-dpu-clean-skip absent now defaults to 1 (strict at level 4)
       }
     }
   }
 
-  BootArgs boot{{{"piano-dpu", 2}, {"piano-dpu-pcc", 1}, {"native-gop-display-night-shift", 1}}};
+  // panel/modes pinned to 0: the governed defaults are on/120; the row tests the PCC sharing, not the defaults
+  BootArgs boot{{{"piano-dpu", 2}, {"piano-dpu-pcc", 1}, {"native-gop-display-night-shift", 1},
+                {"piano-dpu-panel", 0}, {"piano-dpu-modes", 0}}};
   auto args = boot.slices();
   CHECK(args.nightShift && args.wanted() && args.pcc == 0 && args.ahbVote == 1);
   boot.numbers["native-gop-display-night-shift"] = 2;
   args = boot.slices();
   CHECK(!args.nightShift && args.pcc == 1 && args.ahbVote == 0);
 
-  boot = BootArgs{{{"piano-dpu", 2}, {"piano-dpu-modes", 1}}};
+  boot = BootArgs{{{"piano-dpu", 2}, {"piano-dpu-modes", 1}, {"piano-dpu-panel", 0}, {"native-gop-display-night-shift", 0}}};   // panel and night shift off: test plan refresh alone
   boot.refresh = "plan";
   args = boot.slices();
   CHECK(args.modeHz == 60 && !args.modesEnabled() && args.refresh == kRefreshPlan && args.ahbVote == 0);
@@ -121,10 +124,85 @@ void testStartup()
   }
 
   boot = BootArgs{{{"piano-dpu", 2}, {"piano-dpu-clean-skip", 1}}};
+  CHECK(boot.slices().directScanout);
+  for (unsigned option : {0u, 1u, 2u, UINT32_MAX}) {
+    boot.numbers["piano-dpu-direct-scanout"] = option;
+    CHECK(boot.slices().directScanout == (option == 1));
+  }
+  boot.numbers.erase("piano-dpu-direct-scanout");
+  boot.refresh = "auto";
+  CHECK(!boot.slices().directScanout);
+  boot.refresh = nullptr;
+  boot.numbers["piano-dpu-dyn-refresh"] = 1;
+  CHECK(boot.slices().directScanout);
+  boot.numbers["native-gop-display-builtin"] = 0;
+  CHECK(!boot.slices().directScanout);
+  boot.numbers.erase("piano-dpu-dyn-refresh");
+  boot.numbers["piano-dp-stream"] = 2;
+  CHECK(!boot.slices().directScanout);
   for (unsigned level : {1u, 2u, 3u, 4u}) CHECK(boot.cleanSkip(level) == (level == 4));
   for (unsigned invalid : {0u, 2u, UINT32_MAX}) {
     boot.numbers["piano-dpu-clean-skip"] = invalid;
     CHECK(!boot.cleanSkip(4));
+  }
+}
+
+void testFixedPanel()
+{
+  // G4 (2026-12-02): the DP arena leases beside the panel only while the panel route is fixed — the mode path off or the
+  // inherited 120 Hz profile. A software pair keeps that route, an external hardware pair does not.
+  const struct {
+    unsigned modes;
+    const char *refresh;
+    unsigned dynRefresh;
+    bool external;
+    bool fixed;
+  } rows[] = {
+    {0, nullptr, 0, false, true},     {0, "plan", 0, false, false},   {0, "auto", 0, false, false},
+    {120, nullptr, 0, false, true},   {120, "plan", 0, false, false}, {120, nullptr, 1, false, true},
+    {120, nullptr, 1, true, false},   {144, nullptr, 0, false, false}, {UINT32_MAX, nullptr, 0, false, true},
+  };
+  for (const auto &row : rows) {
+    BootArgs boot{{{"piano-dpu", 2}, {"piano-dpu-panel", 1}}};   // Explicitly test DP coexistence with panel sleep.
+    if (row.modes != 0) boot.numbers["piano-dpu-modes"] = row.modes;
+    else boot.numbers["piano-dpu-modes"] = 0;
+    if (row.refresh) boot.refresh = row.refresh;
+    if (row.dynRefresh) boot.numbers["piano-dpu-dyn-refresh"] = row.dynRefresh;
+    if (row.external) boot.numbers["native-gop-display-builtin"] = 0;
+    const auto args = boot.slices();
+    CHECK(args.panel && args.fixedPanel() == row.fixed);
+  }
+}
+
+void testDynamicStartup()
+{
+  BootArgs boot{{{"piano-dpu", 2}, {"piano-dpu-idle-refresh", idle::kBitsAll}}};
+  const auto panel = boot.slices();
+  CHECK(panel.presentationRefresh && !panel.dynamicRefresh && panel.modesEnabled());
+  CHECK(panel.fixedPanel() && panel.directScanout);
+  CHECK(panel.idle.bits == idle::kBitDark && panel.allowsIdleBits(idle::kBitDark) && !panel.allowsIdleBits(idle::kBitContent));
+  boot.numbers["piano-dpu-direct-scanout"] = 0;
+  CHECK(!boot.slices().idleRefusal());   // dark-idle can still run when the flip path permits it
+  boot.numbers["native-gop-display-builtin"] = 0;
+  CHECK(!boot.slices().dynamicRefresh && !boot.slices().presentationRefresh);
+  for (unsigned option : {0u, 1u, 2u, UINT32_MAX}) {
+    boot.numbers["piano-dpu-dyn-refresh"] = option;
+    for (unsigned hz : {0u, 1u, 60u, 90u, 120u, 144u}) {
+      boot.numbers["piano-dpu-modes"] = hz;
+      for (unsigned db : {0u, 1u, 2u, 3u}) {
+        boot.numbers["piano-dpu-refresh-db"] = db;
+        for (const char *legacy : {static_cast<const char *>(nullptr), "0", "auto", "plan", "60", "120", "other"}) {
+          boot.refresh = legacy;
+          const auto args = boot.slices();
+          CHECK(args.dynamicRefresh == (option == 1 && hz == 120 && (db == 1 || db == 2) && (!legacy || !std::strcmp(legacy, "0"))));
+          CHECK(!args.presentationRefresh && args.allowsIdleBits(idle::kBitsAll));
+          for (uintptr_t target : {uintptr_t(60), uintptr_t(90), uintptr_t(120), uintptr_t(144), UINTPTR_MAX}) {
+            CHECK(modes::admitsRate(target, args.modeHz, false) == (target == args.modeHz));
+            CHECK(modes::admitsRate(target, args.modeHz, true) == (hz == 120 && (target == 60 || target == 120)));
+          }
+        }
+      }
+    }
   }
 }
 
@@ -267,18 +345,27 @@ void testDailyMode()
   const auto checkDaily = [&](const BootArgs &boot, bool videoOnly) {
     const auto args = boot.slices();
     CHECK(!args.wanted() && !args.panel && !args.panelTrace && args.panelVideoOnly == videoOnly && !args.nightShift);
-    CHECK(args.ahbVote == 0 && args.refresh == kRefreshOff && !boot.cleanSkip(4));
+    CHECK(args.ahbVote == 0 && args.refresh == kRefreshOff && boot.cleanSkip(4));   // clean-skip absent now defaults to 1 at level 4
     for (unsigned hz : {60u, 90u, 120u, 144u}) {
       const auto result = modes::switchTo(io, hz, {.fixedHz = args.modeHz}, unexpected, unexpected);
       CHECK(result.why && !result.timingTouched);
     }
   };
-  checkDaily(BootArgs{{{"piano-dpu", 2}}}, false);
+  checkDaily(BootArgs{{{"piano-dpu", 2}, {"piano-dpu-modes", 0}, {"piano-dpu-panel", 0}, {"native-gop-display-night-shift", 0}}}, true);   // modes/panel/night-shift pinned off: the governed defaults are 120/off/on
   for (unsigned value : {0u, 1u, 2u, UINT32_MAX}) {
-    checkDaily(BootArgs{{{"piano-dpu", 2}, {"piano-dpu-panel", 0}, {"piano-dpu-panel-video-only", value}}}, value == 1);
+    checkDaily(BootArgs{{{"piano-dpu", 2}, {"piano-dpu-modes", 0}, {"piano-dpu-panel", 0}, {"native-gop-display-night-shift", 0}, {"piano-dpu-panel-video-only", value}}}, value == 1);
   }
   checkTiming(takeReadOnlySnapshot(io, false).state, 60, 576, 4620);
   CHECK(io.stores.size() == before && io.dcs.empty());
+}
+
+void testPanelModeArg()
+{
+  for (unsigned value : {0u, 1u, 5u, 15u, 16u, UINT32_MAX}) {
+    const BootArgs boot{{{"piano-dpu", 2}, {"piano-dpu-panel", 1}, {"piano-dpu-panel-mode", value}}};
+    CHECK(boot.slices().panelMode == (value > 15 ? 15u : value));
+  }
+  CHECK((BootArgs{{{"piano-dpu", 2}, {"piano-dpu-panel", 1}}}).slices().panelMode == 1);
 }
 
 void testPanelVideoOnlyCycles()
@@ -323,7 +410,7 @@ void testPanelVideoOnlyCycles()
 void testInterleavedSlices()
 {
   const BootArgs boot{{{"piano-dpu", 2}, {"piano-dpu-clean-skip", 1},
-                       {"piano-dpu-modes", 1}, {"native-gop-display-night-shift", 1}}};
+                       {"piano-dpu-modes", 1}, {"piano-dpu-panel", 0}, {"native-gop-display-night-shift", 1}}};
   const auto args = boot.slices();
   CHECK(args.nightShift && args.modesEnabled() && args.ahbVote == 1 && !args.panel);
 
@@ -464,6 +551,7 @@ struct DailyFlipIo {
   void barrier() { events.push_back(FlipEvent::barrier); }
   void vsyncArm() {}
   bool irqLive() { return false; }
+  uint32_t clientVsync() const { return 0; }   // no PianoDpuVblank client in this model (K11 #6)
   uint64_t irqCount() { return 0; }
   uint32_t takeIrqBits() { return 0; }
   void irqDelivered() { CHECK(false); }
@@ -474,11 +562,14 @@ struct DailyFlipIo {
     if (!io.ctlFlush) active = shadow;
     return false;
   }
+  void sleepLatchPollUs(uint32_t us) { io.delayUs(us); }
   void delayUs(uint32_t us) { io.delayUs(us); }
   void clean(const void *, size_t) { events.push_back(FlipEvent::tableClean); }
   void smmuWr(uint32_t off, uint32_t) { if (off == smmu::kTlbSync) ++tlbSyncs; }
+  void smmuWr64(uint32_t, uint64_t) { CHECK(false); }
   uint32_t smmuRd(uint32_t) { return 0; }
   uint64_t surfaceLength(const PianoDpuFlipRequest &) { return kBackingBytes; }
+  bool surfaceBackingCurrent(const PianoDpuFlipRequest &r) { return r.surface == r.memory; }
   bool surfaceMap(const PianoDpuFlipRequest &r, uint64_t *pages, unsigned max, unsigned *count, void **cookie, const char **)
   {
     *count = kBackingBytes / 4096;
@@ -534,13 +625,16 @@ void testDailyCombo(unsigned hz, bool switchFrom60, bool failReadback)
   const bool ahb = args.ahbVote == 1;
   CHECK(pcc::capturePanelPcc(io, readPath(io, ahb), base));
   auto last = base;
+  pcc::Replay replayState;
   pcc::NightShift state;
   constexpr uint64_t neutral[9] = {1ull << 32, 0, 0, 0, 1ull << 31, 0, 0, 0, 1ull << 31};
   CHECK(state.setMatrix(neutral) == pcc::NightShift::Input::accepted && state.neutral());
   const auto apply = [&](bool replay) {
+    if (replay) replayState.require();
     if (displayOff) return;
-    auto update = pcc::updateNightShift(io, readPath(io, ahb), pcc::nightShiftPrograms(base, state), last, replay);
+    auto update = pcc::updateNightShift(io, readPath(io, ahb), pcc::nightShiftPrograms(base, state), last, replayState.pending);
     CHECK(update.attempted && update.result.ok && update.result.dspps == 3);
+    replayState.verified();
     for (unsigned d = 0; d < 2; ++d) {
       CHECK(io.pccActive[d][0] == unsigned(last.dspp[d].enabled));
       for (unsigned o = 0; o < 3; ++o)
@@ -649,11 +743,25 @@ void testDailyCombo(unsigned hz, bool switchFrom60, bool failReadback)
   CHECK(state.setMatrix(blank) == pcc::NightShift::Input::blank);
   const auto beforeOff = io.stores.size(), dcsBeforeWake = io.dcs.size();
   apply(true);
-  CHECK(io.stores.size() == beforeOff && io.intf[1].on && io.intf[2].on);
+  CHECK(replayState.pending && io.stores.size() == beforeOff && io.intf[1].on && io.intf[2].on);
   CHECK(flipper.cleanEpochs[flipper.slots.shown].initialized);
   for (unsigned d = 0; d < 2; ++d) io.pccActive[d][0] = io.pccShadow[d][0] = 0;
   displayOff = false;
-  apply(true);
+  auto missingDspp = readPath(io, ahb);
+  missingDspp.dspps = 1;
+  const auto deferred = pcc::updateNightShift(io, missingDspp, pcc::nightShiftPrograms(base, state), last, replayState.pending);
+  CHECK(!deferred.attempted && io.stores.size() == beforeOff);
+  uint64_t now = io.nowUs() / 1000;
+  for (unsigned retry = 0; retry < pcc::Replay::kRetries; ++retry) {
+    replayState.defer(now);
+    CHECK(!replayState.ready(now));
+    now += pcc::Replay::kRetryMs;
+    CHECK(replayState.ready(now));
+  }
+  replayState.defer(now);
+  CHECK(replayState.pending && !replayState.ready(now + 1000));
+  apply(false);  // a new event can recover even after the retry budget is spent
+  CHECK(!replayState.pending && !replayState.due && io.pccActive[1][0] == 1);
   CHECK(io.pccActive[0][kPccCoef[0][0] / 4] == 0x4000);
   show(1, kSplashStride + 64, 64, true);
   CHECK(hw.events == skippedReshow);
@@ -661,6 +769,23 @@ void testDailyCombo(unsigned hz, bool switchFrom60, bool failReadback)
   CHECK(hw.tlbSyncs == 2 && !flipper.st.toBoot && !flipper.st.cleanFailures && !flipper.st.cleanUnderruns);
   CHECK(flipper.st.cleanInits + flipper.st.cleanSkips + flipper.st.cleanFull == flipper.st.flips + flipper.st.reshows);
   timingFor(hz);
+  if (hz == 120) {
+    // The opt-in engine-stop path must come back at the same fixed mode. In
+    // this model the sleep loses PCC, but the retained backing stays wired.
+    const auto path = readPath(io, ahb);
+    const auto target = flipper.current;
+    flipper.invalidateCleanEpochs();
+    const auto sleep = panel::panelOff(io, path, {});
+    CHECK(sleep.ok && sleep.enginesStopped && !io.intf[1].on && !io.intf[2].on);
+    for (unsigned d = 0; d < 2; ++d) io.pccActive[d][0] = io.pccShadow[d][0] = 0;
+    const auto wake = panel::panelOn(io, path, {}, sleep.enginesStopped, sleep.fetch);
+    CHECK(wake.ok && wake.scanoutRestored && wake.engines.rate.lockstep);
+    apply(true);
+    CHECK(io.pccActive[0][0] == 1 && io.pccActive[1][0] == 1);
+    timingFor(120);
+    show(1, kSplashStride + 64, 64, true);
+    CHECK(flip::sameTarget(flipper.current, target) && hw.events == cleanedBacking && hw.tlbSyncs == 2);
+  }
   CHECK(io.refused.empty() && !io.glitches && !io.desync && !io.modeUnderruns());
 }
 
@@ -669,8 +794,11 @@ void testDailyCombo(unsigned hz, bool switchFrom60, bool failReadback)
 int main()
 {
   testStartup();
+  testFixedPanel();
+  testDynamicStartup();
   testSnapshotGates();
   testDailyMode();
+  testPanelModeArg();
   testPanelVideoOnlyCycles();
   testInterleavedSlices();
   testDailyCombo(120, false, false);

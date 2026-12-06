@@ -13,22 +13,54 @@
 
 [Project hard rules](PROJECT-MAP.md#6-hard-rules) · [Data store and scratch tooling](data-store.md#6-tooling)
 
-## Installed daily profile (2026-11-27)
+## Data-loss risks and the never-copy list
 
-**v13.1y12q** reached the login window at **+32 s** on four consecutive November 27 disk boots, with the owner's Data store
-resumed and verified each time. `boot_a` holds the v5 BootShim and FD. The 27.3-only ESP defaults to `macos-27.3` and boots
-macOS 27.3 (26C5035r) as Mac17,11 at EL1, with Gunyah at EL2. The root is on `linux_rootfs` and the 200 GiB Data store is
-on `linux_data`. The v5 FD and ADT pair provides the 13 GiB XNU memory window.
-[November 27 installed results](results-2026-11-27.md#installed-boot) · [Project map](PROJECT-MAP.md) · [27.3 line](k273-line.md#current-line-2026-11-27)
+**Back up everything before any install or update.** The Ubuntu prerequisite's installer makes the full
+partition + GPT backup set — keep it on an external drive (ideally two); it is the factory path back. Every
+authorized write in the flows above records image SHA-256 hashes, reads the target back and keeps a verified
+rollback image. Even so, the loss vectors worth knowing about:
+
+- An ESP or store update that goes wrong is rolled back to the **state at its backup**: changes made between the
+  backup and the failure are lost. Take a `store-backup` when Data matters.
+- The old contents of a reused data partition are **not copied** by the root-placement step; an operator who
+  wants them must copy them first.
+- Android's **first boot after the repartition reformats its shrunk `userdata` — by design**. Keep an intact
+  Android side anyway: it is the charging fallback when the tablet is powered off.
+- Keep the **permanent stock-partition backups** and the unit's own AVB signing key safe; without them some
+  recovery paths close.
+
+**Never copy between units.** Each unit's artefacts are its own identity, proven to differ measurably between
+two units. Never carry any of these from one unit to another:
+
+| Never copy | Why |
+| --- | --- |
+| The kernel collection (KC) | carries the unit's touch calibration and speaker-protection tuning: wrong touch map, mistuned speakers on another unit |
+| The GPT pins / stock partition hashes | fingerprints of one unit's storage; another unit's pins do not match and the guard rails refuse |
+| The Data seed / store identity | the user-data overlay is bound to it; a foreign seed can strand or destroy data |
+| The ADT (identity record) | serial, Bluetooth address, RAM window, pool UUID pins |
+| The `android-set` / boot-record set | derived from that unit's own stock boot images |
+| Any ESP image or ESP record | carries all of the above |
+
+Installing on a unit other than the reference one is **not supported yet**: the write tooling is pinned to the
+reference unit and refuses another tablet by design. New-unit path: [quick-start.md](quick-start.md).
+
+## Installed daily profile (2026-12-01)
+
+The installed line is **c17.2 (pass-7)**, written to the disk on 2026-12-01 with per-write backup, SHA-256
+read-back and cold-boot verification, owner Data resumed, and proven by real disk boots. `boot_a` holds the
+BootShim and the quiet boot-selector FD (no-cover boot verified). The 27.3-only ESP boots macOS 27.3 (26C5035r)
+as Mac17,11 at EL1, with Gunyah at EL2. The system boots pool-only: root and the owner's Data volume share one
+APFS pool. The FD and ADT pair provides the 13 GiB XNU memory window.
+[December 1 results](results-2026-12-01.md) · [Project map](PROJECT-MAP.md) · [27.3 line](k273-line.md#current-line-2026-11-27)
 
 | Setting | Installed default |
 | --- | --- |
-| Kernel | Native k27 patches 0053–0076 and the 27.3 patches. Patch 0075 supplies a 47-bit user address space, verified by `machdep.virtual_address_size = 47`. Patch 0076 exports the full merged boot line, about 3.8 KB, through `kern.piano_bootargs` for the USB root shell and updated helpers. The daily boot uses `cs-native4k-skip=1`, confirmed by the code-signature pre-hash skip counters. |
-| Data | `data-store-concurrent=2` lets Data mount in single-gate mode. `piano-data-concurrent` enables M4 concurrent admission after confirming the mounted store has resumed (`store_state=2`). M5 write-back and queue modes stay off. |
-| USB debug | Console, root shell and SSH over USB. `piano-usb-net-txflow=1` enables TX flow control, confirmed active on the second recorded disk boot. |
-| Display | 60 Hz with neutral colours. Night Shift routing, native panel sleep and refresh switching stay off. Fixed 120 Hz and 144 Hz remain RAM-only. |
-| Network and audio | Built-in Wi-Fi on `en0`, speakers, and the raw and RNNoise microphone inputs. Bluetooth preflight passed on v13.1y12q. Pairing remains an attended check. |
-| Power and input | High Power Energy Mode, 5 V and 9 V PD buck charging, native touch, keyboard cover and trackpad. The cover and power-key sleep policy is armed. Physical checks remain pending. |
+| Kernel | Native k27 patches and the 27.3 patches; patch 0075 supplies a 47-bit user address space; patch 0076 exports the full merged boot line through `kern.piano_bootargs` for the USB root shell and updated helpers. |
+| Data | M4 concurrent admission plus Disk M5 write-back (`data-store-write-back=1`); queue mode stays off. |
+| USB debug | Console, root shell and SSH over USB. `piano-usb-net-txflow=1` enables TX flow control. |
+| Display | Fixed 120 Hz with Night Shift routing (`OWNER-0748`); 144 Hz opt-in; native panel sleep and refresh switching stay off. |
+| Network and audio | Built-in Wi-Fi on `en0`, speakers (volume-floor fix in c17.2), raw and RNNoise microphone inputs. Bluetooth HID input and A2DP work against a test peer; pairing the owner's own peripherals is an open check. |
+| Power and input | High Power Energy Mode, 5 V and 9 V PD buck charging to full (the 80 % hold is retired), native touch, keyboard cover and trackpad, auto-rotate. The cover and power-key sleep policy is armed; the physical checks remain open. |
 
 [Support status](STATUS.md) · [November 26 results](results-2026-11-26.md) ·
 [Concurrent Data mode](data-store.md#concurrent-mode-at-boot-piano-data-concurrent-2026-11-26)
@@ -87,6 +119,50 @@ lock or retrying. [Pool install and rollback](../tooling/pool/pool-install.sh) �
 `bash tooling/pool/test-pool-capture-check.sh --real-apfs` exercises the checker using fresh APFS images attached by
 `hdiutil` and inspected by `diskutil` on the Mac. The default test uses simulated disk commands. Both cover valid captures
 and reject changed data, an unexpected volume UUID, wrong sizes and a missing APFS superblock. [Capture test](../tooling/pool/test-pool-capture-check.sh)
+
+## Live-unit probe (unit_probe.py)
+
+Installing or upgrading ANY unit of the family — a 16 GB/512 GiB BOE unit, a 24 GB/1 TB CSOT unit, a future SKU — is
+driven by what that unit reports, never by a hard-coded per-unit offset. The probe parses saved probe output into a
+validated `UnitProfile` and emits the exact layout overrides the install steps use. This is the gate against the
+`ESP_FIRST`-style staleness bug: `common.ESP_FIRST` still pins LBA 71527424, while the cutover pad1 unit's ESP has
+lived at LBA 90139648 since the A2 pool move — the probe reports 90139648 because that is what the unit says.
+(Adopted from `yzddmr6/onepluspad-2pro-macos`: the verify-before-write installer and the live DDR-map extraction,
+re-expressed for `tablet.sh` and our single-pool layouts.)
+
+Each input is a saved file; nothing touches a device.
+
+- `unit_probe.py --from-map-file MAP.txt` — a `tablet.sh map` capture from the maintenance RAM image. Add what the
+  map cannot see: `--serial`, `--panel-vendor BOE|CSOT`, `--panel-id`, `--seed-gib` (the pool's Data seed).
+- `unit_probe.py --from-json PROBE.json` — the full probe in one file: `map` (the map text), `fastboot`
+  (`fastboot getvar all` text; cross-checked against the map — a disagreement refuses), `dram` (`iomem_text` from
+  `/proc/iomem`, or `dt_reg` from the devicetree memory reg, or explicit `banks`/`carved_out`: the RAM size and the
+  carved-out DDR map), `panel`, `seed_gib`, and optionally `layout_spec` (a triple-os spec: the probed table must
+  be exactly what the spec builds today).
+- `unit_probe.py --from-json UNIT.json --check-plan PLAN.json` — verify a write plan against the *probed* unit:
+  every write sits inside one of this unit's own partitions, never at/below `userdata` (Android #1..#33 and its
+  data are never written), the GPT writes are exactly this unit's two GPT regions, and the plan's `esp_args`
+  (`esp_first`, `esp_blocks`, `store_bounds`, `data_store_lba`) equal the probed geometry. A plan built against
+  another unit's numbers refuses here, with the stale pin named.
+
+The profile records `layout_kind` (`stock` / `single-pool` / `phase-a`), the partitions with their GPT numbers and
+LBAs, and the overrides — `esp_first`, `esp_blocks`, `esp_number`, the pool bounds, and `data_store_lba` +
+`store_bounds` whenever the seed is known (a `phase-a` unit knows it from the size rule; a triple-os unit from its
+spec; otherwise pass `--seed-gib`). The profile JSON is deterministic (a round trip rebuilds it byte for byte), so
+it can be stored beside the unit's other facts and re-verified before any write.
+
+Safety refusals (exit 2): not 4 KiB-native, LUN 0 mounted, `userdata` no longer at the stock LBA 3632128 (the
+Android partitions #1..#33 are then not verifiably untouched), an installed partition overlapping another or
+outside the usable range, an ESP below 1 GiB or off a 4 MiB boundary (pad2's rule builds 8 MiB; pad1's cutover
+ESP sits on 4 MiB — both installed conventions pass, nothing looser), a `phase-a` table the size rule does not
+reproduce, or `fastboot` and `map` views that disagree. Non-fatal gaps (unknown panel vendor, RAM class or seed)
+land in the profile's `issues` instead of being guessed.
+简述（中文）：`unit_probe.py` 从保存的探测输出（`tablet.sh map`、`fastboot getvar all`、`/proc/iomem` 或设备树
+memory reg、面板 ID）构建并校验每台设备的 UnitProfile，输出安装步骤所需的精确布局覆盖值（ESP 的 `-H`/大小、
+分区号、`data-store-lba` 等），彻底取代硬编码偏移（如 `common.ESP_FIRST` 已与实机不符）。`--check-plan` 用实机
+探测值校验写计划：写入必须落在本机自己的分区内，绝不触碰 Android #1..#33 与 `userdata`，ESP 参数必须与实机
+一致；不一致即拒绝并指出过期的引脚。安全不变量（4096 字节 LBA、未挂载、userdata 仍在出厂 LBA、无重叠、
+ESP ≥ 1 GiB 且 4 MiB 对齐）不满足即拒绝退出码 2；面板/RAM/种子未知只记入 `issues`，绝不猜测。
 
 ## Historical install record (2026-11-11 to 2026-11-14)
 
@@ -856,8 +932,8 @@ First boot (`python3 tooling/native/usb-console.py --capture 600`, started befor
 - Step 1 expected `NativeRamBlock: Data store state 2 (...), ... first LBA 117998394, 6291456 pages, ... seed 89860516, store seed
   89860516, ...`; **current boots resume LBA 71859642, 52430401 blocks, seed/store seed `9bd6f902`**;
 - `piano-boot-guard: healthy after 180 s, restart reason normal`;
-- the USB console and network up: `tooling/native/pianousb-shell` or `desk-ssh.sh` answers, `sw_vers` 27.3 26C5035r; the desktop on
-  the webcam (`imagesnap`), login with `desk-login.sh`.
+- the USB console and network up: `tooling/native/pianousb-shell` or `desk-ssh.sh` answers, `sw_vers` 27.3 26C5035r; the desktop seen
+  on the screen and the login done by hand (the maintainers' webcam and scripted-login helpers are their own lab tooling).
 
 **Stop** on `state 3`, `state 7`, `kept` or `started over` (then `rollback esp-final`, §13.6).
 
@@ -983,3 +1059,22 @@ rollback).
 
 The 2026-11-11 configuration had no `piano-reset-after` and no USB console. To get back to ABL fastboot for RAM boots, hold
 power + volume-down. Rollback: `maint-session.py rollback boot-a|esp-final|gpt` from the verified backups, or RAM-boot any image.
+
+## Multi-unit maintenance: two tablets at once (2026-12-02)
+
+`maint-session.py --serial <8-hex>` now also gives the maintenance RAM image a per-unit identity (docs/drivers/usb-device-debug.md
+§19 has the derivation table and the debug-mode half). `maint-boot` prepares, once, `out/persistent/<serial>/maint/prepared.img`
+from the pinned stock image (sha256 `54001a50…` verified first) and prefers it on later runs; without `--serial` nothing changes —
+the stock image boots as always.
+
+- The v2 header's command line gains `androidboot.serialno=<serial>` (at most 511 bytes; upstream `usb-diag` rewrites the gadget
+  serial from it, so the Mac sees `piano-<serial-1>` and `piano-<serial-2>`, never two `piano-diag`s).
+- The initramfs' baked network identity is rewritten to the unit's table: `/etc/piano-network`
+  (`PIANO_DEVICE_IP=10.80.<b2>.<(b3&fc)+2>`, `PIANO_HOST_IP=…+1`, MACs `02:00:00:<b2>:<b3&fe>`/`<b3|1>`) and usb-diag's own
+  `/24`/subnet lines to the `/30`. `prepared.json` records the stock and prepared sha256; the gate refuses a tampered image or
+  another serial's record and re-prepares from the pinned stock instead.
+- Two concurrent maintenance sessions then share no IP, no MAC and no TCP: each host binds its HTTP server (default port 8000)
+  on its own `/30` address. Per-unit env (`~/.config/piano/<serial>/env`) sets `PIANO_MAINT_HOST=<the unit's .2>`; the tablet's
+  DHCP lease is the `.1`, and `--http-port`/`--nc-port` stay as escape hatches.
+- Host test: `tooling/persist/test-prepared-maint-image.py` (the table, the header command line, the rewritten initramfs, the
+  gate, determinism, the stock pin).

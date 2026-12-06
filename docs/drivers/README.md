@@ -53,11 +53,12 @@ with Night Shift routing and native panel sleep off. Display, EFI memory, batter
   [Iris hardware encode static analysis](video-encode.md) (historical B10 fix-image gate),
   [Iris E1 encode self-test integration](video-encode-e1.md) and
   [E1 720p/1080p scaling and Apple 27.3 E2 contract analysis](video-encode-e2-analysis.md)
-  (E1 30 fps RAM observe ready; E2 implementation image HOLD).
+  (E1 30 fps RAM observe ready; E2 implementation image HOLD), and [4K VideoToolbox qualification](video-4k-qualification.md).
 - **Networking and USB.** [Wi-Fi menu](wifi-menu.md), [Wi-Fi toggle and rejoin](wifi-toggle-rejoin.md),
   [WCN7860 Wi-Fi / Bluetooth coexistence](wifi-bt-coex.md), [USB debug network TX flow control](usb-net-reset.md)
   and [USB host2 integration and Phase U qualification](usb-host2-qualification.md).
 - **Sensors and power.** [Auto-rotate](auto-rotate.md), [charging over the buck path](charging-buck-session.md),
+  [charging compared with stock Android](charging-android-parity.md),
   [Android-reference brightness and CPU ceiling](android-reference-controls.md), [PMK8550 power-on history](pon-history.md) and
   [27.3 BH-2 powerd storage analysis](power-bh2-powerd-analysis.md) (storage fix-image gate HOLD).
 
@@ -91,6 +92,9 @@ Use these headings for a driver design page.
   from UniXNU components under their own licences (check each repo's `LICENSE` before copying). The user's own
   userspace (for example `device/piano-thp`) is checked for its SPDX header before reuse.
 - **Privacy.** Keep credentials, keys, device identifiers, network details and per-unit calibration out of published pages.
+  (The debug gadget's USB serial string is the deliberate exception of the multi-unit work: the per-unit
+  `PIANO<8-hex hardware serial>` is only visible on a plugged-in cable and is the same identifier `fastboot getvar serialno`
+  already exposes; the ADT property's value itself stays out of the pages.)
 - **Qualification.** Start with read-only or output-only checks on a RAM image. Document the fallback and the changes to the
   profile required for each level.
 - **Boot-arg gates.** Driver pages document the arguments and test levels. The daily profile enables qualified paths and

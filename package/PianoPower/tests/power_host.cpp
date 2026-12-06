@@ -6,8 +6,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <map>
 #include <memory>
+#include <string>
 #include <vector>
 #include "SpmiObserver.h"
 #include "ChargerPmic.h"
@@ -37,6 +39,24 @@ static int gFailures = 0;
       ++gFailures;                                                               \
     }                                                                            \
   } while (0)
+
+// Read a kext source file for the source-audit checks, copying the pattern of power_buck_health_stress_host.cpp:534 and
+// cp_safety_invariants_host.cpp:261 (they read ../PianoPower.cpp from the tests directory): that relative path first, and the
+// repo-root one too, since run-charge-host.sh and build-native-piano-power.sh run the binaries from the root. "" on none.
+static std::string readKextFile(const char *name)
+{
+  for (const char *dir : {"../", "package/PianoPower/", ""}) {
+    std::ifstream f(std::string(dir) + name);
+    if (f.is_open()) return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+  }
+  return {};
+}
+static unsigned countIn(const std::string &hay, const char *needle)
+{
+  unsigned n = 0;
+  for (size_t pos = hay.find(needle); pos != std::string::npos; pos = hay.find(needle, pos + 1)) ++n;
+  return n;
+}
 
 // ------------------------------------------------------------------------------------------------------------- SPMI model
 struct Arb {
@@ -1660,6 +1680,127 @@ static void testMcaCodec()
   CHECK(piano_mca_receive(&m, resp, sizeof resp) == McaIgnored);
 }
 
+// --------------------------------------------------------- the battery's AC evidence (publishBattery, the chg-stuck finding)
+// busPower follows the firmware's USB online flag (piano_mca_usb_online, Ubuntu's exact == 1) instead of a bus-voltage
+// threshold, and the USBIN rt plugin bit (cxUsbInPlugged) is the cross-check that flips on a plug-out; the kext's own
+// override is audited at the end against the real source.
+static void testAcEvidence()
+{
+  // cxUsbInPlugged over the complex's snapshots: USBIN's rt byte at +0x10 (kBlockRt) with the plugin bit (bit 4).
+  // rt 0x11 (plug-in, the dev14 attach) says plugged, rt 0x04 says not; a snapshot not taken, or one whose USBIN status
+  // never read, says not as well (its reg() does).
+  {
+    FixPmic f;
+    FixRig r(f, FixMode::off);
+    uint8_t v = 0;
+    const CxSnapshot a = r.cx.read(r.io, true, 0);
+    CHECK(a.reg(kCxUsbin, kBlockRt, &v) && v == 0x11 && cxUsbInPlugged(a));
+    f.U(f.usbin)[0x10] = 0x04;
+    const CxSnapshot b = r.cx.read(r.io, true, 1000);
+    CHECK(b.reg(kCxUsbin, kBlockRt, &v) && v == 0x04 && !cxUsbInPlugged(b));
+    const CxSnapshot untouched;
+    CHECK(!untouched.taken && !cxUsbInPlugged(untouched));
+    CxSnapshot unreadable;
+    unreadable.taken = true;   // taken, but the USBIN block's status part never read
+    CHECK(!unreadable.r[kCxUsbin].statusOk && !cxUsbInPlugged(unreadable));
+  }
+
+  // piano_mca_usb_online: exactly == 1 like Ubuntu (xiaomi_mca.c:3356; not != 0), and only when the cycle read 0x20001.
+  {
+    PianoMca m;
+    piano_mca_init(&m, 0, 0);
+    m.valid |= 1u << McaUsbType;
+    m.value[McaUsbType] = 1;
+    CHECK(piano_mca_usb_online(&m));
+    m.value[McaUsbType] = 0;
+    CHECK(!piano_mca_usb_online(&m));
+    m.value[McaUsbType] = 2;   // Ubuntu calls nothing outside 1 online
+    CHECK(!piano_mca_usb_online(&m));
+    m.value[McaUsbType] = 1;
+    m.valid = 0;               // the firmware did not answer the flag this cycle: no evidence either
+    CHECK(!piano_mca_usb_online(&m));
+  }
+
+  // The bug, modeled end to end (20261201-chg-stuck): a PD source attached, then unplugged. After the detach the firmware
+  // keeps answering 0x20002 with its cached last PD read (4971000 uV, never decaying) while the flag Ubuntu trusts clears,
+  // and USBIN's rt byte flips the measured edge 0x11>04 (+0x06 02>00): the evidence goes true -> false across the edge.
+  {
+    Dsp d;
+    d.props[PIANO_MCA_BUS_VOLTAGE] = 4971000;
+    d.props[PIANO_MCA_USB_TYPE] = 1;   // online while attached
+    PianoMca m;
+    piano_mca_init(&m, 1, 0);
+    piano_mca_link(&m, 1);
+    cycle(m, d);
+    CHECK(piano_mca_has(&m, McaBusVoltage) && m.value[McaBusVoltage] == 4971000 && piano_mca_usb_online(&m));
+    FixPmic f;
+    FixRig r(f, FixMode::off);
+    CHECK(cxUsbInPlugged(r.cx.read(r.io, true, 0)));   // attached: USBIN rt 0x11, the plugin bit set
+    d.props[PIANO_MCA_USB_TYPE] = 0;                   // the detach: the flag clears, the cached bus read stays
+    f.U(f.usbin)[0x06] = 0x00;                         // input-valid cleared, as the report's edge reads it
+    f.U(f.usbin)[0x10] = 0x04;                         // rt 11>04, the plug-out the PMIC Type-C never delivered
+    CHECK(!cxUsbInPlugged(r.cx.read(r.io, true, 30000)));
+    // two publish cycles after the detach: the flag read twice, false both, while the stale 4971 mV stays all along
+    cycle(m, d);
+    CHECK(!piano_mca_usb_online(&m) && piano_mca_has(&m, McaBusVoltage) && m.value[McaBusVoltage] == 4971000);
+    cycle(m, d);
+    CHECK(!piano_mca_usb_online(&m) && piano_mca_has(&m, McaBusVoltage) && m.value[McaBusVoltage] == 4971000);
+  }
+
+  // The real attach the override exists for (commit 6833bd6e): cable in with charge stopped (battery health), this round's
+  // contract not answering: the flag says online and USBIN reads plugged, so the evidence keeps AC connected anyway.
+  {
+    Dsp d;
+    d.props[PIANO_MCA_BUS_VOLTAGE] = 9000000;
+    d.props[PIANO_MCA_USB_TYPE] = 1;
+    PianoMca m;
+    piano_mca_init(&m, 1, 0);
+    piano_mca_link(&m, 1);
+    cycle(m, d);
+    FixPmic f;
+    FixRig r(f, FixMode::off);
+    CHECK(piano_mca_usb_online(&m) && cxUsbInPlugged(r.cx.read(r.io, true, 0)));   // busPower true: AC kept
+  }
+
+  // Source role (OTG): our own boost is never USBIN's plugin bit and the firmware is not online as a sink; the boosted bus
+  // reads high, the evidence is false, so our own sourcing can never leave AC on.
+  {
+    Dsp d;
+    d.props[PIANO_MCA_BUS_VOLTAGE] = 5000000;   // our own boosted bus
+    d.props[PIANO_MCA_USB_TYPE] = 0;            // not online as a sink
+    PianoMca m;
+    piano_mca_init(&m, 1, 0);
+    piano_mca_link(&m, 1);
+    cycle(m, d);
+    FixPmic f;
+    FixRig r(f, FixMode::off);
+    f.U(f.usbin)[0x10] = 0x04;                  // USBIN never plugged: the power comes from the battery, not the port
+    CHECK(piano_mca_has(&m, McaBusVoltage) && m.value[McaBusVoltage] == 5000000);
+    CHECK(!piano_mca_usb_online(&m) && !cxUsbInPlugged(r.cx.read(r.io, true, 0)));   // busPower false
+  }
+
+  // Source audit of the real kext (the pattern of power_buck_health_stress_host.cpp:534 and cp_safety_invariants_host.cpp:261):
+  // publishBattery gates busPower on the firmware flag, the voltage conjunction is gone everywhere (the pump safety gate's
+  // own busOk at PianoPower.cpp:2373 is a different term and stays), and nothing outside BatteryMap.h's honest base and that
+  // one override (which must name ucsiPower/busPower) writes external or chargeCapable.
+  {
+    const std::string code = readKextFile("PianoPower.cpp");
+    CHECK(!code.empty());
+    CHECK(code.find("const bool fwUsbOnline = piano_mca_usb_online(&fMca);") != std::string::npos);
+    CHECK(code.find("const bool busPower = fwUsbOnline;") != std::string::npos);
+    CHECK(code.find("cxUsbInPlugged(fCxLast)") != std::string::npos);
+    CHECK(code.find("McaBusVoltage) && fMca.value[McaBusVoltage] >= 4000000") == std::string::npos);
+    CHECK(countIn(code, "v.external =") == 1);   // the one override ...
+    CHECK(code.find("if (!ownBusNow && (ucsiPower || busPower)) v.external = v.chargeCapable = true;") != std::string::npos);
+    CHECK(countIn(code, "v.chargeCapable =") == 1);   // ... on that same line
+    const std::string map = readKextFile("BatteryMap.h");
+    CHECK(!map.empty());
+    CHECK(countIn(map, "v.external =") == 1);   // ... and BatteryMap.h's honest base is its only writer
+    CHECK(map.find("v.external = port && port->ok ? port->sourceSeen : pack.charging;") != std::string::npos);
+    CHECK(countIn(map, "v.chargeCapable =") == 1);
+  }
+}
+
 static void testMcaPolicy()
 {
   // The allowlist.
@@ -2007,7 +2148,8 @@ struct LinkRig {
   GaugeReading packs[2];
   PortState port;
   piano_board_temps board{};
-  bool havePort = true, haveBoard = false, pdUp = true, packsFresh = true, sleep = false, shutdown = false;
+  PianoChargeContract contract{};   // haveContract: the UCSI observer's snapshot (LinkView.contract)
+  bool havePort = true, haveBoard = false, haveContract = false, pdUp = true, packsFresh = true, sleep = false, shutdown = false;
   const GaugeAlerts *alerts = nullptr;
   uint32_t wakes = 0;
   uint64_t now = 0, pdUpMs = 0;       // pdUpMs: when charger_pd came up (LinkView.chargerPdUpMs)
@@ -2072,6 +2214,7 @@ struct LinkRig {
     v.packsFresh = packsFresh;
     v.port = havePort ? &port : nullptr;
     v.board = haveBoard ? &board : nullptr;
+    v.contract = haveContract ? &contract : nullptr;
     v.wakes = wakes;
     v.willSleep = sleep;
     v.shutdown = shutdown;
@@ -2313,6 +2456,74 @@ static void testGaugeReobserve()
   CHECK(r.link.st.pending == 3 && r.link.st.fcc_set == 500 && !r.m.value[McaChargeEnable]);
   r.settle(); CHECK(r.link.st.fcc_set == 1500 && r.m.value[McaChargeEnable] == 1 && !r.link.st.pending);
   CHECK(!r.d.count(PIANO_MCA_PD_FIXED) && !r.d.count(PIANO_MCA_PPS) && r.allAllowed());
+}
+
+// 2026-12-02 RCA A5 (pad1): the charger firmware's cached PD_PPS classification (0x2000c = 11) against the fresh live
+// truth — a UCSI status of a connected sink in a non-PD mode and the Type-C Rp on the PMIC's block. The live truth
+// governs the effective type: default Rp without a BC1.2 classification takes the SDP row,
+// and without any Type-C reading the floating class applies. The strict PD no-contract clamp (the 100 mA that drained the packs at
+// "5V 0.08A, AC attached; not charging") never runs for the stale classification.
+static void testLinkStalePd()
+{
+  LinkOptions o;
+  o.strictContract = true; o.hv = 1; o.rp = true; o.ramp = true; o.rpMax = 3000; o.health = true;
+  auto staleContract = [](LinkRig &r) {
+    piano_contract_init(&r.contract);
+    r.contract.initialized = 1;
+    r.contract.status_valid = 1; r.contract.connected = 1; r.contract.sink = 1; r.contract.pd = 0;
+    r.haveContract = true;
+  };
+  {
+    LinkRig r(o);
+    GaugeAlerts alerts;
+    alerts.sampled(0x1e);   // complete and inactive: LPD/DTPT clear
+    r.alerts = &alerts;
+    r.haveBoard = true;
+    r.d.props[PIANO_MCA_LPD_STATUS] = 0;
+    r.d.props[PIANO_MCA_REAL_TYPE] = PIANO_MCA_TYPE_PD_PPS;   // the stale cached classification
+    r.d.pdo = {5000, 5000, 3000, 9000, 9000, 2000};           // the cached adapter's list comes with it
+    r.port.rpBits = 0x8;                                      // the default Rp 500 mA, pad1's CC evidence
+    staleContract(r);
+    for (int i = 0; i < 5; ++i) {r.contract.updated_ms = r.now; r.period();}
+    CHECK(r.link.in.type == PIANO_CHG_T_SDP);
+    CHECK(r.link.plan.cls == PIANO_CHG_C_SDP && r.link.plan.icl_ma == 500 && r.d.last(PIANO_MCA_ICL) == 500);
+    CHECK(r.link.st.icl_set == 500);   // in force; never the detach 100 mA while attached
+    CHECK(r.allAllowed() && r.refused == 0);
+  }
+  {
+    // No Type-C reading either: the floating class, its 5 V row (500) — still never 100 mA.
+    LinkRig r(o);
+    GaugeAlerts alerts;
+    alerts.sampled(0x1e);
+    r.alerts = &alerts;
+    r.haveBoard = true;
+    r.d.props[PIANO_MCA_LPD_STATUS] = 0;
+    r.havePort = false;
+    r.d.props[PIANO_MCA_REAL_TYPE] = PIANO_MCA_TYPE_PD_VERIFY;   // 12: the same stale family
+    staleContract(r);
+    for (int i = 0; i < 4; ++i) {r.contract.updated_ms = r.now; r.period();}
+    CHECK(r.link.in.type == PIANO_CHG_T_FLOAT);
+    CHECK(r.link.plan.cls == PIANO_CHG_C_FLOAT && r.link.plan.icl_ma == 500 && r.d.last(PIANO_MCA_ICL) == 500);
+    CHECK(r.allAllowed());
+  }
+  {
+    // A fresh status that does say PD (a genuine PD source the PPM reports but whose RDO never decodes): the cached type
+    // stands — no reclassification — and the tier-4 5 V row applies while attached, not 100 mA.
+    LinkRig r(o);
+    GaugeAlerts alerts;
+    alerts.sampled(0x1e);
+    r.alerts = &alerts;
+    r.haveBoard = true;
+    r.d.props[PIANO_MCA_LPD_STATUS] = 0;
+    r.d.props[PIANO_MCA_REAL_TYPE] = PIANO_MCA_TYPE_PD_PPS;
+    r.d.pdo = {5000, 5000, 3000, 9000, 9000, 2000};   // the source's own list: the tier-4 row follows its 5 V object
+    staleContract(r);
+    r.contract.pd = 1;
+    for (int i = 0; i < 4; ++i) {r.contract.updated_ms = r.now; r.period();}
+    CHECK(r.link.in.type == PIANO_MCA_TYPE_PD_PPS);
+    CHECK(r.link.plan.cls == PIANO_CHG_C_PD_PPS && r.d.last(PIANO_MCA_ICL) == 1500);
+    CHECK(r.allAllowed());
+  }
 }
 
 static void testLinkCdp()
@@ -2796,6 +3007,65 @@ static void testLinkDetachWakeGeneration()
   CHECK(r.allAllowed());
 }
 
+// chg-events (2026-12-01): the attach/detach decision on the bus-online edge, at the read answer. The firmware's type-2 "changed"
+// notification re-reads the bus first (field 0), and ChargeLink::step decides on the 4 V level change itself (ChargePolicy.c
+// ONLINE_MV) instead of waiting for the cycle count or the 5 s timer: here the codec is idle between the owner's sweeps, the
+// cycle count unchanged, and the field is set by hand as the answer would set it.
+static void testLinkOnlineEdge()
+{
+  LinkRig r{LinkOptions()};
+  r.d.props[PIANO_MCA_BUS_VOLTAGE] = 300000;
+  r.period();
+  r.period();                         // detached and settled: the last decision was the cycle's own
+  const uint32_t cycles = r.m.cycles;
+  const unsigned decisions = r.link.decisions;
+  auto setBus = [&](uint32_t uv) {r.m.value[McaBusVoltage] = int32_t(uv); r.m.valid |= 1u << McaBusVoltage;};
+  auto queuedIcl = [&](uint32_t value) {
+    for (unsigned i = 0; i < r.m.queued; ++i) if (r.m.queue[i].property == PIANO_MCA_ICL && r.m.queue[i].value == value) return true;
+    return false;
+  };
+  // (i) mid-cycle, the bus valid below 4 V, the cycle count unchanged: the level did not move, nothing is decided
+  setBus(3990000);
+  LinkOutcome o = r.stepOnce();
+  CHECK(!o.decided && !r.m.queued && r.link.decisions == decisions && r.m.cycles == cycles);
+  // (ii) the bus raised to 5 V with no cycle ended: the next step decides the attach and queues the row's input limit (the
+  // write itself waits for the cycle's end: writes go between cycles, PianoMca.c piano_mca_next)
+  setBus(5000000);
+  o = r.stepOnce();
+  CHECK(o.decided && (o.events & PIANO_CHG_EV_ATTACH) && r.m.cycles == cycles && r.link.decisions == decisions + 1);
+  CHECK(o.queued >= 1 && queuedIcl(900));
+  // (iv) the level steady online: the same answer again decides nothing (no decision spam while the sweeps stay away)
+  for (int i = 0; i < 3; ++i) {o = r.stepOnce(); CHECK(!o.decided);}
+  CHECK(r.link.decisions == decisions + 1 && r.m.cycles == cycles);
+  // the fallback sweep is unchanged: the cycle's end still decides, and sends the queued row; the firmware answers it, so
+  // the policy now holds the 900 as the firmware's (ChargePolicy.c detached(): the restore is planned against icl_set, which
+  // a write's answer sets)
+  r.d.props[PIANO_MCA_BUS_VOLTAGE] = 5000000;
+  r.period();
+  const uint32_t settledCycles = r.m.cycles;
+  const unsigned settledDecisions = r.link.decisions;
+  CHECK(settledCycles > cycles && r.d.last(PIANO_MCA_ICL) == 900 && !r.m.queued);
+  // (iii) the bus back below 4 V, mid-cycle again: the detach is decided at once and the firmware's own limit restored
+  setBus(300000);
+  o = r.stepOnce();
+  CHECK(o.decided && (o.events & PIANO_CHG_EV_DETACH) && !(o.events & PIANO_CHG_EV_ATTACH) && r.m.cycles == settledCycles);
+  CHECK(r.link.decisions == settledDecisions + 1 && queuedIcl(100) && !queuedIcl(900));
+  for (int i = 0; i < 3; ++i) {o = r.stepOnce(); CHECK(!o.decided);}
+  // (v) the validity cleared: the sample is not touched whatever the value says, and the edge fires once the field is valid
+  // again at the new level
+  r.m.valid &= ~(1u << McaBusVoltage);
+  r.m.value[McaBusVoltage] = 5000000;
+  o = r.stepOnce();
+  CHECK(!o.decided && r.link.decisions == settledDecisions + 1);
+  r.m.valid |= 1u << McaBusVoltage;
+  o = r.stepOnce();
+  CHECK(o.decided && (o.events & PIANO_CHG_EV_ATTACH) && r.link.decisions == settledDecisions + 2 && r.m.cycles == settledCycles);
+  // the sweep behind the edge again: the codec's own cycle sends the queued row, and nothing else moves
+  r.d.props[PIANO_MCA_BUS_VOLTAGE] = 5000000;
+  r.period();
+  CHECK(r.m.cycles > settledCycles && r.d.last(PIANO_MCA_ICL) == 900 && r.allAllowed());
+}
+
 static void testLinkGates()
 {
   // charger_pd not up (the codec linked on the 60 s fallback): the board configuration is the codec's, no policy write
@@ -2984,10 +3254,11 @@ static void testLinkThermal()
   r.temps(30, 74, 40, 40);
   r.period();
   CHECK((r.take() & PIANO_CHG_EV_CHGR_COOL) && r.d.last(PIANO_MCA_ICL) == 1600);
-  // the battery thermistor at 45 C with the packs at 29: it is noted as apart, but stays above the 48 C warm-cell derating boundary
+  // the battery thermistor at 45 C with the packs at 29: it is noted as apart; under the 48 C warm-cell derating boundary, but at
+  // the warm band's 45 C (piano-power-warm-fcc, default 1, 2026-11-29 thermal envelope): the 500 mA floor, the input limit unchanged
   r.temps(45, 33, 31, 30);
   r.period();
-  CHECK((r.take() & PIANO_CHG_EV_NTC_APART) && r.d.last(PIANO_MCA_FCC) == 900);
+  CHECK((r.take() & PIANO_CHG_EV_NTC_APART) && r.d.last(PIANO_MCA_FCC) == 500 && r.d.last(PIANO_MCA_ICL) == 1600);
   // PianoThermal gone quiet (no valid bits): the firmware's and the gauges' temperatures still count, back up one step per 30 s
   r.board.valid = 0;
   for (int i = 0; i < 14; ++i) r.period();
@@ -3156,6 +3427,64 @@ static void testRtc()
   CHECK(!r.ok && r.rtc.apid < 0);
 }
 
+// The SDAM offset cell follows the clock (PmicRtcStore.h, RtcReadout.h rtcCellToStore). The numbers of 2026-11-30: the count
+// restarted at the battery drain of 11-23 18:00, the cell reads 0, the ESP's piano-rtc-offset was measured on 11-11.
+static void testRtcStore()
+{
+  const uint32_t count = 542607u, arg = 1794397906u, real = 1795969272u;   // real: 2026-11-29 16:21:12 UTC, the 360 s report
+  piano_rtc_date d;
+  piano_rtc_civil(piano_rtc_utc(count, arg), &d);
+  CHECK(d.year == 2026 && d.month == 11 && d.day == 17);                        // what the boot started at: 12 days early
+  CHECK(real - piano_rtc_utc(count, arg) == 1028759u);                          // timed's step: adjust 1028760.26 s
+  // the step to the real time: the cell to store; the next boot (k27 0060 from the cell) 600 s on starts right
+  uint32_t cell = 0;
+  CHECK(piano_rtc_store_wanted(real, 0, count, &cell) == 1 && cell == real - count);
+  CHECK(piano_rtc_utc(count + 600u, cell) == real + 600u && piano_rtc_plausible(piano_rtc_utc(count + 600u, cell)));
+  // the stale calendar before the step (dated by the argument) is stored too: harmless, the step replaces it
+  uint32_t w = 0;
+  CHECK(piano_rtc_store_wanted(piano_rtc_utc(count, arg), 0, count, &w) == 1 && w == arg);
+  CHECK(piano_rtc_store_wanted(real, arg, count, &w) == 1 && w == cell);
+  // within 1 s of count + cell: nothing; 2 s either way (a set, or the crystals' drift): written; a clock at no date: never
+  w = 9u;
+  CHECK(piano_rtc_store_wanted(real, cell, count, &w) == 0 && w == 9u);
+  CHECK(piano_rtc_store_wanted(real + 1u, cell, count, &w) == 0);
+  CHECK(piano_rtc_store_wanted(real - 1u, cell, count, &w) == 0);
+  CHECK(piano_rtc_store_wanted(real + 2u, cell, count, &w) == 1 && w == cell + 2u);
+  CHECK(piano_rtc_store_wanted(real - 2u, cell, count, &w) == 1 && w == cell - 2u);
+  w = 9u;
+  CHECK(piano_rtc_store_wanted(0, cell, count, &w) == 0 && w == 9u);                 // the calendar before settime.sh/timed
+  CHECK(piano_rtc_store_wanted(85u, 0, 80u, &w) == 0);                               // 1970 + uptime
+  CHECK(piano_rtc_store_wanted(PIANO_RTC_UTC_MIN - 1u, cell, count, &w) == 0);
+  CHECK(piano_rtc_store_wanted(PIANO_RTC_UTC_MAX, cell, count, &w) == 0);
+  CHECK(piano_rtc_store_wanted(0x100000000ull + real, cell, count, &w) == 0);         // not truncated into a date
+  // a count ahead of UTC (an offset "below zero", modulo 2^32) round-trips
+  CHECK(piano_rtc_store_wanted(real, 0, 0xfff00000u, &w) == 1 && piano_rtc_utc(0xfff00000u, w) == real);
+  // the decision over a reading
+  RtcReading r;
+  r.ok = r.enabled = r.sdamOk = true;
+  r.sdam.apid = 586;
+  r.sdam.owner = 0;
+  r.count = count;
+  r.sdamOffset = 0;
+  RtcCellStore s = rtcCellToStore(r, real, true);
+  CHECK(s.write && s.cell == real - count && !*s.why);
+  CHECK(!rtcCellToStore(r, real, false).write && strcmp(rtcCellToStore(r, real, false).why, "piano-rtc-store=0") == 0);
+  r.sdamOffset = real - count;
+  s = rtcCellToStore(r, real + 1u, true);
+  CHECK(!s.write && !*s.why);                                                      // already right
+  r.sdam.owner = 4;
+  CHECK(!rtcCellToStore(r, real + 100u, true).write && strstr(rtcCellToStore(r, real + 100u, true).why, "EE 0"));
+  r.sdam.owner = 0;
+  r.sdamOk = false;
+  CHECK(!rtcCellToStore(r, real + 100u, true).write);                              // an unread cell is never overwritten blind
+  r.sdamOk = true;
+  r.enabled = false;
+  CHECK(!rtcCellToStore(r, real + 100u, true).write);                              // a stopped counter
+  r.enabled = true;
+  r.sdam.apid = -1;
+  CHECK(!rtcCellToStore(r, real + 100u, true).write);
+}
+
 static void testBuckQueueCancellation()
 {
   PianoMca m; piano_mca_init(&m, 1, 1);
@@ -3195,6 +3524,7 @@ static void testBuckQueueCancellation()
 int main()
 {
   testRtc();
+  testRtcStore();
   testCharger();
   testWdog();
   testChgEn();
@@ -3205,6 +3535,7 @@ int main()
   testGaugeReobserve();
   testBuckQueueCancellation();
   testMcaCodec();
+  testAcEvidence();
   testMcaPolicy();
   testMcaHv();
   testBoardConfig();
@@ -3212,11 +3543,13 @@ int main()
   testPortOwners();
   testLinkCdp();
   testLinkRp();
+  testLinkStalePd();
   testMcaLate();
   testLinkRamp();
   testLinkKick();
   testLinkPd();
   testLinkDetachWakeGeneration();
+  testLinkOnlineEdge();
   testLinkGates();
   testLinkHealth();
   testLinkSleepShutdown();

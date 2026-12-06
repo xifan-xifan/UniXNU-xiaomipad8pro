@@ -82,7 +82,7 @@ struct A830DcvsTable {
 struct A830DcvsConfig {
     bool qualificationR3b=false;
     bool qualification607=false;
-    /* gpu/fullopp1 (private/host-checks/20261122-gpu-fullopp/ANALYSIS.md 3.2): KGSL's open constants (pagani-gpu-governor=2): the window
+    /* gpu/fullopp1 (private evidence notes 3.2): KGSL's open constants (pagani-gpu-governor=2): the window
      * on the timer only (no TE windows), the race to the top without needing the input floor. Adreno830Start sets windowMs 10, idleMs
      * 80 and sustainKhz 0 with it. */
     bool kgsl=false;
@@ -106,12 +106,9 @@ struct A830DcvsConfig {
     uint16_t upBusyPermille=900,upJump=2,upBoostPermille=1250,upMarginPermille=1100;
     uint16_t downMarginPermille=850,downWindows=4,downWindowsAfterUp=6;
     uint32_t idleMs=64;
-    /* input floor (gpu-daily2, GPU-ANDROID.md 5): every submission holds >= inputFloorKhz until inputHoldMs after it (0 = off):
-     * a stream of composed frames (a gesture, a scroll, an animation) never starts at the floor; an idle desktop still falls to
-     * it once the idle rule (idleMs) fires. Ceilings (knob, guard, external slots such as Low Power Mode) win over it.
-     * gpu-boost342c (BOOST342.md): the hold is Android's 80 ms idle timer (KGSL), and the first submission after a hold ran out wakes
-     * the thread, so a burst's first frame gets the floor at once. */
-    uint32_t inputFloorKhz=0,inputHoldMs=80;
+    /* Input floor during a submission stream (0 = off), subject to idle and all ceilings.
+     * The independent burst gap defines the counters in machdep.piano_gpu_busy. */
+    uint32_t inputFloorKhz=0,burstGapMs=80;
     /* Android's race to the top (msm-adreno-tz CEILING, GPU-ANDROID.md): while the input floor is set, sustained work whose GPU busy
      * time adds up to burstTopMs goes to the top level at once; the sustain limit and every ceiling still win. 0 = off. Our 16 ms
      * windows never hold 50 ms alone, so the busy time adds up over windows in a row at or above the target busy (75 %); a lighter
@@ -140,6 +137,7 @@ struct A830DcvsConfig {
     /* UniXNU-piano (A830Idle.h, piano-gpu-idle >= 1): the window while the governor idles at the floor (0: windowMs); a submission wakes
      * the thread anyway (noteSubmit). */
     uint32_t idleWindowMs=0;
+    bool activeIdleMin=false;          /* Allow the lowest GMU level at active idle below the normal demand floor. */
 #endif
     uint32_t residencyMs=10000;         /* residency window of the DCVS row */
     /* annibale profile (kernel-sequences 13, section 14 row 38) */
@@ -162,6 +160,9 @@ struct A830DcvsOps {
     /* UniXNU-piano (A830Idle.h): every service tick, after the slumber step: the idle votes. quiet: the GPU up or asleep with nothing
      * in flight and no holder; lastSubmitNs: the newest submission. Returns the next time it needs a look (ns), 0 for none. May be null. */
     uint64_t (*idleTick)(void *context,uint64_t now,bool quiet,uint64_t lastSubmitNs);
+    /* UniXNU-piano (gpu-votes-follow, A830Idle.h): right before idleTick, the GMU level the GPU runs at: the higher of the DCVS's level
+     * and the one the GMU acknowledged (a change in either direction is covered until both agree); 0 while the GPU is not Active. */
+    void (*noteLevel)(void *context,uint8_t level)=nullptr;
 #endif
     void (*qualificationFault)(void *context,uint8_t requested,uint8_t bus,IOReturn error)=nullptr;
     void (*qualificationService)(void *context,uint64_t now)=nullptr;
@@ -188,6 +189,10 @@ struct A830DcvsStats {
     uint32_t residency[Adreno830LevelMax + 1];   /* permille of the last residency window, by GMU level */
     bool annibale;                      /* the annibale profile was in effect at init() */
     bool thermalHot;                    /* annibale: held at 160 MHz by the 70/60 C rule */
+    /* gpu-thermal-latch: the service thread's gpuss zone filter (Sm8750TsensZonesFilter): excluded / missing masks, episodes,
+     * exclusions */
+    uint8_t faultedZones,missingZones;
+    uint32_t zoneEpisodes,zoneExclusions;
     bool votesStopped;                  /* annibale: an unacknowledged vote ended the frequency changes */
     /* the design profile's thermal loop (4.16) */
     int32_t filteredDeci;               /* filtered hottest sensor (0 before a reading) */
@@ -199,6 +204,9 @@ struct A830DcvsStats {
 
 class A830Dcvs {
 public:
+    /* gpu-nolatch: how long the annibale vote stop lasts (an unacknowledged vote ends the frequency changes; the vote
+     * path then tries again - a GMU that acknowledges once more resumes, one that fails again re-stops). */
+    static constexpr uint64_t VoteStopRetryNs=10000000000ull;
     IOReturn init(const A830DcvsConfig &config,const A830DcvsTable &table,const A830PowerIo &io,const A830PowerEnv &env,
                   const A830DcvsOps &ops,A830PowerState *power,A830Recovery *recovery,const Sm8750TsensIo *tsens);
     /* S10: fixed mode votes pagani-gpu-perf once; then the service thread starts (both modes). */
@@ -213,6 +221,10 @@ public:
     void noteVsync();                   /* a display TE */
     void noteLateFrame(uint32_t lateUs);/* a swap after its target TE */
     void setInputFloor(uint32_t khz) {__atomic_store_n(&inputFloorKhz_,khz,__ATOMIC_RELEASE);env_.wake(env_.context);}
+    /* The external power + High Power floor (machdep.piano_gpu_ac_floor; PianoA830 decides when it is in force): a level floor
+     * held during a submission stream until idle, under every ceiling (thermal, skin, knob, slots). 0: off. */
+    void setAcFloor(uint32_t khz) {__atomic_store_n(&acFloorKhz_,khz,__ATOMIC_RELEASE);env_.wake(env_.context);}
+    uint32_t acFloor() const {return __atomic_load_n(&acFloorKhz_,__ATOMIC_ACQUIRE);}
     /* A boost floor of khz (0: the touch boost's level) for holdMs (0: the touch hold), from any thread (piano-gpu-boost). Requests
      * combine: the highest floor until the latest end; every ceiling (knob, thermal, guard, external slots, Low Power Mode) wins. */
     void requestBoost(uint32_t khz,uint32_t holdMs,uint32_t capKhz=0);
@@ -225,8 +237,13 @@ public:
     void park();                        /* a reset is coming: hold the lowest level and its bus from the next tick on */
     void setAcd(bool running);          /* ACD came up or went away (ceiling) */
 #ifdef ADRENO830_MACOS
+    /* UniXNU-piano (piano-dark-idle bit 1, A830Idle.h A830DarkParkDeadline): while on, a tick that finds the GPU slumbering with nothing
+     * pending sleeps up to A830DarkParkMs instead of its 1 s status look (a submission, a lit request or any other wake ends it). */
+    void setDarkPark(bool on) {__atomic_store_n(&darkPark_,on,__ATOMIC_RELEASE);}
+    bool darkPark() const {return __atomic_load_n(&darkPark_,__ATOMIC_ACQUIRE);}
+    uint32_t darkParks() const {return __atomic_load_n(&darkParks_,__ATOMIC_RELAXED);}
     /* UniXNU-piano: the external ceiling (adreno830_dcvs_set_ceiling) changed: apply it at the next tick, which this wakes. */
-    void noteCeiling();
+    void noteCeiling(bool wake=true);
     uint8_t externalCeiling() const {return externalCeiling_;}
 #endif
 
@@ -253,8 +270,16 @@ private:
     void window(uint64_t now);
     uint8_t decide(uint64_t now,uint32_t busyPermille,bool active);
     void steer(uint64_t now);
-    uint8_t wanted(uint64_t now) const;   /* governor level with the running boosts, under the ceilings */
-    void vote(uint64_t now,uint8_t level,uint8_t bus,uint32_t busyPermille);
+    uint8_t wanted(uint64_t now,bool idleMin=false) const;   /* governor level with the running boosts, under the ceilings */
+    void vote(uint64_t now,uint8_t level,uint8_t bus,uint32_t busyPermille,bool idleMin=false);
+    uint32_t voteBandwidth(uint8_t bus,uint32_t busyPermille) const;
+    void acknowledgeVote(uint8_t &level,uint8_t &bus);
+    void reportQualificationVoteFault(uint8_t level,uint8_t bus,IOReturn result);
+    void syncVoted(uint64_t now);
+#ifdef ADRENO830_MACOS
+    bool activeIdleDue(uint64_t now) const;
+    IOReturn restoreActiveIdle();   /* power mutex held, before a submit holder is admitted */
+#endif
     uint8_t fixedLevel() const;
     void updateWakeTargets();
     void sampleThermal(uint64_t now);
@@ -275,10 +300,12 @@ private:
     A830Recovery *recovery_=nullptr;
     const Sm8750TsensIo *tsens_=nullptr;
     Sm8750Thermal thermal_{};
+    Sm8750TsensZones zones_{};               /* gpu-thermal-latch: this thread's per-zone filter */
     A830DcvsStats stats_{};
     bool initialized_=false,started_=false;
     bool forceVote_=false;
     bool annibale_=false,hot_=false,stopped_=false;   /* the profile at init(); annibale thermal hold; votes ended */
+    uint64_t stoppedAtNs_=0;   /* gpu-nolatch: when the votes stopped (the retry's clock) */
     /* levels */
     uint8_t level_=0,bus_=0,floor_=1,knobCeiling_=1,thermalCeiling_=1;
     /* thermal loop (design profile) */
@@ -298,7 +325,12 @@ private:
     bool raisedLast_=false,idle_=false;
     uint32_t boostKhz_=0;uint64_t boostUntilNs_=0;   /* requestBoost: the floor and its end */
     uint32_t boostCapKhz_=0;uint64_t boostCapUntilNs_=0;   /* gpu/fullopp1: a boost's cap and its end */
+    uint32_t acFloorKhz_=0;               /* the external power + High Power floor in force, 0 none */
     uint32_t inputFloorKhz_=0;            /* the input floor in force (config, then machdep.piano_gpu_input_floor) */
+#ifdef ADRENO830_MACOS
+    bool darkPark_=false;                 /* UniXNU-piano (piano-dark-idle bit 1): park while slumbering (setDarkPark) */
+    uint32_t darkParks_=0;                /* ticks that parked */
+#endif
     uint64_t wakeUntil_=0,touchUntil_=0,lateUntil_=0,retryAt_=0;
     uint8_t lateLevel_=0;
     uint32_t lastBusyPermille_=0;
@@ -312,6 +344,10 @@ private:
     bool touchPrimed_=false;
 #ifdef ADRENO830_MACOS
     uint8_t externalCeiling_=0;         /* UniXNU-piano: the level of adreno830_dcvs_set_ceiling's kHz, 0 = none */
+    uint8_t activeIdleFloor_=0;         /* Immutable demand floor for the submit-side restore, 0 when disabled. */
+    uint64_t activeIdleQuietSince_=0;    /* First quiet tick since observing holders, work in flight, or slumber. */
+    uint8_t displayFloor_=0;
+    uint64_t lastLightNs_=0;
 #endif
     /* periodic */
     uint64_t nextStatus_=0,nextWatchdog_=0,residencyStart_=0,statusStart_=0,statusBusyNs_=0,statusNs_=0,lastAccount_=0;
@@ -329,6 +365,8 @@ extern "C" {
 void adreno830_dcvs_vsync(void);                   /* each panel TE */
 void adreno830_dcvs_late_frame(uint32_t late_us);
 int adreno830_dcvs_set_input_floor(uint32_t mhz);   /* 0 off, else 160..1100 MHz; -1 before the DCVS runs */
+int adreno830_dcvs_set_ac_floor(uint32_t mhz);      /* 0 off, else 222..1100 MHz; -1 before the DCVS runs, -2 out of range */
+uint32_t adreno830_dcvs_ac_floor(void);              /* MHz in force, 0 none */
 uint32_t adreno830_dcvs_input_floor(void);           /* MHz in force, 0 off */
 /* piano-gpu-boost (PianoGpuBoost.h): mhzOrLevel 0 = the touch boost's level, 1..16 a GMU level, else MHz; holdMs 0 = the touch
  * hold, at most 5000. -1 before the DCVS runs. */
@@ -346,6 +384,7 @@ void adreno830_dcvs_submit(void);
  * so the SoC and the DRAM stacked on it cool down before the reset (a hot DRAM loses more of the log across it). Interrupt
  * safe; BootProgress carries a weak empty default. */
 void adreno830_dcvs_park(void);
+bool adreno830_dcvs_park_requested(void);
 #ifdef ADRENO830_MACOS
 /* UniXNU-piano (docs/drivers/thermal.md §10.5): a reversible ceiling, kHz (the highest level at or below it, the lowest level when
  * none is), 0 clears it; PianoThermal's passive trip (PianoA830's "piano-gpu-ceiling" platform function) and later macOS Low Power

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: BSD-2-Clause-Patent
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Build and verify the native arm64 B-TC camera package. Identity details stay in memory."""
 import argparse
 import hashlib
@@ -106,8 +106,8 @@ def build_package(package, version, build):
     signing_hash = identity()
     env = dict(os.environ, DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer")
     frameworks = {
-        HOST: ("Foundation", "SystemExtensions"),
-        EXT: ("Foundation", "CoreMediaIO", "CoreMedia", "CoreVideo", "IOSurface", "IOKit", "CoreGraphics"),
+        HOST: ("Foundation", "SystemExtensions", "AppKit"),   # AppKit: the status window when opened as an app
+        EXT: ("Foundation", "CoreMediaIO", "CoreMedia", "CoreVideo", "IOSurface", "IOKit", "CoreGraphics", "Accelerate"),
         CAPTURE: ("AppKit", "AVFoundation", "CoreMedia", "CoreVideo", "CoreImage", "CoreGraphics"),
     }
     with tempfile.TemporaryDirectory() as temp:

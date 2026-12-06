@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
+// SPDX-License-Identifier: GPL-2.0-or-later
 // PianoIrq.h: interrupts for piano's native kexts (SM8750, k27 XNU at EL1 under Gunyah), and the adaptive polling that stands in
 // when there is none. Shared by PianoDwc3, PianoInput and PianoTouch; PianoKeyboard's change is described in docs/power-irq.md.
 // Facts and the reasoning behind them: docs/power-irq.md. Written for UniXNU-piano; Linux drivers (pinctrl-msm, qcom-pdc,
@@ -44,6 +44,8 @@ constexpr uint32_t kSpiDwc3HsPhy = 131;     // "hs_phy_irq"
 constexpr uint32_t kSpiTlmmSummary = 208;   // pinctrl@f100000: every TLMM GPIO whose INTR_CFG targets the apps processor (KPSS)
 constexpr uint32_t kSpiQup1Se2 = 355;       // spi@a88000 (the touch controller's serial engine)
 constexpr uint32_t kSpiQup1Se6 = 363;       // i2c@a98000 (the keyboard cover's serial engine; PianoKeyboard bit-bangs the pins)
+constexpr uint32_t kSpiIpcc = 229;          // mailbox@406000: the IPCC receive doorbell (LPASS GLINK/QMP + SMP2P, AOP QMP; asserted
+                                            // while RECV_ID holds a pending id, so clearing them deasserts it)
 
 // PDC (interrupt-controller@b220000, qcom,pdc-ranges <pin spi count>): a PDC input pin becomes GIC SPI `spi + (pin - first)`,
 // as level-high or rising edge (the PDC inverts falling edges and active-low levels).
@@ -283,13 +285,18 @@ inline void kick(volatile uint32_t *gen)   // any context, also primary interrup
   thread_wakeup_prim((event_t)(uintptr_t)gen, FALSE, THREAD_AWAKENED);
 }
 // True: woken (the generation is not `seen` any more); false: the timeout ended.
-inline bool waitFor(volatile uint32_t *gen, uint32_t seen, uint32_t ms)
+inline bool waitFor(volatile uint32_t *gen, uint32_t seen, uint32_t ms, bool timed = true, bool coalesce = true)
 {
   if (generation(gen) != seen) return true;
-  const uint32_t leeway = ms >= 20 ? ms / 8 : 0;
-  assert_wait_timeout_with_leeway((event_t)(uintptr_t)gen, THREAD_UNINT,
-                                  leeway ? TIMEOUT_URGENCY_SYS_NORMAL | TIMEOUT_URGENCY_LEEWAY : TIMEOUT_URGENCY_SYS_NORMAL, ms ? ms : 1,
-                                  leeway, NSEC_PER_MSEC);
+  const event_t event = (event_t)(uintptr_t)gen;
+  if (!timed) {
+    assert_wait(event, THREAD_UNINT);
+  } else {
+    const uint32_t leeway = coalesce && ms >= 20 ? ms / 8 : 0;
+    assert_wait_timeout_with_leeway(event, THREAD_UNINT,
+                                    leeway ? TIMEOUT_URGENCY_SYS_NORMAL | TIMEOUT_URGENCY_LEEWAY : TIMEOUT_URGENCY_SYS_NORMAL, ms ? ms : 1,
+                                    leeway, NSEC_PER_MSEC);
+  }
   if (generation(gen) != seen) {
     clear_wait(current_thread(), THREAD_AWAKENED);
     return true;
@@ -301,7 +308,8 @@ struct Waiter {
   volatile uint32_t gen;
   uint32_t now() const { return generation(&gen); }
   void kick() { pianoirq::kick(&gen); }
-  bool wait(uint32_t seen, uint32_t ms) { return waitFor(&gen, seen, ms); }
+  bool wait(uint32_t seen, uint32_t ms, bool coalesce = true) { return waitFor(&gen, seen, ms, true, coalesce); }
+  void wait(uint32_t seen) { waitFor(&gen, seen, 0, false); }
 };
 
 // One GIC SPI through ArmCpu. The owner's handler reports entries that found nothing to deassert (stray()); a storm of them
@@ -522,21 +530,21 @@ struct Pin {
   // True: the handler fired for this pin (or the line went away: live() then says which).
   bool wait(uint32_t seen, uint32_t ms) { return ok && waitFor(&s->gen[slot], seen, ms); }
   // Latched, not enabled, as before, also without the interrupt path.
-  void latchOnly(uintptr_t pageVa, Trigger t)
+  void latchOnly(uintptr_t pageVa, Trigger t, bool preserveLatch = false)
   {
     page = pageVa;
     masked = intrCfg(rd32(pageVa + kIntrCfg), t, false);
     armed = masked | kCfgEnable;
     mask();
-    clear();
+    if (!preserveLatch) clear();
   }
   // false: no interrupt (why says it); the pin is then still latched-not-enabled, for polling.
-  bool open(const char *who, unsigned gpioValue, uintptr_t pageVa, Trigger t, char *why, size_t whySize)
+  bool open(const char *who, unsigned gpioValue, uintptr_t pageVa, Trigger t, char *why, size_t whySize, bool preserveLatch = false)
   {
     ok = false;
     gpio = gpioValue;
     if (whySize) why[0] = 0;
-    latchOnly(pageVa, t);
+    latchOnly(pageVa, t, preserveLatch);
     if (gpio >= kGpios || reserved(gpio)) {
       snprintf(why, whySize, "gpio%u is not the HLOS's", gpio);
       return false;

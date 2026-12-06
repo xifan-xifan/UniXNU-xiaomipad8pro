@@ -12,6 +12,8 @@
 #include <cassert>
 #include <string>
 #include <vector>
+// UniXNU-piano 2026-11-29 (ufs-ahit): RootRecover.h's link recovery compiled in, as in the kernel (it is armed only by a test).
+#define NATIVE_UFS_RECOVER 1
 #include "../RootDiagnostics.h"
 #include "../TransferPoll.h"
 using IOReturn = uint32_t;
@@ -60,10 +62,44 @@ static IOReturn recordTransport (IOReturn result, uint32_t ocs)
   gRootDiagnostic.ocs = ocs;
   return result;
 }
+#ifdef UFS_TEST_IRQ_PORT
+// tests/CompletionIrq.cpp: the port of native-ufs-irq=1 (CompletionIrq.h), defined by the test after RootCommands.h.
+static uint32_t hostCompletionCount (unsigned slot);
+static bool hostInterruptMode ();
+static bool hostIrqIssue (uint32_t bit);
+static void hostIrqQuiesce (bool quiesce);
+static void hostWaitCompletion (unsigned slot, uint32_t seen, uint64_t started, uint32_t bytes, uint64_t *slept);
+// k11-ufs-irq: the UIC command's completion wait (RootQueue.h's hostLinkCommand), the test's port of hostWaitUic.
+static uint32_t hostUicSeen (void);
+static bool hostWaitUic (uint32_t seen, unsigned timeoutMs);
+#else
 // Polling port: no completion interrupt.
 static uint32_t hostCompletionCount (unsigned) { return 0; }
 static bool hostInterruptMode () { return false; }
-static void hostWaitCompletion (unsigned, uint32_t, uint64_t) { IODelay (2); }
+static bool hostIrqIssue (uint32_t) { return false; }
+static void hostIrqQuiesce (bool) {}
+static void hostWaitCompletion (unsigned, uint32_t, uint64_t, uint32_t, uint64_t *) { IODelay (2); }
+// The UCCS wait as the poll of before (the model's clock advances on every read): nothing is announced, the register's
+// bit decides, to the same bounded deadline as hostWaitRegister.
+static uint32_t hostUicSeen (void) { return 0; }
+static bool hostWaitUic (uint32_t, unsigned timeoutMs)
+{
+  uint64_t deadline;
+  clock_interval_to_deadline (timeoutMs, kMillisecondScale, &deadline);
+  do {
+    if (read32 (gHost.hc, 0x20) & (1U << 10)) return true;
+  } while (mach_absolute_time () < deadline);
+  return false;
+}
+#endif
+#ifdef UFS_TEST_WAIT_PORT
+// a test of the wait hooks defines them (ufs-qos: CpuQos.h, ufsIrqObserve)
+static void hostWaitBegin ();
+static void hostWaitEnd (uint32_t bytes, uint64_t waited, uint64_t slept);
+#else
+static void hostWaitBegin () {}
+static void hostWaitEnd (uint32_t, uint64_t, uint64_t) {}
+#endif
 // Map a test stage when requested. The default tests still use the slot bounce area.
 static const void *gTestDmaStage;
 static uint64_t hostDmaAddress (const void *p)
@@ -98,7 +134,28 @@ static void hostPowerPanic (const char *text)
   gPanicText = text;
   if (getenv ("UFS_TEST_VERBOSE")) printf ("  panic: NativeUfs: %s\n", text);
 }
+// RootQueue.h's aggregation notices (ufs-iacr), as the kernel's hostPowerLog lines.
+static void hostIacrNotice (const char *detail)
+{
+  hostPowerLog ("interrupt aggregation: %s", detail);
+}
 #include "../RootPower.h"
+// RootRecover.h's port: one thread (the recovery's own commands are this thread's), no interrupt, the hold's linger noted.
+static IOLock *gRecoverLock = nullptr;
+static uint64_t gTestAhitIdleUs = 0;
+static unsigned gTestIrqRestores = 0;
+static uintptr_t hostRecoverSelf () { return 1; }
+static bool hostRecoverCanBlock () { return true; }
+static void hostRecoverIrq (bool restore) { if (restore) ++gTestIrqRestores; }
+static void hostRecoverAhitChanged (uint64_t idleUs) { gTestAhitIdleUs = idleUs; }
+#include "../RootRecover.h"
+static unsigned haltSyncIssued, haltSyncDone;
+#include "../../include/PianoHaltTrace.h"
+extern "C" void piano_halt_stage(unsigned event) {
+  if (event == PH_UFS_ISSUED) ++haltSyncIssued;
+  if (event == PH_UFS_DONE) ++haltSyncDone;
+}
+#include "../RootShutdown.h"
 
 static bool linesContain (const char *needle)
 {
@@ -110,6 +167,7 @@ static bool linesContain (const char *needle)
 static void ufs_test_reset (Callback cb, uint64_t physical)
 {
   callback = cb;
+  gShutdownStarted = gShutdownFinished = gSleepChanging = false;
   memset (memory, 0, sizeof (memory));
   gHost = { memory, physical, true, false, 0x1000, nullptr };
   gRootDiagnostic = UfsRootDiagnostics {};
@@ -125,6 +183,16 @@ static void ufs_test_reset (Callback cb, uint64_t physical)
   gHostHeld = false;
   gHoldWaits = 0;
   gPower = UfsPowerStatus {};
+  gRecover = UfsRecoverState {};
+  gRecover.mode = kRecoverOff;     // as without auto-hibernate: a test arms it
+  gSnap = UfsLinkSnapshot {};
+  gAh8Clk = 0;
+  for (unsigned i = 0; i < kSlots; ++i) { gSlotEpoch[i] = 0; gSlotTimeoutUs[i] = 0; }
+  gSlotCold = 0;
+  gLunsAnswered = 0;
+  gUfsIacr = gUfsIacrActive = false;
+  gTestAhitIdleUs = 0;
+  gTestIrqRestores = 0;
   gPowerVeto = nullptr;
   gPowerLines.clear ();
   gPanicText.clear ();

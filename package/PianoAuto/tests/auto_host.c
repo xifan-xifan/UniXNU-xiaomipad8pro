@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (c) 2026, Leo Zhang. All rights reserved.
 // cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -I.. -I../../PianoSensors -I../../PianoSensors/tests -I../../include auto_host.c ../AutoRotate.c ../AutoStream.c ../AutoLight.c ../../PianoSensors/SensorsPolicy.c ../../PianoSensors/SensorsOrient.c ../../PianoSensors/SensorsFixed.c -o /tmp/piano-auto-host && /tmp/piano-auto-host
 // Host tests of PianoAuto's portable C (docs/drivers/sensors.md section 5a), synthetic inputs only, ASan/UBSan:
@@ -7,6 +7,9 @@
 //   rotate   AutoRotate.c over SensorsPolicy's ps_rotation_step: settle and interval, the cover (forced 0, held, at attach only,
 //            ignored, unknown), the detach hold and contact bounce, confirmation by reading back, refusal and backoff, giving up,
 //            rotations made by hand, the user's lock, observing only, touch retries, deadlines
+//   audio    AutoRotate.c's speaker orientation (machdep.piano_audio_miplay_rot's rotation): the four degrees against Android's
+//            MiSound rows and Ubuntu's speaker-rotation route table (the agent writes the rotation alone; the kext keeps the
+//            request's perf/pregain bits, pinned by PianoAudio's tests/live_host.c)
 //   stream, light (stream_tests.h): AutoStream.c and AutoLight.c, the sensor streams' off/on lifecycle and the ambient light chain
 #include "check.h"
 #include "TouchRotation.h"
@@ -438,6 +441,31 @@ static void test_android_als(void)
     CHECK(pal_event(&l, 0, 8) == -1 && pal_tick(&l, 20000) == -1);
 }
 
+static void test_audio_miplay(void)
+{
+    // The kext's rotation decode (package/PianoAudio/AudioSpkProt.c spk_miplay_rotation, mirrored here from AudioSpkProt.h's
+    // documented encoding: +16 x (r + 1) the rotation r, r 1 Android's default). The agent writes r alone through
+    // machdep.piano_audio_miplay_rot (CTLFLAG_ANYBODY, so a user session steers it); keeping the request in force's perf and
+    // pregain bits, refusing MIPLAY-off/unusable requests, and the idempotent no-op are the kext side
+    // (AudioLive.c audio_live_miplay_rotation_request/select, pinned by PianoAudio's tests/live_host.c).
+    // Ubuntu's route table (device/audio/speaker-rotation/config.json, transform degrees = ours): mixer_nodes outFL outFR outRL
+    // outRR are the amp slots top-left top-right bottom-left bottom-right, and the stereo up-mix carries L on inputs FL and RL.
+    static const int route[4][4] = {{0, 1, 2, 3}, {1, 3, 0, 2}, {3, 2, 1, 0}, {2, 0, 3, 1}};
+    // Anchors (AutoRotate.c): our 0 degrees is the cover-held landscape, Android's ROTATION_90 = its TKV 1 = our stock default r 1;
+    // the MiSound rows are Android's ROTATION_0..3 compensations, the poses in reverse order: r = (5 - degrees / 90) mod 4.
+    static const int rotation_of[] = {1, 0, 3, 2};
+    for (int t = 0; t < 4; ++t) {
+        const int degrees = t * 90, rotation = par_audio_rotation(degrees);
+        CHECK(rotation == rotation_of[t] && rotation == ((5 - degrees / 90) & 3));
+        int lpair = 0;
+        for (int slot = 0; slot < 4; ++slot)
+            if (route[t][slot] == 0 || route[t][slot] == 2) lpair |= 1 << slot;   // Ubuntu: the slots L lands on
+        CHECK(lpair == (t == 0 ? 0x5 : t == 1 ? 0xc : t == 2 ? 0xa : 0x3));   // landscape's left column, bottom, right, top edge
+    }
+    printf("PASS audio: the four degrees' MiSound rotations over Ubuntu's route table (0/90/180/270 -> 1/0/3/2), the "
+           "rotation-only sysctl the agent steers\n");
+}
+
 int main(void)
 {
     test_android_als();
@@ -446,6 +474,7 @@ int main(void)
     test_orientation();
     test_rotation_transitions();
     test_interrupted_rotation();
+    test_audio_miplay();
     stream_tests();
     printf("PASS PianoAuto C host tests (%u checks)\n", checks);
     return 0;

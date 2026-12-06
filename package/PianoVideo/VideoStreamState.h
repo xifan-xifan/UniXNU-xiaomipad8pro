@@ -4,8 +4,13 @@
 #pragma once
 #include <stdint.h>
 namespace pianovideo { namespace stream {
-constexpr unsigned Credits = 8, Inputs = 2, Raws = 64;
-// Reply to at most four dfrm requests ahead of their Demt acknowledgements.
+// Credits 11: the AV1 decoder's firmware minimum (11 outputs, DPB 11 always) — decode-order
+// output on an 11-picture DPB deadlocks an 8-picture ledger. The staging allocation is per
+// accepted frame, so AVC/HEVC/VP9 only gain headroom (their sessions never fill it).
+constexpr unsigned Credits = 11, Inputs = 2, Raws = 64;
+// Linux iris feeds each VB2 QBUF to firmware. EBD frees either of our two
+// input DMA slots independently of picture delivery. Four published AUs fit
+// the 11 frame credits and the 64-slot RAW ledger without enlarging the arena.
 // The next request can reserve a credit but stays Admitting until its reply;
 // selector3 must return so the earlier frames' guest replies remain routable.
 constexpr unsigned PublishedWindow = 4;
@@ -16,6 +21,17 @@ inline FinishDecision finishDecision(bool started, bool invalidating, bool faile
   if(!started||invalidating)return FinishDecision::BadState;
   if(failed)return FinishDecision::Failed;
   return running&&!stopping&&!pending?FinishDecision::Schedule:FinishDecision::BadState;
+}
+// IRIS-LEASE (2026-11-30): the close decision for a session that ended with an error. A picture-level
+// firmware error (one 0x06 per-picture event: kErrHfi = -19 as errorType 0x06000001/2/4) on a healthy
+// core ends like a healthy session: the ordinary cancel + STOP/CLOSE shutdown confirms, so the lease
+// returns to Idle instead of being poisoned for the boot. Any other error source (a host-side
+// prepare/input error, a watchdog, SMMU fault bits, the core's own error register, an existing
+// quarantine, a timeout or a system event) keeps the V9c quarantine: only quarantine poisons the lease.
+inline bool leaseRecoverable(int rc,int txError,uint32_t errorType,bool ownerError,
+                             bool watchdogSeen,uint32_t faultBits,bool coreError,int quarantineReason) {
+  return rc==-19 && rc==txError && !ownerError && !watchdogSeen && !faultBits && !coreError && !quarantineReason &&
+    (errorType==0x06000001||errorType==0x06000002||errorType==0x06000004);
 }
 // Synchronous requests own a deferred original reply. They can enter hardware
 // before that reply; asynchronous requests still wait for publication.
@@ -42,7 +58,7 @@ struct Completion {
   }
 };
 struct Record {
-  uint64_t token = 0, serial = 0;
+  uint64_t token = 0, serial = 0, submittedUs = 0;
   uint32_t flags = 0;
   Phase phase = Phase::Free;
   Completion completion;
@@ -113,7 +129,7 @@ struct Ledger {
     barrier=0;draining=ack=last=paused=false;
   }
 };
-// One guest request at a time. The transport assigns IDs across sessions.
+// One outstanding guest request per slot. The transport assigns IDs across sessions.
 // No blocking wait is required to keep pumping firmware.
 struct Guest {
   uint64_t request=0, deadline=0;

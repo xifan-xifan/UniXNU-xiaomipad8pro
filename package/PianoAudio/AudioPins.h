@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
+// SPDX-License-Identifier: GPL-2.0-or-later
 // PianoAudio levels 4-6: the pin values the kext writes (and gives back), and the LPASS registers level 4 reads. Portable, no access
 // here (tests/audio_host.cpp checks them); the kext (AudioBoard.cpp) stores what these return.
 //   TLMM CTL (Linux pinctrl-sm8750.c as a specification: mux 5:2, pull 1:0, drive 8:6, output enable 9, eGPIO present 11 / enable 12;
@@ -53,6 +53,7 @@ struct LpassRead {
   uint64_t pa;
 };
 constexpr uint64_t kVaMacro = 0x07660000, kLpiTlmm = 0x07760000;
+constexpr uint64_t kTxMacro = 0x06ae0000;   // mic-quad1: the TX macro's first page (enabled in the DT; AudioTxMacro.h)
 constexpr LpassRead kVaIds[] = {
   {"VA CORE_ID_0", kVaMacro + 0xc0}, {"VA CORE_ID_1", kVaMacro + 0xc4}, {"VA CORE_ID_2", kVaMacro + 0xc8}, {"VA CORE_ID_3", kVaMacro + 0xcc},
 };

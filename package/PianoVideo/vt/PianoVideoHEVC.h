@@ -7,7 +7,8 @@
 #include <stdint.h>
 #include <string.h>
 namespace pianovideo { namespace hevc {
-constexpr uint32_t MaxAu = 1u << 20, MaxParameter = 1024, MaxDpb = 10;
+constexpr uint32_t kAuNarrow = 1u << 20, kAuWide = 4u << 20;   // G16: piano-video-au-4m raises the one-AU bound to kAuWide
+constexpr uint32_t MaxAu = kAuNarrow, MaxParameter = 1024, MaxDpb = 10;
 struct Bits {
   const uint8_t *p; uint32_t n, byte = 0, bit = 0, zeros = 0; bool good = true;
   uint32_t read(unsigned count) {
@@ -87,10 +88,11 @@ inline uint32_t level(uint32_t value) {
 inline bool profile(Bits &b, Ptl &p) {
   const uint32_t space = b.read(2); p.tier = b.read(1); p.profile = b.read(5);
   p.compatibility = b.read(32); p.constraints = uint64_t(b.read(16)) << 32; p.constraints |= b.read(32);
-  // No interlaced source or profile extension. Main10 reserves one additional
-  // one-picture constraint bit; the final inbld flag is defined for both.
+  // No interlaced source or profile extension. Main (1) and Main-Still (3) share
+  // the Main constraint structure; Main10 (2) reserves one additional
+  // one-picture constraint bit; the final inbld flag is defined for all three.
   const uint64_t reserved = p.profile == 2 ? 0x0feffffffffeull : 0x0ffffffffffeull;
-  return b.good && !space && (p.profile == 1 || p.profile == 2) && !(p.constraints & reserved) &&
+  return b.good && !space && (p.profile == 1 || p.profile == 2 || p.profile == 3) && !(p.constraints & reserved) &&
     !(p.constraints & (1ull << 46));
 }
 inline bool ptl(Bits &b, uint32_t subLayers, Ptl &p) {
@@ -122,7 +124,7 @@ inline bool subHrd(Bits &b, uint32_t count, bool subPic) {
   }
   return b.good;
 }
-inline bool hrd(Bits &b, uint32_t layers) {
+inline bool hrd(Bits &b, uint32_t layers, uint32_t &pictureTicks) {
   const bool nal = b.read(1), vcl = b.read(1); bool subPic = false;
   if (nal || vcl) {
     subPic = b.read(1);
@@ -133,14 +135,28 @@ inline bool hrd(Bits &b, uint32_t layers) {
   for (uint32_t i = 0; i < layers; ++i) {
     const bool fixedGeneral = b.read(1); const bool fixed = fixedGeneral || b.read(1);
     bool lowDelay = false;
-    if (fixed) b.ue(); else lowDelay = b.read(1);
+    if (fixed) {
+      const uint32_t ticks = b.ue() + 1;
+      if (i + 1 == layers) pictureTicks = ticks;
+    } else lowDelay = b.read(1);
     const uint32_t count = lowDelay ? 0 : b.ue(31);
     if (!b.good || (nal && !subHrd(b, count, subPic)) || (vcl && !subHrd(b, count, subPic))) return false;
   }
   return b.good;
 }
+struct Timing {
+  uint32_t units = 0, scale = 0, ticksPerPoc = 0, hrdTicks = 0;
+  bool read(Bits &b) {
+    units = b.read(32);
+    if (!units) return false;
+    scale = b.read(32);
+    if (!scale) return false;
+    if (b.read(1)) ticksPerPoc = b.ue() + 1;
+    return b.good;
+  }
+};
 struct Vps {
-  uint32_t id = 0, subLayers = 0, maxDpb = 0, maxReorder = 0; bool nested = false; Ptl pt;
+  uint32_t id = 0, subLayers = 0, maxDpb = 0, maxReorder = 0; bool nested = false; Ptl pt; Timing timing;
 };
 inline bool vps(const uint8_t *p, uint32_t n, Vps &v) {
   Nal h; if (n > MaxParameter || !ebsp(p, n) || !header(p, n, h) || h.type != 32) return false;
@@ -150,11 +166,10 @@ inline bool vps(const uint8_t *p, uint32_t n, Vps &v) {
   if ((!v.nested && v.subLayers == 1) || b.read(16) != 0xffff || !ptl(b, v.subLayers, v.pt) ||
       !ordering(b, v.subLayers, v.maxDpb, v.maxReorder) || b.read(6) || b.ue() != 0) return false;
   if (b.read(1)) {
-    if (!b.read(32) || !b.read(32)) return false;
-    if (b.read(1)) b.ue();
+    if (!v.timing.read(b)) return false;
     const uint32_t count = b.ue(1);
     if (!b.good) return false;
-    for (uint32_t i = 0; i < count; ++i) if (b.ue() != 0 || !hrd(b, v.subLayers)) return false;
+    for (uint32_t i = 0; i < count; ++i) if (b.ue() != 0 || !hrd(b, v.subLayers, v.timing.hrdTicks)) return false;
   }
   return !b.read(1) && b.end(); // multilayer extensions are not this contract
 }
@@ -214,6 +229,8 @@ struct Sps {
   uint32_t color = 0x14000003, minCbLog2 = 0, ctbLog2 = 0, numRps = 0, numLongTerm = 0;
   uint32_t longTermPoc[16] = {}; uint16_t longTermUsed = 0;
   bool nested = false, sao = false, longTerm = false, temporalMvp = false; Ptl pt; Rps rps[64];
+  Timing timing;
+  uint32_t minSpatialSegmentation = 0;
   uint32_t ctbWidth() const { return (codedWidth + (1u << ctbLog2) - 1) >> ctbLog2; }
   uint32_t ctbHeight() const { return (codedHeight + (1u << ctbLog2) - 1) >> ctbLog2; }
   uint32_t ctbs() const { return ctbWidth() * ctbHeight(); }
@@ -237,11 +254,14 @@ inline bool vui(Bits &b, Sps &s) {
     if (l || r || t || d) return false;
   }
   if (b.read(1)) {
-    if (!b.read(32) || !b.read(32)) return false;
-    if (b.read(1)) b.ue();
-    if (b.read(1) && !hrd(b, s.subLayers)) return false;
+    if (!s.timing.read(b)) return false;
+    if (b.read(1) && !hrd(b, s.subLayers, s.timing.hrdTicks)) return false;
   }
-  if (b.read(1)) { b.read(1); b.read(1); b.read(1); b.ue(4095); b.ue(16); b.ue(16); b.ue(15); b.ue(15); }
+  if (b.read(1)) {
+    b.read(1); b.read(1); b.read(1);
+    s.minSpatialSegmentation = b.ue(4095);
+    b.ue(16); b.ue(16); b.ue(15); b.ue(15);
+  }
   return b.good;
 }
 inline bool sps(const uint8_t *p, uint32_t n, const Vps &v, Sps &s) {
@@ -255,7 +275,7 @@ inline bool sps(const uint8_t *p, uint32_t n, const Vps &v, Sps &s) {
   if (!b.good || s.left + s.right >= s.codedWidth || s.top + s.bottom >= s.codedHeight) return false;
   s.width = s.codedWidth - s.left - s.right; s.height = s.codedHeight - s.top - s.bottom;
   if (s.width < 96 || s.height < 96 || s.width > 3840 || s.height > 2160) return false;
-  s.depth = b.ue(2) + 8; if ((s.depth != 8 && s.depth != 10) || b.ue() + 8 != s.depth || (s.pt.profile == 1 && s.depth != 8)) return false;
+  s.depth = b.ue(2) + 8; if ((s.depth != 8 && s.depth != 10) || b.ue() + 8 != s.depth || (s.pt.profile != 2 && s.depth != 8)) return false;
   s.pocBits = b.ue(12) + 4;
   if (!ordering(b, s.subLayers, s.maxDpb, s.maxReorder) || s.maxDpb > v.maxDpb || s.maxReorder > v.maxReorder) return false;
   s.minCbLog2 = b.ue(3) + 3; s.ctbLog2 = s.minCbLog2 + b.ue(3);
@@ -320,6 +340,7 @@ inline bool pps(const uint8_t *p, uint32_t n, const Sps &s, Pps &v) {
 struct Config {
   uint8_t vps[MaxParameter] = {}, sps[MaxParameter] = {}, pps[MaxParameter] = {};
   uint32_t vpsBytes = 0, spsBytes = 0, ppsBytes = 0; Vps v; Sps s; Pps p;
+  uint16_t constantRate256 = 0; // hvcC mean rate when the entire stream declares constantFrameRate
   bool valid() const { return vpsBytes && spsBytes && ppsBytes; }
   bool same(const Config &c) const { return valid() && c.valid() && vpsBytes == c.vpsBytes && spsBytes == c.spsBytes && ppsBytes == c.ppsBytes &&
     !memcmp(vps, c.vps, vpsBytes) && !memcmp(sps, c.sps, spsBytes) && !memcmp(pps, c.pps, ppsBytes); }
@@ -328,21 +349,49 @@ struct Config {
   uint32_t hfiLevel() const { return level(s.pt.level); }
   uint32_t hfiTier() const { return s.pt.tier; }
 };
+constexpr uint32_t MaxConfigSei = 2560;
+inline bool configEncoderInfo(const uint8_t *p, uint32_t n) {
+  Nal h;
+  if (n > MaxConfigSei || !header(p, n, h) || h.type != 39 || h.temporalId || !ebsp(p, n)) return false;
+  constexpr uint8_t x265Uuid[] = {0x2c, 0xa2, 0xde, 0x09, 0xb5, 0x17, 0x47, 0xdb,
+                                 0xbb, 0x55, 0xa4, 0xfe, 0x7f, 0xc2, 0xfc, 0x4e};
+  Bits b{p + 2, n - 2};
+  if (b.read(8) != 5) return false; // user_data_unregistered
+  uint32_t size = 0, value;
+  do {
+    value = b.read(8);
+    size += value;
+  } while (b.good && value == 255);
+  if (!b.good || size < sizeof(x265Uuid) || size >= b.n - b.byte) return false;
+  for (uint8_t byte : x265Uuid) if (b.read(8) != byte) return false;
+  for (uint32_t i = sizeof(x265Uuid); i < size; ++i) b.read(8);
+  return b.end();
+}
 inline bool config(const uint8_t *p, uint32_t n, Config &c) {
   // Clear the output in place: an aggregate assignment materializes another
   // complete parameter/RPS store on the 16 KiB kernel stack with some compilers.
   memset(&c, 0, sizeof(c)); c.s.color = 0x14000003;
   if (!p || n < 23 || n > 3 * MaxParameter + 38 || p[0] != 1 || (p[13] & 0xf0) != 0xf0 ||
       (p[15] & 0xfc) != 0xfc || (p[16] & 0xfc) != 0xfc || (p[17] & 0xf8) != 0xf8 ||
-      (p[18] & 0xf8) != 0xf8 || (p[21] & 3) != 3 || p[22] != 3) return false;
+      (p[18] & 0xf8) != 0xf8 || (p[21] & 3) != 3 || (p[22] != 3 && p[22] != 4)) return false;
+  if ((p[21] >> 6) == 1) c.constantRate256 = (uint16_t(p[19]) << 8) | p[20];
   uint32_t at = 23; const uint8_t *sets[3] = {}; uint32_t lengths[3] = {};
+  bool haveSei = false;
   for (uint32_t i = 0; i < p[22]; ++i) {
     if (n - at < 5 || (p[at] & 0x40)) return false;
     const uint32_t type = p[at++] & 63;
-    if (type < 32 || type > 34 || sets[type - 32] || p[at] || p[at + 1] != 1) return false;
+    if (p[at] || p[at + 1] != 1) return false;
     at += 2; const uint32_t bytes = uint32_t(p[at]) * 256 + p[at + 1]; at += 2;
-    if (!bytes || bytes > MaxParameter || bytes > n - at) return false;
-    sets[type - 32] = p + at; lengths[type - 32] = bytes; at += bytes;
+    if (!bytes || bytes > n - at) return false;
+    if (type == 39) {
+      // Config-only x265 encoder info never becomes part of the Annex-B prefix.
+      if (haveSei || !configEncoderInfo(p + at, bytes)) return false;
+      haveSei = true;
+    } else {
+      if (type < 32 || type > 34 || sets[type - 32] || bytes > MaxParameter) return false;
+      sets[type - 32] = p + at; lengths[type - 32] = bytes;
+    }
+    at += bytes;
   }
   if (at != n || !sets[0] || !sets[1] || !sets[2] || !vps(sets[0], lengths[0], c.v) ||
       !sps(sets[1], lengths[1], c.v, c.s) || !pps(sets[2], lengths[2], c.s, c.p)) return false;
@@ -444,20 +493,20 @@ inline bool slice(const uint8_t *p, uint32_t n, const Config &c, Picture &v) {
   // payload is never admitted. The firmware validates coding-tree syntax.
   return b.align() && b.byte < b.n && entryExtent < b.n - b.byte;
 }
-inline bool sei(const uint8_t *p, uint32_t n) {
+inline bool sei(const uint8_t *p, uint32_t n, uint32_t cap = MaxAu) {   // the encoder's own walk calls it with the narrow default
   Bits b{p + 2, n - 2};
   while (b.good && b.byte < b.n) {
     Bits tail = b; if (tail.end()) return true;
     uint32_t type = 0, size = 0, value;
-    do { value = b.read(8); if (type > MaxAu - value) return false; type += value; } while (b.good && value == 255);
-    do { value = b.read(8); if (size > MaxAu - value) return false; size += value; } while (b.good && value == 255);
+    do { value = b.read(8); if (type > cap - value) return false; type += value; } while (b.good && value == 255);
+    do { value = b.read(8); if (size > cap - value) return false; size += value; } while (b.good && value == 255);
     if (!b.good || size > b.n - b.byte) return false;
     for (uint32_t i = 0; i < size; ++i) b.read(8);
   }
   return false;
 }
-inline bool walk(const uint8_t *p, uint32_t n, const Config &c, bool annexB, Picture *picture) {
-  if (!p || !c.valid() || n < 7 || n > MaxAu || (!annexB && n > MaxAu - c.parameterBytes())) return false;
+inline bool walk(const uint8_t *p, uint32_t n, const Config &c, bool annexB, Picture *picture, uint32_t cap) {
+  if (!p || !c.valid() || n < 7 || n > cap || (!annexB && n > cap - c.parameterBytes())) return false;
   uint32_t at = 0, count = 0, previous = 0; bool have = false, terminal = false; Picture first;
   while (at != n) {
     if (n - at < 7 || ++count > (annexB ? 67u : 64u)) return false;
@@ -482,7 +531,7 @@ inline bool walk(const uint8_t *p, uint32_t n, const Config &c, bool annexB, Pic
     } else if (h.type == 35) {
       if (have) return false; Bits b{p + at + 2, length - 2}; if (b.read(3) > 2 || !b.end()) return false;
     } else if (h.type == 39 || h.type == 40) {
-      if ((h.type == 39 && have) || (h.type == 40 && !have) || !sei(p + at, length)) return false;
+      if ((h.type == 39 && have) || (h.type == 40 && !have) || !sei(p + at, length, cap)) return false;
     } else if (h.type == 36 || h.type == 37) {
       if (!have || length != 3 || p[at + 2] != 0x80) return false; terminal = true;
     } else if (h.type == 38) {
@@ -494,12 +543,12 @@ inline bool walk(const uint8_t *p, uint32_t n, const Config &c, bool annexB, Pic
   if (have && picture) *picture = first;
   return have;
 }
-inline bool accessUnit(const uint8_t *p, uint32_t n, const Config &c, Picture *picture = nullptr) { return walk(p, n, c, false, picture); }
-inline bool normalized(const uint8_t *p, uint32_t n, const Config &c, Picture *picture = nullptr) { return walk(p, n, c, true, picture); }
+inline bool accessUnit(const uint8_t *p, uint32_t n, const Config &c, Picture *picture = nullptr, uint32_t cap = MaxAu) { return walk(p, n, c, false, picture, cap); }
+inline bool normalized(const uint8_t *p, uint32_t n, const Config &c, Picture *picture = nullptr, uint32_t cap = MaxAu) { return walk(p, n, c, true, picture, cap); }
 inline uint32_t normalize(const uint8_t *p, uint32_t n, uint8_t *out, uint32_t cap, const Config &c, bool prepend) {
-  if (!out || !accessUnit(p, n, c)) return 0;
+  if (!out || !accessUnit(p, n, c, nullptr, cap)) return 0;   // the staging cap is the AU bound in force
   const uint32_t prefix = prepend ? c.parameterBytes() : 0;
-  if (n > cap || prefix > cap - n || prefix + n > MaxAu) return 0;
+  if (n > cap || prefix > cap - n || prefix + n > cap) return 0;
   const uint8_t start[4] = {0, 0, 0, 1}; uint32_t at = 0;
   if (prepend) {
     const uint8_t *sets[3] = {c.vps, c.sps, c.pps}; const uint32_t lengths[3] = {c.vpsBytes, c.spsBytes, c.ppsBytes};

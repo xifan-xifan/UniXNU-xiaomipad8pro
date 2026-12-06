@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
+// SPDX-License-Identifier: GPL-2.0-or-later
 // PianoCamera level 2 (piano-camera=2): one sensor powered as its Linux driver powers it, its chip ID read over its bus, and the
 // sensor powered down again; then the other one. Portable over an ops class O (the kernel's in PianoCamera.cpp; the host tests'
 // board model in tests/camera_host.cpp), with:
@@ -203,6 +203,22 @@ class Session {
       ok = r_.i2c == I2c::ok;
     }
     ++r_.sensorWrites;
+    if (!ok) ++r_.sensorWriteFailures;
+    return ok;
+  }
+  // One sequential write over the software I2C (piano-camera-faststart=1: the front's tables): the 16-bit address of the first
+  // register, then `n` (1..kSensorRunMax) 8-bit values, which the sensor stores at consecutive addresses (its register address
+  // advances per byte). Only while begin()'s bus is up, and never over CCI0 (the rear's tables have almost no runs, and its indirect
+  // data port 0x6f12 must not be written this way).
+  static constexpr unsigned kSensorRunMax = 16;
+  bool sensorWriteRun(uint16_t reg, const uint8_t *values, unsigned n)
+  {
+    if (!n || n > kSensorRunMax || !r_.idOk || viaCci()) return false;
+    uint8_t b[2 + kSensorRunMax] = {uint8_t(reg >> 8), uint8_t(reg)};
+    for (unsigned i = 0; i < n; ++i) b[2 + i] = values[i];
+    r_.i2c = bit_.write(f_->address, b, 2 + n);
+    const bool ok = r_.i2c == I2c::ok;
+    r_.sensorWrites += n;
     if (!ok) ++r_.sensorWriteFailures;
     return ok;
   }

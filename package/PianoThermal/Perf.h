@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
+// SPDX-License-Identifier: GPL-2.0-or-later
 // PianoThermal: the stock-level CPU policy of piano-cpufreq=3 (2026-11-22, the owner's "performance first" priority), selected at
 // run time by machdep.piano_cpufreq_perf (boot default piano-cpufreq-perf). Portable; host-tested by tests/thermal_host.cpp.
 //
@@ -96,14 +96,15 @@ struct BurstConfig {
 
 class Burst {
  public:
-  // One load decision at nowMs: wantsMore = the governor wanted more than its ceiling without the burst (its last decision);
-  // allowed = the profile allows bursts (Balanced) and the cluster governs. True while the burst is open.
-  bool tick(const BurstConfig &c, uint64_t nowMs, bool wantsMore, bool allowed, bool skinValid, int32_t skinMilli)
+  // A load decision can open a burst. Every poll can end it for expiry or a tighter ceiling.
+  bool tick(const BurstConfig &c, uint64_t nowMs, bool wantsMore, bool allowed, bool skinValid, int32_t skinMilli,
+            bool loadDecision = true)
   {
-    const bool onset = wantsMore && !wanted_;
-    wanted_ = wantsMore;
+    const bool onset = loadDecision && wantsMore && !wanted_;
+    if (loadDecision) wanted_ = wantsMore;
     const bool eligible = allowed && skinValid && skinMilli < c.limitMilli && c.khz && c.windowMs;
-    if (open_ && (!eligible || nowMs - startMs_ >= c.windowMs || !wantsMore)) close(nowMs);
+    if (open_ && (!eligible || nowMs < startMs_ || nowMs - startMs_ >= c.windowMs || !wanted_)) close(nowMs);
+    if (ended_ && nowMs < endMs_) endMs_ = nowMs;
     if (!open_ && onset && eligible && (!ended_ || nowMs - endMs_ >= c.gapMs)) {
       open_ = true;
       startMs_ = nowMs;
@@ -111,9 +112,14 @@ class Burst {
     }
     return open_;
   }
+  void cancel(uint64_t nowMs)
+  {
+    if (open_) close(nowMs);
+    wanted_ = false;
+  }
   bool open() const { return open_; }
   uint32_t windows() const { return windows_; }
-  uint64_t openMs(uint64_t nowMs) const { return totalMs_ + (open_ ? nowMs - startMs_ : 0); }
+  uint64_t openMs(uint64_t nowMs) const { return totalMs_ + (open_ && nowMs >= startMs_ ? nowMs - startMs_ : 0); }
 
  private:
   void close(uint64_t nowMs)
@@ -121,7 +127,7 @@ class Burst {
     open_ = false;
     ended_ = true;
     endMs_ = nowMs;
-    totalMs_ += nowMs - startMs_;
+    if (nowMs >= startMs_) totalMs_ += nowMs - startMs_;
   }
   bool open_ = false, wanted_ = false, ended_ = false;
   uint64_t startMs_ = 0, endMs_ = 0, totalMs_ = 0;
@@ -153,8 +159,12 @@ inline uint32_t downTicksFor(uint32_t downMs, uint32_t tickMs)
 // app bundle's executable (a kauth file-operation listener) for the launch, and any HID report our input kexts send
 // (PianoPerfInput.h) for the input boost.
 
-// The executable of an app bundle: ".app/Contents/MacOS/" in the path, and not an XPC service or a framework's helper.
-inline bool isAppLaunchPath(const char *p)
+// The executable of an app bundle (".app/Contents/MacOS/") or, with appex, of an app extension (".appex/Contents/MacOS/"), and not
+// an XPC service or a framework's helper. 2026-11-29 (w7-settings-latency): every System Settings pane is an ExtensionKit .appex
+// that ExtensionKit spawns at the click (DesktopSettings.appex: ~1 s of main-thread CPU before didBeginHosting); with ".app" only
+// those launches got no launch boost and ran on the skin step's 1958 MHz P-cluster cap. The boost's own gates (external power,
+// skin under its boost limit, the thermal limit) still hold, so a background extension's exec costs no battery.
+inline bool isAppLaunchPath(const char *p, bool appex = true)
 {
   if (!p) return false;
   auto has = [p](const char *needle) {
@@ -165,10 +175,10 @@ inline bool isAppLaunchPath(const char *p)
     }
     return false;
   };
-  return has(".app/Contents/MacOS/") && !has("/XPCServices/") && !has(".framework/");
+  return (has(".app/Contents/MacOS/") || (appex && has(".appex/Contents/MacOS/"))) && !has("/XPCServices/") && !has(".framework/");
 }
 
-// The short name of the app (the bundle's last path component without ".app") into out, for the log.
+// The short name of the app (the bundle's last path component without ".app" / ".appex") into out, for the log.
 inline void appName(const char *p, char *out, unsigned size)
 {
   if (!size) return;
@@ -176,7 +186,7 @@ inline void appName(const char *p, char *out, unsigned size)
   if (!p) return;
   const char *end = nullptr;
   for (const char *s = p; *s; ++s)
-    if (s[0] == '.' && s[1] == 'a' && s[2] == 'p' && s[3] == 'p' && s[4] == '/') end = s;
+    if (s[0] == '.' && s[1] == 'a' && s[2] == 'p' && s[3] == 'p' && (s[4] == '/' || (s[4] == 'e' && s[5] == 'x' && s[6] == '/'))) end = s;
   if (!end) return;
   const char *start = end;
   while (start > p && start[-1] != '/') --start;
@@ -188,17 +198,25 @@ inline void appName(const char *p, char *out, unsigned size)
 enum class BoostKind : uint8_t { none = 0, input = 1, launch = 2 };
 inline const char *boostName(BoostKind k) { return k == BoostKind::launch ? "launch" : k == BoostKind::input ? "input" : "none"; }
 
-// Which boost holds at nowNs: a launch within launchMs of its exec, else an input event within inputMs of the last one. An event
-// stamped a little after nowNs (written by another thread after this one read the clock) counts as now.
+inline uint64_t boostRemainingNs(uint64_t nowNs, uint64_t eventNs, uint32_t windowMs)
+{
+  if (!eventNs || eventNs > nowNs) return 0;
+  const uint64_t window = uint64_t(windowMs) * 1000000ull;
+  const uint64_t age = nowNs - eventNs;
+  return age < window ? window - age : 0;
+}
+
+// PianoA830 interprets a zero hold as its default touch hold. Skip an expired or sub-ms remainder.
+inline uint32_t gpuBoostHoldMs(uint64_t nowNs, uint64_t eventNs, uint32_t windowMs)
+{
+  return uint32_t(boostRemainingNs(nowNs, eventNs, windowMs) / 1000000ull);
+}
+
+// The caller reads nowNs after loading the event timestamps. Prefer a live launch over live input.
 inline BoostKind boostAt(uint64_t nowNs, uint64_t launchNs, uint32_t launchMs, uint64_t inputNs, uint32_t inputMs)
 {
-  auto within = [nowNs](uint64_t at, uint32_t ms) {
-    if (!at || !ms) return false;
-    if (at >= nowNs) return true;
-    return nowNs - at < uint64_t(ms) * 1000000ull;
-  };
-  if (within(launchNs, launchMs)) return BoostKind::launch;
-  if (within(inputNs, inputMs)) return BoostKind::input;
+  if (boostRemainingNs(nowNs, launchNs, launchMs)) return BoostKind::launch;
+  if (boostRemainingNs(nowNs, inputNs, inputMs)) return BoostKind::input;
   return BoostKind::none;
 }
 
@@ -235,13 +253,35 @@ struct SceneTable {
   unsigned count[2];
   int32_t boostLimitMilli;   // no burst or boost from this virtual skin temperature up (the scene's boost_limit)
   const char *name;
+  // the boost_limit's clear point ([MONITOR-BOOST_LIMIT] clr: normal 45 C, nolimits 49 C): with the launch clamp (BoostLatch below) a
+  // boost_limit reached holds the bursts and boosts until the skin is under this
+  int32_t boostClearMilli;
 };
 inline SceneTable sceneTable(Scene s)
 {
-  if (s == Scene::nolimits) return SceneTable{{kNolimits0, kNolimits1}, {1, 1}, 51000, "nolimits"};
-  return SceneTable{{kCluster0, kCluster1}, {kCluster0Steps, kCluster1Steps}, 48000, "normal"};
+  if (s == Scene::nolimits) return SceneTable{{kNolimits0, kNolimits1}, {1, 1}, 51000, "nolimits", 49000};
+  return SceneTable{{kCluster0, kCluster1}, {kCluster0Steps, kCluster1Steps}, 48000, "normal", 45000};
 }
 inline Scene sceneFor(bool highPower) { return highPower ? Scene::nolimits : Scene::normal; }
+
+// The two tables have independent clear points. Observe both even when another scene is active.
+class SceneCaps {
+ public:
+  void update(unsigned cluster, const Skin &skin)
+  {
+    for (unsigned i = 0; i < 2; ++i) {
+      const SceneTable table = sceneTable(Scene(i));
+      khz_[i] = caps_[i].update(table.steps[cluster], table.count[cluster], skin.valid, skin.milliC);
+    }
+  }
+  uint32_t khz(Scene scene) const { return khz_[unsigned(scene)]; }
+  int step(Scene scene) const { return caps_[unsigned(scene)].step(); }
+  bool allowsBoost(Scene scene) const { return scene != Scene::nolimits || !khz(scene); }
+
+ private:
+  SkinCap caps_[2];
+  uint32_t khz_[2] = {};
+};
 
 // The battery-percentage limit: level 0 none, 1 (<= 3 %), 2 (<= 1 %); up at the trigger, down only at the clear point.
 // soc < 0 (no reading) keeps the level.
@@ -269,6 +309,316 @@ inline uint32_t fullCapKhz(uint32_t sceneKhz, uint32_t socKhz)
   if (!socKhz) return sceneKhz;
   if (!sceneKhz) return socKhz;
   return socKhz < sceneKhz ? socKhz : sceneKhz;
+}
+
+// ------------------------------------------------------------------------------------------------- the launch clamp (2026-11-29)
+// machdep.piano_cpufreq_launch_clamp (root, 0/1; boot default piano-cpufreq-launch-clamp, 1), the full table only. The stock
+// Android's launch hint (odm thermalbreakboostconfig.xml PerfBreak, hints 4225/4226 = perf HAL 0x1081/0x1082) pins cpu0 2784 (->
+// 2745.6) and cpu6 4089.6 MHz for the launch above the skin step, as min = max in cpufreq QoS: the kernel's 95 C step_wise lowers
+// max and the pin follows it down (min <= max) and back up; only boost_limit (48 C, cleared under 45 C; nolimits 51 / 49 C) stops
+// it. Before 2026-11-29 the full table cancelled the pin at the first step of the thermal limit (the silicon gate: the limit at its
+// top), even 4320 -> 4204.8, which does not constrain a 4089.6 pin, and the P cluster fell to the skin step (1401.6 MHz at 40 C;
+// skin-bands c5: 4089.6 for 0.4 s of a 1.5 s pane launch, then 1401.6). With the clamp the launch pin ignores the silicon gate (the
+// Governor already holds floor and ceiling under the thermal limit: Governor::ceilingFor, enforce) and the boost_limit latches with
+// Android's clear point. Bursts and the input boost keep the silicon gate; piano-cpufreq-fullopp-gate=1 keeps the pin's gate too.
+
+// Android's boost_limit monitor: set at the scene's limit (>=), cleared under its clear point (<); a reading that is not valid keeps
+// the state. One latch for both scenes: an Energy Mode change while latched is judged against the new scene's points.
+class BoostLatch {
+ public:
+  bool update(bool valid, int32_t milliC, int32_t limitMilli, int32_t clearMilli)
+  {
+    if (!valid) return latched_;
+    if (milliC >= limitMilli) latched_ = true;
+    else if (milliC < clearMilli) latched_ = false;
+    return latched_;
+  }
+  bool latched() const { return latched_; }
+  void reset() { latched_ = false; }
+
+ private:
+  bool latched_ = false;
+};
+
+// Whether the skin holds the bursts and boosts: with the clamp the latch, else the bare limit (before 2026-11-29: no clear point).
+inline bool skinHoldsBoosts(bool clamp, bool latched, int32_t skinMilli, int32_t limitMilli)
+{
+  return clamp ? latched : skinMilli >= limitMilli;
+}
+
+// The full table's boost for one cluster at one decision. gateOk: the silicon gate (the thermal limit at its top; with
+// piano-cpufreq-fullopp-gate=1 also the temperature gate). Floor in kHz, the launch's cap in MHz (the caller's capKhz; 0 none).
+// gateRefused: a boost was due and only the silicon gate refused it (machdep.piano_cpufreq_state pin_cancels= for a launch).
+struct FullBoostIn {
+  BoostKind kind;
+  bool gateOk, clamp, fullGate, socLimited, sceneAllows;
+  uint32_t launchMhz, inputMhz;
+};
+struct FullBoost {
+  uint32_t floorKhz = 0, capMhz = 0;
+  bool gateRefused = false;
+};
+inline FullBoost fullBoost(const FullBoostIn &in)
+{
+  FullBoost b;
+  if (in.kind == BoostKind::none || in.socLimited || !in.sceneAllows) return b;
+  const bool launch = in.kind == BoostKind::launch;
+  if (!in.gateOk && !(launch && in.clamp && !in.fullGate)) {
+    b.gateRefused = true;
+    return b;
+  }
+  const uint32_t mhz = launch ? in.launchMhz : in.inputMhz;
+  b.floorKhz = mhz * 1000u;
+  if (launch) b.capMhz = mhz;
+  return b;
+}
+
+// The launch pin's telemetry per cluster: ms with the pin applied and the thermal limit under the pin's level (clamped), and the
+// launch windows (one per launch event) in which the silicon gate refused or dropped the pin. tick() once per decision; each
+// interval counts by the state of the decision that began it.
+class PinStats {
+ public:
+  void tick(uint64_t nowNs, bool limited, bool refused, uint64_t eventNs)
+  {
+    if (limited_ && atNs_ && nowNs > atNs_) limitedNs_ += nowNs - atNs_;
+    atNs_ = nowNs;
+    limited_ = limited;
+    if (refused && eventNs && eventNs != refusedEvent_) {
+      refusedEvent_ = eventNs;
+      ++cancels_;
+    }
+  }
+  uint64_t limitedMs() const { return limitedNs_ / 1000000ull; }
+  uint32_t cancels() const { return cancels_; }
+
+ private:
+  bool limited_ = false;
+  uint64_t atNs_ = 0, limitedNs_ = 0, refusedEvent_ = 0;
+  uint32_t cancels_ = 0;
+};
+
+// ------------------------------------------------------------------------------------------------- the power states (2026-11-29)
+// The owner's policy of 2026-11-29 12:00 for the CPU (and, with the same names, the GPU), by the MEASURED power source (PianoThermal's
+// power_: not the profile's power, which is "external" in Automatic and High Power whatever the source), the charger's capability
+// (BalanceGate: the battery's net current and state of charge, a source of >= 5 W) and macOS's Energy Mode (PianoPolicy's profile):
+//   ac-strong     external power and the battery not draining (BalanceGate, owner 13:1x; a source of >= 5 W, the state of charge
+//                 >= 80 % always): the performance floor
+//   ac-weak       external power with the battery draining under 80 % (or a source under 5 W): no CPU floor
+//   battery-high  battery, High Power: the floor (the user chose performance); the launch pin as on power
+//   battery-auto  battery, Automatic: today's policy; also a source not known yet (early boot), whatever the mode
+//   low-power     Energy Mode Low Power, either source: a "just usable" cap; no boost (as before: Power Saver has no boosts)
+//   battery-low   battery under the strict threshold (owner 12:4x; BatteryStrict: entered under 30 %, left at 33 %), whatever the
+//                 mode: the Low Power cap, no floor, no launch pin above the cap. At or above it the battery states follow the mode.
+// ac-strong gets the floor in Automatic and High Power (owner: on a charger that can give >= 10 W, hold a frequency floor;
+// piano-cpufreq-ac-floor-auto=0 keeps it to High Power). Every floor is a Governor floor (never above the ceiling) and every cap a minimum: the thermal limit (95 C), the
+// scene's skin steps, the battery-percentage limit and the hard caps always win.
+enum class PowerState : uint8_t { acStrong = 0, acWeak = 1, batteryHigh = 2, batteryAuto = 3, lowPower = 4, batteryLow = 5 };
+inline const char *powerStateName(PowerState s)
+{
+  return s == PowerState::acStrong ? "ac-strong" : s == PowerState::acWeak ? "ac-weak" : s == PowerState::batteryHigh ? "battery-high"
+         : s == PowerState::batteryAuto ? "battery-auto" : s == PowerState::batteryLow ? "battery-low" : "low-power";
+}
+// batteryLow: BatteryStrict's verdict (only ever true on a measured battery)
+inline PowerState powerState(bool measuredExternal, bool measuredBattery, bool inputStrong, bool lowPower, bool highPower,
+                             bool batteryLow = false)
+{
+  if (measuredBattery && batteryLow) return PowerState::batteryLow;
+  if (lowPower) return PowerState::lowPower;
+  if (measuredExternal) return inputStrong ? PowerState::acStrong : PowerState::acWeak;
+  return highPower && measuredBattery ? PowerState::batteryHigh : PowerState::batteryAuto;
+}
+
+// The battery's strict range (machdep.piano_cpufreq_battery_strict_pct: root, 0 off, else the percentage; boot default
+// piano-cpufreq-battery-strict-pct, 30): on a measured battery, entered at a state of charge under pct, left at pct + 3 or more
+// (30 -> 33 %), between them held; off external power or with pct 0 it is off at once; no reading (soc < 0) keeps the state.
+class BatteryStrict {
+ public:
+  bool update(bool onBattery, int32_t soc, uint32_t pct)
+  {
+    if (!onBattery || !pct) return strict_ = false;
+    if (soc < 0) return strict_;
+    if (soc < int32_t(pct)) strict_ = true;
+    else if (soc >= int32_t(pct) + 3) strict_ = false;
+    return strict_;
+  }
+  bool strict() const { return strict_; }
+
+ private:
+  bool strict_ = false;
+};
+
+// The charger's capability in mW (BalanceGate's sanity minimum) from PianoPower's PianoCharge: a fresh PD contract (ContractValid) gives its voltage times the selected
+// source object's current (ContractMV x SourceMA: 5 V 3 A = 15 W, 9 V 3 A = 27 W); any charger gives VBUS x AppliedICL (the input current
+// limit the charger path was set to: SDP 5 V 0.5 A = 2.5 W, DCP 1.5 A = 7.5 W, QC 9 V 2 A = 18 W); the larger of the two (a contract
+// briefly stale does not drop a PD charger to its ICL figure). VBUS under 4 V: no charger.
+inline uint32_t chargerCapabilityMw(bool contractValid, uint32_t contractMv, uint32_t sourceMa, uint32_t vbusMv, uint32_t appliedIclMa)
+{
+  const uint64_t pd = contractValid ? uint64_t(contractMv) * sourceMa / 1000u : 0;
+  const uint64_t icl = vbusMv >= 4000 ? uint64_t(vbusMv) * appliedIclMa / 1000u : 0;
+  const uint64_t w = pd > icl ? pd : icl;
+  return w > 1000000u ? 1000000u : uint32_t(w);
+}
+
+// The battery-balance latch (owner 2026-11-29 13:1x, the final AC rule): on external power performance is released (the floor, the
+// launch pin; the GPU floor reads the same verdict, acReleased) as long as the battery is not draining. One reading a second:
+//   - never released from a source under minSourceMw (5 W: a PC USB port, 2.5 W) or off external power (both reset the latch);
+//   - plugged into a sane source: released at once;
+//   - state of charge >= holdPct (80 %): always released, whatever the current (near full the charge current tapers to ~0 and,
+//     with the charger's input limit lowered at the hold, the battery may cover load spikes; it tops back up);
+//   - under holdPct: dropped after windowMs (60 s) of CONTINUOUS draining (owner: "持续净放电 60 秒"): every reading of the last
+//     60 s under -deadbandMa (no charge / hold reading in it), all of it released and under holdPct, and their mean under -band, band =
+//     graceMa (300 mA) from dropPct (70 %) up to holdPct, deadbandMa (100 mA) under dropPct (no extra grace); a net current at or
+//     above -deadbandMa (charging, holding, a taper at ~0 mA) is never draining;
+//   - once dropped: released again after every reading for returnMs (30 s) was at or above -deadbandMa, or at holdPct;
+//   - flapping guard: a drop within stableMs (5 min) of the release before it doubles the next return hold (up to returnMaxMs,
+//     5 min); 5 min released set it back to returnMs.
+// No current reading: the latch holds; a state of charge unknown (soc < 0) counts as under dropPct.
+struct BalanceConfig {
+  uint32_t minSourceMw = 5000;
+  int32_t deadbandMa = 100, graceMa = 300;
+  uint32_t holdPct = 80, dropPct = 70;
+  uint32_t windowMs = 60000, returnMs = 30000, returnMaxMs = 300000, stableMs = 300000;
+};
+class BalanceGate {
+ public:
+  bool update(uint64_t nowMs, bool external, uint32_t sourceMw, int32_t soc, bool currentValid, int32_t currentMa,
+              const BalanceConfig &c)
+  {
+    if (!external || sourceMw < c.minSourceMw) {
+      *this = BalanceGate();
+      return false;
+    }
+    if (!active_) {
+      active_ = released_ = true;
+      releasedAtMs_ = windowAtMs_ = nowMs;
+      returnHoldMs_ = c.returnMs;
+    }
+    if (currentValid) {
+      push(nowMs, currentMa);
+      if (currentMa >= -c.deadbandMa) {
+        if (!holding_) {
+          holding_ = true;
+          holdingSinceMs_ = nowMs;
+        }
+        draining_ = false;
+      } else {
+        holding_ = false;
+        if (!draining_) {
+          draining_ = true;
+          drainingSinceMs_ = nowMs;
+        }
+      }
+    }
+    const bool high = soc >= 0 && uint32_t(soc) >= c.holdPct;
+    if (!released_ && (high || (holding_ && nowMs - holdingSinceMs_ >= returnHoldMs_ && nowMs - droppedAtMs_ >= returnHoldMs_))) {
+      released_ = true;
+      releasedAtMs_ = windowAtMs_ = nowMs;
+    }
+    if (high) windowAtMs_ = nowMs;   // the drain window counts only under holdPct
+    if (released_ && nowMs - releasedAtMs_ >= c.stableMs) returnHoldMs_ = c.returnMs;
+    if (released_ && !high && draining_ && nowMs - drainingSinceMs_ >= c.windowMs && nowMs - windowAtMs_ >= c.windowMs) {
+      const int32_t band = soc >= 0 && uint32_t(soc) >= c.dropPct ? c.graceMa : c.deadbandMa;
+      int32_t m = 0;
+      if (mean(nowMs, c.windowMs, m) && m < -band) {
+        if (dropped_ && nowMs - releasedAtMs_ < c.stableMs)
+          returnHoldMs_ = returnHoldMs_ * 2 > c.returnMaxMs ? c.returnMaxMs : returnHoldMs_ * 2;
+        released_ = false;
+        dropped_ = true;
+        droppedAtMs_ = nowMs;
+        holding_ = false;
+      }
+    }
+    return released_;
+  }
+  bool released() const { return released_; }
+  uint32_t returnHoldMs() const { return returnHoldMs_; }
+  // the mean net current over the window (telemetry); false without readings in it
+  bool mean(uint64_t nowMs, uint32_t windowMs, int32_t &out) const
+  {
+    int64_t sum = 0;
+    unsigned n = 0;
+    for (unsigned i = 0; i < count_; ++i) {
+      const Sample &x = ring_[(head_ + kRing - 1 - i) % kRing];
+      if (x.ms + windowMs < nowMs || x.ms < windowAtMs_) break;
+      sum += x.ma;
+      ++n;
+    }
+    // at least half the window's 1 s readings (a gap in the gauge readings must not decide alone)
+    if (!n || n < windowMs / 2000u) return false;
+    out = int32_t(sum / n);
+    return true;
+  }
+
+ private:
+  static constexpr unsigned kRing = 128;
+  struct Sample {
+    uint64_t ms;
+    int32_t ma;
+  };
+  void push(uint64_t ms, int32_t ma)
+  {
+    ring_[head_] = Sample{ms, ma};
+    head_ = (head_ + 1) % kRing;
+    if (count_ < kRing) ++count_;
+  }
+  Sample ring_[kRing] = {};
+  unsigned head_ = 0, count_ = 0;
+  bool active_ = false, released_ = false, dropped_ = false, holding_ = false, draining_ = false;
+  uint64_t releasedAtMs_ = 0, windowAtMs_ = 0, droppedAtMs_ = 0, holdingSinceMs_ = 0, drainingSinceMs_ = 0;
+  uint32_t returnHoldMs_ = 0;
+};
+
+// The shared verdict: performance released on external power. PianoThermal's CPU thread computes it (machdep.piano_cpufreq_state
+// power_state=); the GPU side (PianoThermal.cpp's report to PianoA830) takes this instead of a latch of its own.
+inline bool acReleased(PowerState s) { return s == PowerState::acStrong; }
+
+// The GPU's power policy state (combined7: claude/ws-cadence on this PowerState; PianoA830's PianoGpuCeiling.h kPowerGovernor /
+// kPowerFloor / kPowerLowCap, sent as "piano-gpu-power-state"), from the SAME computation as the CPU's (the measured source, the
+// battery-balance verdict, the Energy Mode): ac-strong, ac-weak with High Power, and battery-high use the floor (piano-gpu-ac-floor).
+// low-power uses the Low Power ceiling (piano-gpu-lpm-cap), and the remaining ac-weak and battery-auto use the GPU governor alone.
+// battery-low maps to the ceiling too, but PianoThermal sends the state underneath it (powerState(..., batteryLow =
+// false)) with the state of charge: the GPU's battery-strict rule is PianoA830's own (machdep.piano_gpu_battery_strict_pct), the
+// CPU's is machdep.piano_cpufreq_battery_strict_pct; both default to 30 % (left at 33 %), so on the defaults they switch together.
+enum class GpuPowerState : uint8_t { governor = 0, floor = 1, lowCap = 2 };
+// piano-dark-idle bit 2: the GPU's floor released while dark too (the governor alone; the Low Power ceiling stays a ceiling).
+inline GpuPowerState darkGpuPowerState(GpuPowerState g, bool dark) { return dark && g == GpuPowerState::floor ? GpuPowerState::governor : g; }
+inline GpuPowerState gpuPowerState(PowerState s, bool highPower = false)
+{
+  if (acReleased(s) || s == PowerState::batteryHigh || (s == PowerState::acWeak && highPower))
+    return GpuPowerState::floor;
+  return s == PowerState::lowPower || s == PowerState::batteryLow ? GpuPowerState::lowCap : GpuPowerState::governor;
+}
+
+// The performance floor (machdep.piano_cpufreq_ac_floor: root, 0 off, else cpu6-7's floor in MHz, at most kAcFloorMaxMhz; boot
+// default piano-cpufreq-ac-floor, 1958; cpu0-5's piano-cpufreq-ac-floor0, 1555) in ac-strong with High Power (and Automatic with
+// autoToo: piano-cpufreq-ac-floor-auto, default 1) and in battery-high. The values are the hispeed levels (piano-cpufreq-hispeed1/0 1800 / 1500 MHz -> the slowest level
+// at or above: 1958.4 / 1555.2), the level one busy load decision jumps to anyway: an interaction starts there instead of
+// climbing from 1017.6 / 384 MHz, a light load does not sink under it. The upper bound is the stock daily scene's cpu6-7 cap
+// below its first trigger (3072 MHz).
+// piano-dark-idle bit 2 (2026-11-29, include/PianoDarkIdle.h): `dark` (the display-off mode holds) releases the floor: nothing interactive
+// runs on a dark display, and the floor only shortens the first frames of an interaction (it comes back before the backlight).
+constexpr uint32_t kAcFloorMaxMhz = 3072;
+inline uint32_t perfFloorKhz(unsigned cluster, uint32_t pMhz, uint32_t eMhz, PowerState s, bool highPower, bool autoToo = false,
+                             bool dark = false)
+{
+  if (!pMhz || dark) return 0;
+  const bool on = s == PowerState::batteryHigh || (s == PowerState::acStrong && (highPower || autoToo));
+  return on ? (cluster ? pMhz : eMhz) * 1000u : 0;
+}
+
+// The Low Power cap (machdep.piano_cpufreq_lpm_cap: root, 0 = the Power Saver caps alone as before, else cpu6-7's cap in MHz;
+// boot default piano-cpufreq-lpm-cap, 1958; cpu0-5's piano-cpufreq-lpm-cap0, 1555), in low-power only, in MHz (the caller's capKhz
+// admits the whole MHz; 0 none), on top of the Power Saver caps (piano-cpufreq-bat0/1, 1785 / 1958). "Just usable": cpu6-7 1958.4
+// is the stock daily scene's cap at 37-39 C (Android's UI at a warm skin) and where a System Settings pane measured ~1.0 s
+// (w7: the 1958 MHz skin step); one level lower (1689.6) is -14 % clock on the main thread. cpu0-5 1555.2 is the stock daily
+// scene's cap at 41-44 C (background and system work; the UI threads run on cpu6-7). No launch pin can lift above it.
+// battery-low takes the same cap whatever the mode; with the switch 0 there it takes the Power Saver caps (saverP / saverE), which
+// Automatic and High Power do not otherwise apply (their profile's power is external).
+inline uint32_t lowPowerCapMhz(unsigned cluster, uint32_t pMhz, uint32_t eMhz, PowerState s, uint32_t saverP = 0, uint32_t saverE = 0)
+{
+  if (s == PowerState::batteryLow) return pMhz ? (cluster ? pMhz : eMhz) : (cluster ? saverP : saverE);
+  if (!pMhz || s != PowerState::lowPower) return 0;
+  return cluster ? pMhz : eMhz;
 }
 
 // WALT-like demand (piano-cpufreq-walt, machdep.piano_cpufreq_walt; the stock governor is walt, its behaviour from its public

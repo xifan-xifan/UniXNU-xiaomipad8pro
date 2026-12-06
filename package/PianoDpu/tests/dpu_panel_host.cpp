@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Host test of PianoDpu B1e (DpuPanel.h) on the timed register model (dpu_model.h):
 //   - the DCS short packet and its FIFO words; one command on both links: the stores in order, low power, sent in the vertical
 //     blanking (by the hardware's block or, without it, triggered in the front porch), every word restored as found; the
@@ -10,7 +10,11 @@
 //   - the failures: a DMA that never finishes (the link left alone, nothing after it), an engine that does not stop (the panel
 //     brought back), an engine that does not start; DCS only; high speed;
 //   - nothing written outside the guard's registers: never TLMM (the panel's reset and supply pins).
-//   c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -I.. dpu_panel_host.cpp -o /tmp/dpu_panel_host && /tmp/dpu_panel_host
+//   - the M5 grey wake replay (bit 4): the on-command prefix before 0x11 (the reference order, M5-GREY2.md), record by
+//     record on both links in the committed table's order; the PPS (0x0A, 128 bytes) after 0x29 before video; a hung
+//     record or PPS taken back, the wake standing; the trace rows carry on-cmd before dcs 11;
+//     the packer's 128 bytes equal to the table's packed128 and describing the encoders' own configuration.
+//   c++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -I.. -I../gen dpu_panel_host.cpp -o /tmp/dpu_panel_host && /tmp/dpu_panel_host
 #include "DpuPanel.h"
 #include "dpu_model.h"
 #include "../../NativeGopDisplay/GopCompose.h"
@@ -37,6 +41,34 @@ static void testPacket()
   CHECK(p.words[0] == 0x80050028u && p.words[1] == 0 && p.count == 2 && p.bytes == 4);
   CHECK(dcsShort(kDcsSleepOut).words[0] == 0x80050011u);
   CHECK(dcsAllowed(0x28) && dcsAllowed(0x10) && dcsAllowed(0x11) && dcsAllowed(0x29) && !dcsAllowed(0x51) && !dcsAllowed(0x01));
+  // long packets: a DCS long write (0x39) of the 17-parameter page-10 block and the PPS (0x0A, 128 bytes, 34 words);
+  // the word count little-endian in the header's bits 15:0 (msm dsi_cmd_dma_add, the boot loader's descriptor), the
+  // DMA length the packet's bytes padded to a word multiple
+  const uint8_t block[] = {0x91, 0xab, 0xa8, 0x00, 0x18, 0xd2, 0x00, 0x00, 0x00, 0x02, 0x9f, 0x00, 0x0b, 0x04, 0x86, 0x02, 0xdc};
+  const Packet lw = dcsWrite(block, sizeof block);
+  CHECK(lw.words[0] == (0x80000000u | (1u << 30) | (0x39u << 16) | sizeof block) && lw.bytes == 4 + sizeof block && lw.count == 6 && lw.dmaBytes == 24);
+  CHECK(uint8_t(lw.words[1] >> 8) == 0xab && uint8_t(lw.words[4] >> 16) == 0x86);   // payload little-endian per word
+  // the replay's first record (`ff 27`, 2 bytes): WC 2, DMA length 8
+  const uint8_t rec0[] = {0xff, 0x27};
+  const Packet r0 = dcsWrite(rec0, sizeof rec0);
+  CHECK(r0.words[0] == (0x80000000u | (1u << 30) | (0x39u << 16) | 2) && r0.bytes == 6 && r0.dmaBytes == 8);
+  CHECK(dcsWrite(block, 1).words[0] == 0x80050091u && dcsWrite(block, 1).dmaBytes == 4);   // a one-byte record stays a short write
+  const Packet pp = ppsPacket(paneltables::kPps);
+  CHECK(pp.words[0] == 0xc00a0080u && pp.bytes == 132 && pp.count == 34 && pp.dmaBytes == 132);   // the loader's `80 00 0a c0`
+  CHECK(pp.words[33] == 0 && uint8_t(pp.words[1]) == paneltables::kPps[0] && uint8_t(pp.words[22] >> 24) == paneltables::kPps[87]);
+  CHECK(dcsShort(kDcsDisplayOff).dmaBytes == 4 && shortPacket(kDsiSetMaxReturn, 1, 0).dmaBytes == 4);   // shorts: DMA length 4
+  // the guard widens only with the replay on: every command byte the committed prefix starts a packet with, and
+  // nothing else
+  for (uint8_t c = 1; c; ++c) {
+    bool inTable = false;
+    for (unsigned at = 0; at < paneltables::kOnCommandReplayBytes;) {
+      const unsigned len = paneltables::kOnCommand[at++];
+      if (len && paneltables::kOnCommand[at] == c) inTable = true;
+      at += len ? len : 2;
+    }
+    CHECK(dcsAllowed(c, true) == (inTable || c == kDcsDisplayOff || c == kDcsSleepIn || c == kDcsSleepOut || c == kDcsDisplayOn));
+    CHECK(dcsAllowed(c) == (c == kDcsDisplayOff || c == kDcsSleepIn || c == kDcsSleepOut || c == kDcsDisplayOn));
+  }
 }
 
 static void testSend()
@@ -187,8 +219,8 @@ static void testSleepWake()
   CHECK(on.ok && on.engines.ok && on.engines.rate.lockstep && on.engines.latchUs >= 0);
   size_t restart = before;
   while (restart < m.stores.size() && m.stores[restart].pa != ctlReg(0, kCtlSwReset)) ++restart;
-  CHECK(m.stores.size() >= restart + 12);
-  if (!on.ok || m.stores.size() < restart + 12) return;
+  CHECK(m.stores.size() >= restart + 13);
+  if (!on.ok || m.stores.size() < restart + 13) return;
   for (unsigned i = 1; i <= 2; ++i) {
     CHECK(m.stores[restart + 1 + 2 * (i - 1)].pa == intfReg(i, kIntfProgFetch));
     CHECK(m.stores[restart + 2 + 2 * (i - 1)].pa == intfReg(i, kIntfConfig));
@@ -197,10 +229,15 @@ static void testSleepWake()
   CHECK(m.stores[restart].pa == ctlReg(0, kCtlSwReset));
   CHECK(m.stores[restart + 5].pa == ctlReg(0, kCtlIntfActive) && m.stores[restart + 5].v == kIntfFlushDsi);
   CHECK(m.stores[restart + 6].pa == ctlReg(0, kCtlIntfMaster) && m.stores[restart + 6].v == kDsiIntfMaster);
-  CHECK(m.stores[restart + 7].pa == ctlReg(0, kCtlIntfFlush) && m.stores[restart + 8].pa == ctlReg(0, kCtlFlush));
-  CHECK(m.stores[restart + 9].pa == ctlReg(0, kCtlStart));
-  CHECK(m.stores[restart + 10].pa == intfReg(1, kIntfEn) && m.stores[restart + 11].pa == intfReg(2, kIntfEn));
-  CHECK(m.stores[restart + 11].ns - m.stores[restart + 10].ns < 1000 && m.desync == 0);
+  // the whole pixel path with the route (2026-11-29): DSC encoders 0+1, then INTF1+2, then pipes VIG0/VIG1, LM0/LM1 + CTL, DSC, INTF
+  CHECK(m.stores[restart + 7].pa == ctlReg(0, kCtlDscFlush) && m.stores[restart + 7].v == 0x3);
+  CHECK(m.stores[restart + 8].pa == ctlReg(0, kCtlIntfFlush) && m.stores[restart + 9].pa == ctlReg(0, kCtlFlush));
+  CHECK(m.stores[restart + 9].v == 0x804200c3u);
+  CHECK(m.stores[restart + 10].pa == ctlReg(0, kCtlStart));
+  CHECK(m.stores[restart + 11].pa == intfReg(1, kIntfEn) && m.stores[restart + 12].pa == intfReg(2, kIntfEn));
+  CHECK(m.stores[restart + 12].ns - m.stores[restart + 11].ns < 1000 && m.desync == 0);
+  CHECK(on.engines.latch.flush == 0x004200c3u && on.engines.latch.dscFlush == 0x3 && on.engines.latch.pipes == 0x3 &&
+        on.engines.latch.lms == 0x3 && on.engines.pixelUs >= 0 && m.lit());
   CHECK(m.intf[1].on && m.intf[2].on && m.intf[1].frames > f1 && m.intf[1].frames - f1 == m.intf[2].frames - f2);
   const model::Dcs *d11 = m.firstDcs(0x11, 0), *d29 = nullptr;
   for (const model::Dcs &x : m.dcs)
@@ -248,6 +285,292 @@ static void testSleepWake()
     CHECK(finishJob(busy, &done, flip.serial) && done == flip.serial);
   }
   CHECK(ok == 100 && m.desync == 0 && m.glitches == 0 && m.commandsInFrame == 0 && m.half[0].displayOn && clean(m));
+  CHECK(m.lit());   // every one of the 50 wakes latched the pixel path (each sleep's CTL reset dropped it)
+}
+
+// The M5 dark wake reproduced and repaired (private M5-WAKE.md): the stopped-engine wake's INTF-only flush leaves both mixers on their
+// black background (the model's pixel latch, dropped by CTL_SW_RESET); the full latch lights the panel, also when the hardware latches
+// the pipes / mixers / DSC only at the first frame start; a latch that never happens is a failed wake (no backlight on black).
+static model::Dpu wakeFixture()
+{
+  model::Dpu m;
+  m.blockDma = false;
+  for (unsigned i = 1; i <= 2; ++i) {
+    m.regs[intfReg(i, kIntfConfig)] = 0x80800000u;
+    m.intf[i].fetch = m.regs[intfReg(i, kIntfProgFetch)] = (2290 + i) * model::kHtotal;
+  }
+  m.sleepMs(3);
+  return m;
+}
+
+static void testWakeLatch()
+{
+  {   // the control: y12s / m5obs3 / m5ab1's flush, dark
+    model::Dpu m = wakeFixture();
+    Options legacy;
+    legacy.fullLatch = false;
+    LivePath p = readPath(m);
+    const Result off = panelOff(m, p, legacy);
+    CHECK(off.ok && off.enginesStopped && !m.lit());
+    const Result on = panelOn(m, p, legacy, off.enginesStopped, off.fetch);
+    CHECK(on.ok && on.engines.ok && on.engines.latch.flush == 0 && m.half[0].displayOn && !m.half[0].sleeping);
+    CHECK(!m.lit() && m.intf[1].on && m.intf[2].on);   // timing, DSI and an awake panel, and black pixels
+    // 36 later flips (the SSPP bits alone, as m5ab1's) do not light it
+    for (unsigned k = 0; k < 36; ++k) CHECK(m.wr(ctlReg(0, kCtlFlush), 0x3));
+    m.sleepMs(400);
+    CHECK(!m.lit());
+  }
+  {   // the change: lit, and the INTF-only off handoff stays as it was
+    model::Dpu m = wakeFixture();
+    LivePath p = readPath(m);
+    const Result off = panelOff(m, p, Options());
+    CHECK(off.ok && m.firstStore(ctlReg(0, kCtlFlush), kFlushIntf) >= 0 && m.storesTo(ctlReg(0, kCtlDscFlush)) == 0);
+    const Result on = panelOn(m, p, Options(), off.enginesStopped, off.fetch);
+    CHECK(on.ok && m.lit() && on.engines.pixelUs >= 0 && m.rd(ctlReg(0, kCtlFlush)) == 0 && clean(m));
+  }
+  {   // the pipes, mixers and DSC latch only at the first frame start: the wait after the enables covers it
+    model::Dpu m = wakeFixture();
+    m.pixelsAtFrame = true;
+    LivePath p = readPath(m);
+    const Result off = panelOff(m, p, Options());
+    const Result on = panelOn(m, p, Options(), off.enginesStopped, off.fetch);
+    CHECK(off.ok && on.ok && m.lit() && on.engines.pixelUs >= 0 && on.engines.rate.lockstep);
+  }
+  {   // never latched: a failed wake with the scan-out running (the caller keeps the backlight off and reports the fault)
+    model::Dpu m = wakeFixture();
+    m.pixelBitsStuck = true;
+    LivePath p = readPath(m);
+    const Result off = panelOff(m, p, Options());
+    const Result on = panelOn(m, p, Options(), off.enginesStopped, off.fetch);
+    CHECK(off.ok && !on.ok && on.step == 4 && !on.scanoutRestored && on.engines.pixelUs < 0 && !m.lit());
+    CHECK(std::strstr(on.why, "pixel path") != nullptr);
+  }
+  {   // the mask from the live CTL: nothing without a mixer; an unreadable word adds nothing
+    model::Dpu m = wakeFixture();
+    PixelLatch x = pixelLatch(m, 0);
+    CHECK(x.flush == 0x004200c3u && x.dscFlush == 3 && x.pipes == 3 && x.lms == 3);
+    m.regs[ctlReg(0, kCtlDscActive)] = 0;
+    x = pixelLatch(m, 0);
+    CHECK(x.flush == 0x000200c3u && x.dscFlush == 0);
+    m.regs[ctlReg(0, kCtlLayerActive)] = 0;
+    CHECK(pixelLatch(m, 0).flush == 0 && pixelLatch(m, kCtlCount).flush == 0);
+    m.regs[ctlReg(0, kCtlLayerActive)] = 1;
+    m.regs[ctlReg(0, kCtlPipeActive)] = UINT32_MAX;
+    CHECK(pixelLatch(m, 0).flush == 0);
+  }
+  // the guard: CTL_DSC_FLUSH only for the panel CTL, never zero
+  CHECK(storeAllowed(ctlReg(0, kCtlDscFlush), 3, false, 0) && !storeAllowed(ctlReg(0, kCtlDscFlush), 3) &&
+        !storeAllowed(ctlReg(0, kCtlDscFlush), 0, false, 0) && !storeAllowed(ctlReg(0, kCtlDscFlush), 0x100, false, 0));
+  CHECK(storeAllowed(dsiReg(0, kDsiRdbkCtrl), 1, false, 0) && !storeAllowed(dsiReg(0, kDsiRdbkCtrl), 1) &&
+        !storeAllowed(dsiReg(1, kDsiRdbkCtrl), 2, false, 0));
+}
+
+// The panel's own answer at the wake (observation, bit 2): asleep before 0x11, awake and on after 0x29; a read that never finishes is
+// taken back by the stopped hosts' reset and the wake goes on.
+static void testPowerRead()
+{
+  {
+    model::Dpu m = wakeFixture();
+    Options o;
+    o.powerRead = true;
+    LivePath p = readPath(m);
+    const Result off = panelOff(m, p, o);
+    const Result on = panelOn(m, p, o, off.enginesStopped, off.fetch);
+    CHECK(on.ok && m.lit() && m.reads == 2);
+    CHECK(on.power[0].attempted && on.power[0].ok && on.power[0].type == 0x21 && on.power[0].mode == 0x08);
+    CHECK(on.power[1].attempted && on.power[1].ok && on.power[1].mode == 0x9c);
+    CHECK(m.firstStore(dsiReg(0, kDsiRdbkCtrl), 1) >= 0 && m.storesTo(dsiReg(1, kDsiRdbkCtrl)) == 0 && clean(m));
+    // only DSI0 sent the reads: DSI1's FIFO and words untouched by them
+    unsigned d1 = 0;
+    for (const model::Store &st : m.stores) d1 += st.pa == dsiReg(1, kDsiTrigDma);
+    CHECK(d1 == 4);   // 0x28 0x10 0x11 0x29 only
+    // a wake without the bit reads nothing
+    const Result off2 = panelOff(m, p, Options());
+    const Result on2 = panelOn(m, p, Options(), off2.enginesStopped, off2.fetch);
+    CHECK(on2.ok && !on2.power[0].attempted && !on2.power[1].attempted && m.reads == 2);
+  }
+  {
+    model::Dpu m = wakeFixture();
+    m.readHang = true;
+    Options o;
+    o.powerRead = true;
+    LivePath p = readPath(m);
+    const Result off = panelOff(m, p, o);
+    const Result on = panelOn(m, p, o, off.enginesStopped, off.fetch);
+    CHECK(on.power[0].hung && !on.power[0].ok && on.power[1].hung);
+    CHECK(on.ok && m.lit() && m.glitches == 0 && clean(m));
+  }
+}
+
+// bit 3: the display-on command once more in video mode, in the front porch, after the restart
+static void testVideoDisplayOn()
+{
+  model::Dpu m = wakeFixture();
+  Options o;
+  o.videoDisplayOn = true;
+  LivePath p = readPath(m);
+  const Result off = panelOff(m, p, o);
+  const size_t dcsBefore = m.dcs.size();
+  const Result on = panelOn(m, p, o, off.enginesStopped, off.fetch);
+  CHECK(on.ok && on.videoDisplayOn.ok && on.videoDisplayOn.waitedBlanking && m.lit());
+  CHECK(m.dcs.size() == dcsBefore + 6 && m.dcs.back().command == 0x29 && m.commandsInFrame == 0 && clean(m));
+}
+
+// The M5 grey wake replay (bit 4, M5-GREY.md/M5-GREY2.md): before 0x11 the committed on-command prefix
+// (data/panel/nt36532-on-command.tbl) goes out record by record on both links — the bytes in the table's order, the
+// live rate's group among them, every record landed before the sleep-out DCS — and after 0x29 + 10 ms, before video,
+// the PPS long packet (0x0A, 128 bytes) whose payload is DpuDsc.h's packing of the committed configuration. A hung
+// record or a hung PPS is taken back by the stopped hosts' reset; the wake stands and reports what went out. Without
+// the bit no vendor byte leaves.
+static void testReplay()
+{
+  {   // the control: no bit, no vendor byte, no PPS
+    model::Dpu m = wakeFixture();
+    LivePath p = readPath(m);
+    const Result off = panelOff(m, p, Options());
+    const Result on = panelOn(m, p, Options(), off.enginesStopped, off.fetch);
+    CHECK(on.ok && !on.replay.attempted && !on.pps.command && m.longWrites.empty() && m.ppsPackets.empty());
+    CHECK(m.half[0].b2 == 0x91);   // the rate group is the panel's retained page, not a wake send
+  }
+  {   // the full replay: every record on both links in the table's order, the PPS after 0x29 on both links
+    model::Dpu m = wakeFixture();
+    Options o;
+    o.replay = true;
+    LivePath p = readPath(m);
+    const Result off = panelOff(m, p, o);
+    CHECK(off.ok && off.enginesStopped);
+    std::vector<std::vector<uint8_t>> expect;
+    for (unsigned at = 0; at < paneltables::kOnCommandReplayBytes;) {
+      const unsigned len = paneltables::kOnCommand[at++];
+      if (!len) {
+        at += 2;   // a delay record: skip its two bytes too
+        continue;
+      }
+      expect.emplace_back(paneltables::kOnCommand + at, paneltables::kOnCommand + at + len);
+      at += len;
+    }
+    CHECK(expect.size() == paneltables::kOnCommandReplayWrites && paneltables::kOnCommandReplayWrites == 95);
+    TraceRing ring;
+    const Result on = panelOn(m, p, o, off.enginesStopped, off.fetch, &ring);
+    CHECK(on.ok && on.replay.ok() && on.replay.sent == expect.size() && on.replay.wanted == expect.size());
+    CHECK(on.pps.command == kDsiPps && on.pps.ok && on.pps.doneUs > 0);
+    CHECK(m.lit() && m.glitches == 0 && clean(m));
+    CHECK(m.longWrites.size() == 2 * expect.size() && m.ppsPackets.size() == 2);
+    for (unsigned k = 0; k < expect.size() && m.longWrites.size() == 2 * expect.size(); ++k)
+      for (const unsigned l : {0u, 1u}) {   // trigger DSI0 then DSI1, both complete in order
+        const model::LongPacket &got = m.longWrites[2 * k + l];
+        CHECK(got.link == l && got.bytes == expect[k]);
+      }
+    for (const model::LongPacket &w : m.ppsPackets)
+      CHECK(w.bytes.size() == 128 && std::memcmp(w.bytes.data(), paneltables::kPps, 128) == 0);
+    CHECK(m.half[0].b2 == 0x91 && m.half[0].b3 == 0x40);   // the live rate's group reached the panel's page 10
+    const model::Dcs *d29 = nullptr;
+    for (const model::Dcs &x : m.dcs)
+      if (x.command == 0x29 && x.link == 1) d29 = &x;
+    CHECK(d29 && m.longWrites.back().ns < d29->ns && d29->ns < m.ppsPackets.front().ns);
+    CHECK(d29 && m.ppsPackets.back().ns - d29->ns >= 10000000ull);   // after 0x29 + 10 ms
+    // the reference order (M5-GREY2.md): the whole prefix lands before the sleep-out DCS — every record's store
+    // precedes 0x11's on both links, the PPS after it. The prefix itself carries a `11 04` vendor write, so the
+    // sleep-out DCS here is the parameterless short packet, found by scanning.
+    const auto findSleepOut = [&](unsigned link) {
+      for (const model::Dcs &x : m.dcs)
+        if (x.command == kDcsSleepOut && !x.parameter && x.link == link) return &x;
+      return (const model::Dcs *)nullptr;
+    };
+    const model::Dcs *d11[2] = {findSleepOut(0), findSleepOut(1)};
+    CHECK(d11[0] && d11[1] && m.longWrites.front().ns < d11[0]->ns && m.longWrites.back().ns < d11[0]->ns &&
+          m.longWrites.back().ns < d11[1]->ns);
+    // trace line order: the on-cmd boundary row is logged before the dcs 11 row (the console gate's evidence)
+    int onCmd = -1, sleepOut = -1;
+    for (unsigned i = 0; i < ring.size(); ++i) {
+      if (onCmd < 0 && ring.at(i).step == TraceStep::onCommand) onCmd = int(i);
+      if (sleepOut < 0 && ring.at(i).step == TraceStep::sleepOut) sleepOut = int(i);
+    }
+    CHECK(onCmd >= 0 && sleepOut > onCmd && ring.at(unsigned(onCmd)).us < ring.at(unsigned(sleepOut)).us);
+    bool len132[2] = {false, false};
+    for (const model::Store &s : m.stores)
+      if (s.pa == dsiReg(0, kDsiDmaLength) && s.v == 132) len132[0] = true;
+      else if (s.pa == dsiReg(1, kDsiDmaLength) && s.v == 132) len132[1] = true;
+    CHECK(len132[0] && len132[1]);   // the PPS's 132-byte DMA on both links
+  }
+  {   // the rate group of the live rate: a wake at 90 Hz programs the 90 Hz bytes, not the table's 120 Hz ones
+    model::Dpu m = wakeFixture();
+    Options o;
+    o.replay = true;
+    o.rateHz = 90;
+    LivePath p = readPath(m);
+    const Result off = panelOff(m, p, o);
+    const Result on = panelOn(m, p, o, off.enginesStopped, off.fetch);
+    CHECK(on.ok && on.replay.ok() && on.pps.ok && m.lit());
+    CHECK(m.half[0].b2 == 0x00 && m.half[0].b3 == 0x80 && m.half[1].b2 == 0x00 && m.half[1].b3 == 0x80);
+  }
+  {   // a hung record: the replay stops there, the hosts are reset and restored, the wake stands without the PPS
+    model::Dpu m = wakeFixture();
+    Options o;
+    o.replay = true;
+    m.hangLongAt[0] = 40;   // DSI0's 40th long packet: replay record 39 (0-based)
+    LivePath p = readPath(m);
+    const Result off = panelOff(m, p, o);
+    const Result on = panelOn(m, p, o, off.enginesStopped, off.fetch);
+    CHECK(on.ok && !on.replay.ok() && on.replay.sent == 39 && on.replay.failedAt == 39);
+    CHECK(!on.replay.fail.done[0] && on.replay.fail.done[1] && !on.pps.command);
+    CHECK(m.lit() && m.glitches == 0 && clean(m));   // the wake went on: 0x29, video, the latch
+    unsigned link0 = 0, link1 = 0;
+    for (const model::LongPacket &w : m.longWrites) (w.link ? link1 : link0)++;
+    CHECK(link0 == 39 && link1 == 40 && m.ppsPackets.empty());
+  }
+  {   // a hung PPS: taken back by the stopped hosts' reset; the wake stands and reports it
+    model::Dpu m = wakeFixture();
+    Options o;
+    o.replay = true;
+    m.hangLongAt[1] = 96;   // DSI1's 96th long packet: the PPS (the 95 records before it)
+    LivePath p = readPath(m);
+    const Result off = panelOff(m, p, o);
+    const Result on = panelOn(m, p, o, off.enginesStopped, off.fetch);
+    CHECK(on.ok && on.replay.ok() && on.replay.sent == on.replay.wanted);
+    CHECK(on.pps.command == kDsiPps && !on.pps.ok && std::strstr(on.pps.why, "DSI1"));
+    CHECK(m.lit() && m.glitches == 0 && clean(m));
+    CHECK(m.ppsPackets.size() == 1 && m.ppsPackets[0].link == 0);
+    unsigned link1 = 0;
+    for (const model::LongPacket &w : m.longWrites) link1 += w.link == 1;
+    CHECK(link1 == 95);
+  }
+}
+
+// DpuDsc.h: the PPS our own VESA DSC 1.1 implementation packs from the committed configuration equals the
+// reference's packed bytes (data/panel/nt36532-dsc.tbl packed128), and its fields describe what the DPU's own DSC
+// encoders are programmed with (the boot survey's witnessed dsc lines, docs/drivers/dpu.md §2: v1.1, 10 bpc, 8 bpp,
+// block prediction on, picture 3200x2136, slice 800x24, two slices).
+static void testPps()
+{
+  const dsc::Pps p = dsc::pack();
+  CHECK(std::memcmp(p.b, paneltables::kPps, dsc::kPpsBytes) == 0);
+  const auto u16 = [&](unsigned i) { return unsigned(p.b[i]) << 8 | p.b[i + 1]; };
+  const auto range = [&](unsigned i) { return unsigned(p.b[58 + 2 * i]) << 8 | p.b[59 + 2 * i]; };
+  CHECK(p.b[0] == 0x11);   // DSC 1.1, as the encoders' MAIN_CONF names
+  CHECK(p.b[3] == 0xab);   // 10 bpc, line buffer 11: the same word the panel's page-10 block opens with (91 ab a8 ...)
+  CHECK(p.b[4] == 0x30 && p.b[5] == 0x80);   // 8 bpp, RGB conversion, block prediction on
+  CHECK(u16(6) == 2136 && u16(8) == 3200);   // the picture the two bonded encoders scan out
+  CHECK(u16(10) == 24 && u16(12) == 800 && u16(14) == 800 && p.b[16] == 2 && p.b[17] == 0);   // slices and chunk
+  CHECK(u16(18) == 690 && p.b[21] == 32 && u16(22) == 671 && u16(24) == 11);   // the RC words the formulas give
+  CHECK(p.b[27] == 13);   // the panel decoder's first-line BPG offset (the spec table's 12 replaced)
+  CHECK(u16(28) == 1158 && u16(30) == 732 && u16(32) == 6144 && u16(34) == 4336);
+  CHECK(p.b[36] == 7 && p.b[37] == 16 && u16(38) == 8192 && p.b[40] == 6 && p.b[41] == 15 && p.b[42] == 15 && p.b[43] == 0x33);
+  for (unsigned i = 0; i < 14; ++i) CHECK(p.b[44 + i] == paneltables::kDscBufThresh[i]);
+  CHECK((range(0) >> 11) == 0 && ((range(0) >> 6) & 0x1f) == 8 && (range(0) & 0x3f) == 2);   // range 0: max QP 8, BPG 2
+  CHECK((range(1) >> 11) == 4 && ((range(1) >> 6) & 0x1f) == 8 && (range(1) & 0x3f) == 0);
+  CHECK((range(3) >> 11) == 5 && ((range(3) >> 6) & 0x1f) == 10 && (range(3) & 0x3f) == 0x3e);   // BPG -2 as 6-bit two's complement
+  CHECK((range(14) >> 11) == 17 && ((range(14) >> 6) & 0x1f) == 19 && (range(14) & 0x3f) == 0x34);
+  for (unsigned i = 88; i < 128; ++i) CHECK(p.b[i] == 0);   // no second-line words, no native 422/420, the tail zero
+}
+
+// The display-off gate: the live switch, piano-dark-idle's display bit, and a rate the stop's waits cover.
+static void testSleepGate()
+{
+  CHECK(panelSleepDecline(0, 1, 120) != nullptr && panelSleepDecline(1, 0, 120) != nullptr);
+  CHECK(panelSleepDecline(1, 1, 10) != nullptr && panelSleepDecline(1, 1, 20) != nullptr);
+  CHECK(panelSleepDecline(1, 1, 120) == nullptr && panelSleepDecline(1, 1, 60) == nullptr && panelSleepDecline(1, 1, 30) == nullptr);
+  CHECK(panelSleepDecline(15, 15, 0) == nullptr && panelSleepDecline(14, 15, 120) != nullptr);
 }
 
 static void testZeroCounterReadback()
@@ -1033,6 +1356,12 @@ int main()
   testSleepReplyTimeout();
   testFailures();
   testBacklightOnlyAndSupersededWake();
+  testWakeLatch();
+  testPowerRead();
+  testVideoDisplayOn();
+  testReplay();
+  testPps();
+  testSleepGate();
   if (failures) {
     std::printf("%d failures\n", failures);
     return 1;

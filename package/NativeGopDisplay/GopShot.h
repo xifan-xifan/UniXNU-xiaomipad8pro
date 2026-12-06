@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Version 1 of machdep.native_gop_display_shot: header followed by tightly packed little-endian pixels.
 // format is the IOSurface FourCC for a flip, or BGRA for the boot framebuffer.
 #pragma once
@@ -52,3 +52,38 @@ static inline size_t gop_shot_chunk(size_t position, uint64_t stride, uint64_t *
     const size_t contiguous = stride == GOP_SHOT_ROW_BYTES ? bytes - position : GOP_SHOT_ROW_BYTES - column;
     return contiguous < GOP_SHOT_CHUNK_BYTES ? contiguous : GOP_SHOT_CHUNK_BYTES;
 }
+
+#ifdef __cplusplus
+namespace gopshot {
+
+// Used with the copy lock. Power changes advance the epoch without changing
+// the parity of an in-flight write. The boot mapping starts powered.
+struct CaptureState {
+    uint64_t epoch = 0;
+    bool powered = true;
+
+    bool setPower(bool on)
+    {
+        if (on == powered)
+            return false;
+        powered = on;
+        epoch += 2;
+        return true;
+    }
+
+    void invalidate() { epoch += 2; }
+    void beginWrite() { ++epoch; }
+    void finishWrite() { ++epoch; }
+
+    int check(uint64_t expected, bool available, bool scaled = false) const
+    {
+        if (!powered || !available)
+            return ENXIO;
+        if ((epoch & 1) || epoch != expected)
+            return EBUSY;
+        return scaled ? ENOTSUP : 0; // v1 describes native physical pixel rows
+    }
+};
+
+} // namespace gopshot
+#endif

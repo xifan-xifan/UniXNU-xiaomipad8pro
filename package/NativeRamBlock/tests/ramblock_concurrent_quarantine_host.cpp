@@ -83,8 +83,11 @@ void clock_interval_to_deadline(uint32_t interval, unsigned scale, uint64_t *dea
 }
 void IODelay(unsigned us) { ticks += us; }
 bool hostInterruptMode() { return false; }
+bool hostIrqIssue(uint32_t) { return false; }   // native-ufs-irq off: the polling port
 unsigned hostCompletionCount(unsigned) { return 0; }
-void hostWaitCompletion(unsigned, unsigned, uint64_t) { IODelay(2); }
+void hostWaitCompletion(unsigned, unsigned, uint64_t, uint32_t, uint64_t *) { IODelay(2); }
+void hostWaitBegin() {}
+void hostWaitEnd(uint32_t, uint64_t, uint64_t) {}
 uint64_t hostPerfNow() { return 0; }
 void hostPerfSpan(unsigned, uint64_t, uint64_t) {}
 void hostPerfDepth(int) {}
@@ -113,6 +116,9 @@ void cacheInvalidate(const void *buffer, size_t bytes)
 }
 uint32_t read32(uintptr_t, unsigned reg);
 void hostWrite(unsigned reg, uint32_t value);
+// RootQueue.h owns this in the kernel and in the full-model harnesses; this quarantine harness has no aggregation (and
+// hostIrqIssue is false, so RootCommands.h's I-bit rule never consults it).
+bool gUfsIacrActive = false;
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"

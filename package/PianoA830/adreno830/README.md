@@ -128,3 +128,35 @@ Firmware (`gen80000_gmu.bin`, `_sqe.fw`, `_aqe.fw`, `_zap.mbn`) is never committ
 after checking their pinned lengths and SHA-256.
 
 License: MIT.
+
+### Windowed OpenGL on Piano
+
+IOAccel surface types `0` and `0x20` open the same GL-only client. The boot argument
+`piano-gpu-gl-surface-client=0|1` and root-writable `machdep.piano_gpu_gl_surface_client`
+control new opens. The image defaults to 1. Set 0 to restore foreign-type rejection
+for both types. Open connections continue to work through close.
+
+Selector 7 (SetIDMode) takes two zero-extended `u32` scalars or one eight-byte
+inline `{sid, mode}` record. A nonzero `sid` binds the connection to an entry in
+its task's namespace. Selectors 6, 9 and 17 accept an inline region containing
+a `u32` rectangle count, signed 16-bit bounds, and that many eight-byte rectangles.
+Positive bounds update the dimensions. These methods acknowledge shape and
+backing metadata. Selector 2 returns the idle bit. Selectors 8 and 10 acknowledge
+scale and flush. All accept synchronous calls with the corresponding IOAccel
+scalar counts.
+
+The drawable's second connection opens type `0` in the same task. Query (20)
+returns `[found, width, height, mode]` by ID. Register (21) takes
+`[sid, port0, port1, drawableMode]` and returns a nonzero generation. Both port
+names must resolve to `IOSurfaceSendRight` objects in the task. Control (16),
+operation `0x14`, exports one additional send-right reference for buffer 0 or 1
+on a bound connection. The recipient deallocates that reference. Unregister (22)
+removes the pair only when `[sid, generation]` matches. Stale generations succeed
+without changing the entry. The table has 64 entries and a 16-entry limit per
+task. Close or task death drops that connection's bindings and registrations.
+The GL client uses no GPU slots, queues, BOs or mappings.
+
+`PianoA830 GL surface:` logs the first successful ID, shape, registration,
+IOSurface export and unregister on each connection. Unsupported selectors
+return `kIOReturnUnsupported` and log on first use per boot. The diagnostic
+tracks all low-byte selectors and the first 256 distinct higher numbers.

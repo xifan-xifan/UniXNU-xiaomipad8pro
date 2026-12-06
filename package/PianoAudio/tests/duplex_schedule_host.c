@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: BSD-2-Clause-Patent */
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 // cc -std=c11 -Wall -Wextra -Werror -I.. duplex_schedule_host.c ../AudioSpkProt.c ../AudioSession.c ../AudioAmps.c ../Fs19xx.c ../AudioSha256.c ../AudioSequence.c ../PianoAudioReach.c ../PianoGpr.c ../AudioSafety.c ../AudioDspLink.c -o /tmp/duplex_schedule_host && /tmp/duplex_schedule_host
 /* Offline analysis model. No IOKit, sleeping, hardware, or wall-clock timing.
  * See docs/drivers/audio-duplex.md. Use the actual FIFO/capture implementation;
@@ -24,11 +24,27 @@ typedef struct {
 } Result;
 
 static AudioLiveShared sh;
-static int16_t out[AUDIO_LIVE_RING * 2], in[AUDIO_LIVE_MIC_RING];
+static int16_t out[AUDIO_LIVE_RING * 2], in[AUDIO_LIVE_MIC_RING * 2];
 
 static int16_t sample(uint64_t index)
 {
     return (int16_t)(1u + index % 30000u);
+}
+
+/* Default-mode producer emulation for the two-channel Mic ring: every mono sample becomes an
+ * interleaved (m,m) frame (chunked, so any count works); returns the frames written like audio_ring_write. */
+static uint32_t mic_write_mono(AudioRing *r, const int16_t *mono, uint32_t n)
+{
+    uint32_t done = 0;
+    while (done < n) {
+        const uint32_t want = n - done > 512u ? 512u : n - done;
+        int16_t pair[512 * 2];
+        for (uint32_t i = 0; i < want; ++i) { pair[2 * i] = mono[done + i]; pair[2 * i + 1] = mono[done + i]; }
+        const uint32_t w = audio_ring_write(r, pair, want);
+        done += w;
+        if (w != want) break;   /* ring full: the rest is dropped and counted like a single write's tail */
+    }
+    return done;
 }
 
 static void produce(uint64_t until, unsigned burst, uint64_t *next, uint64_t *frames)
@@ -38,7 +54,7 @@ static void produce(uint64_t until, unsigned burst, uint64_t *next, uint64_t *fr
         for (unsigned b = 0; b < burst; ++b) {
             for (unsigned i = 0; i < AUDIO_PERIOD_FRAMES; ++i)
                 pcm[i] = sample(*frames + i);
-            CHECK(audio_ring_write(&sh.in, pcm, AUDIO_PERIOD_FRAMES) == AUDIO_PERIOD_FRAMES);
+            CHECK(mic_write_mono(&sh.in, pcm, AUDIO_PERIOD_FRAMES) == AUDIO_PERIOD_FRAMES);
             *frames += AUDIO_PERIOD_FRAMES;
         }
         *next += (uint64_t)burst * 10000u;
@@ -53,6 +69,7 @@ static int injection(uint64_t deadline)
 static Result run(unsigned batch, unsigned burst, unsigned delay, enum DelaySite site)
 {
     audio_live_shared_init(&sh, out, in, AUDIO_Q15_ONE);
+    audio_live_mic_dual_select(&sh, 0);   /* the mono mix (the rollback contract this suite pins) */
     const uint32_t origin = UINT32_MAX - 1023u;
     sh.in.head = sh.in.tail = origin;
     audio_live_running(&sh, 0, 1);
@@ -73,7 +90,7 @@ static Result run(unsigned batch, unsigned burst, unsigned delay, enum DelaySite
         if (late > r.max_us) r.max_us = late;
         if (late > period_us) ++r.late_periods;
         produce(now, burst, &next, &produced);
-        const unsigned n = audio_live_capture(&sh, pcm, batch);
+        const unsigned n = audio_live_capture(&sh, pcm, batch, 1);
         if (sh.input_primed) CHECK(n == batch);
         for (unsigned i = 0; i < n; ++i) CHECK(pcm[i] == sample(read++));
         done += batch;
@@ -142,6 +159,7 @@ static void four_slot_refill(void)
     for (unsigned mode = 0; mode < 2; ++mode) {
         memset(&live, 0, sizeof live);
         audio_live_shared_init(&sh, out, in, AUDIO_Q15_ONE);
+        audio_live_mic_dual_select(&sh, 0);   /* the mono mix (the rollback contract this suite pins) */
         sh.output_frames = piano_audio_timing_profile(mode)->periodFrames;
         live.sh = &sh;
         /* This is the post-unmute prime_left selection in production. */

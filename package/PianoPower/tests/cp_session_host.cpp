@@ -66,7 +66,7 @@ struct Bench {
       d.switching = 1; d.busocp_ma = p.out.busocp_ma;
     }
     if (p.out.action == PIANO_CP_ACT_SET_BUSOCP) d.busocp_ma = p.out.busocp_ma;
-    if (p.out.action == PIANO_CP_ACT_STOP && pumpObeys) d.switching = 0;
+    if (p.out.action == PIANO_CP_ACT_STOP && pumpObeys) {d.switching = 0; d.stop_proven = 1;}   // the mca path's stop proof
     if (p.out.req_valid & PIANO_CP_REQ_PPS) {
       if (y.volt_pending || y.mipps_cleanup_pending) ++writesWhilePending;
       const uint32_t ceiling = std::min<uint32_t>({y.apdo_max_mv, 2u * (uint32_t)y.vbat_max_mv + 2000u, 11000u});
@@ -77,6 +77,7 @@ struct Bench {
         y.pps_taken_word = p.pps_word; lastReqMv = p.out.pps_mv;
         if (contractLive) {y.contract_valid = 1; y.contract_pps = 1; y.contract_mv = p.out.pps_mv; y.contract_ma = p.out.pps_ma;}
         y.vbus_mv = (int32_t)p.out.pps_mv - (busLag ? 1500 : 60);
+        if (c.mca) {y.pps_ack_ms = now; y.pps_bus_ms = now;}   // the codec answered, and the bus read after the answer
       } else {
         y.volt_pending = 1;
       }
@@ -290,6 +291,114 @@ static void startFailures() {
    CHECK(b.s.exit_reason == PIANO_CPS_EXIT_BUCK); CHECK(b.ppsWords.empty()); CHECK(b.s.faults_this_attach == 0);}
 }
 
+// chgfast floor a (2026-12-01): the parallel-managed buck keeps its input row (the fixed 9 V row here) while the PPS start word
+// waits in SET_START instead of the 0 mA barrier, and two START_FAILs latch the pump for the attach (a new attach clears it).
+static void chgfastStartFail() {
+  Bench b;
+  b.c.mca = 1; b.c.fast = 1;
+  b.d.ctrl2_valid = 1;   // the mca path's live-safety read
+  b.y.mca_entry = b.y.mca_ready = 1;
+  b.y.buck_icl_set_ma = 1600; b.y.buck_fcc_set_ma = 3000;   // HV_PD_ROW_MA's row, as the policy holds it at 9 V
+  b.y.buck_readback = 1;
+  b.autoAck = false;   // the word is queued but never taken: tonight's live signature
+  b.run();
+  CHECK(b.until(PIANO_CPS_SET_START, 15000));
+  b.tick(100);   // the first SET_START call asks the word
+  CHECK(b.ppsWords.size() == 1);
+  bool held = false;
+  for (int i = 0; i < 20 && !held; i++) {
+    held = (b.p.out.req_valid & PIANO_CP_REQ_BUCK) && b.p.out.buck_icl_ma == 1600 && b.p.out.buck_fcc_ma == 3000;
+    if (!held) b.tick(100);
+  }
+  CHECK(held);   // the row, not 0/500: the input stays up while the word waits
+  b.ticks(80);
+  CHECK(b.s.exit_reason == PIANO_CPS_EXIT_START_FAIL);
+  CHECK(b.s.start_fails == 1);
+  CHECK(b.s.state == PIANO_CPS_IDLE);   // one failure: retryable, not latched
+  // the policy re-applies its row while the session is idle, then the session starts again
+  b.y.volt_pending = 0;   // the filter's drop cleared the queued word (the real worker's behavior)
+  b.y.buck_icl_set_ma = 1600; b.y.buck_fcc_set_ma = 3000; b.y.buck_readback = 1;
+  b.now += 61000;   // past the retry
+  b.run();
+  CHECK(b.until(PIANO_CPS_SET_START, 15000));
+  bool latchSeen = false;
+  for (int i = 0; i < 80 && !latchSeen; i++) {
+    b.tick(100);
+    latchSeen = b.s.state == PIANO_CPS_LATCHED && (b.p.events & PIANO_CPS_EV_LATCHED) != 0;
+  }
+  CHECK(b.s.exit_reason == PIANO_CPS_EXIT_START_FAIL);
+  CHECK(b.s.start_fails == 2);
+  CHECK(b.s.state == PIANO_CPS_LATCHED);   // two: the pump is off for this attach
+  CHECK(latchSeen);
+  b.ticks(400);
+  CHECK(b.s.state == PIANO_CPS_LATCHED);   // it stays latched
+  ++b.y.service_generation;   // timed re-link with the same cable: preserve the fault budget
+  b.y.mca_entry = b.y.mca_ready = b.y.contract_valid = 0;
+  b.tick(100);
+  CHECK(b.s.state == PIANO_CPS_LATCHED && b.s.start_fails == 2);
+  ++b.y.attach_seq;   // the worker saw a physical replug while UCSI was quarantined
+  const size_t previous = b.ppsWords.size();
+  b.tick(100);
+  CHECK(b.s.start_fails == 0 && b.s.state == PIANO_CPS_IDLE);
+  b.ticks(40);
+  CHECK(b.ppsWords.size() == previous);
+  b.healthy(); b.y.attach_seq = 2; b.y.service_generation = 1;
+  b.y.mca_entry = b.y.mca_ready = b.y.buck_readback = 1;
+  b.d.ctrl2_valid = 1; b.autoAck = true;
+  CHECK(b.until(PIANO_CPS_SET_START, 15000));
+  b.tick(100);
+  CHECK(b.ppsWords.size() == previous + 1);
+}
+
+// chgalign round 3 item 2 (2026-12-01): the 6 A words go only after a post-start PD verified re-read from the firmware.
+// The session opens at the standard 5000 mA even fully verified; the first word above 5 A is a later step once the re-read
+// (post_start_verified) lands; a re-read gone 0/absent steps the word back to 5000 mA (the renewal clamps to the cap); a
+// genuine 0 above 5 A ends the session auth-lost (Ubuntu: stop above 5 A when verified != 1). Every word's current stays
+// within min(APDO, 6000, 67 W / mV).
+static void authStep() {
+  Bench b;
+  b.c.mca = 1; b.c.fast = 1;
+  b.d.ctrl2_valid = 1; b.d.stat_valid = 1;   // the mca path's live-safety reads
+  b.y.mca_entry = b.y.mca_ready = 1;
+  b.y.buck_icl_set_ma = 1600; b.y.buck_fcc_set_ma = 3000;
+  b.y.buck_readback = 1;
+  b.y.apdo_ma = 6000;
+  b.d.mipps_verified = 1; b.d.source_budget_ma = 6000;
+  b.d.post_start_verified = 0;   // no re-read after the start yet: tonight's clamped start
+  b.run();
+  CHECK(b.until(PIANO_CPS_CC, 40000));
+  for (uint32_t w : b.ppsWords) CHECK((w & 0xffffu) * 50u <= 5000u);   // nothing above the standard budget before the re-read
+  b.d.post_start_verified = 1;   // the fresh re-read answered verified = 1
+  bool six = false;
+  for (int i = 0; i < 600 && !six; i++) {
+    b.tick(100);
+    for (uint32_t w : b.ppsWords) if ((w & 0xffffu) * 50u == 6000u) six = true;
+  }
+  CHECK(six);   // the first step above 5 A came after the re-read
+  CHECK(b.s.req_ma == PIANO_CP_BUDGET_VERIFIED_MA);
+  for (uint32_t w : b.ppsWords) CHECK((w & 0xffffu) * 50u <= 6000u);   // never above min(APDO, 6000, 67 W / mV)
+  b.d.post_start_verified = 0;   // the re-read gone absent (a hiccuped read): the budget is back at the standard
+  bool back = false;
+  for (int i = 0; i < 900 && !back; i++) {
+    b.tick(100);
+    if (!b.ppsWords.empty() && (b.ppsWords.back() & 0xffffu) * 50u == 5000u && b.s.req_ma == PIANO_CP_BUDGET_STANDARD_MA) back = true;
+  }
+  CHECK(back);   // the renewal stepped the word back to 5000 mA instead of letting the 6 A word sit
+  b.d.post_start_verified = 1;
+  bool six2 = false;
+  for (int i = 0; i < 600 && !six2; i++) {
+    b.tick(100);
+    if (!b.ppsWords.empty() && (b.ppsWords.back() & 0xffffu) * 50u == 6000u) six2 = true;
+  }
+  CHECK(six2);
+  b.d.mipps_verified = 0;   // a genuine PD_VERIFIED = 0 above 5 A
+  bool lost = false;
+  for (int i = 0; i < 100 && !lost; i++) {b.tick(100); lost = b.s.exit_reason == PIANO_CPS_EXIT_AUTH_LOST;}
+  CHECK(lost);
+  CHECK(b.s.state != PIANO_CPS_CC);
+  CHECK(b.s.faults_this_attach == 0);   // auth-lost is not a fault exit
+}
+
 static void latch() {
   Bench b;
   for (int n = 0; n < 3; n++) {
@@ -384,8 +493,12 @@ static void budget() {
   // the request's current: the standard budget without MiPPS, the APDO's when below it
   Bench v; v.y.apdo_ma = 6000; v.run(); CHECK(v.until(PIANO_CPS_ENABLING, 15000));
   CHECK(!v.ppsWords.empty() && (v.ppsWords[0] & 0xffffu) * 50u == 5000u);
+  // chgalign B2: the verified budget needs the post-start re-read too; the start word always goes at 5000 mA without it
   Bench w; w.y.apdo_ma = 6000; w.d.mipps_verified = 1; w.d.source_budget_ma = 6000; w.run(); CHECK(w.until(PIANO_CPS_ENABLING, 15000));
-  CHECK(!w.ppsWords.empty() && (w.ppsWords[0] & 0xffffu) * 50u == 6000u);
+  CHECK(!w.ppsWords.empty() && (w.ppsWords[0] & 0xffffu) * 50u == 5000u);
+  Bench r; r.y.apdo_ma = 6000; r.d.mipps_verified = 1; r.d.source_budget_ma = 6000; r.d.post_start_verified = 1;
+  r.run(); CHECK(r.until(PIANO_CPS_ENABLING, 15000));
+  CHECK(!r.ppsWords.empty() && (r.ppsWords[0] & 0xffffu) * 50u == 6000u);
 }
 
 static void qc3() {
@@ -560,6 +673,8 @@ int main() {
   happyPath();
   exits();
   startFailures();
+  chgfastStartFail();
+  authStep();
   latch();
   stuck();
   guardStuck();

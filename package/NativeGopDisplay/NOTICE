@@ -1,0 +1,24 @@
+GopTimedPresent.h adapts NativeTimedPresent.h from GopFramebuffer
+(https://github.com/UniXNU/GopFramebuffer), commit d0848aa9d5eea9fd0796fe976d5f100d8432a98a.
+Copyright (c) 2026, ArmVirtPlatform contributors. All rights reserved.
+BSD-2-Clause-Patent. See LICENSE for the license terms.
+Upstream credits ios-on-switch-lmao (e4b1b529 for the latch-up escape
+and a7bb323b for the period estimator).
+
+NativeGOPWire.h is copied verbatim and NativeGOPPresenter.cpp adapts the hand-off
+from GopFramebuffer (https://github.com/UniXNU/GopFramebuffer), commit
+2bb3503f0d6206a14011abe5104448e82700f19d.
+
+NativeGopDisplay.cpp adapts the IRQ fence wait and timeout fallback from
+UniXNU/GopFramebuffer (https://github.com/UniXNU/GopFramebuffer), commit
+558108cdb290a1dc331b27312b5964eba268bd58, NativeLegacyDisplay.cpp.
+
+NativeGopDisplay.cpp and GopFrameInfo.h adapt legacy frame-info and
+release-buffer notification behavior from GopFramebuffer's NativeLegacyDisplay.cpp
+(https://github.com/UniXNU/GopFramebuffer), commits
+a5bb76c1fe7266ef2230ac96c4e3fd81639445bc and d0848aa9d5eea9fd0796fe976d5f100d8432a98a.
+
+NativeGopDisplay.cpp adapts the console handoff from GopFramebuffer
+(https://github.com/UniXNU/GopFramebuffer), commit e9ed76396ef8e45fcfbbf3d58ed4aa4c6ed1e87c.
+Copyright (c) 2026, ArmVirtPlatform contributors. All rights reserved.
+BSD-2-Clause-Patent. See LICENSE for the license terms.

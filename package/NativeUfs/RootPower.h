@@ -23,6 +23,15 @@
 // clocks on, and nothing here writes GCC, TCSR, the PHY or the PMIC (GccUfs.h). In Hibern8 they stay as UEFI left them
 // (docs/drivers/ufs.md §12.3 lists them).
 
+// UniXNU-piano 2026-11-29 (ufs-ahit): the link recovery (RootRecover.h, included after this file) as seen from a system sleep.
+#if defined(NATIVE_UFS_RECOVER) && NATIVE_UFS_RECOVER
+static bool hostRecoverBusy (void);
+static bool hostRecoverResumeReset (void);
+#else
+static inline bool hostRecoverBusy (void) { return false; }
+static inline bool hostRecoverResumeReset (void) { return false; }
+#endif
+
 enum class UfsPower : uint32_t { On = 0, Suspended = 1, Failed = 2 };
 // Why the last suspend was aborted (2026-11-12, docs/power.md §3.7): native-ufs-suspend-cancel=1 asks the kernel (k27 0064,
 // piano-sleep-cancel=1) to cancel the whole system sleep for the kinds a sleep must not happen in: a power child's veto (the Data
@@ -123,10 +132,11 @@ static void hostHoldSet (bool on)
 // doorbell bit of ours outstanding). Bounded; *waitedMs the time it took.
 static bool hostDrain (uint32_t timeoutMs, uint32_t *waitedMs)
 {
-  const uint32_t all = gSlotCount > 1 ? (1U << (gSlotCount - 1)) - 1 : 1;
   for (uint32_t ms = 0;; ++ms) {
     IOLockLock (gSlotLock);
-    const bool idle = gSlotFree == all && !gSlotWaitHead && !__atomic_load_n (&gOutstanding, __ATOMIC_ACQUIRE);
+    // UniXNU-piano 2026-11-29 (ufs-slots): no pooled slot held (also one above a lowered limit: hostSlotLimitSet), rather than
+    // "every slot free", which a lowered limit never reaches.
+    const bool idle = !gSlotTaken && !gSlotWaitHead && !__atomic_load_n (&gOutstanding, __ATOMIC_ACQUIRE);
     IOLockUnlock (gSlotLock);
     if (idle) { *waitedMs = ms; return true; }
     if (ms >= timeoutMs) { *waitedMs = ms; return false; }
@@ -232,9 +242,9 @@ static bool hostSuspend (void)
     ++gPower.vetoes;
     why = veto;
     kind = UfsAbort::Veto;
-  } else if (!gHost.ready || gHost.poisoned || gHostPanic) {
+  } else if (!gHost.ready || gHost.poisoned || gHostPanic || hostRecoverBusy ()) {
     why = gHost.poisoned ? "the transport is quarantined (an earlier command failed)" : gHostPanic ? "a panic is in progress"
-                                                                                          : "the transport is not up";
+        : hostRecoverBusy () ? "a link recovery is in progress" : "the transport is not up";
   }
   if (why) goto aborted;
   step = "queue hold";
@@ -258,6 +268,9 @@ static bool hostSuspend (void)
   } else {
     gPower.syncUs = 0;
   }
+  // native-ufs-irq: the completion interrupt masked at its source for the sleep (IE 0; the link commands below and the wake's
+  // NOP OUT poll). Nothing without the switch.
+  hostIrqQuiesce (true);
   IOLockLock (gHost.lock);   // one UIC command at a time (native_ufs_dme_get)
   kind = UfsAbort::Link;
   step = "auto-hibernate off";
@@ -308,6 +321,7 @@ relink:
 restoreAhit:
   if (gPower.ahitSaved) hostWrite (0x18, gPower.ahitSaved);
 release:
+  hostIrqQuiesce (false);
   hostHoldSet (false);
 aborted:
   ++gPower.aborts;
@@ -330,14 +344,55 @@ static bool hostResume (void)
   const unsigned number = gPower.suspends;
   const uint64_t t0 = mach_absolute_time ();
   if (!hostLinkRestore (number, "resume")) {
-    hostLinkLost (number, "resume");
-    return false;
+    // ufs-ahit: with recovery armed (mode 2), one host reset before the panic (RootRecover.h).
+    if (!hostRecoverResumeReset ()) {
+      hostLinkLost (number, "resume");
+      return false;
+    }
+    hostPowerLog ("resume %u: the link is back after a host reset (the Hibern8 exits had failed)", number);
   }
   ++gPower.resumes;
   gPower.state = UfsPower::On;
+  // ufs-iacr (RootQueue.h): the wake re-arms the aggregation before the queue is released (a host reset on the way here
+  // cleared it — hostRecoverResumeReset; Hibern8 leaves it alone) and starts its counter empty. Only when it was verified
+  // active at the takeover (gUfsIacrActive): after a fallback the register stays 0 (the boot is in the normal unaggregated
+  // IRQ mode), and IAPWEN is write-only — the read-back verifies IAEN and the parameters only. A word that no longer sticks
+  // falls back for good (gUfsIacrActive false): every entry keeps its I bit, no notice-worthy state changes silently.
+  if (gUfsIacrActive) {
+    hostWrite (0x4c, kUfsIacrWord);
+    if ((read32 (gHost.hc, 0x4c) & (kUtriacrIaen | (kUtriacrCthMask << kUtriacrCthShift) | kUtriacrTmoMask)) != kUfsIacrReadback) {
+      hostWrite (0x4c, 0);
+      gUfsIacrActive = false;
+      hostPowerLog ("resume %u: UTRIACR does not stick after the wake (read-back %08x): aggregation off, normal unaggregated "
+                    "IRQ mode for this boot", number, read32 (gHost.hc, 0x4c));
+    }
+  }
+  hostIrqQuiesce (false);
   hostHoldSet (false);
   hostPowerLog ("resume %u: link out of Hibern8 (TX lane 0 %x -> %x), NOP OUT answered, auto-hibernate %s, queue released (%llu "
                 "commands had waited) in %llu us", number, gPower.txBefore, gPower.txAfter, gPower.ahitSaved ? "on again" : "off",
                 (unsigned long long) (gHoldWaits - gPower.held), (unsigned long long) hostPowerMicros (mach_absolute_time () - t0));
   return true;
+}
+
+// UniXNU-piano (combined13; 819095b9's evidence, now at every boot and without the piano-efi-map-audit argument): where the UFS
+// command lists live. Called by hostBringUp before and after hostStopQueue: the lists the firmware left (UTRLBA/UTMRLBA = 0x50/0x54,
+// 0x70/0x74, their run-stop and doorbell words, the slot counts from CAP, MCQ on or off) so the boot log shows which bus addresses
+// belong to the firmware's UFS driver (a firmware memory region may be released only when no list or buffer is in it). Registers
+// are only read, no descriptor is followed. Nothing here depends on a boot argument.
+static void hostLogInheritedLists (bool takenOver)
+{
+  const auto hc = gHost.hc;
+  const uint32_t cap = read32 (hc, 0x00);
+  if (takenOver) {
+    hostPowerLog ("EFI_MAP_DMA sid=0x60 phase=legacy-transfer-list-stopped transfer_run=0x%x task_run=0x%x", read32 (hc, 0x60), read32 (hc, 0x80));
+    return;
+  }
+  const uint64_t transfer = (uint64_t (read32 (hc, 0x54)) << 32) | read32 (hc, 0x50);
+  const uint64_t task = (uint64_t (read32 (hc, 0x74)) << 32) | read32 (hc, 0x70);
+  const uint32_t mcq = (cap & 0x40000000U) ? read32 (hc, 0x300) & 1 : 0;
+  hostPowerLog ("EFI_MAP_DMA sid=0x60 phase=before-takeover mcq=%u transfer_iova=0x%llx transfer_slots=%u transfer_run=0x%x transfer_doorbell=0x%x "
+                "task_iova=0x%llx task_slots=%u task_run=0x%x task_doorbell=0x%x",
+                mcq, (unsigned long long) transfer, (cap & 0x1f) + 1, read32 (hc, 0x60), read32 (hc, 0x58),
+                (unsigned long long) task, ((cap >> 16) & 7) + 1, read32 (hc, 0x80), read32 (hc, 0x78));
 }

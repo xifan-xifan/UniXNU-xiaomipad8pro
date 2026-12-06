@@ -167,8 +167,11 @@ class NativeAdrenoUserClient final {
      * owns range 0). Before either, queue_base_ is only the default 0, which a scoped client may own, so a check of "this client's own
      * range" would test someone else's jobs. */
     bool scoped_=false,used_=false;
+    bool abi_extensions_=false;
+    NativeAdrenoAbiPriority priority_{1,3};
     NativeAdrenoSubmitBuffer submit_buffers_[NativeAdrenoAbiMaxBuffers]{};   /* submit()'s list: too large for the kernel stack */
     NativeAdrenoAbiSubmit submit_request_{};   /* the submit request as copied in, for the same reason */
+    IOReturn submitManifest(const void *,NativeAdrenoAbiSubmitReply *,const NativeAdrenoRingClock *);
     uint32_t retry_fence_=0;   /* after a submit answered NativeAdrenoSubmitRetry: the fence to sleep on */
     uint64_t window_start_=0,window_bytes_=0,window_peak_=0;
     uint64_t object_limit_=0;   /* UniXNU-piano (gpu/slots2): setObjectLimit's per-object cap below the window (0: none) */
@@ -225,6 +228,8 @@ public:
      * first refusal, but every other object is still freed: one refusal no longer keeps every later object of the connection for
      * the rest of the boot. A refused wait frees nothing; nothing is forced. */
     IOReturn releaseAll(const NativeAdrenoRingClock *,uint32_t timeout_us);
+    uint32_t context() const {return context_;}
+    bool cancelJobs() {return open_ && submit_->cancelContext(context_);}
     /* Backing object of a token returned by cpuMap while its lease is held (clientMemoryForType); null otherwise. */
     NativeAdrenoMemory *memoryForToken(uint32_t token);
     /* CPU mappings of the BO of this token that BoCpuMap handed out and BoCpuUnmap has not given back; 0 for no such BO. */
@@ -262,6 +267,11 @@ public:
 #else
     uint64_t maxObjectBytes() const {return UINT64_C(1)<<NativeAdrenoAbiMaxBoBytesShift;}
 #endif
+    /* Set at connection mount, before the connection starts serving requests. */
+    void enableAbiExtensions(bool enabled) {abi_extensions_=enabled;}
+    static bool isAbiExtension(uint32_t method) {return method>=NativeAdrenoMethodSetPriority && method<=NativeAdrenoMethodGetSurfaceGen;}
+    static bool isSubmit(uint32_t method) {return method==NativeAdrenoMethodSubmit || method==NativeAdrenoMethodSubmitManifest;}
+    NativeAdrenoAbiPriority priority() const {return priority_;}
     IOReturn query(NativeAdrenoAbiParams *);
     /* clock (dispatch's; optional): the contiguous backoff's time and the zero fill's. Without one nothing is remembered or timed. */
     IOReturn allocBo(const NativeAdrenoAbiBoAlloc *,NativeAdrenoAbiBoAllocReply *,const NativeAdrenoRingClock *clock=nullptr);

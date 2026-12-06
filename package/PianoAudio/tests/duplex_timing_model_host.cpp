@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Build: clang++ -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -x c++ duplex_timing_model_host.cpp -x c ../AudioLive.c ../AudioSpkProt.c ../AudioSession.c ../AudioAmps.c ../Fs19xx.c ../AudioSha256.c ../AudioSequence.c ../PianoAudioReach.c ../PianoGpr.c ../AudioSafety.c ../AudioDspLink.c ../../PianoPower/QcomGlink.c -lm -o /tmp/duplex_timing_model_host && /tmp/duplex_timing_model_host
 // Offline Goal 6/7 regression test. Active duplex tablet qualification is HOLD.
 // AudioTiming, AudioLive, AudioSpkProt, FS19xx and QcomGlink supply the real
@@ -88,7 +88,7 @@ void read_mic(uint64_t frame, bool)
 {
     const auto size = piano_audio_timing_profile(PIANO_AUDIO_TIMING_LEGACY)->ringFrames;
     int16_t in[kHalFrames]{}, from_ring[kHalFrames];
-    const uint32_t received = audio_live_capture(&sh, in, kHalFrames);
+    const uint32_t received = audio_live_capture(&sh, in, kHalFrames, 1);
     piano_audio_copy_to_ring(mic_hal, size, frame, in, kHalFrames, 1);
     piano_audio_copy_from_ring(from_ring, mic_hal, size, frame, kHalFrames, 1);
     if (!duplex.watch_input) return;

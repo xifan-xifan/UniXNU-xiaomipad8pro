@@ -49,13 +49,21 @@ GEN8="Adreno830Status Adreno830Start A830Smmu A830GmuFirmware A830Gmu A830Votes 
 SRC=()
 for s in $INHERITED $GEN8; do SRC+=("$A/$s.cpp"); done
 SRC+=("$A"/platform/sm8750/Sm8750{GpuPower,Rpmh,Scm,SocInfo,AossQmp,Llcc,Tsens}.c "$K/AdrenoPM4/AdrenoPM4.c" "$K"/ArmSmmu4K/ArmSmmu4K*.c)
-SRC+=("$B/PianoA830.cpp" "$B/PianoA830Board.cpp" "$B/PianoA830Survey.cpp" "$D/tooling/k27/NativeKextGlue.cpp")
+SRC+=("$B/PianoA830.cpp" "$B/PianoA830Board.cpp" "$B/PianoA830Survey.cpp" "$B/PianoRscIrq.cpp" "$D/tooling/k27/NativeKextGlue.cpp")
 [ -f "$O/gen/PianoA830Firmware.c" ] && SRC+=("$O/gen/PianoA830Firmware.c")
 rm -rf "$O/obj"
 python3 "$D/tooling/k27/build-native-kext.py" PianoA830 "${SRC[@]}" -I "$A" -I "$A/platform/sm8750" -I "$K/ArmSmmu4K" -I "$K/AdrenoPM4" \
-  -I "$B" -I "$O/gen" -I "$GFX" -D ADRENO830_MACOS --obj "${K27_OBJ:-k27-native-obj}" --out "$O/obj"
+  -I "$B" -I "$O/gen" -I "$GFX" -I "$D/package/include" -D ADRENO830_MACOS --obj "${K27_OBJ:-k27-native-obj}" --out "$O/obj"
 rm -f "$O"/*.o
-python3 "$D/tooling/k27/coalesce-weak.py" "$O/obj/objects.json" "$O"
-python3 "$D/tooling/k27/check-kext-imports.py" "$O/objects.json" "${K27_KERNEL:-$K27/out/k27/kernel-k27-0059-native.macho}"
+# The k27 kernel exports armcpu_spi_attach/armcpu_spi_count (docs/power-irq.md §2.1), but with one definition per symbol the
+# coalescer keeps A830Irq.cpp's weak defaults and the KC's native linker binds kArmCpu to them (the fence line INTID 332 then
+# never attaches): externalize the two so kc-build.py resolve_native() takes the kernel's symbols. disable/enable have no k27
+# export and keep the weak refusing defaults; check-kext-imports.py below gates the two new imports against the kernel.
+# The same rule applies to the display hand-off, which NativeGopDisplay exports.
+python3 "$D/tooling/k27/coalesce-weak.py" "$O/obj/objects.json" "$O" --externalize armcpu_spi_attach --externalize armcpu_spi_count \
+  --externalize native_gop_handoff_call --externalize native_gop_handoff_memory --externalize native_gop_handoff_closed
+python3 "$D/tooling/k27/check-kext-imports.py" "$O/objects.json" "${K27_KERNEL:-$K27/out/k27/kernel-k27-0059-native.macho}" \
+  --library-prefix _native_gop_handoff_call --library-prefix _native_gop_handoff_memory --library-prefix _native_gop_handoff_closed \
+  --library-prefix __ZNK9IOSurface13getUnlockSeedEv --library-prefix __ZNK9IOSurface19getMemoryDescriptorEv
 sed "s#@OUT@#$D/out#" "$D/tooling/k27/kext/PianoA830.json" > "$D/out/k27/kext/PianoA830.json"
 echo "$D/out/k27/kext/PianoA830.json"

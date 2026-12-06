@@ -6,12 +6,14 @@
  * software watchdog (500 ms / 2 s) escalates a stalled ring through A830Irq and stays quiet while anything moves; recovery
  * completes every waiter; retirement is kicked while 332 is off. The queue meter (4.13.5): stamps, depth, the period's values,
  * missed stamps, skips, who measures, and racing accountants. */
+#include "../A830Emergency.h"
 #include "A830FakeGpu.h"
 #include "A830Fence.h"
 #include "A830HostSched.h"
 #include "A830Irq.h"
 #include "Adreno830Status.h"
 #include "NativeAdrenoRing.h"
+#include "../../../include/PianoDisplayProducer.h"
 #include <atomic>
 #include <chrono>
 #include <random>
@@ -34,7 +36,7 @@ struct Rig {
 };
 
 Rig *previous;
-Rig *fresh(bool with_irq=true,uint32_t period_ms=0,uint32_t hang_ms=0,uint32_t slice_ms=0,uint32_t initial_fence=0)
+Rig *fresh(bool with_irq=true,uint32_t period_ms=0,uint32_t hang_ms=0,uint32_t slice_ms=0,uint32_t initial_fence=0,bool watchdog_bv=false)
 {
     /* the previous case's ring may still look busy: its watchdog must not fire into this case */
     if(previous)previous->fence.stopWatchdog();
@@ -50,7 +52,7 @@ Rig *fresh(bool with_irq=true,uint32_t period_ms=0,uint32_t hang_ms=0,uint32_t s
     rig->memptrs[1]=initial_fence;
     fc.memptrs=rig->memptrs;fc.irq=with_irq?&rig->irq:nullptr;
     fc.watchdog_period_ms=period_ms?period_ms:3600000;fc.hang_ms=hang_ms?hang_ms:3600000;
-    fc.slice_ms=slice_ms;
+    fc.slice_ms=slice_ms;fc.watchdog_bv=watchdog_bv;
     previous=rig;
     EXPECT(rig->fence.start(fc)==kIOReturnSuccess);
     EXPECT(rig->fence.start(fc)==kIOReturnBusy);
@@ -58,7 +60,7 @@ Rig *fresh(bool with_irq=true,uint32_t period_ms=0,uint32_t hang_ms=0,uint32_t s
         A830IrqConfig config{};
         config.gpu=rig->gpu.mmio();config.fence=&rig->fence;
         config.hooks.cookie=&sink;
-        config.hooks.deviceLost=[](void *c,const A830FaultReport *r) {Sink *s=static_cast<Sink *>(c);++s->lost;s->report=*r;};
+        config.hooks.reportFault=[](void *c,const A830FaultReport *r) {Sink *s=static_cast<Sink *>(c);++s->lost;s->report=*r;};
         config.hooks.retire=[](void *c,uint32_t) {++static_cast<Sink *>(c)->retires;};
         EXPECT(rig->irq.start(config)==kIOReturnSuccess);
         EXPECT(rig->irq.attach(A830_IRQ_GPU)==kIOReturnSuccess);
@@ -181,6 +183,72 @@ void pollingWithoutInterrupt()
     EXPECT(s.late && s.slices>=3 && s.blocks==s.slices && !s.woken);
 }
 
+void displayWatch()
+{
+    using pianodisplay::FenceWake;
+    constexpr uint64_t guard=2000000000ull;
+    Rig *rig=fresh(true,0,0,0,UINT32_MAX-3);
+    auto &fence=rig->fence;
+    auto waitArmed=[&] {
+        for(unsigned i=0;i<5000 && !a830HostWaiting(fence.displayWatchEvent());++i)
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        EXPECT(a830HostWaiting(fence.displayWatchEvent())==1);
+    };
+    FenceWake wake=FenceWake::Slice;
+    EXPECT(fence.watchDisplay(UINT32_MAX-3,guard,&wake)==kIOReturnSuccess && wake==FenceWake::Ready);
+    IOReturn result=kIOReturnNotReady;
+    std::thread waiter([&] {result=fence.watchDisplay(1,guard,&wake);});
+    waitArmed();
+    EXPECT(fence.watchDisplay(2,guard)==kIOReturnBusy);
+    complete(rig,UINT32_MAX);
+    EXPECT(a830HostWaiting(fence.displayWatchEvent())==1);  /* an earlier IRQ leaves the watch armed */
+    complete(rig,1);
+    waiter.join();
+    /* Retirement can also win the recheck after arming and before the thread blocks. */
+    EXPECT(result==kIOReturnSuccess && wake!=FenceWake::Slice && !a830HostWaiting(fence.displayWatchEvent()));
+
+    EXPECT(fence.watchDisplay(2,1000000)==kIOReturnTimeout);
+    waiter=std::thread([&] {result=fence.watchDisplay(2,guard);});
+    waitArmed();
+    fence.forceComplete(2);
+    waiter.join();
+    EXPECT(result==kIOReturnSuccess);
+
+    waiter=std::thread([&] {result=fence.watchDisplay(3,guard);});
+    waitArmed();
+    fence.markLost();
+    waiter.join();
+    EXPECT(result==kA830NotResponding);
+    fence.clearLost();
+    waiter=std::thread([&] {result=fence.watchDisplay(3,guard);});
+    waitArmed();
+    a830HostAbort(waiter.get_id());
+    waiter.join();
+    EXPECT(result==kIOReturnUnsupported);
+
+    constexpr uint32_t rounds=1024;
+    std::atomic<uint32_t> next{0};
+    std::thread gpu([&] {
+        for(uint32_t i=1;i<=rounds;++i) {
+            while(next.load(std::memory_order_acquire)<i)std::this_thread::yield();
+            complete(rig,i+2);
+        }
+    });
+    unsigned failed=0;
+    for(uint32_t i=1;i<=rounds;++i) {
+        next.store(i,std::memory_order_release);
+        const auto watched=fence.watchDisplay(i+2,guard);
+        if(watched!=kIOReturnSuccess && ++failed==1)
+            std::fprintf(stderr,"display watch race: round=%u observed=%u status=%#x lost=%u irqOff=%u polled=%u\n",
+                         i,fence.completed(),unsigned(watched),fence.lost(),rig->irq.off(),rig->irq.polled());
+    }
+    gpu.join();
+    EXPECT(!failed);
+    rig=fresh(false);
+    EXPECT(rig->fence.watchDisplay(1,guard)==kIOReturnUnsupported);
+    std::puts("PASS: display watch covers fence wrap, early IRQs, race, busy, timeouts, recovery, interruption and polling fallback");
+}
+
 void interruptedReturnsTimeout()
 {
     Rig *rig=fresh();
@@ -254,7 +322,11 @@ void watchdogHang()
     a830HostManualCalls(true);
     Rig *rig=fresh(true,500,2000);
     rig->memptrs[1]=9;
-    rig->fence.submitted(10);
+    rig->fence.submitted(11); // 10 is the culprit, 11 is an innocent frame
+    volatile uint32_t recovering=0;
+    std::atomic<IOReturn> waited{kIOReturnIOError};
+    std::thread innocent([&] {waited=rig->fence.waitNs(11,UINT64_MAX,nullptr,nullptr,&recovering);});
+    waitUntilBlocked(rig->fence);
     EXPECT(rig->fence.inFlight() && rig->fence.watchdogStats().armed==1);
     rig->gpu.set(A8XX_CP_RB_RPTR,0x30);
     rig->gpu.setPipe(A8XX_PIPE_BR,A8XX_CP_IB1_BASE,0x21000000);rig->gpu.setPipe(A8XX_PIPE_BR,A8XX_CP_IB1_REM_SIZE,12);
@@ -264,9 +336,48 @@ void watchdogHang()
     EXPECT(rig->fence.watchdogStats().stalled_ms==1500);
     EXPECT(a830HostRunCalls(true)>=1);
     EXPECT(sink.lost==1 && sink.report.kind==A830IrqFaultWatchdog && sink.report.reason==A830ReasonHang && sink.report.detail==2000);
-    EXPECT(sink.report.rptr==0x30 && sink.report.ib1_base==0x21000000 && sink.report.ib1_rem==12 && sink.report.submitted==10);
+    EXPECT(sink.report.rptr==0x30 && sink.report.ib1_base==0x21000000 && sink.report.ib1_rem==12 && sink.report.submitted==11);
     EXPECT(rig->fence.watchdogStats().hangs==1 && adreno830_status.hangs==1);
     EXPECT(rig->gpu.apertureNow()==0 && a830HostRunCalls(true)==0);   /* not re-armed after a hang */
+    EXPECT(!rig->fence.lost());
+    __atomic_store_n(&recovering,1u,__ATOMIC_RELEASE);
+    rig->fence.wakeAll();
+    innocent.join();
+    EXPECT(waited==kIOReturnTimeout);
+    rig->fence.forceComplete(10);
+    EXPECT(rig->fence.waitNs(11,0,nullptr,nullptr,&recovering)==kIOReturnTimeout);
+    __atomic_store_n(&recovering,0u,__ATOMIC_RELEASE);
+    complete(rig,11);
+    EXPECT(rig->fence.waitNs(11,0,nullptr,nullptr,&recovering)==kIOReturnSuccess);
+    a830HostManualCalls(false);
+}
+
+void watchdogShutdown()
+{
+    a830HostManualCalls(true);
+    Rig *rig=fresh(true,500,2000);
+    rig->fence.submitted(10);
+    EXPECT(rig->fence.inFlight() && rig->fence.watchdogStats().armed==1);
+    unsigned owner=PH_IDLE;
+    EXPECT(piano_halt_try_claim(&owner,PH_ORDERLY));
+    rig->fence.shutdownWatchdog();
+    rig->fence.startWatchdog();  // a late wake or completed recovery
+    rig->fence.submitted(11);
+    rig->fence.watchdogTick();   // callback already dequeued at entry
+    unsigned veto=0,writes=0,calls=0;
+    EXPECT(!a830Emergency(A830ExitOrigin::StrictOffFailed,[&](unsigned who){return piano_halt_try_claim(&owner,who);},
+                          [&](unsigned e){veto=e;},[&](unsigned){++writes;},[&](unsigned){++calls;}));
+    EXPECT(veto==PH_GPU_VETO+unsigned(A830ExitOrigin::StrictOffFailed) && writes==0 && calls==0);
+    // Outside shutdown the same gate stamps each instruction before issuing it.
+    owner=PH_IDLE;
+    unsigned seq[5]={}, n=0;
+    EXPECT(a830Emergency(A830ExitOrigin::Raw105,[&](unsigned who){return piano_halt_try_claim(&owner,who);},
+                         [&](unsigned){++veto;},[&](unsigned site){seq[n++]=site;},
+                         [&](unsigned fn){seq[n++]=fn;}));
+    EXPECT(n==5 && seq[0]==PR_GPU_OFF+1 && seq[1]==0x84000008u && seq[2]==PR_GPU_RESET+1 &&
+           seq[3]==0x84000009u && seq[4]==PR_NONE && !piano_halt_try_claim(&owner,PH_ORDERLY));
+
+    EXPECT(rig->fence.inFlight() && a830HostRunCalls(true)==0 && rig->fence.watchdogStats().hangs==0);
     a830HostManualCalls(false);
 }
 
@@ -298,6 +409,33 @@ void watchdogProgress()
     rig->fence.startWatchdog();
     EXPECT(a830HostRunCalls(true)==1 && sink.lost==0);
     rig->fence.stopWatchdog();   /* this ring stays busy: keep its watchdog out of the next cases */
+    a830HostManualCalls(false);
+}
+
+void watchdogBvProgress()
+{
+    a830HostManualCalls(true);
+    for(const bool enabled:{false,true}) {
+        Rig *rig=fresh(true,500,2000,0,20,enabled);
+        rig->fence.submitted(21);
+        rig->gpu.startLog();
+        EXPECT(a830HostRunCalls(true)==1 && !sink.lost);
+        bool sampledBv=false;
+        for(const auto &op:rig->gpu.stopLog())
+            if(!op.write && op.dword==A8XX_CP_RB_RPTR_BV)sampledBv=true;
+        EXPECT(sampledBv==enabled && !rig->gpu.apertureNow());
+        for(unsigned i=0;i<8 && !sink.lost;++i) {
+            /* A steady BR and RPTR can hide progress within one BV IB. */
+            rig->gpu.setPipe(A8XX_PIPE_BV,A8XX_CP_IB2_REM_SIZE,1000-i);
+            EXPECT(a830HostRunCalls(true)==1);
+        }
+        EXPECT(sink.lost==unsigned(!enabled));
+        if(enabled) {
+            EXPECT(!rig->fence.watchdogStats().stalled_ms && !rig->gpu.apertureNow());
+            for(unsigned i=0;i<4;++i)EXPECT(a830HostRunCalls(true)==1 && sink.lost==unsigned(i==3));
+        }
+        EXPECT(sink.report.kind==A830IrqFaultWatchdog && rig->fence.watchdogStats().hangs==1);
+    }
     a830HostManualCalls(false);
 }
 
@@ -717,6 +855,40 @@ void retireKickWhileIrqOff()
     EXPECT(sink.retires==1 && !rig->fence.retirePending());
     a830HostManualCalls(false);
 }
+
+/* gpu-gap A (machdep.piano_gpu_fence_event, 20261130-ui-perf/ANALYSIS.md): off, a completion wakes the waiter and no poll
+ * step runs (today's behaviour); on, the same wakeup still ends the wait, and a completion the interrupt missed is found
+ * within 1 ms poll slices instead of at the end of the 16 ms safety one (a missed wakeup costs today's behaviour at most).
+ * The A/B's counters (Adreno830Status.h): the wait the wakeup ended went to event_wakes, the wait only its slices advanced
+ * to slice_wakes, the longest wait to wait_max_us. */
+void eventSliceAndCounters()
+{
+    EXPECT(__atomic_load_n(&adreno830_fence_event,__ATOMIC_RELAXED)==0);   /* the boot default */
+    Rig *rig=fresh(true,0,0,16000);   /* the 16 ms safety slice of today, as with 332 on */
+    std::thread complete0([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        complete(rig,1);   /* the interrupt wakes the waiter */
+    });
+    A830WaitStats s{};
+    EXPECT(rig->fence.waitNs(1,1000000000ull,&s)==kIOReturnSuccess);
+    complete0.join();
+    EXPECT(s.woken>=1 && !s.slices);
+    EXPECT(adreno830_gap_event_wakes>=1);
+    const uint64_t max_before=adreno830_gap_wait_max_us;
+    EXPECT(max_before>=2000);   /* the ~2 ms wait is the longest so far */
+    __atomic_store_n(&adreno830_fence_event,1u,__ATOMIC_RELAXED);
+    rig=fresh(true,0,0,16000);
+    std::thread complete1([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        __atomic_store_n(&rig->memptrs[1],3u,__ATOMIC_RELEASE);   /* no interrupt: the 1 ms slice has to find it */
+    });
+    s={};
+    EXPECT(rig->fence.waitNs(3,1000000000ull,&s)==kIOReturnSuccess);
+    complete1.join();
+    EXPECT(s.slices>=4 && !s.woken);   /* poll-slice fallbacks, not one 16 ms safety slice */
+    EXPECT(adreno830_gap_slice_wakes>=1 && adreno830_gap_wait_max_us>=5000);
+    __atomic_store_n(&adreno830_fence_event,0u,__ATOMIC_RELAXED);
+}
 }
 
 int main()
@@ -726,14 +898,18 @@ int main()
     noMmioWhileWaiting();
     lateWithoutInterrupt();
     pollingWithoutInterrupt();
+    displayWatch();
     interruptedReturnsTimeout();
     closingAndLost();
     recoveryCompletesWaiters();
     watchdogHang();
+    watchdogShutdown();
     watchdogProgress();
+    watchdogBvProgress();
     watchdogWithoutIrq();
     watchdogThreaded();
     retireKickWhileIrqOff();
+    eventSliceAndCounters();
     queueMeter();
     queueRacing();
     retirementWrap();

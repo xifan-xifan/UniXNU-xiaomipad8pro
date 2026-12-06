@@ -11,17 +11,33 @@
 #                K27_OBJ (default k27-native-obj), K27_KERNEL (for the import check)
 set -euo pipefail
 D=$(cd "$(dirname "$0")/../.." && pwd)
-. "$D/tooling/k27/k27-tree.sh"; K=$PIANO_K27_TREE
-HID=$K/out/x12377/inc-hid NET=$K/out/x12377/inc-net-piano
+. "$D/tooling/k27/kext-inputs.sh" headers; K=$K27_KEXT_TREE
+HID=$K27_HEADER_ROOT/inc-hid NET=$K27_HEADER_ROOT/inc-net-piano
 [ -f "$HID/IOKit/hid/IOHIDDevice.h" ] || { echo "Error: no IOKit/hid headers at $HID" >&2; exit 1; }
 [ -f "$NET/IOKit/network/IOEthernetController.h" ] || { echo "Error: no IOKit/network headers at $NET" >&2; exit 1; }
 "$D/package/common/tests/run.sh"      # PianoIrq.h: the interrupt helpers' facts and state machines
 "$D/package/PianoDwc3/tests/run.sh"   # host tests: gadget core (+ NCM), NTB16, TX FIFO plan, SMMU planner, input parser, wait tiers
 python3 "$D/tooling/k27/build-native-kext.py" PianoDwc3 "$D/package/PianoDwc3/PianoDwc3.cpp" "$D/package/PianoDwc3/PianoUsbNet.cpp" \
+  "$D/package/PianoDwc3/UsbIdentity.cpp" \
   "$D/tooling/k27/NativeKextGlue.cpp" \
   -I "$D/package/PianoDwc3" -I "$D/package/PianoKeyboard" -I "$D/package/PianoBacklight" -I "$D/package/PianoBluetooth" -I "$D/package/PianoPower" \
-  -I "$HID" -I "$NET" -I "$K/out/x12377/inc-gfx" -I "$K/out/x12377/storage-abi/include" \
+  -I "$HID" -I "$NET" -I "$K27_HEADER_ROOT/inc-gfx" -I "$K27_HEADER_ROOT/storage-abi/include" \
   -D U:TARGET_OS_OSX -D TARGET_OS_OSX=1 --obj "${K27_OBJ:-k27-native-obj}"
+# The unit identity's storage is UsbIdentity.cpp's, one external definition (its comment): the kernel recipe's -fapple-kext makes
+# an inline function's static TU-local, and 6f0b5a8e's header-only static split the kext — PianoDwc3.o took the per-unit serial
+# (the ADT read mutates it) while PianoUsbNet.o constant-folded the legacy MAC into getHardwareAddress (pad1, 2026-12-02: serial
+# PIANO0A0B00C3 beside IOMACAddress 02:50:49:41:4e:02). Gate: the old TU-local static back in no object, exactly one UsbIdentity.o,
+# and PianoUsbNet.o calling the identity externally (a folded constant would drop the reference).
+for o in "$D/out/native-kexts/PianoDwc3"/*.o; do
+  case ${o##*/} in UsbIdentity.o) continue ;; esac
+  if nm "$o" 2> /dev/null | grep -q "unitIdentityMutableEvE"; then
+    echo "Error: ${o##*/} holds a TU-local unit identity static (UsbIdentity.cpp must own the storage)" >&2; exit 1
+  fi
+done
+nm "$D/out/native-kexts/PianoDwc3/UsbIdentity.o" 2> /dev/null | grep -q "T __ZN8pianousb19unitIdentityMutableEv" ||
+  { echo "Error: UsbIdentity.o does not define pianousb::unitIdentityMutable()" >&2; exit 1; }
+nm "$D/out/native-kexts/PianoDwc3/PianoUsbNet.o" 2> /dev/null | grep -q "U __ZN8pianousb19unitIdentityMutableEv" ||
+  { echo "Error: PianoUsbNet.o does not call the unit identity (a folded constant? UsbDescriptors.h changed?)" >&2; exit 1; }
 KERNEL=${K27_KERNEL:-$K/out/k27/kernel-k27-0059-native.macho}
 # IOHIDDevice's and IONetworkingFamily's symbols come from IOHIDFamily and IONetworkingFamily (libraries of the descriptor), PianoA830's
 # lock words from PianoA830 (a library too), resolved by the KC link.
@@ -34,16 +50,32 @@ KERNEL=${K27_KERNEL:-$K/out/k27/kernel-k27-0059-native.macho}
   --library-prefix _sm8750_gcc_vote_owner --library-prefix _sm8750_rpmh_drv2_owner --library-prefix _piano_spmi_words | cut -c1-160
 # The KC builder checks one vtable per descriptor ("vtable": PianoUsbHID's, at every link). The descriptor's "extra_vtables"
 # (PianoUsbNet against IOEthernetController) are checked here, each by a link of PianoDwc3 with its library PianoA830 (a few seconds)
-# into out/k27/kext-check, removed again; a problem slot fails the build. Skipped without the kernel or the KC base, and (with a note)
-# without PianoA830's objects (tooling/k27/build-native-piano-a830.sh; tooling/k27/build-native-image.sh builds them first).
+# into out/k27/kext-check, removed again; a problem slot fails the build. Skipped without the kernel, KC base or library objects.
 A830=$D/out/k27/kext/PianoA830.json
-if [ -f "$KERNEL" ] && [ -f "${KC_BASE:-$K/out/kc/kc27.bin}" ] && [ ! -f "$D/out/native-kexts/PianoA830/objects.json" ]; then
-  echo "extra vtable check skipped: no PianoA830 objects yet (its library; tooling/k27/build-native-piano-a830.sh)" >&2
+GOP=$D/out/k27/kext/NativeGopDisplay.json
+if [ "${PIANO_STOP_AFTER:-}" = kexts ]; then
+  echo "extra vtable link skipped for object-only build" >&2
+elif [ -f "$KERNEL" ] && [ -f "${KC_BASE:-$K/out/kc/kc27.bin}" ] &&
+     { [ ! -f "$D/out/native-kexts/PianoA830/objects.json" ] || [ ! -f "$D/out/native-kexts/NativeGopDisplay/objects.json" ]; }; then
+  echo "extra vtable check skipped: need PianoA830 and NativeGopDisplay objects" >&2
 elif [ -f "$KERNEL" ] && [ -f "${KC_BASE:-$K/out/kc/kc27.bin}" ]; then
   mkdir -p "$D/out/k27/kext"
   sed "s#@OUT@#$D/out#" "$D/tooling/k27/kext/PianoA830.json" > "$A830"
+  sed "s#@OUT@#$D/out#" "$D/tooling/k27/kext/NativeGopDisplay.json" > "$GOP"
   C=$D/out/k27/kext-check
   mkdir -p "$C"
+  # The mini-link keeps every stock kext the keep list pulls in. Since a83a3fc8 keep AppleCredentialManager,
+  # that closure includes AppleSEPManager, whose chained pointer to _gIOPlatformRootUnmountActionKey cannot
+  # resolve (the k273 kernel does not export it: "no unique kernel symbol"). The real link drops AppleSEPManager
+  # (ARMPlatformStandIn's stands_in_for): give the mini-link the same stand-in, so the closure matches. Built
+  # before this kext (configs/k27-native-kexts.txt order); its absence would fail the link as before.
+  STANDIN=""
+  if [ -f "$D/out/native-kexts/ARMPlatformStandIn/objects.json" ]; then
+    sed "s#@OUT@#$D/out#" "$D/tooling/k27/kext/ARMPlatformStandIn.json" > "$C/ARMPlatformStandIn.json"
+    STANDIN="$C/ARMPlatformStandIn.json"
+  else
+    echo "extra vtable check without ARMPlatformStandIn (no objects yet: the keep closure may pull AppleSEPManager)" >&2
+  fi
   for cls in $(python3 - "$D" "$C" <<'EOF'
 import json, sys
 from pathlib import Path
@@ -54,7 +86,7 @@ for extra in spec.get('extra_vtables', []):
     print(extra['class'])
 EOF
   ); do
-    NATIVE="$A830 $C/PianoDwc3-$cls.json" "$D/tooling/kc/build-kc-k27.sh" "$KERNEL" "$C/kc-$cls.bin" > "$C/kc-$cls.out" 2>&1 || { tail -5 "$C/kc-$cls.out"; exit 1; }
+    NATIVE="$STANDIN $GOP $A830 $C/PianoDwc3-$cls.json" "$D/tooling/kc/build-kc-k27.sh" "$KERNEL" "$C/kc-$cls.bin" > "$C/kc-$cls.out" 2>&1 || { tail -5 "$C/kc-$cls.out"; exit 1; }
     line=$(grep -h "vtable check $cls vs" "$C/kc-$cls.log" "$C/kc-$cls.out" | head -1)
     rm -f "$C/kc-$cls.bin" "$C/kc-$cls.nm"
     echo "${line:-vtable check $cls: no result}"

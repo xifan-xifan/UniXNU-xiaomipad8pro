@@ -76,6 +76,9 @@ supplicant 的重开会话（`d2a1aaf2`）不在这发里：装机 Data 是 flat
 
 # Artifacts of slice 1 (2026-11-10)
 
+> Historical record of the first native slice (2026-11-10), together with `logs/`. These hashes do not describe any current
+> build or release; releases list their own checksums.
+
 Built on the Mac by `tooling/build-slice1.sh` (SIGN=1) at ~19:56 SGT from the pins of `unixnu.lock`; files under `out/`
 (ignored by git). Status of every image: **OFFLINE_CANDIDATE_NOT_DEVICE_TESTED**, `fastboot boot` only, never flash.
 Verification logs: `logs/bootimg/verify-*.log` (all PASS, 0 failures).

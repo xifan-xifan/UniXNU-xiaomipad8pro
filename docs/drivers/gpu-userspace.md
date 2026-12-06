@@ -113,6 +113,16 @@ ABI: `NativeAdrenoABI.h` from `package/PianoA830/` when the kernel side has it, 
 lacks, `NativeAdrenoParamsOwnedCoherent` (Adreno740's v2 flag for IO-coherent BOs, value 2), added by
 `tooling/metal/turnip-a830/NativeAdrenoABICompat.h`. Adreno830 never sets it, so CPU views of BOs stay write-combined.
 
+Turnip uses selectors 1–16 with either setting of `piano-gpu-abi-ext`. The optional NativeMetal extension uses the same `0x4147`
+client and NTNL tunnel. Check Query flags `0x08` and `0x10` for the fixed manifest and its tagged-entry/surface-generation support.
+Each Method 19 request has room for 128 IBs. Split a larger workload and use the returned fences to chain requests. See the
+[PianoA830 ABI](gpu.md#5-iokit-family--abi) for the wire records and the A830's FIFO and cache behavior.
+
+NativeMetal's XNU backend at `b17c4b7` accepts A740 and A750 chip IDs. A830 needs its own chip support and Gen8 command emission.
+The backend can fall back from variable-length Method 21 to fixed Method 19 and from the shared `STAT` page to fence calls.
+PianoA830 uses its existing cache maintenance for both plain and manifest submissions. The type-0 OpenGL drawable broker is a
+separate client contract.
+
 ### 2. Build, check, stage
 
 ```sh
@@ -180,6 +190,10 @@ Read from Turnip's darwin backend, the plugin and the frontend. The hostsim alre
    - Turnip finds it with `IOServiceMatching("AGXAccelerator")`, because the plugin sets `TU_DARWIN_SERVICE=AGXAccelerator`.
    - Its personality carries `MetalPluginName = NativeAdrenoMetal` and `MetalPluginClassName = NativeAdrenoMetalDevice`, as the VM-era GPU
      kext's descriptor does (`IOMatchCategory IOAccelerator`, vtable check against IOAccelerator's 272 slots).
+   - Beside the Metal pair it carries `IOGLBundleName = AppleMetalOpenGLRenderer` and `IOGLESBundleName = AppleMetalGLRenderer`
+     (the 70dd32ea re-land, K15/K18): CGL's renderer discovery (libGFXShared) skips accelerators without `IOGLBundleName`, so
+     without it there are zero GL renderers and VLC's `caopengllayer` / mpv's `vo=gpu` cannot make a context. `piano-gpu-gl=0`
+     (default 1) is the A/B switch that removes the pair again in `AGXAccelerator::start`.
    - It is registered only when the GPU is up: before then, WindowServer must find no accelerator, or a software one.
    - Only one accelerator may be in the KC.
 2. **Connections.** `newUserClient` with type **0x4147** gives one NativeAdreno client, whose user client class is
@@ -308,7 +322,7 @@ To switch the plugin's ICD for a CPU fallback:
 
 - Mesa: MIT.
 - Adreno830, ArmSmmu4K, AdrenoPM4 and AdrenoMetal: MIT.
-- The plugin (`NativeAdrenoMetalPlugin.mm`): BSD-2-Clause-Patent.
+- The plugin (`NativeAdrenoMetalPlugin.mm`): GPL-2.0-or-later (the macOS-DroidVM-derived Metal plugin).
 - The bridge: metal2vulkan, GPL-2.0-or-later OR LGPL-3.0-or-later. It is linked statically into the plugin. If the bundle is ever
   published, honour the LGPL's terms for static linking.
 - Binaries are never committed. Provenance of every input: `tooling/metal/UPSTREAM`.
@@ -612,6 +626,20 @@ DYLD_INSERT_LIBRARIES=$O/hostsim/libhostiokit.dylib HOSTSIM_GPU=a830 HOSTSIM_PAG
 
 - **The device answers `MTLGPUFamilyApple1` to `Apple3`** to every caller but RenderBox (frontend `familyForCaller`), not `Apple4` and
   later, nor `Mac2`. Those families have programmable blending, so Core Animation reads the framebuffer in its shaders.
+  Per-caller answers on top of that (the device's own answer stays what the system's code sees): `Mac2` to the browsers' GPU images
+  (0011), `Apple7`/`Apple5`/`Apple4` to Apple's OpenGL-on-Metal renderer (0015), and since 0016 `Mac2` to an app's own image (code
+  outside /System, /usr, /bin, /sbin, /Library/Apple and this plugin): on macOS every Metal device is in Mac2, and Mac apps take a
+  device outside it as no GPU (Blender 5.3 then ran its no-GPU backend and crashed at launch). A/B: `NMB_APP_MAC2=0` in the app's
+  environment or the file `/private/var/ngpu/debug/no-app-mac2`; log line `metal: family Mac2 answered for an app image (NAME)`.
+  0016 also answers `supportsShaderBarycentricCoordinates` from the runtime's family rows (YES here) instead of the base class's
+  unfilled NO. Host check: `tooling/metal/turnip-a830/test-family-host.sh`.
+- **Extended-range 10-bit formats** (`supportsExtendedXR10Formats`; `BGRA10_XR`, `BGR10_XR` and their sRGB forms) are withheld
+  from the render server only (WindowServer: it would pick a wide-gamut framebuffer the display chain cannot present) since
+  frontend 0017; a client gets the runtime's answer (YES: the runtime makes the four formats, also over `w30r` / `w40a` surfaces).
+  Until then every process but the `*Poster*` extensions was told NO, and `CAMetalLayer`, which asks the layer's device before it
+  takes such a format, raised `CAMetalLayerInvalid: unsupported extended range format` in Weather's astronomy view (the app aborted
+  at its first launch, 2026-12-01). A/B: `NMB_CLIENT_XR10=0` or the file `/private/var/ngpu/debug/no-client-xr10`. Host check:
+  `tooling/metal/turnip-a830/test-xr10-host.sh`. Not yet seen on the tablet: how WindowServer composites a client's XR10 layer.
 - **Core Animation's glass and backdrop** (a `CASDFLayer` with `CASDFElementLayer` circle and capsule elements, `CASDFGlassDisplacementEffect`,
   and a `CABackdropLayer` with a blur). The last pass into the target surface draws the elements' SDF pieces (`…S1…_Iscd`, `…_Irsd`)
   into a memoryless RGBA16F colour attachment 1, then the glass draw (`…Tdgd…_IsrcM1`) reads attachments 0 and 1 back in the same

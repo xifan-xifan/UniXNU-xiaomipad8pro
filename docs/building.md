@@ -2,7 +2,7 @@
 
 The local image build targets macOS 27.3 (`26C5035r`) using the `mac17j` kernel collection base. Run the commands from the
 repository root on an Apple silicon Mac in a native arm64 shell. The build produces local files under `out/`. For the full
-input recovery procedure and installation prerequisites, see the [27.3 line](k273-line.md) and the [install guide](../skills/install-piano-macos/SKILL.md).
+input recovery procedure and installation prerequisites, see the [27.3 line](k273-line.md) and the [install guide](../skills/install-piano-macos/SKILL.md). The x86_64 Linux + Docker port (inputs, preflight, SDK/AEA tooling, trust gate) is planned and phased in [linux-build](linux-build.md).
 
 ## Host tools and inputs
 
@@ -78,6 +78,7 @@ source files and hashes. Generation validates the repository manifests before em
 | --- | --- |
 | S5KJN1 rear sensor, OV32D40 front sensor and CSIPHY lane tuning | `python3 tooling/camera/sensor-tables.py check data/camera`. The tool's `header` step emits `CameraTables.h` for `PianoCamera`. [Camera provenance](../data/camera/README.md) |
 | SM8750 QMP DisplayPort PHY tuning and piano's per-lane rate cap | `python3 tooling/dp/dp-phy-tables.py check data/dp`. The tool's `header` step emits `DpPhyTables.h` for `PianoDp` and its host tests. [DisplayPort provenance](../data/dp/README.md) |
+| NT36532 panel on-command and DSC PPS configuration (the M5 wake replay) | `python3 tooling/panel/panel-tables.py check data/panel`. The tool's `header` step emits `PanelTables.h` for `PianoDpu` and its host tests. [Panel provenance](../data/panel/README.md) |
 
 For host validation of an existing checkout or build, use the [host checklist](host-checklist.md). The [CI reference](ci.md)
 describes the GitHub-hosted checks and release artifacts.

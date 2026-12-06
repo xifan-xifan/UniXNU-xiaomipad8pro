@@ -3,6 +3,7 @@
 #define NATIVE_ADRENO_VM_H
 #include "NativeAdrenoSmmuContext.h"
 #include "NativeAdrenoHandleIndex.h"
+#include "NativeAdrenoPhysPageIndex.h"
 #include "ArmSmmu4KPaged.h"   /* UniXNU-piano: GPU-PAGED P1 */
 struct NativeAdrenoVmRegion {
     NativeAdrenoMemory *tables;
@@ -146,6 +147,14 @@ class NativeAdrenoVm final {
     size_t free_hint_=0;   /* no free mappings_ slot below it */
     size_t high_=0;   /* no live mappings_ slot at or above it: the walks over every mapping stop there */
     size_t class_spans_[16]{};   /* ranges_ per alias class, so a map counts the other classes without a walk */
+    NativeAdrenoPhysPageIndex phys_index_;
+    bool phys_index_degraded_=false;
+    bool preflightIndexed(const NativeAdrenoMemory &,unsigned alias_class) const;
+    void indexMapping(const Mapping &);
+    void unindexMapping(const Mapping &);
+    Mapping *display_leases_[2]{};   // shown and pending, serialized by the VM lock
+    unsigned display_lease_count_=0;
+    bool displayBackingBusy(const NativeAdrenoMemory &) const;
     size_t import_spans_[16]{};   /* the imported mappings' ranges per alias class */
     uint32_t maintained_head_=UINT32_MAX;
     size_t maintained_count_=0;
@@ -285,6 +294,11 @@ public:
     /* Refused (kIOReturnBusy) while a job holds the mapping or the fence of its last use has not completed. */
     IOReturn unmap(uint64_t handle);
     IOReturn holdJob(uint64_t handle);
+    /* Ring issue must remain locked from the drained fence sample through
+     * acquisition. A live mapping pins the BO while its display lease exists. */
+    NativeAdrenoMemory *beginDisplayLease(IOMemoryDescriptor *);
+    void endDisplayLease(NativeAdrenoMemory *);
+    bool requestDisplayRetire(uint64_t windowStart,uint64_t windowBytes);
     /* Only a scheduler's actual successful GPU completion may call this.
      * A timeout, interrupt bit alone or CPU-written timestamp is insufficient. */
     IOReturn retireJobAfterCompletion(uint64_t handle);

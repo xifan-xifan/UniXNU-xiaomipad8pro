@@ -207,13 +207,21 @@ static void advance(PianoMipps *m)
 }
 
 int piano_mipps_eligible(int enabled, const PianoMippsKeys *keys, int real_type, const uint32_t *pdo_max_mv, unsigned pdos,
-                         int hv_off, int cp_off, int attempted_this_attach)
+                         int hv_off, int cp_off, int attempted_this_attach, int live_pd)
 {
-    if (!enabled || !keys || !keys->count || !hv_off || !cp_off || attempted_this_attach) return 0;
+    if (!enabled || !keys || !keys->count || !hv_off || !cp_off || attempted_this_attach || !live_pd) return 0;
     if (real_type != 10 && real_type != 11 && real_type != 12) return 0;
     for (unsigned i = 0; pdo_max_mv && i < pdos; i++)
         if (pdo_max_mv[i] > 5000) return 1;
     return 0;
+}
+
+int piano_mipps_rearm(unsigned attempts_this_attach, uint64_t now_ms, uint64_t last_result_ms)
+{
+    if (attempts_this_attach >= PIANO_MIPPS_MAX_TRIES_PER_ATTACH) return 0;
+    uint64_t backoff = (uint64_t)attempts_this_attach * 2000;
+    if (backoff > 30000) backoff = 30000;
+    return !last_result_ms || now_ms >= last_result_ms + backoff;
 }
 
 int piano_mipps_start(PianoMipps *m, const PianoMippsKeys *keys, uint32_t key_index, const uint8_t challenge[16], uint64_t now_ms)
@@ -345,7 +353,7 @@ void piano_mipps_reply(PianoMipps *m, uint64_t now_ms, int status, const uint8_t
             return;
         case V_VBUS: {
             const uint32_t uv = (data && len >= 4) ? le32(data) : 0;
-            if (uv < PIANO_MIPPS_VBUS_ONLINE_UV) {
+            if (uv < PIANO_MIPPS_VBUS_ONLINE_UV || (uv >= 6000000u && m->state == PIANO_MIPPS_RUNNING)) {
                 if (m->state == PIANO_MIPPS_RUNNING) { m->verified = 0; goto_finish(m, PIANO_MIPPS_E_GONE); }
                 else { m->step = F_CLEAR; m->sub = V_WRITE; }
                 return;
@@ -391,7 +399,11 @@ void piano_mipps_reply(PianoMipps *m, uint64_t now_ms, int status, const uint8_t
         return;
     case P_VBUS_FINAL: {
         if (status || !data || len < 4) { failed_hard(m); return; }
-        if (le32(data) < PIANO_MIPPS_VBUS_ONLINE_UV) { m->verified = 0; goto_finish(m, PIANO_MIPPS_E_GONE); return; }
+        if (le32(data) < PIANO_MIPPS_VBUS_ONLINE_UV || le32(data) >= 6000000u) {
+            m->verified = 0;
+            goto_finish(m, PIANO_MIPPS_E_GONE);
+            return;
+        }
         advance(m);
         return;
     }

@@ -47,6 +47,7 @@ class CoverFixture {
     gate_.configure(lidDrop);
     power_.configure(blank);
     filter_.fnRow = fnRow;
+    mt_ = config.mt;
   }
 
   bool i2cRead(Bytes bytes, uint64_t ms)
@@ -131,6 +132,7 @@ class CoverFixture {
   std::vector<KeyReport> keys;
   std::vector<ConsumerReport> consumer;
   std::vector<PointerReport> pointer;
+  std::vector<CoverMtOut> mt;
   std::vector<Gesture> gestures;
   std::vector<int> brightnessSteps;
   std::vector<CommandWire> commands;
@@ -156,6 +158,11 @@ class CoverFixture {
     consumer.push_back(kConsumerUp);
     auto &report = pointer.emplace_back();
     Pointer::release(report.data());
+    if (mt_) {   // the multitouch device's end sequence for whatever stays tracked (PianoKeyboard::releaseAll)
+      CoverMtOut mo;
+      pointer_.mtRelease(&mo);
+      mt.push_back(mo);
+    }
     pointer_.reset();
     filter_.reset();
     lastKeys_ = kKeysUp;
@@ -164,11 +171,11 @@ class CoverFixture {
 
   void sendCommand(uint8_t cmd, uint8_t value) { command(commands.emplace_back().data(), cmd, value); }
 
-  void sendAttachCommands()
+  void sendAttachCommands(uint8_t state)
   {
-    Command list[5];
-    const unsigned n = attachCommands(caps_, 1, 0, list);
-    for (unsigned i = 0; i < n; ++i) sendCommand(list[i].cmd, list[i].value);
+    Command list[kMaxAttachCommands];
+    const unsigned n = attachCommands(caps_, 1, 0, list, state);
+    for (unsigned i = 0; i < n; ++i) list[i].encode(commands.emplace_back().data());
   }
 
   void applyPower(CoverPower::Step step)
@@ -176,18 +183,21 @@ class CoverFixture {
     if (CoverPower::releasesInput(step)) releaseInput();
     if (step == CoverPower::Step::blank) sendCommand(kCmdKeyboardPower, 0);
     if (step == CoverPower::Step::unblank) {
-      if (attached_) sendAttachCommands();
+      if (attached_) sendAttachCommands(attachByte_);
       else sendCommand(kCmdKeyboardPower, 1);
     }
   }
 
-  void attach(bool on)
+  void attach(uint8_t state)
   {
+    attachByte_ = state;
+    const bool on = connectedBit(state);
     if (gate_.attach(on)) releaseInput();
+    if (power_.observeAttach(state))
+      changes.emplace_back(kAttachedProperty, power_.link() == KeyboardLink::ok);
     if (attached_ == on) return;
     attached_ = on;
-    changes.emplace_back(kAttachedProperty, int(on));
-    if (on) sendAttachCommands();
+    if (on) sendAttachCommands(state);
   }
 
   void touch(const uint8_t *raw, uint64_t ms)
@@ -200,8 +210,10 @@ class CoverFixture {
       putLe16(contact + 6, std::min<unsigned>(le16(contact + 6), kTouchYMax));
     }
     uint8_t out[2][kPointerBytes];
-    const unsigned n = pointer_.touch(report.data(), ms, out);
+    CoverMtOut mo;
+    const unsigned n = pointer_.touch(report.data(), ms, out, mt_ ? &mo : nullptr);
     CHECK(n <= std::size(out));
+    if (mt_) mt.push_back(mo);
     for (unsigned i = 0; i < n; ++i) std::copy_n(out[i], kPointerBytes, pointer.emplace_back().begin());
     const Swipe swipe = pointer_.takeSwipe();
     if (swipe != Swipe::none) {
@@ -218,7 +230,7 @@ class CoverFixture {
   {
     int attached;
     if (vendorKind(r, &attached) == Vendor::attach) {
-      attach(attached == 1);
+      attach(r.bytes[9]);
       return;
     }
     switch (r.id) {
@@ -252,9 +264,11 @@ class CoverFixture {
   HallDebounce hallDebounce_;
   Pointer pointer_;
   Keys filter_;
+  bool mt_ = false;
   pianobacklight::KeyWatch brightness_;
   KeyReport lastKeys_ = kKeysUp;
   bool attached_ = false, caps_ = false;
+  uint8_t attachByte_ = 0;
   int hall_ = -1;
   std::optional<bool> ledWanted_;
 };

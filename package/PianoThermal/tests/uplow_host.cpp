@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Host tests of TsensIrq.h, the TSENS upper/lower threshold interrupts (piano-thermal-irq=1), against a model of the four
 // controllers (thresholds compared with each sensor's temperature, TM_Sn_STATUS's UPPER/LOWER bits, the up/low mask and clear, an
 // optional status latch, TM_INT_EN) and of a level-triggered line that calls the handler while it is up, unmasked, attached and
@@ -387,6 +387,36 @@ static void testTiers()
   CHECK(!sc.model.runaway && !sc.model.badWrite && !u.model.badWrite);
 }
 
+static void testIdleSweeps()
+{
+  Scene sc;
+  sc.cfg.governing = true;
+  CHECK(sc.start());
+  CHECK(sc.mc.fullUpperCoverage(850));
+  CHECK(!sc.mc.fullUpperCoverage(849));
+  CHECK(sensorSweepPeriodMs(100, true, Poll::base, Poll::base, true, sc.mc.fullUpperCoverage(850), true) == 250);
+  CHECK(sensorSweepPeriodMs(300, true, Poll::base, Poll::base, true, true, true) == 300);
+  CHECK(sensorSweepPeriodMs(100, false, Poll::base, Poll::base, true, true, true) == 100);
+  CHECK(sensorSweepPeriodMs(100, true, Poll::clock, Poll::base, true, true, true) == 100);
+  CHECK(sensorSweepPeriodMs(100, true, Poll::warm, Poll::base, true, true, true) == 100);
+  CHECK(sensorSweepPeriodMs(100, true, Poll::base, Poll::base, false, true, true) == 100);
+  CHECK(sensorSweepPeriodMs(100, true, Poll::base, Poll::base, true, false, true) == 100);
+  CHECK(sensorSweepPeriodMs(100, true, Poll::base, Poll::base, true, true, false) == 100);
+  CHECK(sensorSweepPeriodMs(5, true, Poll::base, Poll::fast, true, true, true) == 5);
+  CHECK(sc.mc.suspendPrepare(kEnv) == 4 && !sc.mc.fullUpperCoverage(850));
+  CHECK(sc.mc.suspendFinish(kEnv) && sc.mc.fullUpperCoverage(850));
+  sc.model.set(0, 7, 860);
+  sc.poll(1);
+  CHECK(!sc.mc.fullUpperCoverage(850) && sc.mc.holding(sc.model.nowMs));
+  sc.model.set(0, 7, 690);
+  sc.poll(1);
+  CHECK(sc.mc.fullUpperCoverage(850) && sc.mc.holding(sc.model.nowMs));
+
+  Scene partial;
+  partial.model.ctl[2].valid[9] = false;
+  CHECK(partial.start() && partial.mc.rest() && !partial.mc.fullUpperCoverage(850));
+}
+
 static void testMisses()
 {
   Scene sc;
@@ -466,6 +496,35 @@ static void testProofFails()
   CHECK(!n.start() && notesWith("no controller could be armed") == 1 && n.model.writes == 0);
 }
 
+static void testAcceptedCrossingBurst()
+{
+  Scene sc;
+  CHECK(sc.start());
+  const uint64_t start = sc.model.nowMs;
+  const unsigned cycles = 3;
+  const unsigned crossingsPerDirection = cycles * (kMap[0].count + kMap[1].count);
+  for (unsigned cycle = 0; cycle < cycles; ++cycle) {
+    for (int32_t deci : {860, 690}) {
+      for (unsigned c = 0; c < 2; ++c)
+        for (unsigned s = 0; s < kMap[c].count; ++s)
+          sc.model.set(c, s, deci);
+      sc.poll(1200);
+      if (!sc.mc.live()) {
+        CHECK(sc.mc.live());
+        return;
+      }
+    }
+  }
+  CHECK(sc.model.nowMs - start < sc.mc.config().stormWindowMs);
+  CHECK(sc.mc.events() == 2 * crossingsPerDirection);
+  CHECK(sc.mc.upperEvents() == crossingsPerDirection && sc.mc.lowerEvents() == crossingsPerDirection);
+  CHECK(sc.mc.spurious() == 0 && sc.mc.late() == 0 && sc.mc.misses() == 0);
+  sc.poll(sc.mc.config().holdMs);
+  CHECK(sc.mc.rest() && sc.mc.fullUpperCoverage(850));
+  CHECK(notesWith("uplow: OFF") == 0);
+  CHECK(!sc.model.runaway && !sc.model.badWrite);
+}
+
 static void testStorms()
 {
   // a line that stays up whatever is masked: the handler's storm guard disables it, the thread falls back
@@ -489,9 +548,23 @@ static void testStorms()
   st.model.settle();
   for (unsigned i = 0; i < 60 && st.mc.live(); ++i) st.poll(100);
   CHECK(st.mc.phase() == Phase::failed && st.mc.spurious() >= 40);
-  CHECK(notesWith("uplow: OFF (stormy: more than 40 threshold interrupts in 10 s)") == 1);
+  CHECK(notesWith("uplow: OFF (stormy: more than 40 late or spurious threshold interrupts in 10 s)") == 1);
   CHECK(notesWith("spurious (re-armed)") == st.mc.config().logEvents);   // logged one by one up to the limit
   CHECK(!st.model.runaway && !st.model.badWrite);
+
+  // A lower event for a sensor already low is late, even with a matching temperature.
+  Scene late;
+  CHECK(late.start());
+  const unsigned limit = late.mc.config().stormLimit;
+  for (unsigned i = 0; i < limit; ++i) {
+    late.model.ctl[0].events = lowerBit(1);
+    late.poll(100);
+  }
+  CHECK(late.mc.live() && late.mc.late() == limit);
+  late.model.ctl[0].events = lowerBit(1);
+  late.poll(100);
+  CHECK(late.mc.phase() == Phase::failed && late.mc.late() == limit + 1 && late.mc.spurious() == 0);
+  CHECK(notesWith("uplow: OFF (stormy: more than 40 late or spurious threshold interrupts in 10 s)") == 1);
 }
 
 static void testSuspend()
@@ -651,7 +724,9 @@ int main(int argc, char **argv)
     testStart();
     testTiers();
     testMisses();
+  testIdleSweeps();
     testProofFails();
+    testAcceptedCrossingBurst();
     testStorms();
     testSuspend();
     testSyntheticTest();

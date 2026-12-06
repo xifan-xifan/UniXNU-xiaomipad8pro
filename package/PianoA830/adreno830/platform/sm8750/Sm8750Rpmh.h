@@ -77,6 +77,7 @@ enum {
     Sm8750RpmhLockStepUs = 10,
     Sm8750RpmhLockSteps = 200000,           /* 2 s */
     Sm8750RpmhLockOwnerGpu = 0x41383330,    /* 'A830' */
+    Sm8750RpmhLockOwnerCpu = 0x43505500,    /* 'CPU' */
 
     /* votes, ARCHITECTURE 4.3.2-4.3.3 */
     Sm8750RpmhLowSvs = 0x40,                /* RPMH_REGULATOR_LEVEL_LOW_SVS: cx/mx with pagani-gpu-rails=0 */
@@ -205,6 +206,19 @@ int Sm8750CmdDbBcm(const Sm8750CmdDb *db, const char *name, uint32_t *addr, uint
 /* VRM: base address, 16-byte aligned (voltage +0, enable +4, mode +8). */
 int Sm8750CmdDbVrm(const Sm8750CmdDb *db, const char *name, uint32_t *addr);
 
+/* UniXNU-piano (2026-11-30, L2 stage 2's probe): what cmd-db holds at one address, found by a scan of the snapshot
+ * (read-only; the inverse of Sm8750CmdDbFind, for the addresses of the AMC's standing words that no resource of
+ * Sm8750RpmhResources names). NotFound when no entry of that address. */
+typedef struct Sm8750CmdDbAddr {
+    char name[9];                           /* the entry's name, zero padded, always terminated */
+    uint32_t slave;                         /* the slave header's slv_id (5: a BCM) */
+    uint32_t unit;                          /* when aux8: aux le32 */
+    uint16_t width;                         /* when aux8: aux le16 */
+    uint8_t vcd;                            /* when aux8: aux byte 6 */
+    uint8_t aux8;                           /* 1 when the entry carries the 8 BCM aux bytes */
+} Sm8750CmdDbAddr;
+int Sm8750CmdDbAt(const Sm8750CmdDb *db, uint32_t addr, Sm8750CmdDbAddr *out);
+
 /* Parse every resource of Sm8750RpmhResources. SH0, MC0 and ACV need their 8-byte aux, and SH0/MC0
  * a nonzero unit and width (their votes scale by the width and divide by the unit). CN0 needs only
  * its entry: the host vote and the GMU CNOC rows are constants, and the parser of the author's
@@ -223,6 +237,16 @@ int Sm8750RpmhArcTop(const Sm8750RpmhArc *arc, uint32_t *hlvl);
 
 /* BCM_TCS_CMD: commit<<30 | valid<<29 | (x & 0x3fff)<<14 | (y & 0x3fff). */
 uint32_t Sm8750BcmCommand(int commit, int valid, uint32_t x, uint32_t y);
+
+/* A nonzero keepalive floor is also used when the bandwidth rounds to zero. */
+static inline uint32_t Sm8750BcmPeakField(uint32_t kbps, uint16_t width, uint32_t buswidth, uint32_t unit)
+{
+    const uint64_t peak = (uint64_t)kbps * width / buswidth;
+    const uint64_t vote = peak * 1000 / unit;
+    if (!vote)
+        return 1;
+    return vote > Sm8750RpmhBcmVoteMask ? Sm8750RpmhBcmVoteMask : (uint32_t)vote;
+}
 
 /* {mx, cx} when raising, {cx, mx} when lowering; waits on both. */
 int Sm8750RpmhRailRequest(const Sm8750RpmhResources *res, uint32_t mx_hlvl, uint32_t cx_hlvl, int raise,
@@ -250,23 +274,50 @@ int Sm8750RpmhHostCn0Request(const Sm8750RpmhResources *res, Sm8750RpmhRequest *
  *     or 2; anything else is refused. NTCS [17:12] and NCMD [31:27] in 3..16, n <= NCMD;
  *  3. the first of TCS 0..2 with CONTROL, CMD_ENABLE and WAIT_FOR_CMPL 0, its IRQ_STATUS bit 0
  *     and STATUS 1;
- *  4. clear its IRQ_ENABLE bit; per command MSGID 0x10108, ADDR, DATA; WAIT_FOR_CMPL =
- *     wait_mask; CMD_ENABLE = (1<<n)-1; CONTROL 0x10000, then trigger with 0x01010000. Every
- *     write except the trigger must read back within 100 x 1 us;
- *  5. every 1 ms, at most 2000 times: STATUS 1 and every CMD_STATUS has 0x10100 (and is not
- *     0xffffffff);
+ *  4. arm its IRQ_ENABLE bit (the completion source, step 5); per command MSGID 0x10108, ADDR,
+ *     DATA; WAIT_FOR_CMPL = wait_mask; CMD_ENABLE = (1<<n)-1; CONTROL 0x10000, then trigger with
+ *     0x01010000. Every write except the trigger must read back within 100 x 1 us;
+ *  5. every 1 ms, at most 2000 times: the TCS's own IRQ_STATUS bit (the Linux rpmh-rsc rule,
+ *     GH6 a; CMD_STATUS never decides it);
  *  6. CONTROL 0x10000 then 0, CMD_ENABLE 0, WAIT_FOR_CMPL 0, IRQ_CLEAR the TCS bit, put back
  *     the TCS's original IRQ_ENABLE bit keeping the others as read now.
- * A TCS that timed out is left triggered with its IRQ masked: it is never idle again, so it is
- * not reused, and its registers stay as evidence. A TCS that failed before the trigger is
- * cleaned as in step 6. Commands are checked first: 4-byte aligned address of slave 3, 4 or 5;
- * ARC data <= 0xff, VRM data < 0x2000, BCM data with bits 31 and 28 clear. */
+ * A TCS that timed out is left triggered with its IRQ armed: it is never idle again, so it is
+ * not reused, and its registers stay as evidence (result->irq_status and result->command[] hold
+ * the last poll). A TCS that failed before the trigger is cleaned as in step 6. Commands are
+ * checked first: 4-byte aligned address of slave 3, 4 or 5; ARC data <= 0xff, VRM data < 0x2000,
+ * BCM data with bits 31 and 28 clear.
+ * The completion rule is a live A/B (GH6 a): Sm8750RpmhSetIrqOnly(0) — piano-rpmh-irq-only=0,
+ * read once at the board start — restores the old poll (IRQ masked at step 4; STATUS 1 and every
+ * CMD_STATUS 0x10100, not 0xffffffff, at step 5). Default 1. */
+void Sm8750RpmhSetIrqOnly(uint32_t irq_only);
 int Sm8750RpmhWriteActive(const Sm8750RpmhIo *drv2, const Sm8750RpmhCmd *cmds, unsigned n,
     uint32_t wait_mask, Sm8750RpmhResult *result);
+/* Install ADSP's temporary HLOS BCM requests. A null request withdraws them
+ * and restores the other HLOS votes. mask_votes identifies bit-mask BCMs by
+ * index in the request. All transactions and the merge use the DRV-2 lock. */
+int Sm8750RpmhAdspIcc(const Sm8750RpmhIo *drv2, const Sm8750RpmhRequest *request,
+    uint32_t mask_votes, Sm8750RpmhResult *result);
 /* Query one validated cmd-db resource's current DRV-2 vote. Only the transport
  * registers are written. *data receives CMD_RESP_DATA on success. */
 int Sm8750RpmhReadActive(const Sm8750RpmhIo *drv2, uint32_t addr, uint32_t *data, Sm8750RpmhResult *result);
+/* UniXNU-piano (2026-11-30, L2 stage 2's sleep set): the ACTIVE TCSes' standing words, read from TCS RAM under the
+ * DRV-2 lock (reads only: no command is sent, no transport register is written): every BCM address (slave 5) that
+ * TCS 0..2 carries, with the LAST word read for it, in first-seen order, keeping the addresses whose last word still
+ * votes (the valid bit or a vote stands; a commit-only or zero word is history, not a standing vote). Returns the
+ * count written to `out` (at most `max`; a further distinct address stops the walk, `result`->step = StepSelect),
+ * 0 when the lock was not taken or the version / layout is not the expected one (`result`->step says where). */
+uint32_t Sm8750RpmhAmcBcm(const Sm8750RpmhIo *drv2, Sm8750RpmhCmd *out, uint32_t max, Sm8750RpmhResult *result);
 int Sm8750RpmhSend(const Sm8750RpmhIo *drv2, const Sm8750RpmhRequest *request, Sm8750RpmhResult *result);
+
+/* Install/replace one CPU peak-only overlay on the same HLOS voter. Null
+ * restores the other clients. Never wait for the owner lock. A retained
+ * completion is reconciled, under that lock, before the next BCM request. */
+int Sm8750RpmhCpuIcc(const Sm8750RpmhIo *drv2, const Sm8750RpmhRequest *request,
+    uint32_t mask_votes, Sm8750RpmhResult *result);
+
+/* The caller holds the DRV-2 lock. Reclaim a completed, retained BCM request
+ * through its normal completion path. Busy means it still owns the slot. */
+int Sm8750RpmhReapPendingLocked(const Sm8750RpmhIo *drv2, int *reaped);
 
 /* DRV-2 lock (ARCHITECTURE 4.3.4). One 32-bit word, `sm8750_rpmh_drv2_owner`, defined weak in
  * every user (this file and SOC kits/Sm8750Platform/Rpmh.h for the touch votes), so the kernel
@@ -296,6 +347,9 @@ typedef struct Sm8750RpmhHost {
     uint32_t held;                          /* Sm8750RpmhHeld* voted by us */
     uint32_t mx_hlvl, cx_hlvl;              /* while Sm8750RpmhHeldRails */
     uint32_t ddr_kbps;                      /* while Sm8750RpmhHeldDdr (0 = keepalive minimum) */
+    uint32_t ddr_want_kbps;                 /* the GPU side's last request, before the floor */
+    uint32_t ddr_floor_kbps;                /* another bus master's standing need (a live PCIe link): never voted below */
+    uint32_t ddr_retry;                     /* the last DDR write did not complete; send again even at the last confirmed rate */
     uint32_t sent;                          /* TCS transactions attempted */
     uint32_t failures;                      /* attempted host writes that did not complete/read back */
     Sm8750RpmhRequest request;              /* last request sent */
@@ -311,6 +365,10 @@ int Sm8750RpmhHostCn0(Sm8750RpmhHost *host);
 /* S2: DDR boot level (pagani-gpu-ddr, kBps of DT level 11 by default); S5: the floor
  * (pagani-gpu-ddr-floor, = boot level by default, so nothing is sent; 0 = keepalive minimum). */
 int Sm8750RpmhHostDdr(Sm8750RpmhHost *host, uint32_t kbps);
+/* UniXNU-piano (2026-12-03): these three words are DRV2's only DDR votes, so another kext's bandwidth need has to be folded in
+ * here (Linux: the interconnect framework's aggregate; cnss votes memnoc_to_ddr while WLAN is up). The floor is the peak of the
+ * other masters; the vote sent is max(the GPU side's request, the floor). Setting it re-sends at once when a vote is held. */
+int Sm8750RpmhHostDdrFloor(Sm8750RpmhHost *host, uint32_t floor_kbps);
 #ifdef ADRENO830_MACOS
 /* UniXNU-piano (A830Idle.h, piano-gpu-idle=2): the idle rails. Each of mx and cx at the first level of its table whose vlvl reaches
  * `vlvl`, but never above the level held (this only lowers: cx first, then mx, waits on both, one TCS, the DRV-2 lock as for every

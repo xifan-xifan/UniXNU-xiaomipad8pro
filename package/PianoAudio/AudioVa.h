@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: BSD-2-Clause-Patent */
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Level 10: the LPASS VA macro and LPI DMIC pins. Access only while the PRM macro and
  * dcodec votes and TX core MCLK hold. DEC1 keeps the side-bottom DMIC2 reference.
  * Register and pin facts from Linux lpass-va-macro and sm8650-lpass-lpi, piano DT,
@@ -35,6 +35,9 @@ extern "C" {
 #define AUDIO_VA_GAIN_DEFAULT 124u
 #define AUDIO_VA_GAIN_MAX 124u
 uint8_t audio_va_gain_register(unsigned gain);
+/* mic-gain1: the gain a Mic start applies. A run-time request 1..124 (machdep.piano_audio_mic_gain, only with
+ * piano-audio-mic-gain-rt=1) wins; 0 or out of range falls back to the boot's piano-audio-mic-gain (1..124), else the default. */
+unsigned audio_va_gain_pick(unsigned boot_gain, unsigned request);
 
 typedef struct {
     void *ctx;

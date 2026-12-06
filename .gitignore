@@ -30,3 +30,5 @@ __pycache__/
 
 # Retained material moved out of the scratch drives (see docs/results-2026-11-28-the-retained-tree-consolidation.md).
 /retained/
+# built from tooling/w49-ultimate-installer/read-xnu-mailbox.S (build-read-xnu-mailbox.sh); never committed
+/tooling/w49-ultimate-installer/read-xnu-mailbox

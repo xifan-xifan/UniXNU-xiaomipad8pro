@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """The piano ADT for the k27 kernel collection, made by UniXNU's own generator (scripts/unixnu/devicetree.py generate):
 hardware from dts/piano.dts (+ UniXNU-sm8750-common's sm8750.dtsi), identity from configs/k27-adt.toml instead of the
-macos-27.3 profile, the rest of board.toml as it is.
+macos-27.3 profile, the rest of board.toml as it is. The generator cannot express two of the piano nodes, added here
+(adt_deltas): the /arm-io children below, and the root /pram, the panic region XNU's check_for_panic_log reads with
+configs/k27-adt.toml's /chosen embedded-panic-log-size (0xbffe00000 + 1 MiB, the top of the DRAM run, outside every
+RAM window).
 
   make-piano-adt.py OUTPUT.adt --unique-chip-id HEX [--data] [--trust] [--addon] [--dtb-out FILE] [--psci-method smc|hvc] [--no-gop-display]
-                    [--bt-address-file FILE | --no-bt-address]
+                    [--bt-address-file FILE | --no-bt-address] [--hw-serial HEX]
+                    [--wifi-address-file FILE | --no-wifi-address]
 
 --data / --trust: the payload carries a Data seed / trust cache (their /chosen/memory-map slots).
 --addon: the payload carries Payloads/kernel.macho.gpuaddon (the /chosen/memory-map GpuAddon slot DarwinBoot fills): a RAM test image
@@ -13,10 +17,19 @@ macos-27.3 profile, the rest of board.toml as it is.
 --psci-method: override /psci method (default: the DTS's, "smc"; "hvc" only for a test inside the VM).
 The [arm-io.*] nodes of configs/k27-gop-display.toml go under /arm-io: /arm-io/gop-display, the display nub of NativeGopDisplay on
   the boot framebuffer (docs/drivers/native-gop-display.md). --no-gop-display leaves them out (the ADT without a display).
+--wifi-address-file FILE: the unit's own Wi-Fi address (one line, six hex pairs separated by colons), private: by default
+  private/wifi-address when that file exists (never committed), --no-wifi-address the identity table's value. It replaces
+  /chosen mac-address-wifi0, which en0 takes (PianoUnitMac.h: PianoNullEthernet and the Wi-Fi station). Without it the table's
+  retired shared constant stays and the kexts make an address from piano-hw-serial instead; two units must never share one
+  (docs/drivers/wifi.md "The station's address is the unit's"). A built ADT is edited by tooling/adt/set-wifi-address.py.
 --bt-address-file FILE: the unit's Bluetooth address (one line, six hex pairs separated by colons, most significant first), private:
   by default private/bluetooth-address when that file exists (never committed: .gitignore), --no-bt-address none. It goes into
   /arm-io/piano-bt as the six-byte property bt-address, which PianoBluetooth's level 4 writes to the controller
   (docs/drivers/bluetooth.md section 8.3). No driver matches that node; the value is never printed.
+--hw-serial HEX: the unit's 8-hex ABL fastboot serial (androidboot.serialno, per-unit PIANO_SERIAL), as ADT /chosen
+  piano-hw-serial (default env PIANO_HW_SERIAL; absent or empty: no property, PianoDwc3 keeps its legacy shared identity). PianoDwc3
+  derives the gadget's USB serial "PIANO<serial>", the per-unit NCM MACs and (with the host tools) the /30 IPv4 from it
+  (docs/drivers/usb-device-debug.md multi-unit section).
 Environment: UNIXNU_RESEARCH (default ~/Downloads/XiaomiPad8Pro-Ubuntu/unixnu-research).
 """
 import argparse
@@ -46,14 +59,36 @@ from unixnu.devicetree import generate  # noqa: E402
 from unixnu.profiles import merge  # noqa: E402
 
 
+# The panic region (XNU's check_for_panic_log, pexpert/arm/pe_init.c, reads it as /pram reg beside /chosen
+# embedded-panic-log-size): the top 1 MiB of the DTS's 13 GiB DRAM run, 0xbffe00000..0xbff100000. reg is exactly
+# 2 * sizeof(uintptr_t): physical address, size, two u64s. Nothing else can reach it: XNU's RAM window ends at or
+# below 0xbffdfffff at any kernel collection block offset (0x8c0000000 + 0x1fffff + configs/k27-adt.toml's
+# owned_memory_size 0x33fc00000), DarwinBoot stages every payload inside that window (DarwinBoot.c Boot: Used must
+# fit WindowSize - BLOCK_SIZE), and every DSP, carve-out and region0 pool run lives below 4 GiB (PianoDspMemory.h's
+# 32-bit DSP addresses; firmware/patches/darwinboot/region0-allow.json). configs/k27-adt.toml's
+# embedded-panic-log-size must stay <= PRAM_SIZE and >= sizeof embedded_panic_header (225 bytes, packed,
+# osfmk/kern/debug.h). tooling/adt/test-adt-panic-pram.py audits all of this.
+PRAM_BASE, PRAM_SIZE = 0xbffe00000, 0x100000
+
+
 @contextlib.contextmanager
-def arm_io_children(extra):
-    """generate() with more /arm-io children: UniXNU's generator makes /arm-io from the DTS's unixnu,adt-name entries only, through
-    its module-level node(), which this wraps for the duration."""
+def adt_deltas(extra, oryon_topology=False):
+    """generate() with the repository's generator deltas: more /arm-io children (UniXNU's generator makes /arm-io from the
+    DTS's unixnu,adt-name entries only) and the root /pram (its root-level toml whitelist is defaults/options/product/buttons),
+    through its module-level node(), which this wraps for the duration."""
     original = devicetree.node
 
     def node(name, properties=(), children=()):
-        return original(name, properties, [*children, *extra] if name == 'arm-io' else children)
+        if name == 'arm-io' and extra:
+            return original(name, properties, [*children, *extra])
+        if oryon_topology and dict(properties).get('device_type') == b'cpu\0':
+            # The legacy per-CPU E/P properties also work with kernels before the opt-in.
+            kind = ('piano-oryon-cluster-type', struct.pack('<I', ord('P')))
+            return original(name, [*properties, kind], children)
+        if name == 'device-tree':
+            pram = original('pram', [('reg', struct.pack('<QQ', PRAM_BASE, PRAM_SIZE))])
+            return original(name, properties, [*children, pram])
+        return original(name, properties, children)
     devicetree.node = node
     try:
         yield
@@ -78,6 +113,25 @@ def bt_address(path, required):
     return raw
 
 
+def wifi_address(path, required):
+    """The six bytes of the unit's private Wi-Fi address file, or None when there is none and none was asked for. Refused when it
+    is no unit address: a group address, zeros, or one of the retired shared constants 02:50:49:41:4e:01..04 (PianoUnitMac.h).
+    The value never appears in a message."""
+    if not path.exists():
+        if required:
+            raise SystemExit(f'{path}: no such file')
+        return None
+    parts = path.read_text().strip().split(':')
+    try:
+        raw = bytes(int(x, 16) for x in parts) if len(parts) == 6 and all(len(x) == 2 for x in parts) else b''
+    except ValueError:
+        raw = b''
+    shared = raw[:5] == bytes.fromhex('025049414e') and 1 <= raw[5] <= 4 if len(raw) == 6 else False
+    if len(raw) != 6 or raw[0] & 1 or not any(raw) or shared:
+        raise SystemExit(f'{path}: not a unit Wi-Fi address (six hex pairs separated by colons, unicast, not a shared constant)')
+    return raw
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('output', type=Path)
@@ -91,6 +145,8 @@ def main():
     p.add_argument('--gop-display', dest='gop_display', action='store_true', help=argparse.SUPPRESS)   # the default; kept for old commands
     # A test ADT's /defaults vmm-present (configs/k27-adt.toml has 1; see its note). 0 is the truthful value natively: Core Animation then
     # gives WindowServer 8-bit framebuffers instead of the half-float ones of a virtual machine (docs/drivers/soft-metal.md §9).
+    # The unit's own macOS serial (MULTICONFIG.md section 4.1: per-unit PIANO_MACOS_SERIAL) instead of the identity table's made-up
+    # shared one (configs/k273-adt.toml: DVMPIANO001): two units must never report the same serial.
     p.add_argument('--vmm-present', type=int, choices=(0, 1))
     # XNU's RAM window (/chosen darwinboot-memory-size) instead of configs/k27-adt.toml's owned_memory_size: 0x200000000 for an image
     # or ESP booted by an FD whose DarwinBoot lacks firmware/patches/darwinboot/0001 (it refuses more than 8 GiB).
@@ -99,11 +155,26 @@ def main():
                    help='add the 384-byte /chosen/piano-extra-ram placeholder for DarwinBoot GPU and region0 pools')
     p.add_argument('--bt-address-file', type=Path, help='the unit Bluetooth address (default: private/bluetooth-address if present)')
     p.add_argument('--no-bt-address', action='store_true', help='no /arm-io/piano-bt node')
+    p.add_argument('--wifi-address-file', type=Path, help='the unit Wi-Fi address (default: private/wifi-address if present)')
+    p.add_argument('--no-wifi-address', action='store_true', help="keep the identity table's /chosen mac-address-wifi0")
+    # The RTC-invalid clock floor (args governance 2026-12-01: droidvm-utc leaves the command line): /chosen
+    # piano-clock-floor (u32 seconds), the boot image's build time. k27 0060 falls back to it when the PMIC RTC
+    # gives no date (a drained battery cleared the SDAM cell), so settime.sh never sees a 1970 calendar; timed
+    # steps from there as before. Without the property that boot stays at 1970 until timed, as before.
+    p.add_argument('--clock-floor', type=int, help='seconds since the epoch (the builders pass their --utc value)')
     # The OS line's identity table (default configs/k27-adt.toml, or PIANO_ADT_IDENTITY): configs/k273-adt.toml is the 27.3 line's
     # (Mac17,11). Its root and SystemOS volume UUIDs can be given here for a root image other than the table's.
     p.add_argument('--identity', type=Path, default=Path(os.environ.get('PIANO_ADT_IDENTITY', DEVICE / 'configs/k27-adt.toml')))
     p.add_argument('--root-volume-uuid', default=os.environ.get('PIANO_ROOT_VOLUME_UUID'))
     p.add_argument('--systemos-uuid', default=os.environ.get('PIANO_SYSTEMOS_UUID'))
+    p.add_argument('--serial-number', default=os.environ.get('PIANO_MACOS_SERIAL'),
+                   help='the unit macOS serial for / (the identity table holds the line\'s shared make-up one; '
+                        'PIANO_MACOS_SERIAL is the per-serial env override, MULTICONFIG.md section 4.1)')
+    # The unit's ABL fastboot serial (the per-unit hardware id): /chosen piano-hw-serial, read by PianoDwc3 for its per-unit
+    # USB serial and NCM MACs (docs/drivers/usb-device-debug.md multi-unit section). Empty or absent (PIANO_HW_SERIAL unset):
+    # no property, the legacy shared identity, as always in the VM.
+    p.add_argument('--hw-serial', default=os.environ.get('PIANO_HW_SERIAL'),
+                   help="the unit's 8-hex ABL fastboot serial (env PIANO_HW_SERIAL; empty: no property)")
     a = p.parse_args()
     dtb = a.dtb_out or a.output.with_suffix('.hw.dtb')
     dtb.parent.mkdir(parents=True, exist_ok=True)
@@ -120,10 +191,29 @@ def main():
         config['payload']['adt']['root_match_volume_uuid'] = a.root_volume_uuid.upper()
     if a.systemos_uuid:
         config['adt']['chosen']['string']['owner-systemos-uuid'] = a.systemos_uuid.upper()
+    if a.serial_number:
+        if not (len(a.serial_number) == 11 and a.serial_number.isalnum()):
+            raise SystemExit(f'--serial-number {a.serial_number!r}: an IOPlatformSerialNumber is 11 alphanumeric characters')
+        config['adt']['root']['string']['serial-number'] = a.serial_number
+    if a.hw_serial is not None:
+        a.hw_serial = a.hw_serial.strip().lower()
+        if a.hw_serial:
+            if len(a.hw_serial) != 8 or any(c not in '0123456789abcdef' for c in a.hw_serial):
+                raise SystemExit(f'--hw-serial {a.hw_serial!r}: the ABL fastboot serial is 8 hex characters')
+            config['adt']['chosen']['string']['piano-hw-serial'] = a.hw_serial
+    wifi = None if a.no_wifi_address else wifi_address(a.wifi_address_file or DEVICE / 'private/wifi-address', a.wifi_address_file)
+    if wifi:
+        if 'mac-address-wifi0' not in config['adt']['chosen'].get('bytes', {}):
+            raise SystemExit(f'{identity}: no /chosen mac-address-wifi0 to replace (docs/identity.md section 9)')
+        config['adt']['chosen']['bytes']['mac-address-wifi0'] = wifi.hex()
     if a.vmm_present is not None:
         config['adt']['defaults']['u32']['vmm-present'] = a.vmm_present
     if a.ram_window is not None:
         config['payload']['adt']['owned_memory_size'] = hex(a.ram_window)
+    if a.clock_floor is not None:
+        if a.clock_floor < 0 or a.clock_floor > 0xffffffff:
+            raise SystemExit(f'--clock-floor {a.clock_floor}: not a u32 epoch second')
+        config['adt']['chosen']['u32']['piano-clock-floor'] = a.clock_floor
     extra = []
     if a.gop_display:
         nodes = load_toml(DEVICE / 'configs/k27-gop-display.toml').get('arm-io', {})
@@ -136,7 +226,7 @@ def main():
     extra.append(devicetree.node('bluetooth', [('device_type', b'bluetooth\0'),
                                               ('transport-encoding', struct.pack('<I', 1)),
                                               ('transport-speed', struct.pack('<I', 3200000))]))
-    with arm_io_children(extra):
+    with adt_deltas(extra, oryon_topology=a.psci_method != 'hvc'):
         tree = generate(dtb, config, unique_chip_id=a.unique_chip_id, data=a.data, trust=a.trust, addon=a.addon)
     if a.extra_ram:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -147,7 +237,10 @@ def main():
     print(f'{a.output}: {len(tree)} bytes (hardware {dtb}, identity {identity.name}){", with /arm-io/gop-display" if a.gop_display else ""}'
           f'{", with the GpuAddon slot" if a.addon else ""}'
           f'{", with /arm-io/piano-bt (a private Bluetooth address)" if address else ""}'
-          f'{", with /chosen piano-extra-ram" if a.extra_ram else ""}')
+          f'{", with the unit Wi-Fi address in /chosen mac-address-wifi0" if wifi else ""}'
+          f'{", with /chosen piano-extra-ram" if a.extra_ram else ""}'
+          f'{f", with /chosen piano-hw-serial {a.hw_serial}" if a.hw_serial else ""}'
+          f'{f", with the RTC-invalid clock floor {a.clock_floor}" if a.clock_floor is not None else ""}')
 
 
 if __name__ == '__main__':

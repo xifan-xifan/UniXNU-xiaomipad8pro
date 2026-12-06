@@ -17,6 +17,7 @@
  *     fault sink: A830Recovery from M10, else the device is marked lost). */
 
 class A830Fence;
+struct A830BvProgress;
 
 /* ---- Platform SPI layer (ARCHITECTURE 4.12.1) ----
  * PaganiArmCpu exports these. The static kernel link refuses undefined weak references, so A830Irq.cpp carries weak
@@ -164,7 +165,7 @@ struct A830IrqHooks {
     void (*retire)(void *cookie,uint32_t completed);
     /* A global loss (thread context): the recovery entry (A830Recovery, M10) or the publish shell's device-lost handling.
      * Without it A830Irq marks the fence lost and publishes "GPU LOST" itself. */
-    void (*deviceLost)(void *cookie,const A830FaultReport *report);
+    void (*reportFault)(void *cookie,const A830FaultReport *report);
     /* CB0 FSR/FAR for the snapshot (A830Smmu). */
     void (*smmuSnapshot)(void *cookie,uint32_t *fsr,uint64_t *far);
     /* A non-fatal error interrupt was recorded (the status bits): the owner may republish the status page. */
@@ -183,6 +184,11 @@ struct A830IrqConfig {
      * profile's hw_init masks every GPU interrupt; with pagani-gpu-irq=1 the orchestrator sets A830_INT_MASK_FENCE_ONLY here,
      * so only the ring fence interrupts and the error bits stay with annibale's polled checks and the watchdog. */
     uint32_t own_mask;
+    /* 112 follows the host lines: the orchestrator sets this from the same switch 332's S8 attach follows (annibale:
+     * pagani-gpu-irq, the design: its self-test attaches 332 unconditionally). 0 (the polled daily default) keeps every host
+     * line off: attachCxHost() refuses, the GIC routes nothing, and a suspend or a recovery quiesce has no live line it
+     * cannot take down without the disable export. */
+    bool cx_host_irq=false;
     bool softwareFaultSnapshot=false; // R3b records only software state before its checked force-off
 };
 
@@ -259,7 +265,9 @@ public:
     void primary();
     static void primary(void *context) {static_cast<A830Irq *>(context)->primary();}
     /* Optional cx_host_irq 112 (only the GPU_CC frequency-limit events are counted): clears and unmasks
-     * CX_MISC_INT_0 bit31, attaches with the storm guard. Failure only sets irq_off bit5. */
+     * CX_MISC_INT_0 bit31, attaches with the storm guard. Refused without the host lines (A830IrqConfig::cx_host_irq, the
+     * polled daily default: no line is routed, nothing for a quiesce to take down) or the CX_MISC window; failure and the
+     * refusals only set irq_off bit5. */
     IOReturn attachCxHost(uint32_t intid);
     void cxHost();
     /* Bottom halves (thread calls, ARCHITECTURE 4.12.3): faultWork reads the CP fault state under the MMIO lock and raises a
@@ -267,13 +275,13 @@ public:
     void faultWork();
     void retireWork();
     /* A global fault seen elsewhere (watchdog, GMU fatal, WPTR, self-test; thread context): RBBM_INT_0_MASK = 0, snapshot,
-     * a830_fault_last, then the sink (deviceLost) or, without one, the fence marked lost and "GPU LOST" published. A second
+     * a830_fault_last, then the sink (reportFault) or, without one, the fence marked lost and "GPU LOST" published. A second
      * loss while one is being handled is only recorded. */
     void escalate(A830FaultKind kind,uint16_t reason,uint64_t detail);
     /* The CP state of the snapshot, as escalate() takes it (thread context; takes the MMIO lock). */
     void snapshot(A830FaultReport *out);
     /* Progress probe of the software watchdog (thread context): CP_RB_RPTR and the BR IB1 base and remaining size. */
-    bool probe(uint32_t *rptr,uint64_t *ib1_base,uint32_t *ib1_rem);
+    bool probe(uint32_t *rptr,uint64_t *ib1_base,uint32_t *ib1_rem,A830BvProgress *bv=nullptr);
     /* Kick retire_call (an observer that saw the fence pass while the interrupt is off). Any context. */
     void kickRetire();
     /* Recovery and slumber (ARCHITECTURE 4.13.4, 4.17): quiesce() reads RBBM_INT_0_STATUS and, when nothing pending is
@@ -283,7 +291,8 @@ public:
      * GX on, the fatal mask state cleared, 332 (and 112) enabled again at the GIC, guards re-armed and irq_off cleared;
      * after fallBack() 332 stays off. */
     IOReturn quiesce(bool force);
-    IOReturn quiesceForRecovery(); // host IRQs only, safe even when GX is unreachable
+    IOReturn quiesceForRecovery(bool cxAccessible=true);
+    bool recoveryQuiesced() const {return __atomic_load_n(&recoveryQuiesced_,__ATOMIC_SEQ_CST);}
     bool recoveryUsersDrained() const {return !__atomic_load_n(&recoveryUsers_,__ATOMIC_SEQ_CST);}
     IOReturn restore();
     /* IFPC (P2, M13): the top half and the snapshot keep GX alive (GMU KEEPALIVE, AHB fence poll 100 x 1 us). */

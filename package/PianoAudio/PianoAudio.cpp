@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
+// SPDX-License-Identifier: GPL-2.0-or-later
 // PianoAudio: the speakers and microphones of piano (SM8750: four FourSemi FS19xx amplifiers on the I2C hub's SE0 and the LPAIF
 // secondary TDM interface, DMICs on the LPASS VA macro, all driven through the audio DSP's AudioReach graph manager) for macOS 27,
 // native at EL1. Design, ladder and test plan: docs/drivers/audio.md. Facts and their sources: AudioHw.h. The levels (each runs the
@@ -23,10 +23,12 @@
 //   piano-audio=8  levels 4-6 (and 7 with piano-audio-tone=1), then for the rest of the boot the macOS Speaker on the DSP (AudioLive.h:
 //                  the dsp transport; the speaker plan comes up with the first sound and goes down after piano-audio-idle ms without
 //                  one): at this level gain 160 and full scale at -20 dBFS. Sound comes out of the speakers.
-//   piano-audio=9  also the daily level: piano-audio-gain=G (default 231; 243 is applied only while speaker protection runs, else 231), piano-audio-ceiling=DB (full scale at -DB
-//                  dBFS, 1..40, default 6), piano-audio-volume=P (the kernel's master volume, percent, default 100) and the Speaker
-//                  device's properties piano-audio-volume / piano-audio-mute.
-//   piano-audio=10 also the Mic: the capture plan with the VA macro's DMIC path (piano-audio-mic-gain=G, 0..124, default 124 = +40 dB).
+//   piano-audio=9  also the daily level: piano-audio-gain=G (absent: 243, applied only while speaker protection runs, capped to 231 otherwise; =0 the level's own),
+//                  piano-audio-ceiling=DB (full scale at -DB dBFS, 1..40; absent 1, =0 the level's own), piano-audio-volume=P (the kernel's master volume,
+//                  percent, default 100) and the Speaker device's properties piano-audio-volume / piano-audio-mute.
+//   piano-audio=10 also the Mic: the capture plan with the VA macro's DMIC path (piano-audio-mic-gain=G, 0..124, default 124 = +40 dB),
+//   or, with piano-audio-mic-quad=1, the Android-parity quad capture on the LPASS TX macro (TX DEC0..3 <- DMIC0/2/4/6 through the RXTX
+//   TX0 codec DMA, four-channel ring/tap/HAL input; machdep.piano_audio_mic_quad at run time).
 // Other arguments: piano-audio-delay=S (wait S seconds first, default 0), piano-audio-repeat=S with piano-audio-samples=N (resample
 // the pins every S s, N times, default 3, one summary line each), piano-audio-smmu=0 (skip the SMMU reads; level 6 leaves the SMMU
 // alone), piano-audio-dsp=0 (skip the DSP link), piano-audio-dsp-wait=S (give it up after S seconds, default 300),
@@ -34,9 +36,11 @@
 // devices), piano-audio-ports=N (the GPR port set: 0 Ubuntu's, 1 sheng's, 2 SunUEFI's; AudioDspLink.h), piano-audio-ports-try=1
 // (walk the other sets while nobody answers), piano-audio-lpass-read=0, piano-audio-preset-any=1, piano-audio-i2c-swap=0|1|2 (2),
 // piano-audio-i2c-half=US (5), piano-audio-mic=0, piano-audio-silence=MS (2000), piano-audio-tone-mask=M (0xf),
-// piano-audio-tone-ms=MS (600), piano-audio-tone-gap=MS (150), piano-audio-tone-gain=G (160, never more), piano-audio-idle=MS (3000), piano-audio-guard-recover=N (0: the first N charger-domain blips whose channel to the DSP is still up
-// hold the stream and settle again instead of muting for the rest of the boot; AudioDspLink.h).
+// piano-audio-tone-ms=MS (600), piano-audio-tone-gap=MS (150), piano-audio-tone-gain=G (160, never more), piano-audio-idle=MS (absent 15000; =0 the compiled 3000),
+// piano-audio-vol-floor-db=DB (60: the master volume's floor in dB, 36..72 as -DB, -36 the old squared curve, 50% stays -9 dB;
+// machdep.piano_audio_vol_floor_db at run time, the Speaker's current volume re-applied).
 // docs/drivers/audio.md section 6 has them all. Without piano-audio the driver declines in probe() and maps nothing.
+#include "../include/PianoDriverDefaults.h"
 #include <IOKit/IOService.h>
 #include <IOKit/IOPlatformExpert.h>
 #include <IOKit/IOLib.h>
@@ -52,6 +56,7 @@
 #include "AudioPcm.h"
 #include "AudioPower.h"
 #include "AudioSpkProt.h"
+#include "AudioLive.h"
 #include <PianoPowerContract.h>
 
 using namespace pianoaudio;
@@ -65,7 +70,7 @@ namespace {
 
 struct Args {
   uint32_t level, smmu, delay, repeat, samples, dsp, dspWait, settle, device, power, volume;
-  uint32_t ports, portsTry, sleep, chargerRecover;
+  uint32_t ports, portsTry, sleep;
   PianoAudioLevelArgs levels;
 };
 Args gArgs;
@@ -79,8 +84,8 @@ uint32_t bootArg(const char *name, uint32_t fallback)
 
 void readArgs()
 {
-  gArgs.sleep = bootArg("piano-audio-sleep", 0);
-  gArgs.level = bootArg("piano-audio", 0);
+  gArgs.sleep = bootArg("piano-audio-sleep", 1);   // governed default: absent = 1, the sleep contract; =0 keeps Audio out of it
+  gArgs.level = bootArg("piano-audio", pianoboot::kDefaultAudioLevel);
   gArgs.smmu = bootArg("piano-audio-smmu", 1);
   gArgs.delay = bootArg("piano-audio-delay", 0);
   if (gArgs.delay > 600) gArgs.delay = 600;
@@ -93,10 +98,8 @@ void readArgs()
   if (gArgs.dspWait > 3600) gArgs.dspWait = 3600;
   gArgs.settle = bootArg("piano-audio-settle", 20);
   if (gArgs.settle > 600) gArgs.settle = 600;
-  gArgs.chargerRecover = bootArg("piano-audio-guard-recover", 0);   // 0: a charger blip still ends the boot's audio
-  if (gArgs.chargerRecover > 8) gArgs.chargerRecover = 8;
   gArgs.device = bootArg("piano-audio-device", 1);
-  gArgs.power = bootArg("piano-power", 0);   // PianoPower's level: the DSP runs only with 2 or more
+  gArgs.power = bootArg("piano-power", pianoboot::kDefaultPowerLevel);   // PianoPower's level: the DSP runs only with 2 or more
   gArgs.ports = bootArg("piano-audio-ports", 0);
   if (gArgs.ports > 2) gArgs.ports = 0;
   gArgs.portsTry = bootArg("piano-audio-ports-try", 0);
@@ -114,29 +117,42 @@ void readArgs()
   l.i2cSwap = bootArg("piano-audio-i2c-swap", 2);
   l.i2cHalfUs = bootArg("piano-audio-i2c-half", 5);
   l.smmu = gArgs.smmu;
-  l.liveGain = bootArg("piano-audio-gain", 0);         // capped at 160 at level 8, 231 from level 9 (AudioLive.c)
-  l.liveCeilingDb = bootArg("piano-audio-ceiling", 0); // 1..40 dB below full scale, level 9 and up; 0: the level's own
-  l.liveIdleMs = bootArg("piano-audio-idle", 0);
+  l.liveGain = bootArg("piano-audio-gain", 243);       // governed default: absent = 243 (applied under protection, capped else); =0 the level's own (AudioLive.c)
+  l.liveCeilingDb = bootArg("piano-audio-ceiling", 1); // governed default: absent = 1 (-1 dBFS); =0: the level's own ceiling (AudioLive.c)
+  l.liveIdleMs = bootArg("piano-audio-idle", 15000);   // governed default: absent = 15000 ms; =0 the compiled 3000 ms (clamped <=600000 in AudioLive.c)
   l.micGain = bootArg("piano-audio-mic-gain", 0);
-  l.spk = bootArg("piano-audio-spk", 0);   // 0, or 1 + the round-2 variant bits (AudioSpkProt.h SPK_VAR_*)
+  l.spk = bootArg("piano-audio-spk", 3);   // governed default: absent = 3 (protection + endpoint clock); 0, or 1 + the round-2 variant bits (AudioSpkProt.h SPK_VAR_*)
   if (!spk_request_valid(int(l.spk))) l.spk = 0;   // speaker protection (levels 8-10; machdep.piano_audio_spk at run time)
   l.ageOld = bootArg("piano-audio-age", 1) == 0 ? 1 : 0;   // duplex-age1: 1 (default) the signed sound age, 0 the old test (A/B)
-  l.miplay = bootArg("piano-audio-miplay", 0);   // 0 off; 1/2 MIPLAY (Dolby) at perf 1/2, +4 pregain tracked, +16(r+1) rotation r
+  l.miplay = bootArg("piano-audio-miplay", 1);   // governed default: absent = 1 (MIPLAY perf 1); 0 off; 1/2 MIPLAY (Dolby) at perf 1/2, +4 pregain tracked, +16(r+1) rotation r
   if (!spk_miplay_valid(int(l.miplay))) l.miplay = 0;   // inside the protection plan only (machdep.piano_audio_miplay at run time)
   l.duplexHold = bootArg("piano-audio-duplex-hold", 0);   // duplex-hold1 A/B: 0 off, 1 the two LPASS votes, 3 also the VA mclk
   if (!ar_hold_valid(int(l.duplexHold))) l.duplexHold = 0;   // level 10 (machdep.piano_audio_duplex_hold at run time)
   l.spkProbe = l.level >= 9 && piano_audio_spk_probe_enabled(PE_boot_args());
+  l.micLateRecovery = piano_audio_boot_enabled(PE_boot_args(), "piano-audio-mic-late-recovery", true);   // mic-late1 (governed default on; =0/bare token off)
+  l.micGainRt = piano_audio_boot_enabled(PE_boot_args(), "piano-audio-mic-gain-rt", true);   // mic-gain1 (governed default on: sysctl; =0/bare token off)
   l.tap = bootArg("piano-audio-tap", 1) ? 1 : 0;   // level 10: the microphone tap of "Mic (noise reduced)" (AudioTap.h); 0 none
-  l.micRoute = AUDIO_MIC_ROUTE_LEGACY;
+  l.micRoute = 0;   // governed default (mic-array1, 2026-12-02): absent = 0, the Ubuntu/stock endfire pair DMIC0 + DMIC2 (AudioVa.h); an explicit valid spelling wins, an invalid one falls back to legacy (4 was the old default)
+  l.micDual = piano_audio_boot_enabled(PE_boot_args(), "piano-audio-mic-dual", true);   // mic-array1 (governed default on: the DEC0/DEC1 pair; =0/bare token off)
+  l.micNs = piano_audio_boot_enabled(PE_boot_args(), "piano-audio-mic-ns", false);   // mic-ns1 (default 0 = off: the capture plan as without it; machdep.piano_audio_mic_ns at run time)
+  l.micQuad = piano_audio_boot_enabled(PE_boot_args(), "piano-audio-mic-quad", true);   // mic-quad1 (0 selects the VA path; machdep.piano_audio_mic_quad at run time)
   l.micRouteDiag = 0;
   char routeArg[32], diagArg[32];
-  if (PE_parse_boot_arg_str("piano-audio-mic-route", routeArg, sizeof routeArg) && !audio_mic_route_parse(routeArg, &l.micRoute))
+  if (PE_parse_boot_arg_str("piano-audio-mic-route", routeArg, sizeof routeArg) && !audio_mic_route_parse(routeArg, &l.micRoute)) {
+    l.micRoute = AUDIO_MIC_ROUTE_LEGACY;   // the invalid-string fallback the log names (absent is unaffected)
     piano_audio_log("mic-route1: invalid boot route; using legacy -1");
+  }
   if (PE_parse_boot_arg_str("piano-audio-mic-route-diag", diagArg, sizeof diagArg)) {
     if (diagArg[0] == '1' && !diagArg[1]) l.micRouteDiag = 1;
     else if (diagArg[0] != '0' || diagArg[1]) piano_audio_log("mic-route1: invalid boot diag; using 0");
   }
   gArgs.volume = bootArg("piano-audio-volume", 100);
+  // vol-floor1 (AudioLive.h): the master volume's floor in dB; the boot argument carries the magnitude (60 and -60 both mean
+  // -60 dB). audio_volume_floor_select validates -36..-72 and rebuilds the curve before the devices or the live paths publish.
+  const uint32_t floorArg = bootArg("piano-audio-vol-floor-db", 60u);
+  const int32_t floorDb = floorArg <= 72u ? -(int32_t)floorArg : (int32_t)floorArg;   // two's-complement -36..-72 parses too
+  if (audio_volume_floor_select(floorDb))
+    piano_audio_log("vol-floor1: piano-audio-vol-floor-db=%u out of range (-36..-72); keeping %d", floorArg, audio_volume_floor_db());
 }
 
 void note(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -354,7 +370,7 @@ bool PianoAudio::start(IOService *provider)
          gArgs.level >= 7 ? (gArgs.levels.tone == 1 ? ", 7 the TONE WALK (piano-audio-tone=1: attended)" : ", 7 not without piano-audio-tone=1") : "");
   if (gArgs.level >= 8)
     note("levels 8-%u: the Speaker%s on the DSP for the rest of the boot (SOUND from the speakers once levels 4-6 passed); %s", gArgs.levels.level,
-         gArgs.level >= 10 ? " and the Mic" : "", piano_audio_live_prepare(gArgs.volume) ? "no memory for the dsp transport: the devices stay silent" : "the dsp transport");
+         gArgs.level >= 10 ? " and the Mic" : "", piano_audio_live_prepare(gArgs.volume, gArgs.levels.micDual, gArgs.levels.micQuad) ? "no memory for the dsp transport: the devices stay silent" : "the dsp transport");
   setProperty("piano-audio", gArgs.level, 32);
   gService = this;
   if (gArgs.sleep == 1 && gArgs.level >= 8) {
@@ -510,8 +526,7 @@ void PianoAudio::run()
   } else {
     stage(5, "the DSP link: adsp_apps, PianoPower's health, the APM readiness query (nothing else is sent)");
     char summary[200];
-    const int r = piano_audio_dsp_link(gArgs.dspWait, gArgs.settle * 1000, int(gArgs.ports), int(gArgs.portsTry),
-                                       gArgs.chargerRecover, summary, sizeof summary);
+    const int r = piano_audio_dsp_link(gArgs.dspWait, gArgs.settle * 1000, int(gArgs.ports), int(gArgs.portsTry), summary, sizeof summary);
     setProperty("piano-audio-dsp", summary);
     stage(r ? -5 : 6, r ? "the DSP link did not reach APM ready" : "the DSP link: APM ready");
     ready = r == 0;

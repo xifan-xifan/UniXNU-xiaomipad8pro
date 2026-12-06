@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: BSD-2-Clause-Patent */
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The audio DSP's graph manager (APM) and resource manager (PRM) commands for piano's speaker and microphone paths, as GPR packets.
  * UniXNU-sheng package/ShengAudioReach.{h,c} (UPSTREAM: the packet writer, the graph-open layout, the graph commands, the memory map,
  * the buffer commands, the PRM requests and the answer parser, hardware-verified on SM8550) with piano's graphs instead of sheng's:
@@ -127,10 +127,19 @@ uint32_t ar_config_playback_stream(uint8_t *out, uint32_t capacity, uint32_t por
 uint32_t ar_config_playback_logger(uint8_t *out, uint32_t capacity, uint32_t port, uint32_t token);
 uint32_t ar_config_playback_shmem(uint8_t *out, uint32_t capacity, uint32_t port, uint32_t token, const ArFormat *f);
 uint32_t ar_open_mic_device(uint8_t *out, uint32_t capacity, uint32_t port, uint32_t token);
-/* channel_mask: VA TX0's codec DMA channels in use (bit 0 first channel). */
+/* channel_mask: the codec DMA interface's channels in use (bit 0 first channel). */
 uint32_t ar_config_mic_device(uint8_t *out, uint32_t capacity, uint32_t port, uint32_t token, const ArFormat *f, uint32_t channel_mask);
+/* The same device parameters on another codec DMA interface: lpaif_type 3 = the VA macro's TX0 (today's mic device), 1 =
+ * the RXTX TX0 (mic-quad1's surface, Android's CODEC_DMA-LPAIF_RXTX-TX-3; intf_index 1 = TX0 for both). */
+#define AR_LPAIF_RXTX 1u
+#define AR_LPAIF_VA 3u
+uint32_t ar_config_mic_device_intf(uint8_t *out, uint32_t capacity, uint32_t port, uint32_t token, const ArFormat *f, uint32_t channel_mask,
+                                   uint32_t lpaif_type);
 uint32_t ar_config_mic_logger(uint8_t *out, uint32_t capacity, uint32_t port, uint32_t token);
 uint32_t ar_open_capture_stream(uint8_t *out, uint32_t capacity, uint32_t port, uint32_t token);
+/* The same capture subgraph without its first link (the mic device LOG's): the ADSP hardware Fluence device-pp subgraph
+ * (AudioMicNs.h) opened between the two names that link itself (its SPLITTER 0x46fb:1 -> this LOG 0x6020:2). */
+uint32_t ar_open_capture_stream_direct(uint8_t *out, uint32_t capacity, uint32_t port, uint32_t token);
 /* The MFC's, converter's and encoder's output formats (all interleaved). */
 uint32_t ar_config_capture_stream(uint8_t *out, uint32_t capacity, uint32_t port, uint32_t token, const ArFormat *f);
 uint32_t ar_config_capture_logger(uint8_t *out, uint32_t capacity, uint32_t port, uint32_t token);

@@ -10,12 +10,6 @@
   PianoBacklight. The system brightness control path was verified on v13.1i. A hands-on Control Center slider drag and
   a check across a real change in ambient light remain pending.
   [Native swap-brightness source](../../package/NativeGopDisplay/NativeGopDisplay.cpp) · [Support status](../STATUS.md)
-- **The panel no longer sleeps itself.** What looked like a spontaneous display off was loginwindow's lock window: its `LWScreenLock` user-activity semaphore goes
-inactive and it calls `SleepDisplay` thirty seconds after a wake, which no `pmset` timer and no screensaver `idleTime` governs but a held
-`PreventUserIdleDisplaySleep` assertion does. The userland unit `piano-display-hold` keeps that assertion for the length of the Aqua
-session, and the idle `gop-shot` gate in `tooling/native/daily-checks.ps1` passes on that install for the first time (2026-12-01).
-`piano-backlight-stay-lit=1` is not the answer and stays inert on this path: it keeps the lamp lit over a panel whose scanout is already
-down. [Lock-window results](../results-2026-12-01-the-lock-window-slept-the-panel-thirty-seconds-after-every-wake.md)
 
 ## Historical bring-up notes
 
@@ -90,7 +84,16 @@ piano), so there is no clock, firmware or vote, and no PianoA830 lock is needed.
 
 ### 5. IOKit family / ABI, and macOS's own brightness path
 
-`PianoBacklight : IOService` on IOPlatformExpertDevice, registered (found by class). Interface (`PianoBacklightClient.h`), through
+`AppleARMBacklight : IOService` on IOPlatformExpertDevice, registered (found by class). The IOKit class is the native name since
+2026-12-01 (A5): WindowServer's sandbox profile allows `iokit-set-properties` of `brightness`/`brightness-nits` ONLY on
+`iokit-registry-entry-class "AppleARMBacklight"` (`com.apple.WindowServer.sb:161-164`), so publishing under `PianoBacklight`
+collected 588 `WindowServer | iokit-class:PianoBacklight property:brightness-nits` denials (~11.5/min) — the class rename
+(C++ class + OSMetaClass + personality `IOClass` + every class-matching caller, one image) makes the native nits write path
+legal with no sandbox edit. The kext/bundle (`com.unixnu.driver.PianoBacklight`), `IOMatchCategory`, the `PianoBacklight:`
+log prefix, the `piano-backlight-*`/`backlight-control` property names and the `PianoBacklight*` platform functions stay
+Piano-named (sandbox-invisible); the userland tools match `AppleARMBacklight` with a `PianoBacklight` fallback across KC
+upgrades (gate: `tooling/k27/check-backlight-class.py`). Tablet re-verification (no sheng int-236 recurrence) is the
+fix-image gate's item 3. Interface (`PianoBacklightClient.h`), through
 `IOService::callPlatformFunction` (no link dependency), each only recording a request and waking the driver's thread:
 
 | Function | Caller | Parameters |
@@ -99,9 +102,14 @@ piano), so there is no clock, firmware or vote, and no PianoA830 lock is needed.
 | `PianoBacklightStep` | key producers (`piano-backlight-keys=1`): PianoDwc3's HID port now; PianoKeyboard can call it the same way | signed steps, a source name |
 | `PianoBacklightAmbient` | a kernel light consumer (`piano-backlight-auto=1`, else `kIOReturnUnsupported`) | target permille of the code range (intptr_t; -1 leaves automatic mode), a source name, the lux (uintptr_t) |
 
-Watched properties: NativeGopDisplay's `piano-display-power` (boolean, set with each change; read every second, so a call missed while
-PianoBacklight was not yet published is caught up) and PianoKeyboard's `piano-keyboard-hall` (1 open, 0 closed; every 250 ms with
-`piano-backlight-lid=1`); with `piano-backlight-auto=1` also PianoSensors' immutable `piano-sensors-light` snapshot, read every 250 ms. Only a valid target from the current sensor session is consumed; an invalid/fault snapshot retires the old target. PianoSensors level 4 registers its service for class matching.
+Watched properties (2026-12-01, K11 rank 9: event-driven — each change wakes the worker through `registerInterest`, the 250 ms polls
+became a 1 s bounded safety fallback, so an edge without its message is still taken within a second): NativeGopDisplay's
+`piano-display-power` (boolean, set with each change; the power arrives as its platform-function call, the property read catches up
+a call missed while PianoBacklight was not yet published) and PianoKeyboard's `piano-keyboard-hall` (1 open, 0 closed, with
+`piano-backlight-lid=1`); with `piano-backlight-auto=1` also PianoSensors' immutable `piano-sensors-light` snapshot (its changes
+message). With `piano-brightness-hbm=1` PianoThermal's TSENS map and the battery's Temperature guard the HBM tier (the map's
+changes message; the gauge read on the 1 s fallback). Only a valid target from the current sensor session is consumed; an
+invalid/fault snapshot retires the old target. PianoSensors level 4 registers its service for class matching.
 Published: `piano-backlight-code`, `-percent`, `-lit`, `-found-code`; with `piano-backlight-auto=1` also `piano-backlight-auto`
 (automatic now), `-offset` (signed 32-bit, in steps), `-ambient-permille`, `-ambient-lux`. `setProperties` (administrator only):
 `piano-backlight-percent` (0-100), `piano-backlight-step` (signed) and, with `piano-backlight-auto=1`, `piano-backlight-auto` (0/1).
@@ -160,12 +168,11 @@ Steps: linear mapping: full scale divided by 2^(k/3) (three steps per doubling, 
 
 | Argument | Default | Meaning |
 |---|---|---|
-| `piano-backlight` | 0 | 1: survey (pins, both ICs read, the found level), writes nothing; 2: control (NativeGopDisplay calls out too); 3: control with display-off held lit, the same as `piano-backlight-stay-lit=1` (this unit's argument line has no room for another word, so the level carries it) |
-| `piano-backlight-level=P` | 45 at level 2 | boot brightness, P % of the 11-bit range: given, it is set whatever was found; by default a found level above 45 % is lowered and a lower one kept; 0: as found |
+| `piano-backlight` | 0 | 1: survey (pins, both ICs read, the found level), writes nothing; 2: control (NativeGopDisplay calls out too) |
+| `piano-backlight-level=P` | 75 at level 2 | boot brightness, P % of the 11-bit range: given, it is set whatever was found; by default a found level above 75 % is lowered and a lower one kept; 0: as found. 75 (code 1540) is ~172 nits on the Android reference, the readable boot band — the old perceptual-mid default (45) read only ~26 declared nits on the live scale |
 | `piano-backlight-min=CODE` | 128 | floor of every step and level while lit (32..1024); dark is BL_EN, never code 0 |
 | `piano-backlight-lid=1` | 0 | cover closed (PianoKeyboard's hall, `piano-keyboard>=1`) → backlight off; open → on (if the display is on). Until the hall polarity is verified (`keyboard.md` §10.3) |
 | `piano-backlight-keys=1` | 0 | read by the producers: brightness usages and Right Ctrl + 1/2 step the backlight |
-| `piano-backlight-stay-lit=1` | 0 | WindowServer's display-off alone leaves the panel lit while the system power state is not 0: a display-off nobody asked for (the shield window, a routed `displaysleepnow`) keeps a live desktop instead of a black one. System sleep (state 0), a lid close and an explicit dark still write dark (§5). `piano-backlight=3` is the same thing spelled in the level |
 | `piano-backlight-flags=1` | 0 | the survey reads FLAG (0x0f; clears its latched faults) |
 | `piano-backlight-halfbit=US` | 5 | I2C half-bit time (~100 kHz; 2..50) |
 | `piano-backlight-auto=1` | 0 | automatic brightness (§5): ambient targets taken (`PianoBacklightAmbient`, PianoSensors' `piano-sensors-light-target`), the keys shift the curve |
@@ -276,7 +283,7 @@ the display asleep).
 ### 11. Licence note
 
 Linux's ktz8866 driver and Project-SunUEFI's patch to it (GPL-2.0) were read as the specification only; nothing of them is in this
-repository. Register facts come from the public KTZ8866 datasheet. PianoBacklight is BSD-2-Clause-Patent
+repository. Register facts come from the public KTZ8866 datasheet. PianoBacklight is GPL-2.0-or-later
 (`package/PianoBacklight/LICENSE`), its I2C engine PianoKeyboard's (same licence).
 
 #### Automatic-light session and applied-state evidence
@@ -355,7 +362,11 @@ the offset.
 
 CoreBrightness's own "Automatically adjust brightness" switch is not offered on this system. `DisplayServicesHasAmbientLightCompensation`
 is CBAutoBrightnessModuleSKL's `_available`, which needs an ALS HID service or a native AOP ALS node; neither exists here. So the
-only off switch is `piano-backlight-auto=0` (root; `piano-brightness-control --auto 0`), and a slider move no longer acts as one.
+only off switch is `piano-backlight-auto=0` (root; `piano-brightness-control --auto 0`, for the boot), and a slider move no longer acts as
+one. The persistent owner switch is the "Brightness" group of the Piano Tablet Settings pane (`AutomaticBrightness` on/off, applied by
+piano-power-settings at every start; [policy.md section 13](../policy.md#13-cover-and-power-key-choices-2026-11-29-piano-power-settings-host-tested-not-run-on-the-tablet)).
+Emulating Apple's ALS route instead (an AOP `als` node and a CBALSService) would start CoreBrightness's own curve, which needs the AOP
+node's curve data (`ALSDefaultCurves`, `ALSLPannelValues`) and would compete with this driver's calibrated curve.
 
 Witnesses: console `PianoBacklightManagedV1 ...`, `PianoBacklightSyncV1 CoreBrightness is given requested16=N (...)`,
 `PianoBacklightNativeIntentV1 a move ... (reported by piano-brightness-sync ...)`; ioreg `piano-backlight-managed`,

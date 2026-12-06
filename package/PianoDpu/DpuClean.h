@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
+// SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include <stdint.h>
 
@@ -9,7 +9,7 @@ constexpr uint32_t kSurfaceWriteCombined = 0x400;   // IOSurface's requested mod
 template <class BootArg>
 bool readCleanSkip(uint32_t flipLevel, BootArg bootArg)
 {
-  return flipLevel == 4 && bootArg("piano-dpu-clean-skip", 0) == 1;
+  return flipLevel == 4 && bootArg("piano-dpu-clean-skip", 1) == 1;   // installed default; explicit 0 keeps the full-clean control
 }
 
 enum class CleanReason : unsigned {

@@ -18,9 +18,6 @@ Then: PIANO_SEED=out/soft-metal/scratch-data.img PIANO_TRUST=out/soft-metal/kern
 The seed is the packed DBRDISK1 disk (NativeRamBlock SeedDisk.h). It is unpacked to a sparse raw file, attached with hdiutil (no mount),
 its APFS volume mounted with diskutil (no sudo: the volume then ignores ownership, so the copies are stored as uid/gid 99, mode 755/644),
 the bundle copied, the volume unmounted and the disk packed again. Nothing outside --out is written.
---reduce-transparency-files is the exception: it enables ownership on the mount (sudo diskutil enableOwnership) and installs the
-preferences with sudo so they are stored root:wheel, which is the one thing the no-sudo mount cannot do (docs/drivers/soft-metal.md
-section 11). It exists for a seed that carries no org.droidvm.run.0.plist: --reduce-transparency can only extend that job.
 
 A new seed has a new identity, which the tablet's Data store was not made for (docs/data-store.md). NativeRamBlock with the store guard
 keeps such a store untouched and runs Data volatile for that boot (earlier kernels started it over, dropping the Data changes of
@@ -63,20 +60,8 @@ from pathlib import Path
 D = Path(__file__).resolve().parents[2]
 from k27_tree import k27_tree  # noqa: E402  (tooling/k27/k27_tree.py: PIANO_K27_TREE)
 K27 = k27_tree()
-# The packed-DBRDISK1 reader comes from the pinned DarwinBoot checkout. Where it sits depends on whose tree this is: the k27 tree
-# carries it under sources/UniXNU/drivers/DarwinBoot/Test, a bare DarwinBoot checkout keeps it in Test/ at its top, and the clone
-# that prepare-k27-tree.sh makes has no sources/ at all (2026-11-27: build-k273-image.sh points PIANO_K27_TREE at that clone, and
-# the import failed). Try each, and say which were looked at.
-_CANDIDATES = [K27 / 'sources/UniXNU/drivers/DarwinBoot/Test', K27 / 'sources/DarwinBoot/Test',
-               Path(os.environ.get('UNIXNU_RESEARCH', '')) / 'DarwinBoot/Test', Path.cwd() / 'Test']
-for _cand in _CANDIDATES:
-    if (_cand / 'packed_ramdisk.py').is_file():
-        sys.path.insert(0, str(_cand))
-        break
-else:
-    raise SystemExit('packed_ramdisk.py: not in ' + ', '.join(str(c) for c in _CANDIDATES)
-                     + ' (scripts/fetch-pins.py brings the DarwinBoot checkout)')
-import packed_ramdisk  # noqa: E402  (read from the pinned checkout, not changed)
+sys.path.insert(0, str(K27 / 'sources/UniXNU/drivers/DarwinBoot/Test'))
+import packed_ramdisk  # noqa: E402  (read from the k27 tree, not changed)
 
 LC_CODE_SIGNATURE = 0x1d
 GPU_BUNDLES = 'Library/GPUBundles'
@@ -143,35 +128,28 @@ def run(*command, **kw):
     return subprocess.run(command, check=True, **kw)
 
 
-def set_boot_commands(job, commands, early=()):
-    """The seed's boot job, rewritten in place (same file, same owner): EARLY, then settime.sh, then COMMANDS."""
+def set_boot_commands(job, commands, early=(), *, log_stream=None, log_errors=None):
+    """Rewrite the seed's boot job in place: EARLY, settime.sh, COMMANDS, then the log watcher if requested."""
     if not job.is_file():
         raise SystemExit(f'{job}: the seed has no boot job to extend; a new plist would not be root\'s and launchd would refuse it')
     record = plistlib.loads(job.read_bytes())
     arguments = record.get('ProgramArguments', [])
     if len(arguments) != 3 or arguments[0] != '/bin/sh' or SETTIME not in arguments[2]:
         raise SystemExit(f'{job}: not the expected boot job ({arguments}); check it by hand')
+    if log_stream or log_errors:
+        predicate = log_stream or f'({log_errors}) AND (messageType == error OR messageType == fault)'
+        info = ' --info' if log_stream else ''
+        # One write per line (printf, a shell builtin), the header line left out.
+        lines = 'while IFS= read -r line; do case $line in Timestamp*) ;; *) printf "%.150s\\n" "$line" ;; esac; done'
+        commands = [*commands, "trap 'exit 0' TERM INT HUP; "
+                    f'while :; do log show --last 25s{info} --style compact --predicate {shlex.quote(predicate)} 2>/dev/null | {lines}; '
+                    'sleep 20 & wait "$!"; done']
+        record['ExitTimeOut'] = 5
     script = '; '.join([*early, SETTIME, *commands])
     record['ProgramArguments'] = ['/bin/sh', '-c', script]
     job.write_bytes(plistlib.dumps(record, fmt=plistlib.FMT_XML))
     subprocess.run(['xattr', '-c', str(job)], check=False)   # the build Mac's com.apple.provenance tag
     return script
-
-
-def copy_bundle(source, dest):
-    """The bundle, byte for byte, without shutil.copytree. copytree ends every entry with copystat, and chflags or xattr on
-    the mounted seed's volume is denied here (EPERM on this host, 2026-11-27) even though the bytes themselves land, so the
-    modes stay to the chmod below and the tags to the xattr -cr after it."""
-    for root, _, names in os.walk(source):
-        rel = Path(root).relative_to(source)
-        (dest / rel).mkdir(parents=True, exist_ok=True)
-        for name in names:
-            one = Path(root) / name
-            into = dest / rel / name
-            if one.is_symlink():
-                into.symlink_to(os.readlink(one))
-            else:
-                shutil.copyfile(one, into)
 
 
 def data_volume(container_disk):
@@ -189,40 +167,6 @@ def data_volume(container_disk):
     raise SystemExit(f'no APFS container on {container_disk}')
 
 
-
-# Accessibility's Reduce transparency, written as files instead of by a boot job. Clients then draw opaque views where they
-# would otherwise add a backdrop layer, which is what Core Animation's software renderer asserts on: the 2026-11-27 15:39 run
-# reached its first frame and then died in CA::OGL::prepare_layers_roi with
-# "Assertion failed: (r.update()->_backdrop_invalidations_finalized), file ogl-layer.cpp, line 7151", from
-# CompositorSW::CompositeLayersToDevice -> layer_blit_entry -> CARenderOGLRender (docs/drivers/soft-metal.md section 11).
-# Managed preferences for the computer and for every home, plus the plain domains, because 2026-11-11 measured that the managed
-# files alone changed nothing. root:wheel matters: a preference file the daemon did not write is not trusted.
-RT_DOMAIN = "com.apple.universalaccess.plist"
-
-
-def stage_reduce_transparency_files(mount: Path) -> list[str]:
-    payload = plistlib.dumps({"reduceTransparency": True})
-    targets = [Path("Library/Managed Preferences") / RT_DOMAIN,
-               Path("Library/Preferences") / RT_DOMAIN,
-               Path("private/var/root/Library/Preferences") / RT_DOMAIN]
-    for home in sorted((mount / "Users").glob("*")):
-        if not home.is_dir() or home.name == "Shared":
-            continue
-        targets.append(Path("Library/Managed Preferences") / home.name / RT_DOMAIN)
-        targets.append(Path("Users") / home.name / "Library/Preferences" / RT_DOMAIN)   # relative, like the rest
-    written = []
-    with tempfile.TemporaryDirectory(prefix="rt-") as tmp:
-        source = Path(tmp) / RT_DOMAIN
-        source.write_bytes(payload)
-        for rel in targets:
-            run("sudo", "mkdir", "-p", str((mount / rel).parent))
-            run("sudo", "install", "-o", "root", "-g", "wheel", "-m", "644", str(source), str(mount / rel))
-            written.append(str(rel))
-    listing = run("sudo", "ls", "-ln", *[str(mount / t) for t in written], capture_output=True, text=True)   # sudo: /private/var/root is 700
-    print("Reduce transparency written root:wheel:\n" + listing.stdout + listing.stderr)
-    return written
-
-
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--seed', type=Path, default=D / 'out/inputs/scratch-data.img')
@@ -232,8 +176,6 @@ def main():
     p.add_argument('--log-stream', metavar='PREDICATE')
     p.add_argument('--log-errors', metavar='PREDICATE')
     p.add_argument('--reduce-transparency', action='store_true')
-    p.add_argument('--reduce-transparency-files', action='store_true',
-                   help='write Reduce transparency into the seed as root:wheel files (needs sudo) instead of through a boot job')
     p.add_argument('--file', metavar='SOURCE:DEST', action='append', default=[])
     p.add_argument('bundle', nargs='?', type=Path, default=D / 'out/soft-metal/NativeSoftMetal.bundle')
     a = p.parse_args()
@@ -249,13 +191,6 @@ def main():
         early.append(REDUCE_TRANSPARENCY)
     if a.log_stream and a.log_errors:
         raise SystemExit('--log-stream or --log-errors, not both')
-    if a.log_stream or a.log_errors:
-        predicate = a.log_stream or f'({a.log_errors}) AND (messageType == error OR messageType == fault)'
-        info = ' --info' if a.log_stream else ''
-        # one write per line (printf, a shell builtin), the header line left out
-        lines = 'while IFS= read -r line; do case $line in Timestamp*) ;; *) printf "%.150s\\n" "$line" ;; esac; done'
-        commands += [f'while :; do log show --last 25s{info} --style compact --predicate {shlex.quote(predicate)} 2>/dev/null | {lines}; '
-                     'sleep 20; done']
     bundle = a.bundle.resolve()
     if not (bundle / 'Contents/Info.plist').is_file():
         raise SystemExit(f'{bundle}: not a bundle (Contents/Info.plist)')
@@ -283,16 +218,11 @@ def main():
         try:
             volume = data_volume(whole)
             run('diskutil', 'mount', '-mountPoint', str(mount), volume, stdout=subprocess.DEVNULL)
-            # diskutil's owners flag lives in the volume, so a run that enabled it (below) leaves every later mount enforcing the
-            # stored owners - and the bundle the previous staging left in the seed belongs to another uid, which then refuses the
-            # copy (2026-11-27). Normalise it, so the copies land as they do on a volume that ignores ownership, as before that flag.
-            if a.reduce_transparency_files:
-                run('sudo', 'diskutil', 'disableOwnership', str(mount))
             try:
                 target = mount / GPU_BUNDLES
                 target.mkdir(parents=True, exist_ok=True)
                 shutil.rmtree(target / bundle.name, ignore_errors=True)
-                copy_bundle(bundle, target / bundle.name)
+                shutil.copytree(bundle, target / bundle.name, symlinks=True)
                 for path in [target, *(target / bundle.name).rglob('*'), target / bundle.name]:
                     os.chmod(path, 0o755 if path.is_dir() or os.access(path, os.X_OK) else 0o644)
                 # The build Mac tags files its sandboxed tools write (com.apple.provenance): not carried into the tablet's volume.
@@ -309,14 +239,9 @@ def main():
                     os.chmod(target_file, 0o644)
                     subprocess.run(['xattr', '-c', str(target_file)], check=False)
                     print(f'{volume}: /{dest} <- {source} ({target_file.stat().st_size} bytes)')
-                if a.reduce_transparency_files:
-                    # Only now: once ownership is on, the volume honours the stored owners, and the bundle copied
-                    # above belongs to another uid, so nothing of this Mac could be written under it (2026-11-27).
-                    run('sudo', 'diskutil', 'enableOwnership', str(mount))   # by mount point, as tooling/k273/make-systemos.sh does
-                    stage_reduce_transparency_files(mount)
-                    run('sudo', 'diskutil', 'disableOwnership', str(mount))   # back to the state the volume arrives with
-                if commands or early:
-                    print(f'/{BOOT_JOB} runs: ' + set_boot_commands(mount / BOOT_JOB, commands, early))
+                if commands or early or a.log_stream or a.log_errors:
+                    script = set_boot_commands(mount / BOOT_JOB, commands, early, log_stream=a.log_stream, log_errors=a.log_errors)
+                    print(f'/{BOOT_JOB} runs: {script}')
             finally:
                 run('diskutil', 'unmount', str(mount), stdout=subprocess.DEVNULL)
         finally:

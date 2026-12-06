@@ -73,6 +73,7 @@ relaunched 6 times in 240 s. Without it and without a display, WindowServer laun
 | `native-gop-display=0` / `=1` | the ADT marker (1 in `configs/k27-gop-display.toml`) | 0: NativeGopDisplay leaves the nub (no display); 1: it takes it even on a node without the marker |
 | `native-gop-display-hz=N` | ADT `refresh-hz`, else 60 | rate told to WindowServer and of the VBL timer (30..240). The panel stays at ABL's 120 Hz |
 | `native-gop-display-120=1` | 0 | the fixed refresh contract (`GopRefresh.h`): the panel's own 120 Hz told through every interface WindowServer reads: the timing element at 120 (or `native-gop-display-hz`), `get_timing_attributes_gated` (27.3 slot 423; the family's answers 1/60 s whatever the mode) at one period as both minimum and maximum, the registry dictionary `IOMFBDisplayRefresh` published from it before the service registers (`setDisplayRefreshProperties`), the VBL tick on absolute deadlines. Logs `refresh contract: 120 Hz ...`; a refused publication falls back to the whole 60 Hz contract. Off: the family's slot and the relative tick, unchanged |
+| `piano-dpu-dyn-refresh=0\|1` | 1 for built-in presentation, 0 for external | On ABI 2 after verified 120 Hz startup, the built-in panel offers 120 and 60 Hz presentation over 120 Hz lit scanout. An external presentation can opt into hardware switching. See [the M3 runtime contract](dpu-m3.md#runtime-60120-hz-pair). |
 | `native-gop-display-color-log=1` | 0 | B1 milestone 1 (`GopColorLog.h`): Night Shift's two 27.3 entry points, `set_matrix` (slot 309: location, nine two's-complement S31.32 words, row-major) and `setBrightnessCorrection` (slot 314, 16.16), logged as they change (first 16, then every 100th); both answered `kIOReturnUnsupported` as the family's own do, with or without the argument, so nothing changes for WindowServer |
 | `native-gop-display-shot=1` | 0 | Root-only still capture of the internal panel's scanout backing, via `machdep.native_gop_display_shot` (§9) |
 | `native-gop-display-night-shift=1` | 0 | Routes location-9 `set_matrix` (nine row-major two's-complement S31.32 words) and `setBrightnessCorrection` (unsigned 16.16) to PianoDpu on the physical panel (`piano-dpu>=1`). Enables the call log and requests PCC replay on wake and mode set. See the [M4 test plan](dpu.md#84-m4-ram-boot-read-list). |
@@ -85,15 +86,21 @@ relaunched 6 times in 240 s. Without it and without a display, WindowServer laun
 | `native-gop-display-defer=0\|1\|2` | 2 | when a swap completes (§5a): 0 at once (before 2026-11-12: the copy thread may still read a surface WindowServer draws into again); 1 at once unless the copy thread reads a surface the swap takes off the screen, then once that read is done; 2 once the swap's own job is done (flip mode always uses 2) |
 | `native-gop-display-gpu-fence-ms=N` | 1000 | the hang guard of the fence wait (10..10000): a job whose swap's GPU fence has not passed by then is not drawn (the previous frame stays), its swap completes, and the ticks retry until the fence passes. Before 2026-11-12: 50 ms, then copied anyway |
 | `machdep.native_gop_fence_deadline` | 0 | root runtime control on the verified M3 120 Hz flip path with GPU fences enabled. 1 requests a system-critical sleep of up to 1 ms with zero requested leeway between reads of the same fence. The period log reports polling time per setting. See [120 Hz throughput](m120-throughput.md). |
+| `piano-dpu-pipeline=1` | 0 | internal panel, flip mode, GPU fences, no direct scanout, no dynamic refresh: a swap that is queued behind the current one waits for the GPU sequence read when it was queued, not for the one read when it is programmed (`GopSwapTickets.h`). One current swap, one flip per latch, completion at the latch and the hang guard are unchanged; a ticket that is missing, older than 250 ms or ahead of the ring falls back to today's read. Registers `machdep.piano_dpu_pipeline` (root writes 0/1: the off-control on the same boot) and adds a `pipeline:` line to the period log. Not yet run on the tablet. See [the swap pipeline](m120-throughput.md#swap-pipeline-2026-11-29). |
+| `native-gop-display-late-boost=MHZ`, `machdep.native_gop_late_boost` | 0 | late frames told to the GPU governor (`GopLateBoost.h`, host test `tests/gop_late_boost_host.cpp`), on the fixed 120 Hz flip path with GPU fences only. A retired fence wait of 3000 us or more asks PianoA830's `piano-gpu-boost` for a floor of MHZ (222..1100) for 100 ms; while a request is in force a wait of 1000 us or more renews it, at most once per 50 ms. Needs `piano-gpu-boost=1` on the GPU side (unsupported ends the asking for the boot); every governor ceiling still wins. The sysctl (root) exists whenever the path is available, so one boot compares 0 and a frequency. Counters since boot in the period line `late boost: ...` (late waits are counted with the feature off too). Why: at the 222 MHz demand floor WindowServer's frame took 7-9 ms to retire and one swap is outstanding at a time, so it composed every second heartbeat (61.45 new frames/s measured); the half rate keeps the load under the governor's up rule. Not yet run on the tablet |
+| `native-gop-display-frame-info=1\|2`, `machdep.native_gop_frame_info_phase_us` | 0 | frame info for CoreAnimation's heartbeat (`GopFrameInfo.h`, host test `tests/gop_frame_info_host.cpp`), on the internal panel's fixed 120 Hz flip path only. WindowServer's heartbeat timers align to `IOMFBDisplay::add_timing`, which is fed only by the frame-info callback; without a schema they free-run at the mode's 120.0000 Hz against the panel's 119.9984 Hz. With the arg `supported_frame_info` answers `Presentation_time`, `Presentation_delta`, and every new-surface flip reports the time the display worker saw its latch (1: continuous clock, 2: absolute clock) moved by the phase sysctl (root, -4000..4000 us, default 500; boot arg `native-gop-display-frame-info-phase-us`): at or before the latch for a phase <= 0, the same grid point one period back for a phase > 0 (a time in the future is refused by the consumer). Swaps that were not flipped report nothing. Counters in the period line `frame info: ...`. The drawable `presentedTime` becomes that reported time. Live switch `machdep.native_gop_frame_info_send` (root, 0|1; boot arg `native-gop-display-frame-info-send`, default 1): with 0 no time is sent (a flipped swap reports nothing, as an unflipped one does). Booted with 0 the heartbeat free-runs as without the arg, so one boot compares free-running and locked; set back to 0 after a lock the timers keep the last reference and drift only slowly. The period line counts latches held while 0. Not yet run on the tablet |
 | `native-gop-display-vbl=0\|1\|2` | 2 (1 with `native-gop-display-damage=0`) | the VBL tick (60 Hz). 0: it runs always, as before 2026-11-12. 1: it stops while the display is off (`piano-display-power` false) once nothing is queued, waiting, refreshed or retried: a submitted swap starts it again, so does the display's power-on (line `display off: the VBL tick stopped, nothing queued or to refresh (stop N; ...)`). 2 (§5c): it also stops while the display is on and nothing moves (no refresh counting down, no undrawn frame to retry, the queue empty or behind a waiting swap), flip mode's rule: the family calls `swap_begin_gated` itself when a swap becomes ready. The `period N ms: N VBL ticks, N times the tick stopped ...` line counts it. `docs/power.md` "Idle wakeups by driver" |
+| `native-gop-display-vblank-irq=0` | 1 (K11 #6, not yet run on the tablet) | the DPU's vsync (PianoDpu's MDSS SPI 83 line) as the tick instead of the software vblank timer, where its interrupt is live: the panel's instance arms INTF1's vsync bit through PianoDpu's `PianoDpuVblank` (`PianoDpuFlipClient.h`; PianoDpu keeps the bit on between its flips, its SPI 83 handler triggers this kext's provider-less `IOInterruptEventSource` per edge, and the tick runs at the true frame start with `fVBLDue` keeping the refresh grid's phase), the DP head's instance arms INTF0's and rides it for the head poll (a 250 ms leash; the unplugged 50 ms watch poll is unchanged). The timer stays as the bounded fallback: while the client is armed `fVBL` runs as a 2.5-frame leash and three leash fires without a vsync in between (or a refused arm, `piano-dpu-irq=0`, PianoDpu not serving) retire the client for the boot with the line `vblank: N ticks without a DPU vsync (SPI 83): the software timer ticks` (`... head polls without an INTF0 vsync ...`). 0 never arms: the timers exactly as before. Idle behaviour is unchanged (`vblStops`/`vblIdleStops` disarm with the tick stops). Not yet run on the tablet |
 | `native-gop-display-flip=0\|1` | 1 with `piano-dpu=2 piano-dpu-flip=4` (or more), else 0 (2026-11-12) | flip mode (§5a, dpu.md §4.1): each frame without a cursor on the panel offered to PianoDpu's flip, the copy when refused; 0 keeps the copy where PianoDpu serves; 1 asks PianoDpu whatever its arguments (it answers `off` unless it serves) |
 | `native-gop-display-damage=0\|1` | 1 | §5c: 1 a fence-covered frame whose swap names its dirty region recomposes only that region and the cursor's rectangles (an audit after each, damage off for the boot at the first difference); 0 every frame composed whole and the tick as before (`native-gop-display-vbl=1`): the behaviour before 2026-11-12's damage copies |
+| `native-gop-display-copy-threads=1..6` | 6 | Total row-copy workers for a composition job, including the calling worker. Each worker reuses its scratch space across its assigned damage rectangles. `machdep.native_gop_display_copy_threads` changes the limit at runtime. |
 | `native-gop-display-damage-full=S` | 10 | §5c: with damage copies, the whole panel is composed again when S seconds passed since the last whole composition and a frame comes (0: never, 1..3600) |
 | `native-gop-display-thumb=N` | 30 | a thumbnail of the frame on the panel (see §5) on the first frame and then every N s; 0: none |
 | `native-gop-display-copy=BITS` | 0 | the copy's cost (§6 risk 3): bit 0 skips the refresh copies of a frame whose copy waited for the GPU's fence and saw it retired (the last one, tick 30, still runs): since 2026-11-12 that is the default (`native-gop-display-refresh=1`), and bit 0 turns `=2` back into it; bit 1 maps surfaces cacheable and cleans/invalidates by VA exactly the rows (or row spans) each job reads, after its fence wait. Bit 1 not run on the tablet yet; the periodic `copy mode ...` line says what it cost |
 | `native-gop-display-copy-ab=1` | 0 | (2026-11-14, `docs/boot-time.md` §11) the one-boot A/B of bit 1: surface reads uncached and cached by turns, one report period (~10 s) each, switched on the copy thread before a job (its surface maps let go, so the next jobs map them the new way); each period's `copy A/B: uncached N copies, read mean X us, copy mean Y us; cached ...` line counts every whole-frame copy by the mode it really used. Starts uncached (or as `native-gop-display-copy` says) |
 | `piano-backlight=2` | off | (PianoBacklight's argument) each display power change is also handed to PianoBacklight ([backlight.md](backlight.md)) |
-| `piano-dpu-pcc=1\|2` | off | (PianoDpu's, [dpu.md](dpu.md) §4.4) `swap_set_color_matrix` and `set_gamma_table` log each new matrix / table (raw words: B1d-0) and hand it to PianoDpu's PCC; without it both stay stubs |
+| `piano-gop-swapinfo-hold=0\|1` | 1 | On IOMFB ABI 1, hold the internal panel's swap-info notifications during display sleep and replay up to five on wake. Set 0 for the previous immediate dispatch. ABI 2 keeps immediate dispatch. See [display sleep verification](#display-sleep-verification). |
+| `piano-dpu-pcc=1\|2` | off | (PianoDpu's, [dpu.md](dpu.md) §4.4) `swap_set_color_matrix` and `set_gamma_table` log each new matrix / table (raw words: B1d-0) and hand it to PianoDpu's PCC; without it both stay stubs. Since 2026-12-02 also ColorSync's ICC block transport (user client selector 0x4e, GopColorBlock.h): `set_block` 0x33 (the 0x40-byte ICC matrix, 3 scalars) decodes 16 s15Fixed16 and hands the top-left 3x3 to `PianoDpuColorMatrix` in its own slot 15, `set_block` 0x34 (the 0x290-byte TRC curve, 4 scalars) interpolates its 163 samples into the 771-word table and hands it to `PianoDpuGammaTable` (2 fits it, a real tone curve is refused there); `get_block` / `get_block_size` (slots 333 / 339) read them back. Off, an unknown block command and a malformed length answer the family stub's Unsupported |
 | `piano-dpu-panel=1` | off | The copy worker drains the active job before M5a panel sleep, holds queued swaps and waits for PianoDpu before unblanking. See [DPU §4.5](dpu.md). |
 | `piano-dpu-refresh=auto` | off | (PianoDpu's, §4.3) each frame shown is reported to PianoDpu (`PianoDpuSwap`: its 60/120 Hz policy) |
 | `piano-dp=1` + `piano-dp-fake=S` / `piano-dp-fake-boot=1` | off | (PianoDp's D6, [displayport.md](displayport.md) §8.1) the nub reports 2 display ports and a second instance (`NativeGopDisplayExternal`, lines `NativeGopDisplay-ext:`) with a RAM surface, hot-plugged S s after its start (or connected from it); `-unplug`, `-cycles`, `-mode`, `-mm`, `-primary` shape it. No hardware, no `piano-display-power` of its own; the panel's instance is unchanged. Drivers that find this display by class may find the second one: D6 runs without them |
@@ -110,11 +117,48 @@ No boot arg is needed for the display. Everything else is the native set as it i
 `tooling/bootimg/build-ram-images.py`). For a log of the WindowServer stage, give the run more than the default 45 s
 (`PIANO_RESET_AFTER=150` or more). The extra boot args above go in `PIANO_EXTRA_ARGS`.
 
+### Display sleep verification
+
+On an ABI 1 panel, the gated power edge sets or clears the 16-bit swap-info hold word at offset 7634.
+While held, the six-slot ring retains its latest five eligible completions. The sixth slot lets the read and
+write indices distinguish empty from full. Wake sends the retained records oldest first after the family
+power-on notification and before the backlight-only VBL restart. WindowServer receives recent timing samples
+even if no new swap arrives to start dispatch. Swap completion and `swap_wait` follow the existing family
+path, and the backlight-only mode keeps its scan-out. ABI 2 owns a different field at offset 7634. It logs
+once that the requested hold is unavailable.
+
+Use `sysctl -n machdep.piano_dark_idle_state` to read the panel's `swapinfo_abi`, effective `swapinfo_hold`
+and current `swapinfo_holding` flags. The cumulative `swapinfo_held`, `swapinfo_dropped`, `swapinfo_flushed` and
+`swapinfo_dispatched` fields count buffered records, evicted records, replay attempts and all dispatch attempts.
+The counters are independently sampled. Read them at stable points before, during and after the transition.
+
+1. Capture the baseline in backlight-only mode with `piano-dpu-panel=0`, direct scan-out off and hold disabled.
+   Use `ioreg -p IOService -l -n NativeGopDisplay` for `piano-display-power` and the user-client display state.
+   During `pmset displaysleepnow`, confirm dispatch still advances and the VBL tick keeps running under the
+   Electron workload. Inspect the driver's period and dark-stop logs. Check WindowServer's sleep log for
+   `WillSleep`, `WillPowerOffWithImages` and `no sleep images`, and record any refusal.
+2. Repeat on ABI 1 with the default hold. While dark, expect `swapinfo_holding=1` and flat dispatch and flush counters.
+   Held and dropped counters may rise until the workload settles. Expect `machdep.piano_dpu_idle_state` to stay
+   off when idle refresh is disabled and bit 0 of `machdep.piano_dark_idle` to stay clear. The VBL tick can
+   idle once the queue and pending refresh copies drain. Wake should clear the hold, replay zero to five records,
+   then resume normal dispatch.
+3. Run a CVDisplayLink probe such as `/tmp/cvdl/cvdl 10` in the active GUI session while asleep. Expect the
+   panel to be online and asleep, zero active displays for a single-panel setup, around 120 software callbacks
+   per second and an actual refresh period of zero. The existing probe prints the reciprocal of the actual
+   period as `inf`. Sample the Electron app's GPU and renderer processes and `kernel_task` over the same interval.
+   The GPU process should approach idle from the roughly 55% baseline. Record package watts under matched
+   conditions and compare against the earlier 5.9 W running and 2.7 W app-quit readings.
+4. Repeat from the locked screen, waking via touch, power key and keyboard where each input can already wake the
+   control. Check that the first visible frame arrives without a grey flash or waiting for another input event.
+   Separately check M5 panel sleep and M2 system sleep on their supported profiles, including their
+   existing panel/backlight sequencing and first-frame wake. If screen recording or AirPlay is in scope for
+   the run, check that it recovers promptly after wake.
+
 ## 4. Build
 
 NativeGopDisplay is in the native kext list, so `tooling/k27/build-native-image.sh` builds and links it (and the default ADT
 has its node). The objects alone: `tooling/k27/build-native-gop-display.sh` (-> `out/native-kexts/NativeGopDisplay`; it
-generates `IOMobileFramebufferABI.h` from the KC base `out/kc/kc27.bin` of the k27 tree, `PIANO_K27_TREE`, cached in
+generates `IOMobileFramebufferABI.h` from the pinned vma2 KC base (`KC_BASE` in the direct wrapper), cached in
 `out/k27/iomfb-abi/`). The command line is under DarwinBoot's 1023 bytes (`build-ram-images.py` checks it).
 
 First built 2026-11-11 (offline) on kernel `kernel-k27-0058-native.macho` (sha256 a5204d95…) in a display-test KC (sha256
@@ -561,9 +605,12 @@ from AppleParavirtDisplay's code in the collection the same way as the earlier o
 
 Each framebuffer publishes the top-level `IOMFBNumLayers` dictionary with a 32-bit `MaxNumLayers=1` before the family registers
 the service. Allocation or publication failure fails hardware start. This matches the existing CPU compositor: one composed
-desktop plane plus the existing cursor handling. Cursor capability properties remain unchanged. Ordinary desktop/video detachment
-must not move the composed frame to layer 1 or YUV video to ignored layer 2. Explicit forced-detach requests and capture results
-remain qualification questions; the property is not a new multi-plane renderer. Startup IOLog identifies `gpuoom-plane1`.
+desktop plane. Ordinary desktop/video detachment stays disabled. Startup IOLog identifies `gpuoom-plane1`.
+
+On 27.3, the built-in panel also publishes `IOMFBRGBSupportsCursorOnSCLregionKey=true` when the flip path and DMA4 cursor are
+enabled at startup. WindowServer reads this boolean separately for cursor swaps on layer 1. An unsuccessful publication leaves
+the display registered with its one-layer desktop contract. The tablet check pairs the registry values with increasing DMA4
+move counts and a valid slot-0 desktop during cursor movement and fullscreen video.
 
 ## 9. Native still capture for the Showcase
 

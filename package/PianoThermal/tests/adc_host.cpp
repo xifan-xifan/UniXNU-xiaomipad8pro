@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Host tests of PianoThermal's B6 parts (docs/drivers/thermal.md section 12):
 //   - Ntc.h: the Steinhart-Hart coefficients derived again from the part's three parameters, the fixed-point ln, the integer curve
 //     against the same formula in double, sign, monotony, the defining points, the code -> resistance step;
@@ -21,6 +21,7 @@
 #include "Perf.h"
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -174,6 +175,7 @@ struct Model {
   uint64_t now = 0;
   // the PBS: one trigger at a time
   bool pending = false;
+  bool darkEoc = false;
   uint64_t due = 0;
   uint32_t convUs = 2400, clearUs = 150;
   // the thermistors, milli-C by (sid, channel); codes forced by (sid, channel)
@@ -366,6 +368,10 @@ struct Model {
     i.wr = [](void *m, Win w, uint32_t o, uint32_t v) { static_cast<Model *>(m)->wr(w, o, v); };
     i.delayUs = [](void *m, uint32_t us) { static_cast<Model *>(m)->now += us; };
     i.nowUs = [](void *m) { return static_cast<Model *>(m)->now; };
+    i.eocDelayUs = [](void *m, uint32_t us) {
+      auto *model = static_cast<Model *>(m);
+      model->now += model->darkEoc ? 5000 : us;
+    };
     return i;
   }
   // every write: the ADC APID, the allowlist
@@ -404,6 +410,15 @@ static void testRound()
     CHECK(st.last.us > m.convUs && st.last.us < m.convUs + 2000);
   }
   CHECK(m.badConfigs == 0 && m.triggersWhileBusy == 0 && m.auditClean());
+  Snapshot cool = snapshotOf(b, 5000);
+  for (auto &temp : cool.milliC) temp = 30000;
+  CHECK(coolRound(cool, m.now));
+  CHECK(!coolRound(cool, m.now + 5001000));
+  cool.milliC[0] = 40000;
+  CHECK(!coolRound(cool, m.now));
+  cool.milliC[0] = 30000;
+  cool.validMask &= ~1u;
+  CHECK(!coolRound(cool, m.now));
   // per conversion: the 7 command bytes, the trigger, the status clear's three bytes
   CHECK(m.writes.size() == 5 * kChannelCount);
   const Write &cmd = m.writes[0];
@@ -448,6 +463,24 @@ static void testRound()
   m.map[152] = 0;
   CHECK(b.adc.readPin(kThermPins[4]).err == Err::noApid);
   CHECK(m.auditClean());
+}
+
+static void testEocSleep()
+{
+  Model lit, dark;
+  lit.convUs = dark.convUs = 500;
+  Board a, b;
+  CHECK(attach(a, lit) == Err::none && attach(b, dark) == Err::none);
+  dark.darkEoc = true;
+  Reading fast, sleep;
+  CHECK(a.adc.convert(kChannels[0], fast) == Err::none);
+  CHECK(b.adc.convert(kChannels[0], sleep) == Err::none);
+  CHECK(sleep.code == fast.code && sleep.us > fast.us && dark.reads < lit.reads);
+  dark.darkEoc = false;
+  Reading baseline, restored;
+  CHECK(a.adc.convert(kChannels[0], baseline) == Err::none);
+  CHECK(b.adc.convert(kChannels[0], restored) == Err::none);
+  CHECK(restored.code == baseline.code && restored.us == baseline.us);
 }
 
 static void testArbiterErrors()
@@ -699,6 +732,22 @@ static void testSkinTemps()
   CHECK(fillSkinTemps(s, last + 10001ull * 1000, &t) && !(t.valid & (1u << PIANO_SKIN_BATTERY)));
   // without the battery the virtual sensor is not the stock one: invalid
   CHECK(!t.virtual_valid);
+  // combined8: version 2 carries the skin policy (machdep.piano_cpufreq_skin_policy: 1 the envelope, anything else 0); a version-1
+  // structure (the layout before the field) is still filled, its bytes after virtual_used untouched; another version is refused
+  CHECK(PIANO_SKIN_TEMPS_VERSION == 2u && offsetof(piano_skin_temps, skin_policy) == sizeof(piano_skin_temps) - sizeof(uint32_t));
+  t = {};
+  t.version = PIANO_SKIN_TEMPS_VERSION;
+  CHECK(fillSkinTemps(s, m.now, &t) && t.skin_policy == 0);                           // the default: 0
+  CHECK(fillSkinTemps(s, m.now, &t, 2, 1) && t.skin_policy == 1 && t.virtual_valid);
+  CHECK(fillSkinTemps(s, m.now, &t, 2, 0) && t.skin_policy == 0);
+  CHECK(fillSkinTemps(s, m.now, &t, 2, 7) && t.skin_policy == 0);
+  t = {};
+  t.version = PIANO_SKIN_TEMPS_VERSION_1;
+  t.skin_policy = 0xa5a5a5a5u;
+  CHECK(fillSkinTemps(s, m.now, &t, 2, 1) && t.virtual_valid && t.skin_policy == 0xa5a5a5a5u);
+  t = {};
+  t.version = PIANO_SKIN_TEMPS_VERSION + 1;
+  CHECK(!fillSkinTemps(s, m.now, &t, 2, 1) && !t.skin_policy && !t.state);
 }
 
 static void testSnapshotFaults()
@@ -843,6 +892,7 @@ int main(int argc, char **argv)
   testNtc();
   testMap();
   testRound();
+  testEocSleep();
   testArbiterErrors();
   testAdcErrors();
   testCodes();

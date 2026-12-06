@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Build: c++ -std=c++20 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -I.. -I../../PianoDpu gop_vbl_nightshift_stress_host.cpp -o /tmp/gop_vbl_nightshift_stress_host && /tmp/gop_vbl_nightshift_stress_host
 //
 // Drive the work loop with a virtual clock. Threads rendezvous at the panel
@@ -73,7 +73,9 @@ struct Vbl {
 void testCadence()
 {
     const auto defaults = slices::readStartupArgs([](auto...) { return false; }, [](auto...) { return false; });
-    CHECK(!defaults.nightShift && !defaults.panel && !gopcolor::nightShiftEnabled(0, false));
+    // The installed defaults enable Night Shift and use backlight-only sleep.
+    // Only the literal 1 enables Night Shift; the cadence math below depends on refresh rate.
+    CHECK(defaults.nightShift && !defaults.panel && !gopcolor::nightShiftEnabled(0, false));
     CHECK(goprefresh::periodNs(60) == 16666666 && goprefresh::periodFixed(60) == 0x04444444);
     Vbl daily{60, false};
     daily.arm(1000000);

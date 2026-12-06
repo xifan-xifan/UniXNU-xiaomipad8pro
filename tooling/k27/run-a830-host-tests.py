@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: BSD-2-Clause-Patent
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Run Adreno830's host tests (ASan/UBSan, package/PianoA830/adreno830/tests/run-host-tests.py) on PianoA830's sources, with piano's
 firmware pins, twice: as upstream builds them and with -DADRENO830_MACOS (the macOS client lists the kext is built with).
 
@@ -38,13 +38,6 @@ KNOWN = {
     'test_sha256 gen80000_aqe.fw': "13T's built-in pin table (test only)",
     'test_sha256 gen80000_zap.mbn': "13T's built-in pin table (test only)",
     'test_a830regs': 'needs upstream docs/inputs/regs (not published)',
-    # The three images below are staged from piano's own stock copies and match package/PianoA830/board/
-    # piano-gpu-firmware.json; the test additionally requires them to equal Adreno830's built-in table, which is
-    # the 13T's, and the driver never consults that table (S0 checks the board's pins). The GMU image is the same on both
-    # machines, so it is not listed here and a GMU pin mismatch stays a failure.
-    'test_sha256 (gen80000_sqe.fw)': 'upstream pin table is the 13T SQE; piano pins checked and matched',
-    'test_sha256 (gen80000_aqe.fw)': 'upstream pin table is the 13T AQE; piano pins checked and matched',
-    'test_sha256 (gen80000_zap.mbn)': "upstream pin table is the 13T ZAP; piano's own signed ZAP, pins checked and matched"
 }
 
 
@@ -221,14 +214,15 @@ def stage(out, adreno_firmware):
     src = out / 'src'
     shutil.rmtree(src, ignore_errors=True)
     shutil.copytree(PACKAGE / 'adreno830', src / 'adreno830')
-    # Preserve the package-relative read-only thermal API/model paths used by C5, in the actual staged test layout.
-    for name in ('include', 'PianoThermal'):
+    # Preserve package-relative API and model headers in the staged test layout.
+    for name in ('include', 'PianoThermal', 'PianoDpu'):
         shared = out / name
         if shared.is_symlink():
             shared.unlink()
         elif shared.exists():
             shutil.rmtree(shared)
         shared.symlink_to(PACKAGE.parent / name, target_is_directory=True)
+    (src / 'board').symlink_to(PACKAGE / 'board', target_is_directory=True)
     kits = src / 'UniXNU/kits'
     kits.mkdir(parents=True)
     for name in ('ArmSmmu4K', 'AdrenoPM4'):
@@ -249,15 +243,11 @@ def run(root, out, firmware, names, macos):
     result = subprocess.run(command + list(names), capture_output=True, text=True, env=env)
     text = result.stdout + result.stderr
     (out.parent / f'{out.name}.log').write_text(text)
-    passed = [l for l in text.splitlines() if re.match(r'^(test_\S+|kernel objects)( \([^)]*\))?: PASS', l)]
-    # The suite names a failed test after the summary as 'test_x: exit 1' and reports a missing firmware image as one
-    # 'test_sha256: <path> missing' line per image, while the 'FAIL <REG>: name not in the Mesa export' lines belong to
-    # test_a830regs and the suite counts them as that one test. Read those markers one entry each so the count can be
-    # checked against the summary instead of everything landing in the unclassified bucket. Read stdout and stderr together:
-    failed = [(m.group(1) + (f' ({m.group(2)})' if m.group(2) else ''))
-              for m in re.finditer(r'^(test_[a-z0-9_]+)(?: (gen80000_\S+))?: exit [1-9]', text, re.M)]
-    failed += [f'test_sha256 ({Path(m.group(1)).name})' for m in re.finditer(r'^test_sha256: (\S+) missing$', text, re.M)]
-    summary = re.search(r'^\d+ passed, (\d+) failed, \d+ expected failures, \d+ skipped$', text, re.M)
+    passed = [l for l in result.stdout.splitlines()
+              if re.match(r'^(test_\S+|adreno_display_lease_host|kernel objects)( \([^)]*\))?: PASS', l)]
+    failed = sorted({m.group(1) for m in re.finditer(r'^FAIL (test_[a-z0-9_]+(?: gen80000_\S+)?|adreno_display_lease_host)',
+                                                   result.stdout, re.M)})
+    summary = re.search(r'^\d+ passed, (\d+) failed, \d+ expected failures, \d+ skipped$', result.stdout, re.M)
     if not summary or int(summary[1]) != len(failed) or result.returncode != int(bool(failed)):
         failed.append(f'unclassified suite failure (see {out.name}.log)')
     return passed, failed

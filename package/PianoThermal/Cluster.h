@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
+// SPDX-License-Identifier: GPL-2.0-or-later
 // PianoThermal: a CPU cluster's temperature against its trips (the Governor's thermal input), and the "near a trip" test that makes
 // the poll fast. Portable; host-tested by tests/thermal_host.cpp.
 //
@@ -100,12 +100,12 @@ inline bool nearTrip(const Monitor &m, const ClusterTrips &t)
 
 // The poll period's tier. A 1 s poll that only speeds up within 10 C of a trip can step over the whole window (34.5 -> 91 C in
 // 0.26 s; a 250 ms poll overshot Linux's trip by ~10 C, so Linux polls these zones every 10 ms while passive):
-//   fast   a sensor within kNearDeci of its trip (80 C with the 90 C ceiling), a cluster thermally limited, or a cluster set above
-//          the fast-poll clock (piano-thermal-fast-mhz: the clocks at which a prime-core load heats that fast) while the hottest
-//          sensor is at piano-thermal-fast-temp (70 C) or more -> piano-thermal-fast-ms (10 ms);
+//   fast   a sensor within kNearDeci of its trip (85 C with the 95 C ceiling, the c17.2 default), a cluster thermally limited, or a
+//          cluster set above the fast-poll clock (piano-thermal-fast-mhz: the clocks at which a prime-core load heats that fast)
+//          while the hottest sensor is at piano-thermal-fast-temp (70 C) or more -> piano-thermal-fast-ms (5 ms, the c17.2 default);
 //   clock  a cluster above the fast-poll clock with every sensor cooler than that -> piano-thermal-clock-ms (100 ms; the governor's
 //          own tick, so no extra wakeup while it governs). At Ubuntu's ~220 C/s one such period adds at most ~22 C: from under
-//          70 C that is under 92 C at the next poll, which is then fast, against the 90 C ceiling and the 105 C stock trip. Before
+//          70 C that is under 92 C at the next poll, which is then fast, against the 95 C ceiling and the 105 C stock trip. Before
 //          2026-11-12 this case was fast too: 100 wakeups a second whenever the governor sat above 2.5 GHz, at any temperature (P9);
 //   warm   the hottest sensor at piano-thermal-warm-poll (70 C) or more -> 250 ms (or the base when shorter);
 //   base   1 s (the governor's 100 ms tick when it runs).
@@ -137,6 +137,16 @@ inline uint32_t pollPeriodMs(Poll p, uint32_t baseMs, uint32_t warmMs, uint32_t 
   if (p == Poll::clock) return clockMs < baseMs ? clockMs : baseMs;
   if (p == Poll::warm) return warmMs < baseMs ? warmMs : baseMs;
   return baseMs;
+}
+
+// Only a cool, quiet base tier with complete interrupt and sample coverage
+// can extend the sweep interval. All other tiers retain the caller's period.
+inline uint32_t sensorSweepPeriodMs(uint32_t regularMs, bool enabled, Poll polled, Poll irqTier, bool fresh,
+                                    bool irqCovered, bool idle)
+{
+  constexpr uint32_t kIrqWatchdogMs = 250;
+  return enabled && polled == Poll::base && irqTier == Poll::base && fresh && irqCovered && idle &&
+      regularMs < kIrqWatchdogMs ? kIrqWatchdogMs : regularMs;
 }
 
 }  // namespace pianothermal

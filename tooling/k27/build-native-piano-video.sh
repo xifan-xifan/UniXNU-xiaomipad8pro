@@ -37,10 +37,18 @@ done
 "$O/host-tests/geometry_host" || { echo "Error: PianoVideo AVC geometry tests failed" >&2; exit 1; }
 "${CXX:-c++}" -std=c++20 -O2 -Wall -Wextra -Werror -I "$P" "$P/tests/session_host.cpp" -o "$O/host-tests/session_host"
 "$O/host-tests/session_host" || { echo "Error: PianoVideo V4 protocol/arena tests failed" >&2; exit 1; }
+# K11 #32: the HFI waits sleep on the modeled IRIS A2H interrupt (SPI 174) instead of spinning sleepMs(1); the A2H
+# watchdog stays bounded, storm/miss retire the line into the polled path, piano-video-irq=0 keeps the polls.
+"${CXX:-c++}" -std=c++20 -O2 -Wall -Wextra -Werror -I "$P" "$P/tests/irq_host.cpp" -o "$O/host-tests/irq_host"
+"$O/host-tests/irq_host" || { echo "Error: PianoVideo IRIS wake tests failed" >&2; exit 1; }
 "${CXX:-c++}" -std=c++20 -O2 -Wall -Wextra -Werror -I "$P" "$P/tests/stream_host.cpp" -o "$O/host-tests/stream_host"
 "$O/host-tests/stream_host" || { echo "Error: PianoVideo V6 streaming ownership tests failed" >&2; exit 1; }
 "${CXX:-c++}" -std=c++20 -O2 -Wall -Wextra -Werror -I "$P" "$P/tests/hevc_host.cpp" -o "$O/host-tests/hevc_host"
 "$O/host-tests/hevc_host" || { echo "Error: PianoVideo HEVC admission tests failed" >&2; exit 1; }
+"${CXX:-c++}" -std=c++20 -O2 -Wall -Wextra -Werror -I "$P" "$P/tests/vp9_host.cpp" -o "$O/host-tests/vp9_host"
+"$O/host-tests/vp9_host" || { echo "Error: PianoVideo VP9 admission tests failed" >&2; exit 1; }
+"${CXX:-c++}" -std=c++20 -O2 -Wall -Wextra -Werror -I "$P" "$P/tests/av1_host.cpp" -o "$O/host-tests/av1_host"
+"$O/host-tests/av1_host" || { echo "Error: PianoVideo AV1 admission tests failed" >&2; exit 1; }
 python3 "$P/tests/hevc_files_host.py" --host "$O/host-tests/hevc_host" "$P/tests/fixtures/v9/main10-1080.mp4" "$P/tests/fixtures/v9/main8-1080.mp4" \
   || { echo "Error: PianoVideo owned HEVC files failed admission" >&2; exit 1; }
 python3 "$P/tests/fixture_host.py" || { echo "Error: PianoVideo own AVC fixture/golden check failed" >&2; exit 1; }
@@ -58,6 +66,8 @@ python3 "$P/tests/enc_stream_check.py" --self-test --pattern-tool "$O/host-tests
 "$O/host-tests/vt_sync_host" || { echo "Error: PianoVideo VT synchronous ownership tests failed" >&2; exit 1; }
 "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -I "$P/vt" "$P/tests/vt_contract_host.cpp" -o "$O/host-tests/vt_contract_host"
 "$O/host-tests/vt_contract_host" || { echo "Error: PianoVideo V5a contract tests failed" >&2; exit 1; }
+"${CXX:-c++}" -std=c++20 -O2 -Wall -Wextra -Werror -I "$P" -I "$P/vt" "$P/tests/au_4m_host.cpp" -o "$O/host-tests/au_4m_host"
+"$O/host-tests/au_4m_host" || { echo "Error: PianoVideo G16 access-unit tests failed" >&2; exit 1; }
 xcrun clang++ -std=c++20 -O2 -Wall -Wextra -Werror -Wno-deprecated-declarations \
   "$P/tests/vt_serializer_host.mm" -framework CoreFoundation -framework CoreMedia -framework CoreVideo -framework VideoToolbox \
   -o "$O/host-tests/vt_serializer_host"
@@ -94,5 +104,5 @@ PY
 KERNEL=${K27_KERNEL:-$K/out/k27/kernel-k27-0059-native.macho}
 # PianoA830's lock words (DRV-2, the secure-call lock, the shared multimedia votes' lock and state) and NativeUfs's partition reader (the firmware loader's ESP source) come from
 # those kexts (libraries in PianoVideo.json, both linked before PianoVideo in configs/k27-native-kexts.txt), resolved by the KC link.
-[ ! -f "$KERNEL" ] || python3 "$D/tooling/k27/check-kext-imports.py" "$O/objects.json" "$KERNEL" --library-prefix _sm8750_rpmh_drv2_owner \
+[ ! -f "$KERNEL" ] || python3 "$D/tooling/k27/check-kext-imports.py" "$O/objects.json" "$KERNEL" --library-prefix _sm8750_rpmh_drv2_owner --library-prefix _piano_rsc_irq_ \
   --library-prefix _sm8750_scm_owner --library-prefix _piano_mm_votes --library-prefix _native_ufs_part_ | cut -c1-160 >&2

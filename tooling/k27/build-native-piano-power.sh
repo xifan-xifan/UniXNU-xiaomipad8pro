@@ -15,6 +15,13 @@ P=$D/package/PianoPower
 T=$D/out/native-kexts/PianoPower/host-tests; mkdir -p "$T"
 "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -I "$D/package/include" "$P/tests/observe_host.cpp" -o "$T/observe_host"
 "$T/observe_host" || { echo "Error: read-only ADSP observation host tests failed" >&2; exit 1; }
+"${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -I "$D/package/include" "$P/tests/rpmh_irq_only_host.cpp" -o "$T/rpmh_irq_only_host"
+"$T/rpmh_irq_only_host" || { echo "Error: PianoAdsp RSC completion host tests failed" >&2; exit 1; }
+# The IPCC receive doorbell as an interrupt (AdspIpcc.h, piano-adsp-irq=1): the handler's drain over a fake RECV_ID
+# register (a wake ends the wait at once, a foreign doorbell wakes nobody, 32 per entry, strays/storm and the misses
+# fall back to the ladder), the wait's bound and the verdict's truth table.
+"${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -I "$P" -I "$D/package/common" "$P/tests/adsp_irq_host.cpp" -o "$T/adsp_irq_host"
+"$T/adsp_irq_host" || { echo "Error: PianoAdsp IPCC doorbell IRQ host tests failed" >&2; exit 1; }
 "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror "$P/tests/trace_host.cpp" -o "$T/trace_host"
 "$T/trace_host" || { echo "Error: ADSP trace decoding host tests failed" >&2; exit 1; }
 "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -I "$P" "$P/tests/pon_history_host.cpp" -o "$T/pon_history_host"
@@ -51,7 +58,8 @@ tail -1 "$T/pon-history-fixture.txt"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -c "$P/QcomGlink.c" -o "$T/QcomGlink.o"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror "$P/tests/glink_return_host.c" "$T/QcomGlink.o" -o "$T/glink_return_host"
 "$T/glink_return_host" || { echo "Error: GLINK receive-return host tests failed" >&2; exit 1; }
-"${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -I "$P" -I "$D/package/include" "$P/tests/power_host.cpp" "$T/PianoMca.o" "$T/ChargePolicy.o" \
+RTC_SANITIZERS=(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+"${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror "${RTC_SANITIZERS[@]}" -I "$P" -I "$D/package/include" "$P/tests/power_host.cpp" "$T/PianoMca.o" "$T/ChargePolicy.o" \
   "$T/QcomQrtr.o" -o "$T/power_host"
 "$T/power_host" || { echo "Error: PianoPower host tests failed" >&2; exit 1; }
 "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -I "$P" "$P/tests/cp_driver_host.cpp" -o "$T/cp_driver_host"   # the SC8541 driver (ChargePump.h)
@@ -67,7 +75,17 @@ tail -1 "$T/pon-history-fixture.txt"
   "$P/tests/cp_session_host.cpp" "$T/ChargePumpSession_san.o" "$T/ChargePolicy_san.o" -o "$T/cp_session_host_san"
 "$T/cp_session_host_san"
 "$T/cp_driver_host_san"
+# G3 (P7): the pump session's clean stand-down for a reverse-VBUS source loan (no fault strike, no latch,
+# restart refused while the loan is live, charging re-armed on its own afterwards, the 80% hold intact).
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -I "$P" -c "$P/ChargePumpSession.c" -o "$T/ChargePumpSession_loan.o"
+"${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -I "$P" -I "$D/package/include" "$P/tests/loan_settle_host.cpp" \
+  "$T/ChargePumpSession_loan.o" "$T/ChargePolicy.o" "$T/PianoMca.o" -o "$T/loan_settle_host"
+"$T/loan_settle_host"
 "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -I "$P" "$P/tests/battery_host.cpp" -o "$T/battery_host"   # BatteryMap.h (piano-power-ps)
+# The orderly shutdown at critical battery (CriticalBattery.h, piano-power-crit): limits, confirmation, band, never on external power
+"${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all -I "$P" \
+  "$P/tests/critical_host.cpp" -o "$T/critical_host"
+"$T/critical_host" || { echo "Error: PianoPower critical battery host tests failed" >&2; exit 1; }
 "$T/battery_host" || { echo "Error: PianoPower battery host tests failed" >&2; exit 1; }
 bash "$P/tests/run-battery-health-host.sh"
 # The DSP client contract (package/include/PianoAdspContract.h): the QRTR port table against the router codec, the health pieces and
@@ -87,6 +105,15 @@ bash "$P/tests/run-battery-health-host.sh"
 "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -I "$P" -I "$D/package/include" "$P/tests/usbc_host.cpp" "$T/UsbcRelay.o" "$T/PianoMca.o" \
   -o "$T/usbc_host"
 "$T/usbc_host" || { echo "Error: PianoPower USB-C relay host tests failed" >&2; exit 1; }
+# The connector arbiter (package/include/PianoUsbcArbiter.h): epochs, PAN ownership, admission, the live switch store and its dead-man
+# timer, the lease word's USB2HOST bit, and the two-holder model over every ordering of the dock sequences.
+"${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -I "$P" -I "$D/package/include" "$P/tests/arbiter_host.cpp" -o "$T/arbiter_host"
+"$T/arbiter_host" || { echo "Error: PianoPower USB-C arbiter host tests failed" >&2; exit 1; }
+# wake-on-plug (WakeOnPlug.h, machdep.piano_power_wake_on_plug; owner UX 2026-12-01): the gate, the attach edges (never a
+# detach), the asleep no (the wake mask unchanged there), the display and cover rules, the connector plan's consumer edge,
+# and the 10 s bound for a flapping cable.
+"${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -I "$P" "$P/tests/wake_on_plug_host.cpp" -o "$T/wake_on_plug_host"
+"$T/wake_on_plug_host" || { echo "Error: PianoPower wake-on-plug host tests failed" >&2; exit 1; }
 # The kernel's calendar uses the same arithmetic: k27 0060 adds PmicRtc.h unchanged as osfmk/arm64/piano_rtc.h.
 for p in "$D"/patches/k27/0060-*.patch; do
   [ -f "$p" ] || continue
@@ -101,6 +128,17 @@ O=$D/out/native-kexts/PianoPower
 mkdir -p "$O/gen"
 MIPPS_KEYS=${PIANO_POWER_MIPPS_KEYS:-$D/private/charging/mipps-keys.bin}
 MIPPS_SRC=()
+# PIANO_POWER_MIPPS=require (a daily build whose profile carries piano-power-mipps=1): no key file is an error, not a silent MiPPS-off
+# kext. A git worktree has no private/ of its own: point PIANO_POWER_MIPPS_KEYS at the main checkout's (11-30: the
+# installed combined11/12 kexts were built this way without it, so piano-power-mipps=1 did nothing on the installed system).
+if [ ! -f "$MIPPS_KEYS" ] && [ "${PIANO_POWER_MIPPS:-1}" != 0 ]; then
+  MAIN_KEYS=$(cd "$D" && git rev-parse --path-format=absolute --git-common-dir 2>/dev/null | sed 's#/\.git$##')/private/charging/mipps-keys.bin
+  [ -f "$MAIN_KEYS" ] && [ "$MAIN_KEYS" != "$MIPPS_KEYS" ] &&
+    echo "PianoPower: WARNING: this worktree has no MiPPS key file; the main checkout has one: PIANO_POWER_MIPPS_KEYS=$MAIN_KEYS" >&2
+  if [ "${PIANO_POWER_MIPPS:-1}" = require ]; then
+    echo "Error: PIANO_POWER_MIPPS=require and no key file at $MIPPS_KEYS (set PIANO_POWER_MIPPS_KEYS)" >&2; exit 1
+  fi
+fi
 if [ "${PIANO_POWER_MIPPS:-1}" != 0 ] && [ -f "$MIPPS_KEYS" ]; then
   rm -rf "${O:?}/mipps"; mkdir -p "$O/mipps"
   cp "$MIPPS_KEYS" "$O/mipps/mipps-keys.bin"; chmod 600 "$O/mipps/mipps-keys.bin"
@@ -116,17 +154,25 @@ else
   rm -f "$D/out/firmware/PianoPower/mipps-keys.bin"
   echo "PianoPower: no MiPPS key file ($(basename "$MIPPS_KEYS")): built without it (MiPPS off, 5 A pump budget)" >&2
 fi
+image_flags=()
+case ${PIANO_CHARGE_IMAGE:-} in
+  buck) image_flags=(-D PIANO_CHARGE_IMAGE_BUCK) ;;
+  pump) image_flags=(-D PIANO_CHARGE_IMAGE_PUMP) ;;
+  '') ;;
+  *) echo 'Expected PIANO_CHARGE_IMAGE=buck or pump' >&2; exit 2 ;;
+esac
 python3 "$D/tooling/k27/build-native-kext.py" PianoPower "$P/PianoPower.cpp" "$P/PianoAdsp.cpp" "$P/PianoBattery.cpp" "$D/tooling/k27/NativeKextGlue.cpp" \
   "$P/PianoMca.c" "$P/ChargePolicy.c" "$P/ChargePumpSession.c" "$P/PianoQrtr.c" "$P/PianoAdspFirmware.c" "$P/QcomSmem.c" "$P/QcomSmp2p.c" "$P/QcomGlink.c" "$P/QcomQmp.c" \
   "$P/QcomRpmh.c" "$P/QcomMdt.c" "$P/QcomQrtr.c" "$P/QrtrPorts.c" "$P/PortEvents.c" "$P/FatVolume.c" "$P/Sm8750Scm.c" "$P/UsbcRelay.c" \
   "$P/PianoUsbcRelay.cpp" "$P/ChargeMipps.c" ${MIPPS_SRC[@]+"${MIPPS_SRC[@]}"} \
-  -I "$P" -I "$O/gen" --obj "${K27_OBJ:-k27-native-obj}"
+  ${image_flags[@]+"${image_flags[@]}"} -I "$P" -I "$D/package/common" -I "$O/gen" --obj "${K27_OBJ:-k27-native-obj}"
 # The imports the KC resolves from the libraries PianoPower.json names: NativeUfs's partition reads, PianoA830's DRV-2 and secure-call
 # lock words (package/include/PianoScmLock.h, docs/scm-lock.md) and its optional LLCC audit gate.
 # The kernel must define the remaining imports.
-. "$D/tooling/k27/k27-tree.sh"
-KERNEL=${K27_KERNEL:-$PIANO_K27_TREE/out/k27/kernel-k27-0059-native.macho}
-[ ! -f "$KERNEL" ] || python3 "$D/tooling/k27/check-kext-imports.py" "$D/out/native-kexts/PianoPower/objects.json" "$KERNEL" \
+. "$D/tooling/k27/kext-inputs.sh"
+KERNEL=${K27_KERNEL:-$K27_KEXT_TREE/out/k27/kernel-k27-0059-native.macho}
+[ ! -f "$KERNEL" ] || python3 "$D/tooling/k27/check-kext-imports.py" "$D/out/native-kexts/PianoPower/objects.json" "$KERNEL" --library-prefix _piano_log_verbose \
   --library-prefix _native_ufs_part_ --library-prefix _sm8750_rpmh_drv2_owner --library-prefix _sm8750_scm_owner \
-  --library-prefix _piano_spmi_words --library-prefix _piano_a830_llcc_audit_wait \
-  --library-prefix _piano_a830_llcc_island4_run | cut -c1-160 >&2
+  --library-prefix _piano_spmi_words --library-prefix _piano_rsc_irq_ --library-prefix _piano_a830_llcc_audit_wait \
+  --library-prefix _piano_a830_llcc_island4_run --library-prefix _Sm8750CmdDbCopy --library-prefix _Sm8750CmdDbBcm \
+  --library-prefix _Sm8750BcmCommand --library-prefix _Sm8750RpmhAdspIcc | cut -c1-160 >&2

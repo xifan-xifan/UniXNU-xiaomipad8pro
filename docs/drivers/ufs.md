@@ -282,6 +282,8 @@ sleep and the wake restores it.
   (local attributes, legal in Hibern8); the suspend writes AHIT 0 before its own. (3) Nothing on this board has run it: UEFI hands
   over with AHIT 0, and Ubuntu's (presumed) use is with MCQ and the error handler. In favour: AUTOH8 is in CAP, and a Hibern8
   enter and exit on this link happen on every boot (§12.1).
+- **2026-11-29 (ufs-ahit):** risk (1) is answered by §12.10 (detection and recovery, host-tested, not run on the tablet), and the
+  timer is now also a live switch (`machdep.native_ufs_ahit`), so the A/B needs no image of its own.
 - **Recommendation:** test `native-ufs-ahit=1000` (image `ufsahit`: idle desktop, A/B against `base`), then 150; keep it out of the
   daily profile until a long soak (hours of mixed use, a build, a large copy) shows no timeout and the gain is measured.
 
@@ -293,6 +295,7 @@ sleep and the wake restores it.
 | `native-ufs-ahit=MS` | none (AHIT 0) | the controller's auto-hibernate after MS ms idle: §12.4 |
 | `native-ufs-suspend-abort-test=N` | 0 | a test's switch: suspend N is aborted as "I/O in flight" before anything is held or touched (no hold, drain, sync or UIC command), so the cancel path is proven with the link never in Hibern8 (`../power.md` §6 test C2) |
 | `native-ufs-suspend-cancel=1` | 0 | (with `native-ufs-suspend=1`) a suspend aborted for a state the system must not sleep in (Data store not synced, I/O in flight, cache not synced, the link not into Hibern8) asks the kernel to cancel the whole sleep (k27 0064, `piano-sleep-cancel=1`): §12.3 |
+| `native-ufs-recover=N` | 2 | (2026-11-29) the link recovery of §12.10: 0 none (a fault quarantines the transport as before), 1 link tier only, 2 link tier and host reset, 3 as 2 also when auto-hibernate never went on. Modes 1-2 are armed only once auto-hibernate went on (boot argument or sysctl) |
 
 ```
 NativeUfs: power: native-ufs-suspend=1: in the power tree; a system sleep holds and drains the queue, syncs the cache, turns auto-hibernate off and puts the link into Hibern8; any failure first undoes it and the sleep goes on with UFS up
@@ -365,10 +368,95 @@ everything and why U1 isolates the UFS part with the CPUs in WFI.
 - The undo of a failed Hibern8 enter runs the same exit; if that fails too, the same panic.
 - No system-level veto exists (§12.3): an aborted UFS suspend still sleeps, with UFS up.
 - The GCC/RPMh/ICC votes stay UEFI's (§12.2): Hibern8 alone will not show in aosd; U6 says what it is worth.
-- Auto-hibernate: no error recovery natively (§12.4); opt-in, not daily.
+- Auto-hibernate: no error recovery natively (§12.4); opt-in, not daily. 2026-11-29: §12.10 adds detection and recovery (host-tested
+  only); still opt-in until its tablet steps pass.
 - I/O that arrives in the sleep window waits; a kernel thread the sleep itself depends on that did root-disk I/O in that window
   would deadlock the sleep (none known: user tasks are suspended and the file systems synced before the drivers' off; the panic
   path does not wait).
+
+### 12.10 Run-time auto-hibernate with error detection and link recovery (2026-11-29, `claude/ufs-ahit`)
+
+Status: **host-tested, in a KC; not run on the tablet.** Code: `package/NativeUfs/RootRecover.h` (shared with the host harness), hooks in
+`RootCommands.h` (the doorbell gate, the requeue inside `hostAwait`, `hostReissue`), `TransferPoll.h` (two synthetic IS bits),
+`RootPower.h` (a suspend during a recovery aborts; a wake whose exits fail gets one host reset before the panic), `CpuQos.h` (the
+linger cap), `NativeUfs.cpp` (port, sysctls, boot arguments). Behaviour from UFSHCI and Linux `ufshcd.c` / `ufs-qcom.c` read as the
+specification (the auto-hibernate error rule, the UIC error classes, the error handler's order); nothing is taken from their code.
+
+**Live switches** (root; all default off or as before):
+
+| sysctl | Meaning |
+|---|---|
+| `machdep.native_ufs_ahit` | 0 off (default), else the idle time in ms (1..100000; the boot argument keeps 10..100000). On: the link snapshot for a host reset is taken first (link active, AHIT 0), recovery armed, the idle rule and the linger cap set. Off: the doorbells are held while AHIT goes to 0, and a link the timer hibernated is brought out with DME_HIBERNATE_EXIT before any doorbell (with AHIT 0 it would never leave Hibern8 by itself) |
+| `machdep.native_ufs_recover` | 0..3 as `native-ufs-recover` |
+| `machdep.native_ufs_recover_test` | write 1: the link tier now; 2: a host reset now. The doorbells are held until nothing is in flight (up to 1 s, else EBUSY); not counted by the stop rule |
+| `machdep.native_ufs_ah8_clk` | 1: `UFS_AH8_CFG` (0xfc) bits 2-5 (ufs-qcom's hardware clock control: system, ICE, UniPro and aux clock requests gated in Hibern8); 0: as the boot firmware left it. Kept across a host reset |
+| `machdep.native_ufs_ahit_stats` | one line: `ahit_ms ahit ah8_cfg ah8_clk tx` (TX lane 0 FSM read now, 1 = HIBERN8) `h8_enter h8_exit ah8_errors uic_errors uic_broken ah8_count_only recover armed snapshot recoveries healed link_ok reset_ok failed requeued repolled auto_off tests last last_why last_us last_is last_hcs last_db last_tx last_uec cold cold_mean_us cold_max_us warm warm_mean_us` |
+
+**Detection** (at every poll of a command, only while armed): IS.UHES / UHXS (the controller's own Hibern8 enter / exit) are counted
+and cleared; with HCS.UPMCRS not PWR_LOCAL they are an auto-hibernate error. IS.UE: the five UIC error code registers are read (read
+clears them); a data link PA_INIT error or a network, transport or DME error breaks the link (Linux resets for these), PHY adapter and
+other data link errors are counted only. A broken link, a fatal IS bit or a command timeout ends the wait (synthetic IS bit 31 / the
+fatal bits / the deadline) and enters the recovery. Not scanned while the gate is closed (a recovery's own UIC commands wait for UHXS).
+
+**Recovery** (one at a time; the other waiters sleep until it ends, then ring their commands again):
+1. The doorbell gate closes (no new doorbell; the rings in progress finish: a ring is microseconds, bounded at 100 ms). Evidence: IS,
+   HCS, the doorbells, the UIC error codes, TX lane 0's FSM.
+2. A *suspect* auto-hibernate event (no timeout, no fatal bit, the link not in HIBERN8) first gets 50 ms for the commands in flight to
+   finish by themselves; if they do, nothing is touched (`healed`; the waiter polls its command again). Eight heals in a row mean the
+   rule misreads this controller's UPMCRS after its own transitions: from then on such events are counted only (`ah8_count_only=1`);
+   timeouts and fatal bits still recover.
+3. Otherwise every command in flight loses its doorbell (a new epoch; their waiters see synthetic IS bit 30 and requeue later), the
+   interrupt is masked, and:
+   - **tier 1, link** (mode >= 1; only when the commands cannot have reached the device: TX lane 0 in HIBERN8, or the exit failed, and
+     no fatal bit): AHIT 0, the doorbells cleared (UTRLCLR, write 0 to clear), UHXS/UHES/UE cleared, DME_HIBERNATE_EXIT (three tries,
+     0/1/10 ms), TX lane 0 out of HIBERN8, a NOP OUT on the recovery's own slot (the panic slot; with one slot, slot 0 with the waiting
+     command saved and restored).
+   - **tier 2, host reset** (mode >= 2; twice, 100 ms apart): IE, AHIT, run-stop 0; HCE 0 then 1 (UIC ready); the eight vendor registers
+     (0xc0 0xc4 0xd0 0xd8 0xdc 0xe0 0xf8 0xfc) and the five pre-start-up attributes (DME_VS_CORE_CLK_CTRL 0xd002, PA_VS_CORE_CLK_40NS_CYCLES
+     0x9007, PA_Local_TX_LCC_Enable 0x155e, DL_VS_CLK_CFG 0xa00b, PA_VS_CLK_CFG_REG 0x9004) from the snapshot; DME_LINKSTARTUP (three
+     tries, then HCS.DP); AH8_CFG; PA_TACTIVATE / PA_HIBERN8TIME local and the device's (DME_PEER_SET); the power mode attributes as the
+     boot firmware set them (gears, lanes, terminations, series, PA_PWRMODEUSERDATA0-5, DME_Local FC0/TC0/AFC0 timeouts), PA_TXHSADAPTTYPE
+     initial (HS-G4+) and PA_PWRMODE (UPMS, PWR_LOCAL; the gears read back); the request list again (`hostStartQueue`); NOP OUT (5 tries);
+     SET FLAG fDeviceInit and READ FLAG until clear (1.5 s); bCurrentPowerMode (START STOP UNIT if not active); TEST UNIT READY to every
+     logical unit that ever answered (their unit attention); the WriteBooster flags that read 1 after the bring-up.
+4. AHIT as it was (unless the stop rule), the interrupt back (a fatal state its handler recorded is forgiven), the transport usable, the
+   gate open. Each command in flight is rung again by its waiter (`hostReissue`: the same request list entry, command UPIU and PRDT; only
+   the OCS and the response are reset) with a fresh timeout, at most `kUfsRequeueMax` = 3 times; then it fails as before.
+5. Unrecovered: the transport is quarantined exactly as before (every step bounded; no hang, no panic).
+
+**Stop rule** (in the driver): 3 recoveries within 10 min with auto-hibernate on turn it off (the disk keeps running; logged; the sysctl
+turns it on again).
+
+**Durability.** A requeued write is the same WRITE(10) of the same data to the same blocks (idempotent; nothing that depends on it was
+acknowledged). FUA writes (the Data store) are on the medium when acknowledged. A host reset re-initialises the device: a non-FUA write
+acknowledged since the last SYNCHRONIZE CACHE could be lost if the device dropped its cache; the recovery line says so when there were
+any. Task management (ABORT TASK) is not used: a command the device may hold (a timeout with the link up) never gets the link tier.
+
+**Latency and the CPU latency hold.** A command rung after the link idled past the timer (no command in flight, the last ended at least
+the AHIT idle time ago) is *cold*: it pays the controller's Hibern8 exit (UFS 4.0: hundreds of us to ~1-2 ms, *inferred*; measured live
+as `cold_mean_us` against `warm_mean_us` for data commands up to 16 KiB). A cold command is not spun for (auto spin gets size 0: it sleeps
+on the interrupt at once) and its wait is no service-time sample (the EWMA that sizes auto's spin stays the warm one). The hold
+(`native-ufs-cpu-qos`, 10 ms linger) is taken at the cold command's first wait as before; its linger is capped at the AHIT idle time
+(with 5 ms the CPUs leave WFI after 5 ms instead of 10: past it the next command pays the exit whatever the CPUs do). Back-to-back
+benchmark rows never idle and are unchanged; every burst after a pause pays one exit (with 1000 ms rarely, with 5 ms on most bursts).
+Per command while not armed: one atomic increment and decrement (the gate) and three relaxed loads; nothing else changes.
+
+**Boot.** `native-ufs-recover=N` (default 2); with `native-ufs-ahit=MS` the snapshot is taken before the timer is set; mode 3 takes it at
+every boot. No boot argument: AHIT 0, not armed, every path as before (host test `defaults`).
+
+**Host tests** (`tests/RootRecover.cpp`, plain and ASan/UBSan, in `run-tests.sh`): the live switch (on, change, off with the link
+hibernated, refusals, 5 ms), the controller's transitions counted, UE during the Hibern8 exit (link tier; with the exits failing too,
+host reset), a link lost, a timeout with the link up, two commands in flight, a fatal status before a command, one slot, bounded
+failures (a device that never answers, no device at the link start-up, a command failing after every recovery, mode 1 with a fatal
+status), the stop rule, the heal and its fallback, a suspend during a recovery, a wake whose exits fail, the test entry, AH8_CFG
+across a reset, the state line. The model (`tests/UfsModel.h`) gained HCE, the link start-up with its preconditions (vendor registers
+and attributes restored, checked), DME SET / PEER GET / PEER SET, the power mode change (every attribute as the boot firmware left it,
+checked), UTRLCLR, fDeviceInit and unit attentions (no data command may meet one), and the faults.
+
+**Unknown until the tablet** (*needs-boot*): whether this controller sets UHES/UHXS with UPMCRS = PWR_LOCAL after its own transitions
+(if not, the heal fallback switches the rule to counting after 8 events), the Hibern8 exit cost, whether HCE alone (no GCC reset, no
+PHY re-init: NativeUfs has no PHY tables) brings the link back (the vendor `REG_UFS_DEBUG_SPARE_CFG` at 0x284c, ufs-qcom's link
+start-up mode, is outside the registers restored), and the saving. Plan and stop rules: the maintainer's local notes (not in this repository).
 
 ## 13. Read path speed (the boot-time lane, 2026-11-14)
 
@@ -377,7 +465,7 @@ exec (iolog second 1) and `dyld cache mapped system-wide` (between seconds 39 an
 pieces of up to 128 KiB a second: about 1.6 ms per 128 KiB, the 40 s stretch I/O-bound. From the code (as of 4b468d6), each window
 read runs in the caller's thread (`doAsyncReadWrite` completes before it returns, so read-ahead issued "async" blocks its issuer),
 through one of four 128 KiB bounces (`ufsReadWindow` reads at most one bounce per command), one UFS command at a time per caller,
-its completion a 2 us `IODelay` spin (`NATIVE_UFS_POLL_ONLY`). Per 128 KiB the CPU cleans and invalidates the bounce (2 x 2048 cache
+its completion a 2 us `IODelay` spin (section 15: `native-ufs-irq=1` replaces it by a sleep). Per 128 KiB the CPU cleans and invalidates the bounce (2 x 2048 cache
 lines by VA), copies it into the client with `IOMemoryDescriptor::writeBytes`, whose `copypv` (flags 0x75, `cppvFsnk`) cleans and
 invalidates the sink again (this kernel is not built with coherent I/O). No upper-layer limit is published (`IOMaximum*` absent), so
 the layers above may send any size. Which of device time, link gear, cache maintenance or the serial issue dominates is not
@@ -393,13 +481,16 @@ readable from the code: `native-ufs-perf=1` measures it.
 | `native-ufs-maxio=KiB` | 64-16384: `IOMaximumByteCountRead` and `IOMaximumBlockCountRead` on each window (what IOBlockStorageDriver and the BSD client's `DKIOCGETMAXBYTECOUNTREAD` give the file systems). The write keys stay absent. |
 | `native-ufs-nap=US` | 1-1000, with async: a read worker whose command has run longer than `native-ufs-nap-spin=US` (default 30) sleeps US microseconds between doorbell polls (a timed wait without leeway) instead of spinning. Every other caller spins as before. |
 | `native-ufs-direct=1` | Reads of whole device blocks into whole, page-aligned, reachable pages are DMA'd straight into the client's pages (`hostPrdsFromSegments`, `hostReadPrd`; one command per MiB, at most 64 entries), the pages cleaned and invalidated by physical address before and after (`dcache_incoherent_io_flush64`, `remaining` 0: never a set/way flush). No bounce, no copy. The whole request is checked before the first command; anything else goes through a bounce. Development (unverified) builds only. |
+| `native-ufs-direct-read=1` | Development (unverified) builds only, default 0. Uses the same DMA and cache synchronization as `native-ufs-direct`. Walks the prepared descriptor once per command and takes precedence over the older switch. Mapping or pre-doorbell refusals send the unread suffix through the bounce. A failed issued command reports the completed prefix and its error. If DMA may still be live, the request stays held and its pages stay wired. |
 | `native-ufs-fast=1` | async 8, bounce 1024, maxio 1024, nap 25 (explicit arguments win; not direct). |
 
 Host tests: `tests/RootWindowRead.cpp` (bounces of 4 KiB to 1 MiB hand up the same bytes and verified blocks as 128 KiB, one device
 read per bounce, partial progress on a failed read), `tests/RootDirect.cpp` (the direct PRDT's rules; the command's descriptor, no
-data maintenance in the command path, refusals before the controller, busy retries, quarantine).
+data maintenance in the command path, refusals before the controller, busy retries, quarantine), and `tests/RootDirectRead.cpp`
+(one-pass mapping, suffix fallback and DMA ownership). Run `UFS_READ_COPY_BENCH=1 package/NativeUfs/tests/run-tests.sh` for the
+modeled 1 GiB client-copy cost. The benchmark times the extra host memcpy and excludes device time and cache maintenance.
 
-**Tablet, 2026-11-14 (RAM boots of the installed line, `private/host-checks/20261114-ufs1/`).** ufs1 (perf, async 8, bounce 1024,
+**Tablet, 2026-11-14 (RAM boots of the installed line, the private evidence notes).** ufs1 (perf, async 8, bounce 1024,
 maxio 1024, nap 25) and ufs2 (the same plus direct) reached SecurityAgent with no NativeUfs error. `perf link: tx gear 5 lanes 2 of
 2, rx gear 5 lanes 2 of 2, pwrmode 11, hs series 2`: HS-G5B x2 fast. The device delivers 1.5-1.9 GB/s while busy (1 MiB zero-copy
 commands, dev ~550-650 us each), slot waits 0, bounce waits 0; ufs2 served 26,687 reads straight into client pages. But the windows
@@ -441,8 +532,143 @@ NativeUfs: perf link: tx gear 5 lanes 2 of 2, rx gear 5 lanes 2 of 2, pwrmode 11
 
 Reference (behaviour): Linux `ufshcd_configure_wb()` from `ufshcd_probe_hba()` on every probe and reset (ufs-qcom sets
 `UFSHCD_CAP_WB_EN`), same order. Android on this unit runs with all three flags on and a 100 % buffer
-(`private/host-checks/20261120-android-ref` root capture). A refused query (nonzero response code) is recorded and the boot goes
+(the private evidence notes root capture). A refused query (nonzero response code) is recorded and the boot goes
 on; a malformed answer quarantines the transport as any command does, after which nothing more is asked. Host tests:
-`package/NativeUfs/tests/RootDevice.cpp`. Analysis and measurement plan: `private/host-checks/20261125-disk-speed/ANALYSIS.md`.
+`package/NativeUfs/tests/RootDevice.cpp`. Analysis and measurement plan: the private evidence notes.
 `machdep.piano_data_io` also reports the Data store's device commands since boot: `store_rd=OPS/USus store_wr=... store_sync=...
 store_max=USus` (NativeUfs's per-call time, without NativeRamBlock's gate and stage wait above it).
+
+## 15. Completion by interrupt (`native-ufs-irq=1`, 2026-11-29)
+
+Built, host-tested, linked into the KC; **not run on the tablet**. Default on since 2026-12-01 (k11-ufs-irq, args governance):
+absent `native-ufs-irq` is the installed 1 (completion by interrupt); an explicit `native-ufs-irq=0` is the one-argument A/B
+fallback that keeps the 2 us poll of section 13, as does every fallback below.
+
+| Fact | State |
+|---|---|
+| The host's one wired line is GIC SPI 265, level high (DT `ufs@1d84000`); asserted while `IS & IE` is not zero | DT |
+| The kernel's ArmCpu exports `armcpu_spi_attach` (no mask, no detach; `../power-irq.md` section 2.1); `NATIVE_UFS_POLL_ONLY` was a stale build flag and is gone | verified (kernel symbols; the KC links) |
+| MCQ's per-queue interrupts are MSIs through the GIC ITS, which ArmCpu does not drive; MCQ also needs a controller re-initialisation the takeover does not do. Not used | analysis |
+| Delivery of SPI 265 to XNU under Gunyah | needs-boot (the start's proof says) |
+
+`native-ufs-irq=1` (or the argument absent): when the LUN answers, NativeUfs attaches INTID 297 (`package/common/PianoIrq.h` `SpiLine`), sets IE to UTRCS | UCCS
+and the fatal status bits, and proves the line with one TEST UNIT READY whose completion the handler must acknowledge within
+20 ms. Refused or unproven: IE 0 again, the line disabled at the distributor, completion polled as without the switch.
+From then on every request list entry carries the I bit. The handler (`CompletionIrq.h`, primary interrupt context) clears UTRCS
+and wakes the waiters of the commands that are outstanding with their doorbell bit clear; a fatal status masks the source and
+wakes everybody. The same line carries the UIC commands (k11-ufs-irq): the handler acknowledges IS.UCCS and announces the
+command — DME_GET and the link commands, one at a time under the host lock — and their waiter sleeps on that announce to the
+same bounded deadline (100 ms, 500 ms for a link transition's own bit) instead of the yield-spin that burned a core.
+A waiter polls for its spin budget (`native-ufs-irq-spin=US`, default 0 since section 16, `auto` adaptive) and then sleeps until its entry is
+announced or a timeout (half the time already waited, 1 to 8 ms); it always rechecks its own doorbell bit, status and deadline,
+so a lost interrupt costs time and never a command. Eight lost interrupts in a row, a storm (2000 entries with nothing to
+deassert in 100 ms) or a fatal status switch back to polling. A system sleep masks the source before the Hibern8 enter and
+unmasks it when the queue is released. The bring-up before the proof, the panic path and a caller that cannot block poll.
+
+Live (root): `sysctl machdep.native_ufs_irq=0|1`, `machdep.native_ufs_irq_spin=US`, and `machdep.native_ufs_irq_stats`:
+`state on spin_us entries acks strays fatal completions per_irq_x1000 hist0 hist1 hist2 hist3_4 hist5_8 hist9 polls sleeps
+slept_us woke_irq woke_timeout misses fallbacks wake_us wake_mean_us wake_max_us line_count line_strays ... uic` (`slept_us`: the time
+waiters slept, which the polling path spends spinning a core; `wake_*`: from the handler's announce to the waiter running; `uic`:
+handler entries that acknowledged a UIC command's completion).
+
+Console lines: `NativeUfs: irq: native-ufs-irq=1: completion by interrupt: SPI 265 (INTID 297, level) attached (...), IE 00071c81,
+proven by a TEST UNIT READY ...`; or `... attach refused ...` / `... attached ... but NOT delivered ...: line disabled, completion
+stays polled`; later, at most once per cause, `NativeUfs: irq: completion interrupt OFF (lost|storm|fatal) ...`.
+
+The Data store is unchanged: a request served in its caller's thread sleeps there instead of spinning; with `data-store-queue=1`
+(`../data-store.md`) the store's workers sleep and its completion worker calls the IOStorage completion.
+
+Host tests (`package/NativeUfs/tests/run-tests.sh`): `CompletionIrq.cpp` runs the production command and power code against the
+model with deferred completions (ordering, duplicate and spurious interrupts, a storm, lost and late interrupts, the timeout
+fallback, a command that never completes, a fatal status, the proof, the UIC command on the same line — a UTP command 2 ms
+late and a UIC command 5 ms late woken by their announce with zero poll reads, `=0` polled fallback, the UIC deadline — a
+system sleep); `CompletionIrqRace.cpp` runs the handler
+and the wait policy with threads (plain, ASan/UBSan, TSan) and a negative control.
+
+## 16. Thirty-one data slots without spinning (`claude/ufs-slots`, 2026-11-29)
+
+Built, host-tested, linked into the KC; **not run on the tablet**. Analysis: the maintainer's notes for the ufs-slots change (not in this repository).
+Every switch is off or at today's value by default except the interrupt's spin budget, which only exists with `native-ufs-irq=1`.
+
+The pool already had 31 data slots (32 with the request list on its own page, the last kept for the panic path); what held the
+commands in flight to 15 was the Data store above (8 stages plus 7 split lanes) and its synchronous completion. NativeUfs adds:
+
+| Switch | Default | What |
+|---|---|---|
+| `native-ufs-qd=1` | absent: no read | READ DESCRIPTOR of the device descriptor (`bQueueDepth`, offset 0x21) and LUN 0's unit descriptor (`bLUQueueDepth`, 0x06) at the bring-up; the data slots are capped at that depth less one when smaller than the pool. Line: `NativeUfs: queue: CAP.NUTRS 32, device bQueueDepth 64 (shared), ...; pool 31 -> data slots 31`. A refused or wrong answer leaves the pool as it is; a malformed frame quarantines as every query does |
+| `native-ufs-slots=N`, live `machdep.native_ufs_slots_limit` | the pool (31) | at most N data slots held at once; lowering retires the held slots above N when they come back, raising hands the slots let in to the oldest waiters. A write also restarts the peak |
+| `native-ufs-slot-reserve=N`, live `machdep.native_ufs_slot_reserve` | 4 | an extra command of a request that already has one in flight (a split lane) starts only while more than N slots are free; ordinary takes ignore it |
+| `native-ufs-irq-spin=US` / `auto`, live `machdep.native_ufs_irq_spin` (-1 = auto) | 0 (was 200) | the spin budget once the interrupt is proven. `auto`: only commands of at most 16 KiB, only while the measured hand-off (announce to the waiter running) is longer than their measured device time, for up to twice that time and 100 us, at most 2 spinners at once, one small wait in 16 sleeps anyway to keep measuring |
+| `native-ufs-async=N` | 0 | read workers of the root windows, now up to 31 (was 16) |
+
+No taker spins: a taker without a free slot sleeps on the pool lock until a giver hands it one, in arrival order. The busy
+retries (BUSY, TASK SET FULL) pause with `IODelay`, which XNU turns into a timed block in a thread: `ml_delay_should_spin` is false
+for every interval when the CPU registered no idle latency, and ArmCpu registers none. The same holds for the polled completion's
+2 us `IODelay`: it is a 2 us timed block per poll, a core's worth of scheduler round trips rather than a pure spin.
+
+`machdep.native_ufs_slots_stats`: `slots pool limit reserve nutrs dev_qd lu_qd busy held peak takes waits wait_us spare_refused
+inflight=1/2/3-4/5-8/9-12/13-16/17-20/21-24/25-28/29-31 cmd_waits spin_us sleep_us retries retry_us irq t_us` (the slots held after
+each take; the completion waits' polled and slept time; `t_us` for per-second rates). `machdep.native_ufs_irq_stats` adds `auto
+spun_us wake_ewma_us small_ewma_us auto_spin_polls auto_sleeps auto_capped`. NativeRamBlock reads `native_ufs_irq_active()` to open
+its deeper store depth only while completions sleep (`../data-store.md`).
+
+Host tests: `tests/SlotPool.cpp` (threads, plain/ASan/TSan: every data slot in use, sleeping takers, arrival order, the live limit,
+the reserve and its negative control, no starvation), `RootDevice.cpp` (the descriptors), `CompletionIrq.cpp` (wait accounting,
+`auto`, polling with the mode off).
+
+## 17. The CPU latency hold, auto spin by service time, zero-copy store commands (`claude/ufs-qos`, 2026-11-29)
+
+Built, host-tested, linked into the KC; **not run on the tablet**. From the tablet's 11-29 bench (spin 0 at depth 31): most of a
+sleeping wait's cost was the CPU idle exit (`piano-cpuidle=1`'s `ret` exits in 129 us); `machdep.piano_cpuidle_level` 1 -> 0 took 4 KiB
+QD1 reads from 7765 to 11644 IOPS.
+
+| Switch | Default | What |
+|---|---|---|
+| `native-ufs-cpu-qos=US`, live `machdep.native_ufs_cpu_qos` | 44 | from the first wait until `native-ufs-cpu-qos-linger=MS` (10, live `_linger`) after the last, no CPU idle state slower than US to leave (`piano_cpuidle_latency_hold`, k27 0061; any value below 129 leaves WFI only). Only while the completion waits can sleep (the interrupt on); released at a system sleep and by 0. Compiled in when the kernel the KC links exports the hold (`tooling/k27/build-native-ufs.sh`) |
+| `native-ufs-irq-spin=auto` | the default with `native-ufs-irq=1` (ufs-defaults) | now: a command of at most `native-ufs-irq-auto-bytes` (16384) spins up to 3/2 of its measured service time plus 16 us (5/4 + 8 before ufs-defaults); one of at most `native-ufs-irq-auto-alone` (131072, live `machdep.native_ufs_irq_auto_alone`, 0 off) that is the only command waited for (a page-in) spins to 3/2 of its own service time + 16 us, cap 300 us; pipelined commands are not counted as waited for (cap 150 us, 80 before the first sample), only while at most `native-ufs-irq-auto-inflight` (2) commands are in flight and fewer than 2 waits spin; everything else sleeps. `native-ufs-irq-auto-lead=US` (0): nap on a precise timer until US before the expected completion, then spin. Live: `machdep.native_ufs_irq_auto_bytes`, `_auto_inflight`, `_auto_lead` |
+| `native_ufs_store_begin_pages` | - | a store command straight in or out of a client's pages (NativeRamBlock's `data-store-zero-copy`): PRDT from the descriptor's physical segments, cleaned and invalidated by physical address before (and after a read), the descriptor prepared and retained until the end, and for good when the command may still own the pages |
+
+Counters: `machdep.native_ufs_slots_stats` adds `qos qos_us qos_linger_ms qos_held qos_holds qos_releases qos_held_ms`;
+`machdep.native_ufs_irq_stats` adds `auto_bytes auto_inflight auto_lead_us auto_naps auto_deep`. Host tests: `CompletionIrq.cpp`
+(auto, the CPU hold), `LargeStore.cpp` (the zero-copy command halves).
+
+## 18. Interrupt aggregation on the legacy doorbell (`native-ufs-iacr=1`, 2026-12-02)
+
+Built, host-tested, linked into the KC; **not run on the tablet** (a perf audit's Quick Win Q4: the completion interrupt
+costs a 2-5 us handler entry per command, about 50k entries a second at idle, and Linux coalesces exactly that with
+UTRIACR's counter and timer). Strictly opt-in: absent `native-ufs-iacr`
+(or `=0`) the takeover keeps disabling UTRIACR, byte-identical to section 15's qualified behaviour; `=1` arms it with Linux
+ufshcd's SDB defaults (`ufshcd.c:91-92` `INT_AGGR_DEF_TO 0x02`, "unit: 40us"; `ufshcd_make_hba_operational`
+`ufshcd_config_intr_aggr(hba, hba->nutrs - 1, INT_AGGR_DEF_TO)`).
+
+| Fact | State |
+|---|---|
+| UTRIACR 0x4c: IAEN bit 31, IAPWEN bit 24 (WRITE-ONLY: the parameters take on this write, the bit itself never reads back — real silicon reads 0), CTRST bit 16 (counter and timer reset), IACTH bits 12:8, IATOVAL bits 7:0 | Linux ufshci.h (`INT_AGGR_ENABLE 0x80000000`, `INT_AGGR_PARAM_WRITE 0x1000000`, `INT_AGGR_COUNTER_AND_TIMER_RESET 0x10000`, `INT_AGGR_COUNTER_THLD_VAL (c) << 8`, `INT_AGGR_TIMEOUT_VAL (t)`); `kUfsIacrWord = 0x81001f02` and the read-back `kUfsIacrReadback = 0x80001f02` static-asserted |
+| The word the takeover writes: IAEN + IAPWEN + IACTH 31 (of CAP.NUTRS's 32 entries) + IATOVAL 2 = 80 us; the read-back verifies IAEN, IACTH and IATOVAL only (never IAPWEN; `PATH ... iacr=%x->%x` diagnostic shows before/after). A genuine mismatch is not a fault: aggregation is disabled again (IAEN 0 verified) and the boot continues in the normal unaggregated IRQ mode — a boot-log notice, never a refused takeover, never a quarantine; while the parameters are verified (`gUfsIacrActive`) and only then, a SCSI entry carries no I bit (an I bit would fire UTRCS at once and bypass the coalescing — Linux marks only the dev commands as interrupt commands) and the handler's per-batch reset is written | ours |
+| The handler resets the counter and timer before reading the doorbell, once per handled UTRCS batch: Linux's word `IAEN + CTRST` (0x80010000, parameters untouched — IAPWEN clear), placed before the doorbell read as `ufshcd_transfer_req_compl`'s comment prescribes; written only while the aggregation is active (after a fallback it would re-enable IAEN) | ours |
+| Re-armed after a host reset (a tier-2 recovery goes through `hostStartQueue`) and on the wake (`RootPower.h`, a host reset on that path clears the register; Hibern8 leaves it alone), each re-arm verified the same way, a word that no longer sticks falling back for good; polling (`native-ufs-irq=0`) is unaffected (nothing raises UTRCS, the flags sit unused) | ours |
+| Effect: at QD32 the controller raises one UTRCS for up to 31 completions or after 80 us, whichever first — the 2-5 us handler entries at ~50k/s drop toward ~1.6k/s (Linux `ufshcd.c:91`'s default); a single command stays bounded by the 80 us timer | analysis, needs-boot A/B (`per_irq_x1000` and the hist* columns of `machdep.native_ufs_irq_stats` decide) |
+
+Host tests (`tests/run-tests.sh`): `RootCommands.cpp` (the exact words 0x81001f02 / 0x80010000 / 0x80001f02, the enable
+with IAPWEN reading back 0, the mismatch's clean disable and fallback, the stubborn register that leaves IAEN set, the
+default's disable unchanged), `CompletionIrq.cpp` (one reset per handled UTRCS batch, none for a stray or a UCCS-only
+entry, nothing written at the default or after a fallback; SCSI entries without the I bit while active, admin commands
+and a fallback keeping it, completion bookkeeping intact), `RootPower.cpp` (the wake re-arms the word while active, the
+fallback wakes silently, a re-arm that no longer sticks falls back logged).
+
+
+## 19. Restart and power-off
+
+All writable windows use LU 0. Its SYNCHRONIZE CACHE(10) has IMMED clear, zero LBA and zero transfer length. Device-wide power control uses a separate command on the device well-known LU. The driver permits no new block I/O after admission closes. It lets an already admitted write finish before the flush. A failed drain or flush ends the sequence. An unanswered command retains its DMA slot until reset.
+
+| Step | Specification or reference implementation | NativeUfs comparison |
+| --- | --- | --- |
+| Enter after orderly unmount | Pad2 XNU 0095, `bsd/kern/kern_shutdown.c:276,296,311,365` and `iokit/Kernel/IOPMrootDomain.cpp:6239,11001`. The shutdown workers visit power-plane children first. | **Same.** `NativeUfs.cpp:4190,4238,4266` joins the PM tree on both suspend configurations. The write-back store precedes the transport. The reversible sleep hold remains conditional on the suspend setting. |
+| Close admission and drain | Linux SM8750 `51d28211803b`, `drivers/ufs/core/ufshcd.c:10953–10974` quiesces the W-LU and offlines data LUs. | **Same ordering, different deadline.** `RootShutdown.h:6` allows 750 ms for outstanding slots and recovery. New requests receive refusal, including opportunistic takes. The shutdown fence stays closed on every exit. |
+| Synchronize the recording LU | UFS command set, SYNCHRONIZE CACHE(10), opcode 35h. Linux `drivers/scsi/sd.c:1882,1903,4239` flushes the SCSI disk. Apple IOStorageFamily `a4f5240a`, `IOBlockStorageDriver.cpp:250–258`, calls the writable provider's synchronize method for restart and power-off. | **Same.** `RootCommands.h:1216` and `RootShutdown.h:45` send the suspend path's whole-LU command to LU 0 once. Shutdown allows 1 s, checks UPIU status and OCS, and suppresses retries and recovery. |
+| Power down the device | UFS power conditions, device W-LU and SSU, JEDEC JESD220 and the device specification §3.5.7–3.5.10. Linux `include/ufs/ufs.h:69,566`, `ufshcd.c:10134,10174,10197,10393`. | **Same.** `RootShutdown.h:52–58` sends SSU(6), PC=3, IMMED=0, to W-LU 0xD0 only after a successful sync. Completion budget 500 ms. [Device command and power-mode tables](https://mm.digikey.com/Volume0/opasdata/d220001/medias/docus/7049/UFSnnn-CY14-02N01%20-%20v1.0.pdf#page=18) |
+| Set the link state | Linux `ufshcd.c:10238–10257,10476,10496` enters Hibern8 before stopping the HBA on the link-off path. Qualcomm `drivers/ufs/host/ufs-qcom.c:802–831,1503` also handles reset, ICE and PHY resources. | **Different.** `RootShutdown.h:60–74` disables an active AHIT, checks for an already hibernated link in that case, and otherwise requests Hibern8. PSCI and firmware own the final hardware transition. No HCE reset, rail or clock programming. |
+| Acknowledge success or failure | Apple `IOBlockStorageDriver.cpp:279–308` bounds its wait and calls its superclass. XNU `IOServicePM.cpp:7879–7884` acknowledges the service to the root domain. | **Same.** `NativeUfs.cpp:4266–4272` always calls the superclass. Per-stage budgets total about 3.2 s in the worst case. One failure line identifies the stage. |
+| Deliberate hard resets | `PianoDwc3.cpp:974` calls PEHaltRestart. The 0095 kernel's `osfmk/arm64/machine_routines.c:1073–1081` goes directly from the timer to PSCI. | **Same PM fence** on USB console reset. **Missing in 0095** for the raw timer. Companion patch 0096 calls the published NativeUfs platform function from a sleepable timer tick before PSCI. The synchronous early-boot tick, panic and interrupt contexts skip it. |
+
+The Pad2 A/B ESP preserves the 0095 kernel. Its device acceptance criterion is a completed flush and power-down after the last orderly unmount, followed by a boot with no APFS unclean-unmount replay for the Data container. Spotlight's boot-time dirty processing is a separate observation because its own service can exit with a dirty store.

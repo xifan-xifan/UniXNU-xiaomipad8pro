@@ -17,6 +17,7 @@
 #include "HidDescriptors.h"
 #include "CoverPower.h"
 #include "HallSim.h"
+#include "../common/PianoIrq.h"
 #include "../PianoBacklight/PianoBacklightClient.h"
 #include <cstdio>
 #include <cstring>
@@ -468,18 +469,46 @@ static void testAttach()
     pack(f, uint8_t(i), {vendor(0x23, 0xa2, {0x01, 0x00, 0xff, states[i], 0xf9, 0x01, 0x02, 0x10}, 32)});
     CHECK(unpackFrame(f, r, 24, &n) == Frame::reports && vendorKind(r[0], &attached) == Vendor::attach && attached == want[i]);
   }
-  Command c[5];
+  Command c[kMaxAttachCommands];
   CHECK(attachCommands(false, 1, 50, c) == 5);
   CHECK(c[0].cmd == kCmdKeyboardPower && c[0].value == 1 && c[1].cmd == kCmdIndicator && c[1].value == kLedCapsOff);
   CHECK(c[2].cmd == kCmdTouchpad && c[2].value == 1 && c[3].cmd == kCmdIndicator && c[3].value == kLedMicOff);
   CHECK(c[4].cmd == kCmdBacklight && c[4].value == 50);
   CHECK(attachCommands(true, 2, 101, c) == 3 && c[1].value == kLedCapsOn && c[2].value == kLedMicOff);   // no touchpad, no backlight
   CHECK(attachCommands(false, 0, 0, c) == 5 && c[2].value == 0 && c[4].value == 0);
+  CHECK(attachCommands(false, 1, 50, c, 0x23) == 5);
+  CHECK(attachCommands(false, 1, 50, c, 0x43) == kMaxAttachCommands);
+  CHECK(c[0].cmd == kCmdKeyboardPower && c[0].value == 1 && c[1].cmd == kCmdQueryAttach && c[1].value == 1);
+  CHECK(attachCommands(true, 2, 101, c, 0x43) == 8);
+  CHECK(c[3].cmd == kCmdEdgeFilter && c[4].cmd == kCmdIndicator && c[4].value == kLedCapsOn);
+  CHECK(c[7].cmd == kCmdIndicator && c[7].value == kLedMicOff);
   // The touchpad-on command on the wire, as the cover acknowledged it on 2026-11-11.
   uint8_t w[kCommandWire];
   command(w, kCmdTouchpad, 1);
   const std::vector<uint8_t> touchpadOn = unhex("4c 32 00 4e 31 80 38 21 01 01");
   CHECK(std::memcmp(w, touchpadOn.data(), touchpadOn.size()) == 0 && w[10] == sum8(w + 3, 7));
+}
+
+static void testAndroidQueryReplies()
+{
+  // Bridge version and keyboard identity as returned in the stock Android capture.
+  const auto version = unhex("23301880011802584d5f5038315f563230362d30383238000000000206ff1600");
+  const auto identity = unhex("23303880010e1901010d46941210060003000001480000000000000000000000");
+  uint8_t f[kFrameBytes];
+  pack(f, 1, {version, identity});
+  Report r[24];
+  unsigned n = 0;
+  CHECK(unpackFrame(f, r, 24, &n) == Frame::reports && n == 2);
+  CHECK(versionReply(r[0]) && std::strcmp(versionReply(r[0]), "MCU version") == 0);
+  CHECK(versionReply(r[1]) && std::strcmp(versionReply(r[1]), "keyboard identity") == 0);
+  CHECK(std::memcmp(r[0].bytes, version.data(), version.size()) == 0);
+  CHECK(std::memcmp(r[1].bytes, identity.data(), identity.size()) == 0);
+  r[0].length = 4;
+  CHECK(!versionReply(r[0]));
+  pack(f, 2, {vendor(0x22, 0xf0, {kCmdEdgeFilter, 0}, 16)});
+  int attached = -1;
+  CHECK(unpackFrame(f, r, 24, &n) == Frame::reports && n == 1);
+  CHECK(!versionReply(r[0]) && vendorKind(r[0], &attached) == Vendor::ack);
 }
 
 // The authentication messages: what is answered, what is too short, what carries material that is never logged.
@@ -1173,7 +1202,7 @@ static void testBacklight()
   Backlight never;
   never.configure(101, 1000);
   CHECK(never.attach(0) == -1 && never.tick(5000) == -1 && never.input(6000) == -1);
-  Command c[5];
+  Command c[kMaxAttachCommands];
   CHECK(attachCommands(false, 1, 0, c) == 5 && c[4].cmd == kCmdBacklight && c[4].value == 0);
 }
 
@@ -1255,6 +1284,19 @@ static void testIrqWait()
   CHECK(waitEnd(true, false, true) == WaitEnd::kick && waitEnd(false, true, false) == WaitEnd::miss);
   CHECK(waitEnd(false, false, false) == WaitEnd::timeout && waitEnd(true, false, false) == WaitEnd::timeout);
   CHECK(waitEnd(false, true, true) == WaitEnd::miss);   // a kick that came too late does not hide a miss
+  // The first keystroke after a pause is read on its edge: a synthetic edge `in` ms into a live wait ends it there (the
+  // read runs in the same pass; the kernel's wake adds the sub-millisecond slice the host cannot model), at any phase. The
+  // fallback: three latched edges the wait never woke for are three misses (pianoirq::MissGuard, PianoKeyboard's fMiss)
+  // and the loop polls again; one delivered edge resets the run.
+  {
+    PollPlan p;
+    pianoirq::MissGuard miss = pianoirq::missGuard(3);
+    for (uint64_t in = 1; in < 500; in += 61) CHECK(in < p.waitMs(PollMode::idle, true, false, false));
+    CHECK(!miss.miss() && !miss.miss());
+    CHECK(miss.miss() && miss.dead);   // the third in a row: fIrqLive false, the polled waits from then on (dead is final)
+    miss.delivered();                  // a delivered interrupt resets the run -- but only before the limit said dead
+    CHECK(miss.run == 0 && miss.dead);
+  }
 }
 
 // The panel's brightness keys through PianoBacklightClient.h's KeyWatch, fed as the kext feeds it: the consumer usage, and the
@@ -1377,6 +1419,103 @@ static void testCoverPower()
     CHECK(ReadyWait::run([&] { return ++polls > 3; }, sleep) == 3 && slept == 3 + ReadyWait::kSettleMs);
     slept = 0;
     CHECK(ReadyWait::run([&] { return false; }, sleep) == ReadyWait::kMaxMs + 1 && slept == ReadyWait::kMaxMs);
+  }
+}
+
+static void testPogoVerdicts(bool printTrace = false)
+{
+  CoverPower cover;
+  cover.display(1, 0);
+  auto frame = [&](const char *hex, const char *expected, bool changed) {
+    auto bytes = unhex(hex);
+    Report report{bytes[0], uint8_t(bytes.size()), bytes.data()};
+    int attached;
+    bool edge = vendorKind(report, &attached) == Vendor::attach && cover.observeAttach(bytes[9]);
+    CHECK(edge == changed);
+    CHECK(!std::strcmp(linkName(cover.link()), expected));
+    if (printTrace) std::printf("%s %u %s\n", linkName(cover.link()), cover.link() == KeyboardLink::ok,
+                                !std::strcmp(expected, "ok") ? "hide" : "show");
+  };
+  // Pad1: stock 5.200/5.263 s hello and a2, the macOS hello after the power
+  // command, and the alternate 0x33 in the stock kernel log.
+  const char *hello = "22 31 38 80 28 01 01 35 00 00 00 00 00 00 00 00";
+  frame(hello, "detached", false);
+  frame("23 31 38 80 a2 0d 01 00 ff 23 fc 01 02 10 00 00", "ok", true);
+  frame(hello, "ok", false);
+  frame("23 31 38 80 a2 0d 01 00 ff 33 00 00 01 10 00 00", "ok", false);
+  CHECK(!cover.retryPending() && cover.retryTick(900000) == CoverPower::Step::none);
+  for (uint8_t state : {0x23, 0x33}) {
+    // Five full wire packets in the working November 12 macOS trace.
+    const char *golden[] = {"4c 32 00 4e 31 80 38 25 01 01 5e", "4c 32 00 4e 31 80 38 2e 01 fc 62",
+                            "4c 32 00 4e 31 80 38 21 01 01 5a", "4c 32 00 4e 31 80 38 2e 01 f3 59",
+                            "4c 32 00 4e 31 80 38 23 01 00 5b"};
+    Command commands[kMaxAttachCommands];
+    CHECK(attachCommands(false, 1, 0, commands, state) == 5);
+    for (unsigned i = 0; i < 5; ++i) {
+      auto want = unhex(golden[i]);
+      want.resize(kCommandWire);
+      uint8_t wire[kCommandWire];
+      command(wire, commands[i].cmd, commands[i].value);
+      CHECK(!std::memcmp(wire, want.data(), sizeof wire));
+    }
+  }
+  frame("23 31 38 80 a2 0d 01 00 ff 00 00 00", "detached", true);
+  frame("23 31 38 80 a2 0d 01 00 ff 03 00 00", "detached", false);
+  CHECK(!cover.retryPending());
+  // Three Pad2 unblank verdicts at 00:17:31, 00:24:08, 00:36:51.
+  frame("23 31 38 80 a2 0d 01 00 ff 43 85 02 02 10 00 00", "failed", true);
+  frame("23 31 38 80 a2 0d 01 00 ff 43 3e 02 02 10 00 00", "failed", false);
+  frame("23 31 38 80 a2 0d 01 00 ff 43 f8 01 02 10 00 00", "failed", false);
+  frame(hello, "failed", false);
+  frame("23 31 38 80 a2 0d 01 00 ff 23 f6 01 02 10 00 00", "ok", true);
+  CHECK(!cover.retryPending());
+}
+
+static void testLinkRetries()
+{
+  using Step = CoverPower::Step;
+  for (bool blank : {false, true}) {
+    CoverPower c;
+    c.configure(blank);
+    c.observeAttach(0x43);
+    CHECK(c.retryTick(1000000) == Step::none);  // display unknown
+    uint64_t now = 1000001;
+    c.display(1, now);
+    CHECK(c.retryTick(now) == Step::none);
+    for (unsigned delay : {30000, 60000, 120000, 300000, 300000}) {
+      now += delay;
+      CHECK(!c.observeAttach(0x43));           // repeated verdict never moves the deadline
+      CHECK(c.retryTick(now - 1) == Step::none);
+      CHECK(c.retryTick(now) == Step::blank && !c.running());
+      CHECK(c.retryTick(now + 999) == Step::none);
+      CHECK(c.retryTick(now + 1000) == Step::retryUnblank && c.running());
+    }
+    for (uint8_t stop : {0x23, 0x33, 0x00}) {
+      c.observeAttach(stop);
+      CHECK(!c.retryPending() && c.retryTick(now + 900000) == Step::none);
+      c.observeAttach(0x43);
+      CHECK(c.retryTick(now) == Step::none);
+      CHECK(c.retryTick(now + 30000) == Step::blank);
+      c.sleep(true, now + 30001);
+      CHECK(c.retryTick(now + 60000) == Step::none && !c.running());
+      c.display(0, now + 70000);
+      c.sleep(false, now + 80000);
+      CHECK(c.retryTick(now + 99000) == Step::none && !c.running());
+      c.display(1, now + 100000);
+      CHECK(c.retryTick(now + 100000) == Step::retryUnblank && c.running());
+      now += 100000;
+    }
+    c.observeAttach(0);
+    c.observeAttach(0x03);
+    CHECK(!c.retryPending());                  // no cycle for the transient by itself
+    c.observeAttach(0x43);
+    CHECK(c.retryTick(now) == Step::none);
+    c.display(0, now + 29999);
+    CHECK(c.retryTick(now + 30000) == Step::none);
+    c.display(1, now + 90000);
+    CHECK(c.retryTick(now + 90000) == Step::none);
+    CHECK(c.retryTick(now + 119999) == Step::none);
+    CHECK(c.retryTick(now + 120000) == Step::blank);
   }
 }
 
@@ -1558,6 +1697,10 @@ static void testHallSim()
 
 int main(int argc, char **argv)
 {
+  if (argc == 2 && !std::strcmp(argv[1], "--osk-trace")) {
+    testPogoVerdicts(true);
+    return failures != 0;
+  }
   bool noFirmware = false;
   const char *firmware = nullptr;
   for (int i = 1; i < argc; ++i) {
@@ -1569,6 +1712,7 @@ int main(int argc, char **argv)
   testFrames();
   testCaptured();
   testAttach();
+  testAndroidQueryReplies();
   testAuth();
   testKeys();
   testPointer();
@@ -1587,6 +1731,8 @@ int main(int argc, char **argv)
   testIrqWait();
   testBrightnessKeys();
   testCoverPower();
+  testPogoVerdicts();
+  testLinkRetries();
   testCoverInputRelease();
   testHallDebounce();
   testHallSim();

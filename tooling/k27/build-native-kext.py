@@ -88,7 +88,8 @@ for source in args.sources:
     command += [f'-DPIANO_KEXT_NAME="{args.name}"']
     for define in args.defines:
         command += ['-U', define[2:]] if define.startswith('U:') else ['-D', define]
-    command += ['-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Wno-c99-designator', '-Wno-reorder-init-list',
+    command += ['-Wall', '-Wextra', '-Werror', '-Wformat', '-Werror=format',
+                '-Wno-unused-parameter', '-Wno-c99-designator', '-Wno-reorder-init-list',
                 '-Wno-deprecated-enum-enum-conversion', '-Wno-unnecessary-virtual-specifier', '-Wno-missing-designated-field-initializers']
     if args.target: command = [('--target=' + args.target if a.startswith('--target=') else a) for a in command]
     if args.compiler: command[0] = args.compiler

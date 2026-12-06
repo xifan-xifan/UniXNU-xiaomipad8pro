@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Build: clang -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -working-directory "${stress_objects:=$(mktemp -d "${TMPDIR:-/tmp}/backlight-stress.XXXXXXXX")}" -I"$PWD/../../include" -c "$PWD"/../../PianoSensors/Sensors{Policy,Fixed,Orient}.c && trap 'rm -r "$stress_objects"' EXIT && clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -I.. -I../../include -I../../PianoSensors backlight_dual_ic_fault_stress_host.cpp "$stress_objects"/*.o -o /tmp/backlight_dual_ic_fault_stress_host && /tmp/backlight_dual_ic_fault_stress_host
 
 #include "Ktz8866Chip.h"
@@ -236,7 +236,7 @@ class Rig {
     const auto choice = streamChoice(intent.classify(fixed, bus.now), owns(), lease.active(bus.now));
     if (choice == StreamChoice::follow) return false;
     const uint16_t code = decode(fixed);
-    if (choice == StreamChoice::automaticTrim) CHECK(ctl.userLevel(code, kSwap));
+    if (choice == StreamChoice::automaticTrim) CHECK(ctl.userLevel(code, kSwap, false));
     else ctl.manualCode(code, kSwap);
     return true;
   }
@@ -250,7 +250,7 @@ class Rig {
       CHECK(!swap(nits) && bus.transactions == transactions);
       // The lease lets piano-brightness-sync report the user's SDR level.
       intent.moved(fixed);
-      CHECK(ctl.userLevel(code, "piano-brightness-sync"));
+      CHECK(ctl.userLevel(code, "piano-brightness-sync", true));
     } else {
       CHECK(swap(nits));
     }

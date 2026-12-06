@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The PianoBacklight service's interface for other drivers, header only (no link dependency: a caller finds the service by class
 // name and calls IOService::callPlatformFunction, which every IOService has):
 //   "PianoBacklightDisplay"  param1 = on (0/1), param2 = the system power state, param3 = WindowServer's (setAPIPowerState)
@@ -26,7 +26,9 @@
 
 namespace pianobacklight {
 
-constexpr const char *kServiceClass = "PianoBacklight";
+// The IOKit class the service publishes as: the native AppleARMBacklight (WindowServer's sandbox rule,
+// com.apple.WindowServer.sb:161-164, only allows brightness/brightness-nits sets on that class).
+constexpr const char *kServiceClass = "AppleARMBacklight";
 constexpr const char *kFunctionDisplay = "PianoBacklightDisplay";
 constexpr const char *kFunctionStep = "PianoBacklightStep";
 constexpr const char *kFunctionAmbient = "PianoBacklightAmbient";   // = pianoauto::kFunctionAmbient (AmbientBacklight.h)

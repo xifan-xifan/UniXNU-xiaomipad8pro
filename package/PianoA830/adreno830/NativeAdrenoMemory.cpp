@@ -12,6 +12,17 @@ volatile uint32_t native_adreno_meter_calls[Adreno830CallKinds],native_adreno_me
 volatile uint32_t native_adreno_meter_zero[2],native_adreno_meter_contig[3],native_adreno_meter_fence;
 }
 void NativeAdrenoMemory::setKopt(uint32_t bits) {native_adreno_kopt=bits;}
+namespace {
+NativeAdrenoPhysicalSpanMaintenance gPhysicalSpanMaintenance;
+}
+void NativeAdrenoMemory::setPhysicalSpanMaintenance(NativeAdrenoPhysicalSpanMaintenance maintain)
+{
+    __atomic_store_n(&gPhysicalSpanMaintenance,maintain,__ATOMIC_RELEASE);
+}
+bool NativeAdrenoMemory::physicalSpanMaintenanceEnabled()
+{
+    return __atomic_load_n(&gPhysicalSpanMaintenance,__ATOMIC_ACQUIRE)!=nullptr;
+}
 #include "NativeAdrenoPoolBypass.h"
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOLib.h>
@@ -40,6 +51,7 @@ volatile uint64_t native_adreno_p0b_wire_us[2][NativeAdrenoP0bTimeWords];
 volatile uint64_t native_adreno_p0b_lookup[2][3];
 volatile uint64_t native_adreno_p0b_map_us[NativeAdrenoP0bMapKinds][NativeAdrenoP0bTimeWords];
 volatile uint64_t native_adreno_p0b_map_pages[NativeAdrenoP0bMapKinds];
+NativeAdrenoImportPreflightStats native_adreno_import_preflight;
 volatile uint64_t native_adreno_p0b_tlbi[4];
 volatile uint64_t native_adreno_p0b_submit[3];
 }
@@ -435,6 +447,10 @@ int NativeAdrenoPoolBypassLine(unsigned row,char *out,size_t size)
     } else if(row==NativeAdrenoPaths+4+NativeAdrenoP0bMapKinds) {
         n=snprintf(out,size,"submit n=%llu maintained=%llu spans=%llu",u(p0b(&native_adreno_p0b_submit[0])),
             u(p0b(&native_adreno_p0b_submit[1])),u(p0b(&native_adreno_p0b_submit[2])));
+    } else if(row==NativeAdrenoPaths+5+NativeAdrenoP0bMapKinds && NativeAdrenoKoptOn(NativeAdrenoKoptImportPreflight)) {
+        const auto &s=native_adreno_import_preflight;
+        n=snprintf(out,size,"import preflight indexed=%llu fallback=%llu degraded=%llu",
+            u(p0b(&s.indexed)),u(p0b(&s.fallback)),u(p0b(&s.degraded)));
     } else return 0;
     if(n<0)return 0;
     return size_t(n)<size?n:int(size-1);
@@ -540,7 +556,11 @@ constexpr unsigned TierMaxSpans=64;
 struct GpuTier {
     a830tier::Tier slabs;
     a830tier::Run runs[a830tier::kMaxRuns];
-    unsigned mode=0,active=0,count=0;
+    unsigned mode=0,active=0,count=0,stage=1;
+    /* machdep.piano_gpu_tier_pool2=3: allocateTier reads this per allocation (atomic; the sysctl writes it under the tier lock)
+     * and hands it to slabs.alloc as pool2First. */
+    unsigned pool2First=0;
+    a830tier::LoadInfo info;
     uint64_t refusals=0,allocations=0;
     uint64_t requests[NativeAdrenoTierRequestCount]={};
     const char *state="off";
@@ -559,14 +579,14 @@ struct TierLocked {
 #endif
 bool tierOwnsPhysical(uint64_t physical)
 {
-    // The qualified runs are immutable after publication, including when all slabs are allocated.
-    return physical>=a830tier::kRegionLo && physical<a830tier::kRegionHi &&
+    // The qualified runs are immutable after publication, including when all slabs are allocated (both pools).
+    return a830tier::poolOf(physical) &&
         __atomic_load_n(&gpuTier.active,__ATOMIC_ACQUIRE) && gpuTier.slabs.owns(physical);
 }
 }
 
 a830tier::Parse NativeAdrenoMemory::configureTier(unsigned mode,const uint8_t *property,size_t length,
-    uint64_t xnuBase,uint64_t xnuSize)
+    uint64_t xnuBase,uint64_t xnuSize,unsigned stage)
 {
     using namespace a830tier;
     if (mode != 1 && mode != 2) return Parse::absent;
@@ -578,16 +598,18 @@ a830tier::Parse NativeAdrenoMemory::configureTier(unsigned mode,const uint8_t *p
     TierLocked locked(tierLock);
     __atomic_store_n(&gpuTier.active,0u,__ATOMIC_RELEASE);
     gpuTier.mode=mode;
+    __atomic_store_n(&gpuTier.pool2First,0u,__ATOMIC_RELEASE);
     gpuTier.slabs=Tier();
     gpuTier.refusals=gpuTier.allocations=0;
     for(auto &count:gpuTier.requests)__atomic_store_n(&count,0ull,__ATOMIC_RELAXED);
-    const Parse result=loadRuns(property,length,xnuBase,xnuSize,gpuTier.runs,gpuTier.count);
+    gpuTier.stage=stage;
+    const Parse result=loadRuns(property,length,xnuBase,xnuSize,gpuTier.runs,gpuTier.count,stage,&gpuTier.info);
     gpuTier.state=result!=Parse::ok?parseName(result):gpuTier.count?"pending":"empty";
     return result;
 }
 
 void NativeAdrenoMemory::qualifyTier(unsigned bits,bool wc,bool cached_coherent,
-    a830tier::Tier::ProbeFn probe,void *ctx,a830tier::Tier::LineFn line)
+    a830tier::Tier::ProbeFn probe,void *ctx,a830tier::Tier::LineFn line,const a830tier::SlabHooks *hooks)
 {
 #ifndef ADRENO830_HOST_TEST
     if (!__atomic_load_n(&tierLock,__ATOMIC_ACQUIRE)) return;
@@ -600,7 +622,7 @@ void NativeAdrenoMemory::qualifyTier(unsigned bits,bool wc,bool cached_coherent,
     }
     // Keep the tier closed throughout the probe, which can sleep waiting for the CP.
     a830tier::Tier checked;
-    checked.init(gpuTier.runs,gpuTier.count,UINT64_C(1)<<bits,probe,ctx,line);
+    checked.init(gpuTier.runs,gpuTier.count,UINT64_C(1)<<bits,probe,ctx,line,hooks);
     TierLocked locked(tierLock);
     gpuTier.slabs=checked;
     gpuTier.state=checked.totalBytes()?"ready":"closed";
@@ -610,7 +632,7 @@ void NativeAdrenoMemory::qualifyTier(unsigned bits,bool wc,bool cached_coherent,
 NativeAdrenoTierStats NativeAdrenoMemory::tierStats()
 {
 #ifndef ADRENO830_HOST_TEST
-    if (!__atomic_load_n(&tierLock,__ATOMIC_ACQUIRE)) return {"off",0,0,0,0,0,0,0,0,0,{}};
+    if (!__atomic_load_n(&tierLock,__ATOMIC_ACQUIRE)) return {"off",0,0,0,0,0,0,0,0,0,{},1,0,0,0,0,0,nullptr,0,0,0,0,0,0,0};
 #endif
     TierLocked locked(tierLock);
     unsigned passed=0,pass_mask=0;
@@ -621,11 +643,38 @@ NativeAdrenoTierStats NativeAdrenoMemory::tierStats()
         }
     }
     const uint64_t free=gpuTier.slabs.freeBytes();
-    NativeAdrenoTierStats stats={gpuTier.state,gpuTier.mode,gpuTier.count,gpuTier.slabs.runs(),passed,pass_mask,free,
-        gpuTier.slabs.totalBytes()-free,gpuTier.refusals,gpuTier.allocations,{}};
+    const auto &t=gpuTier.slabs;
+    NativeAdrenoTierStats stats={gpuTier.state,gpuTier.mode,gpuTier.count,t.runs(),passed,pass_mask,free,
+        t.totalBytes()-free,gpuTier.refusals,gpuTier.allocations,{},
+        gpuTier.stage,t.pool2Runs(),t.pool2Open(),gpuTier.info.pool2Records,gpuTier.info.pool2StageSkipped,
+        gpuTier.info.pool2Refused,gpuTier.info.pool2Why,t.pool2TotalBytes(),t.pool2FreeBytes(),t.badSlabs(),t.canaryHits(),
+        t.virginSlabs(),t.scans(),__atomic_load_n(&gpuTier.pool2First,__ATOMIC_RELAXED)};
     for(unsigned i=0;i<NativeAdrenoTierRequestCount;++i)
         stats.requests[i]=__atomic_load_n(&gpuTier.requests[i],__ATOMIC_RELAXED);
     return stats;
+}
+
+int NativeAdrenoMemory::tierPool2(int op)
+{
+#ifndef ADRENO830_HOST_TEST
+    if (!__atomic_load_n(&tierLock,__ATOMIC_ACQUIRE)) return -1;
+#endif
+    TierLocked locked(tierLock);
+    if (!__atomic_load_n(&gpuTier.active,__ATOMIC_ACQUIRE) || !gpuTier.slabs.pool2Runs()) return -1;
+    switch (op) {
+    case 0: return gpuTier.slabs.setPool2Open(false)?0:-1;
+    case 1:
+        if (!gpuTier.slabs.setPool2Open(true)) return -1;
+        __atomic_store_n(&gpuTier.pool2First,0u,__ATOMIC_RELEASE);   /* 1 is today's order: region1 first */
+        return 0;
+    case 2: return int(gpuTier.slabs.scanCanaries());
+    case 3:
+        /* Pool 2 first: a closed pool 2 is opened (refused after a canary hit); the order alone changes nothing else. */
+        if (!gpuTier.slabs.pool2Open() && !gpuTier.slabs.setPool2Open(true)) return -1;
+        __atomic_store_n(&gpuTier.pool2First,1u,__ATOMIC_RELEASE);
+        return 0;
+    default: return -1;
+    }
 }
 
 void NativeAdrenoMemory::noteTierRequest(NativeAdrenoTierRequest request)
@@ -648,7 +697,8 @@ IOReturn NativeAdrenoMemory::allocateTier(size_t bytes,unsigned bits)
         return kIOReturnBadArgument;
     a830tier::Span pieces[TierMaxSpans];
     TierLocked locked(tierLock);
-    const unsigned count=gpuTier.slabs.alloc(bytes,pieces,TierMaxSpans,UINT64_C(1)<<bits);
+    const unsigned count=gpuTier.slabs.alloc(bytes,pieces,TierMaxSpans,UINT64_C(1)<<bits,
+        __atomic_load_n(&gpuTier.pool2First,__ATOMIC_ACQUIRE)!=0);
     if (count) {
         spans_=NativeAdrenoNewMeta(NativeAdrenoPhysicalSpan,count);
         if (spans_) {
@@ -968,8 +1018,30 @@ IOReturn NativeAdrenoMemory::importDevice(IOMemoryDescriptor *scanout,uint64_t o
     __atomic_fetch_add(&liveImports,1u,__ATOMIC_RELAXED);__atomic_fetch_add(&importBytes,bytes,__ATOMIC_RELAXED);live_import_=true;
     return kIOReturnSuccess;
 }
+bool NativeAdrenoMemory::matchesDisplayBacking(IOMemoryDescriptor *memory) const
+{
+    if(!memory || !live_import_ || !imported_ || !prepared_ || quarantined_ ||
+        memory->getLength()!=bytes_)return false;
+    if(memory==imported_)return true;
+
+    // NAM's task-range import normally has a different descriptor. Compare
+    // every wired page so that matching endpoints cannot certify an alias.
+    for(size_t i=0;i<span_count_;++i) {
+        const auto &span=spans_[i];
+        for(size_t off=0;off<span.bytes;) {
+            IOByteCount length=0;
+            const auto pa=memory->getPhysicalSegment(span.offset+off,&length,kIOMemoryMapperNone);
+            if(pa!=span.physical+off || length<4096 || (length&4095))return false;
+            const size_t left=span.bytes-off;
+            off+=length<left?length:left;
+        }
+    }
+    return span_count_!=0;
+}
+
 IOReturn NativeAdrenoMemory::makeWriteCombined()
 {
+    if(display_lease_.held())return kIOReturnBusy;
     if (tier_) return prepared_ && !unzeroed_ && !quarantined_ && !device_references_?
         kIOReturnSuccess:kIOReturnNotReady;
     /* A VM object owns its cache attribute, including its user mappings. It was chosen before prepare(). */
@@ -988,7 +1060,7 @@ IOReturn NativeAdrenoMemory::makeWriteCombined()
 IOReturn NativeAdrenoMemory::release()
 {
     native_adreno_trace_stage=30;
-    if(device_references_ || quarantined_)return kIOReturnBusy;
+    if(device_references_ || quarantined_ || display_lease_.held())return kIOReturnBusy;
     if(write_combined_ && pooled_ && pool.write_combined)write_combined_=false;   /* the pool's pages keep the attribute */
     if(write_combined_ && !unmapped_ && !tier_) {
         /* The pages go back to the VM cacheable, as they came. */
@@ -1093,6 +1165,8 @@ IOReturn NativeAdrenoMemory::acquireDeviceWrites(size_t offset,size_t bytes)
  * [offset, offset+bytes) by physical address. */
 IOReturn NativeAdrenoMemory::maintainImported(size_t offset,size_t bytes,NativeAdrenoCacheOperation op)
 {
+    const auto maintain=__atomic_load_n(&gPhysicalSpanMaintenance,__ATOMIC_ACQUIRE);
+    if(maintain && span_count_>1)return maintain(spans_,span_count_,offset,bytes,op);
     for(size_t i=0;i<span_count_;++i) {
         const NativeAdrenoPhysicalSpan &span=spans_[i];
         const size_t begin=offset>span.offset?offset:span.offset;

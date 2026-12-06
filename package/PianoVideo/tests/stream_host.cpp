@@ -13,8 +13,13 @@
 #include <string>
 #include <CommonCrypto/CommonDigest.h>
 #include "VideoSession.h"
+
+// The 10-bit lane gate: the host tests run it closed (default 0).
+extern "C" volatile uint32_t piano_video_enc_10bit;
+volatile uint32_t piano_video_enc_10bit = 0;
 using namespace pianovideo;
 using namespace pianovideo::session;
+extern "C" volatile uint32_t piano_video_au_4m = 0;   // the host stand-in for vt/PianoVideoVTHost.cpp's definition
 static unsigned failures;
 #define CHECK(x) do { if (!(x)) {std::printf("FAIL line %u: %s\n",__LINE__,#x);++failures;} } while(0)
 struct Hardware {
@@ -59,6 +64,10 @@ struct Peer {
   unsigned settingsResume=0,drainInputResume=0,drainRawResume=0;
   uint32_t pscPoc=0,pscProfile=2,pscLevel=4;
   uint32_t pscResolution=0x014000f0,pscDepth=0x00080008,pscCoded=1,pscCrop0=0,pscCrop1=0;
+  uint32_t pscTier=0;
+  unsigned stageWrites=0, appliedStage=0, rejectStageAt=0;
+  bool rejectFallback=false, staleStageAck=false, dropStageAck=false, bundleFatal=false, capturedStage=false;
+  uint32_t rejectFlags=kHfiFwSessionError;
   bool omitOptional=false;
   unsigned decodeOrderProperties=0;
   bool watchdogOnStop=false,watchdogOnClose=false;
@@ -80,6 +89,7 @@ struct Peer {
       packet(0x0300010f,0,1,1,{pscDepth}),packet(0x03000120,0,1,1,{pscCoded}),packet(0x03000124,0,1,1,{n})};
     if(!omitOptional){parts.push_back(packet(0x03000128,0,1,1,{pscPoc}));parts.push_back(packet(0x03000107,0,1,1,{pscProfile}));
       parts.push_back(packet(0x03000108,0,1,1,{pscLevel}));}
+    if(pscTier)parts.push_back(packet(kHevcTier,0,1,9,{pscTier}));
     parts.push_back(packet(0x03000155,0,1,1,{0x14000003}));reply(parts);
   }
   void ebd(unsigned index,bool duplicate=false) {
@@ -94,7 +104,7 @@ struct Peer {
     CHECK(index<raws.size()&&!raws[index].empty());
     if(index>=raws.size()||raws[index].empty())return;
     CHECK(rawPending[index]||unknown);auto b=raws[index];rawPending[index]=false;
-    b[7]=kRawBytes;b[8]=uint32_t(token);b[9]=uint32_t(token>>32);b[10]=flags;
+    b[7]=b[5];b[8]=uint32_t(token);b[9]=uint32_t(token>>32);b[10]=flags;
     // Distinguish every output's active rows; consumer can prove retained RAW
     // did not change while other slots were pumped and recycled.
     auto *base=arena.data()+b[2]-kArenaBase;
@@ -132,7 +142,7 @@ struct Peer {
       if(b[10]&1){CHECK(flags==3);releasePending.push_back(b);return 0;}
       CHECK(flags==1);
       if(b[0]==Bitstream){
-        CHECK(b[1]<2&&!inputPending[b[1]]&&b[7]&&b[7]<=(1u<<20));
+        CHECK(b[1]<2&&!inputPending[b[1]]&&b[7]&&b[7]<=vtcontract::auCapBytes());
         inputs[b[1]]=b;inputPending[b[1]]=true;++etbs;
         if(autoEbd)ebd(b[1]);if(etbs==1)psc();
       } else if(b[0]==Raw){CHECK(b[1]<64&&!rawPending[b[1]]&&b[7]==0);raws[b[1]]=b;rawPending[b[1]]=true;++ftbs;}
@@ -148,6 +158,26 @@ struct Peer {
     }
     if(type==Stop){CHECK(flags==7);++stops;if(watchdogOnStop)ops.watchdog=true;if(!dropStop)reply({packet(Stop,1,port,0)});return 0;}
     if(type==Close){if(watchdogOnClose)ops.watchdog=true;CHECK(flags==7&&port==0);++closes;if(!dropClose){reply({packet(Close,1,0,0)});if(lateClose)reply({packet(0x03000162,0,2,1,{2})});}return 0;}
+    if(type==0x0300010a){
+      ++stageWrites;
+      CHECK(port==0 && payload==1 && (p[8]==1 || p[8]==2));
+      const bool reject=stageWrites==rejectStageAt || (p[8]==1 && rejectFallback);
+      CHECK(flags==0 || flags==3);
+      if(capturedStage && stageWrites==1) {
+        // Device 2, RX seq 2. The property packet is nine words including status 0.
+        const uint32_t message[]={68,0x56360001,20,0,0,0,0,1,
+                                  36,0x0300010a,1,1,0,27,0,0,0};
+        CHECK(sid==message[1] && data[2]==message[2] && p[5]==message[13] && p[8]==2 && flags==3);
+        CHECK(!hfi::write(mem,hfi::kMsgq,message,sizeof message,[]{}));
+      } else if ((flags || reject) && !dropStageAck) {
+        auto ack=packet(type,reject ? rejectFlags : kHfiFwSuccess,0,1,{0});
+        ack[5]=p[5]+unsigned(staleStageAck);
+        if(bundleFatal)reply({ack,packet(0x04000003,4,0,0)});
+        else reply({ack});
+      }
+      if(!reject)appliedStage=p[8];
+      return 0;
+    }
     if(type==0x03000193)comvCounts.push_back(p[8]);
     if(type==0x0300015b&&port==1){CHECK(p[8]==1&&payload==1&&etbs==0);++decodeOrderProperties;}
     if(type==Subscribe)CHECK(flags==3&&payload==11);
@@ -165,6 +195,257 @@ struct Fixture {
   void drain() {CHECK(tx.beginDrain()==0);pump();CHECK(tx.drainStatus()==1);}
   void close() {CHECK(tx.shutdown()==0);CHECK(peer.stops==2&&peer.closes==1&&tx.r.closed);}
 };
+static void stageGeometry(Fixture &f, unsigned width, unsigned height)
+{
+  CHECK(f.layout.init(width, height));
+  f.tx.activeWidth = width;
+  f.tx.activeHeight = height;
+  f.peer.pscResolution = f.tx.psc.resolution = (width << 16) | height;
+  f.tx.initialPsc = f.tx.psc;
+  f.tx.sessionId = f.sid;
+}
+
+static Words writes(const Peer &peer, unsigned type, unsigned port, size_t first)
+{
+  Words values;
+  for (size_t i = first; i < peer.wire.size(); ++i) {
+    const auto &cmd = peer.wire[i];
+    if (cmd[9] == type && cmd[12] == port)
+      values.push_back(cmd[16]);
+  }
+  return values;
+}
+
+static void stageTranscripts()
+{
+  struct Size { unsigned width, height, control, stage; };
+  for (const auto size : {Size{640,480,0,1}, {1280,720,0,2}, {1920,1088,0,2}, {3840,2160,0,2},
+        {1280,480,0,2}, {480,1280,0,2}, {960,960,0,2}, {1264,720,0,1},
+        {1278,718,0,2}, {1280,720,1,1}, {640,480,2,2}}) {
+    Fixture f;
+    stageGeometry(f, size.width, size.height);
+    decodeStageOverride = size.control;
+    CHECK(!f.tx.prepareInput());
+    CHECK(writes(f.peer, 0x0300010a, 0, 0) == Words{size.stage});
+    CHECK(writes(f.peer, 0x0300010b, 0, 0) == Words{4});
+    CHECK(writes(f.peer, 0x03000123, 1, 0) == Words{64});
+    CHECK(writes(f.peer, 0x0300015b, 1, 0) == Words{1});
+    const size_t start = f.peer.wire.size();
+    decodeStageOverride = size.stage == 1 ? 2 : 1;
+    f.start(1);
+    CHECK(writes(f.peer, 0x0300010a, 0, start) == Words{size.stage});
+    CHECK(writes(f.peer, 0x0300010b, 0, start) == Words{4});
+    CHECK(writes(f.peer, 0x03000123, 1, start).empty());
+    f.peer.output(1); f.pump(); f.releaseAll(); f.close();
+  }
+  decodeStageOverride = 0;
+  // VP9/AV1 use a 32-aligned reservation but Linux S_FMT aligns these
+  // source formats to 16. A narrow picture must not inherit the arena width.
+  for (bool av1 : {false,true}) {
+    Fixture f;
+    CHECK(av1 ? f.layout.initAv1(1280,480,8) : f.layout.initVp9(1280,480,8));
+    f.tx.activeWidth=1264; f.tx.activeHeight=480;
+    f.tx.psc.resolution=(1280u<<16)|480; f.tx.psc.crop[1]=16u<<16;
+    f.tx.initialPsc=f.tx.psc;
+    CHECK(!f.tx.prepareInput());
+    CHECK(writes(f.peer,0x0300010a,0,0)==Words{1});
+    CHECK(!f.tx.shutdown(true));
+  }
+  // Same visible picture, two valid coded representations straddling the
+  // boundary. The replay must select from the returned source geometry.
+  Fixture f;
+  stageGeometry(f,1280,480);
+  f.tx.activeWidth = 1264; f.tx.psc.crop[1] = 16u << 16; f.tx.initialPsc = f.tx.psc;
+  f.peer.pscResolution = (1264u << 16) | 480;
+  f.start(1);
+  CHECK(writes(f.peer,0x0300010a,0,0) == Words({2,1}));
+  f.peer.output(1); f.pump(); f.releaseAll(); f.close();
+}
+
+static void stageRejection()
+{
+  {
+    Fixture f;
+    f.sid=0x56360001; f.peer.ids={3,10}; f.peer.capturedStage=true;
+    stageGeometry(f,3840,2160);
+    f.start(1);
+    CHECK(writes(f.peer,kStageProperty,0,0)==Words({2,2}));
+    CHECK(!f.tx.stageFallback && f.tx.r.ebd==1 && f.peer.appliedStage==2);
+    f.peer.output(1); f.pump(); f.releaseAll(); CHECK(f.tx.r.decoded==1); f.close();
+  }
+  for (unsigned linuxFlags : {0u,1u}) {
+    decodeStageLinuxFlags=linuxFlags;
+    Fixture f;
+    stageGeometry(f,1280,720);
+    CHECK(!f.tx.prepareInput());
+    decodeStageLinuxFlags=1-linuxFlags;
+    f.start(1);
+    for(const auto &cmd:f.peer.wire)
+      if(cmd[9]==kStageProperty) CHECK(cmd[10]==(linuxFlags?0u:3u));
+    f.peer.output(1); f.pump(); f.releaseAll(); f.close();
+  }
+  for (unsigned linuxFlags : {0u,1u}) for (uint32_t flags : {4u,5u,8u,9u,12u})
+  for (unsigned rejectAt : {1u,2u}) {
+    decodeStageLinuxFlags=linuxFlags;
+    Fixture f;
+    stageGeometry(f,1280,720);
+    f.peer.rejectStageAt = rejectAt; f.peer.rejectFlags=flags;
+    f.start(1);
+    const Words expected = rejectAt == 1 ? Words{2,1,1} : Words{2,2,1};
+    CHECK(writes(f.peer,0x0300010a,0,0) == expected);
+    const auto logged = f.peer.hw.log.find("retry STAGE_1");
+    CHECK(logged != std::string::npos && f.peer.hw.log.find("retry STAGE_1",logged+1) == std::string::npos);
+    f.peer.output(1); f.pump(); f.releaseAll();
+    CHECK(f.tx.stageFallback && f.peer.appliedStage == 1 && f.tx.r.decoded == 1 && !f.tx.r.error);
+    f.close();
+  }
+  { // Both no-response writes are already on the wire when OPEN's refusal arrives.
+    Fixture f;
+    decodeStageLinuxFlags=1;
+    stageGeometry(f,1280,720); f.start(1);
+    Words ids;
+    for (const auto &cmd:f.peer.wire) if (cmd[9]==kStageProperty) ids.push_back(cmd[13]);
+    CHECK(ids.size()==2);
+    for (const auto id:ids) {
+      auto nack=Peer::packet(kStageProperty,kHfiFwSessionError,0,1,{0});
+      nack[5]=id; f.peer.reply({nack}); f.pump();
+    }
+    CHECK(writes(f.peer,kStageProperty,0,0)==Words({2,2,1}) && f.peer.opens==1);
+    f.peer.output(1); f.pump(); f.releaseAll(); f.close();
+  }
+  decodeStageLinuxFlags=0;
+  for (unsigned fault = 0; fault != 4; ++fault) {
+    Fixture f;
+    stageGeometry(f,1280,720);
+    CHECK(!f.tx.prepareInput());
+    f.peer.rejectStageAt = 2;
+    f.peer.rejectFallback = fault == 0;
+    f.peer.dropStageAck = fault == 1;
+    f.peer.staleStageAck = fault == 2;
+    f.peer.bundleFatal = fault == 3;
+    CHECK(f.tx.nativeInput(f.sid,kAccessUnit,sizeof kAccessUnit,1));
+    CHECK(f.tx.transaction() < 0 && f.tx.r.error);
+    CHECK(!f.peer.settingsResume && !f.tx.rawStarted && !f.tx.r.decoded);
+    CHECK(f.peer.stageWrites == (fault == 0 ? 3u : 2u));
+    if (fault==0) {
+      CHECK(f.tx.r.error==kErrStageRejected);
+      stream::Owner lease; uint32_t sid=0,next=0;
+      CHECK(!lease.acquire(&sid) && lease.start(sid) && !lease.closing(sid,false));
+      const int rc=f.tx.closeRejectedStage(); lease.closed(rc!=0,rc);
+      CHECK(!rc && f.tx.r.closed && f.peer.closes==1 && !lease.acquire(&next) && next!=sid);
+    }
+  }
+}
+
+// Flood at the observed EBD-gated handoff. Each successful EBD makes the next
+// input eligible two ticks later; only the modeled firmware service changes.
+// A bounded four-frame downstream window retires on ordered output.
+static std::vector<Words> stageCadence(unsigned stage, bool quiet)
+{
+  Fixture f;
+  stageGeometry(f,1280,720);
+  decodeStageOverride = stage;
+  decodeQuiet = quiet;
+  f.peer.autoEbd = false;
+  f.start(1);
+  struct Work { unsigned slot, ebd, fbd; };
+  std::vector<Work> jobs;
+  unsigned issued = 1, returned = 0, nextSubmit = 0;
+  bool ranAhead = false;
+  auto schedule = [&](unsigned tick, unsigned slot) {
+    const bool split = f.peer.appliedStage == 2;
+    const unsigned parser = tick + (split ? 1 : 17);
+    const unsigned fbd = split ? std::max(tick, jobs.empty()?0u:jobs.back().fbd) + 8 : parser;
+    jobs.push_back({slot,parser,fbd});
+  };
+  schedule(0,0);
+  Words submits{0};
+  for (unsigned tick = 1; tick <= 600 && returned < 24; ++tick) {
+    f.peer.hw.clock += 1000;
+    for (unsigned i=0; i<jobs.size(); ++i) {
+      const auto &job = jobs[i];
+      if (job.ebd == tick) {
+        CHECK(f.tx.ledger.inputOwned[job.slot]);
+        f.peer.ebd(job.slot); f.pump();
+        CHECK(!f.tx.ledger.inputOwned[job.slot]);
+        nextSubmit = tick + 2;
+      }
+      if (job.fbd == tick) {
+        f.peer.output(i+1); f.pump();
+        SelfTest<Peer>::OutputFrame frame;
+        CHECK(f.tx.popOutput(frame) && frame.token == ++returned && frame.token == i+1);
+        CHECK(!f.tx.releaseOutput(frame.index,frame.token));
+      }
+    }
+    if (issued < 24 && nextSubmit && tick >= nextSubmit && issued-returned < stream::PublishedWindow) {
+      const int slot = f.tx.ledger.freeInput();
+      CHECK(slot >= 0);
+      CHECK(!f.tx.streamSubmit(kAccessUnit,sizeof kAccessUnit,++issued));
+      for (const auto &job : jobs) if (job.slot == unsigned(slot) && tick < job.fbd) ranAhead = true;
+      schedule(tick,unsigned(slot));
+      submits.push_back(tick);
+      nextSubmit = 0;
+    }
+  }
+  CHECK(issued == 24 && returned == 24 && ranAhead == (stage == 2));
+  CHECK(f.tx.r.etb == 24 && f.tx.r.ebd == 24 && f.tx.r.decoded == 24 && f.tx.ledger.retired == 24);
+  CHECK(f.tx.ledger.inputsEmpty() && f.tx.ledger.loansEmpty() && !f.tx.ledger.pending && !f.tx.r.corrupt);
+  unsigned interval = 0;
+  for (size_t i = submits.size()-8; i < submits.size(); ++i) {
+    interval = submits[i]-submits[i-1];
+    CHECK(stage == 2 ? interval <= 11 : interval >= 16 && interval <= 20);
+  }
+  f.drain(); f.close();
+  CHECK((f.peer.hw.log.find("V6 EBD session") == std::string::npos) == quiet);
+  CHECK(f.peer.hw.log.find("persistent OPEN ready") != std::string::npos);
+  CHECK(f.peer.hw.log.find("session end closed 1") != std::string::npos);
+  std::printf("STAGE %u quiet %u: modeled cadence %u ms, ordered FBD and EBD 24/24\n",stage,quiet,interval);
+  decodeQuiet = 1;decodeStageOverride = 0;
+  return f.peer.wire;
+}
+
+static void latencyAccounting() {
+  timing::Histogram hist;
+  for (unsigned i=0; i+1<timing::buckets; ++i) {
+    hist.add(timing::AckAccept, 7, 7+timing::upperUs[i]);
+    hist.add(timing::ReadyAck, 7, 8+timing::upperUs[i]);
+  }
+  for (unsigned i=0; i<timing::buckets; ++i) {
+    CHECK(hist.counts[timing::AckAccept][i] == unsigned(i+1<timing::buckets));
+    CHECK(hist.counts[timing::ReadyAck][i] == unsigned(i>0));
+  }
+  Fixture f;
+  stageGeometry(f,1280,720);
+  f.peer.autoEbd=false;
+  f.peer.hw.clock=10000;
+  f.tx.submission={&hist,9750};
+  f.start(91);
+  const uint64_t first=f.tx.ledger.find(91)->submittedUs;
+  CHECK(first==10000 && hist.counts[timing::AcceptSubmit][0]==1);
+  f.peer.hw.clock=first+1000;
+  f.tx.submission.acceptedUs=first;
+  CHECK(!f.tx.streamSubmit(kAccessUnit,sizeof kAccessUnit,33));
+  CHECK(f.tx.streamSubmit(kAccessUnit,sizeof kAccessUnit,42)==1);
+  // FBD may retire before EBD. The input timestamp must survive retirement.
+  f.peer.hw.clock=first+12000;
+  f.peer.output(91);f.pump();
+  SelfTest<Peer>::OutputFrame output;
+  CHECK(f.tx.popOutput(output) && output.token==91 && output.fbdUs==first+12000);
+  CHECK(!f.tx.releaseOutput(output.index,91));
+  f.peer.hw.clock=first+16000;f.peer.ebd(0);f.pump();
+  f.peer.hw.clock=first+16001;f.peer.ebd(1);f.pump();
+  f.peer.output(33);f.pump();f.releaseAll();
+  CHECK(hist.counts[timing::AcceptSubmit][2]==1 && hist.counts[timing::SubmitInterval][2]==1);
+  CHECK(hist.counts[timing::SubmitFbd][6]==1 && hist.counts[timing::SubmitFbd][7]==1);
+  CHECK(hist.counts[timing::SubmitEbd][7]==2);
+  unsigned events=0;
+  for(auto stage:{timing::AcceptSubmit,timing::SubmitInterval,timing::SubmitEbd,timing::SubmitFbd})
+    for(auto count:hist.counts[stage]) events+=count;
+  CHECK(events==7);
+  f.close();
+  std::puts("Latency histogram HFI: first ETB, back-pressure, FBD-before-EBD, token/slot pairing and inclusive buckets");
+}
+
 static void preparedInputTests() {
   // Session creation may finish well before its first compressed sample. It
   // must not decode the default fixture, start output, or acquire a credit.
@@ -251,23 +532,23 @@ static void ledgerTests() {
   CHECK(l.freeInput()==0&&!l.find(1));
   CHECK(!l.submit(1,0)&&!l.ebd(0)&&!l.picture(1,0)&&!l.release(0,1)&&!l.retire(1));
   for(unsigned i=0;i<stream::Credits;++i)CHECK(l.accept(i+1));
-  CHECK(!l.accept(99)&&!l.accept(1)&&l.pending==8&&l.highWater==8&&l.accepted==8);
+  CHECK(!l.accept(99)&&!l.accept(1)&&l.pending==stream::Credits&&l.highWater==stream::Credits&&l.accepted==stream::Credits);
   CHECK(l.submit(1,0)&&l.submit(2,1));CHECK(l.freeInput()==-1&&!l.submit(3,0)&&!l.submit(3,2));
   CHECK(l.picture(2,1)&&l.picture(1,0));CHECK(!l.picture(1,2)&&!l.picture(3,2));
   CHECK(l.ebd(1)&&!l.ebd(1));CHECK(l.freeInput()==1&&l.submit(3,1));CHECK(l.inputReuse==1);
   CHECK(!l.release(0,2)&&l.release(0,1)&&!l.release(0,1));
-  CHECK(l.retire(1)&&!l.retire(1)&&l.pending==7);
+  CHECK(l.retire(1)&&!l.retire(1)&&l.pending==stream::Credits-1);
   CHECK(l.ebd(0)&&l.ebd(1));
-  CHECK(l.beginDrain()&&l.barrier==8&&!l.accept(10));CHECK(l.beginDrain()&&!l.drainReady());
+  CHECK(l.beginDrain()&&l.barrier==stream::Credits&&!l.accept(10));CHECK(l.beginDrain()&&!l.drainReady());
   l.ack=true;CHECK(!l.drainReady());l.last=true;CHECK(l.drainReady()&&!l.drained());
-  CHECK(l.release(1,2));for(unsigned i=2;i<=8;++i)CHECK(l.retire(i));
+  CHECK(l.release(1,2));for(unsigned i=2;i<=stream::Credits;++i)CHECK(l.retire(i));
   CHECK(l.drained()&&l.paused&&!l.draining&&!l.drained());CHECK(l.beginDrain()&&l.paused);
   CHECK(l.resume()&&!l.resume()&&!l.ack&&!l.last);
-  CHECK(l.accept(11)&&l.submit(11,0)&&l.picture(11,0)&&l.rawReuse==1);l.cancel();
-  CHECK(l.stopped&&l.cancelled==1&&!l.pending&&!l.accept(12)&&!l.submit(11,1)&&!l.beginDrain());
+  CHECK(l.accept(99)&&l.submit(99,0)&&l.picture(99,0)&&l.rawReuse==1);l.cancel();
+  CHECK(l.stopped&&l.cancelled==1&&!l.pending&&!l.accept(12)&&!l.submit(99,1)&&!l.beginDrain());
   // Cancellation settles identities while physical loans remain owned until
   // the consumer releases them or final quiesce fences the entire arena.
-  CHECK(!l.loansEmpty()&&l.release(0,11)&&!l.release(0,11)&&l.loansEmpty());
+  CHECK(!l.loansEmpty()&&l.release(0,99)&&!l.release(0,99)&&l.loansEmpty());
 }
 static void stockReplyWindowTests() {
   // A stock producer waits for each dfrm reply, but never waits for decoded
@@ -341,6 +622,42 @@ static void ownerTests() {
   CHECK(o.closing(a,true)==-16&&o.closing(a+1,false)==-22&&o.closing(a,false)==0&&!o.owns(a));
   CHECK(o.acquire(&b)==-16);o.closed(false);CHECK(o.phase==stream::Owner::Idle&&o.acquire(&b)==0&&b!=a);
   CHECK(o.closing(b,false)==0);o.closed(true);CHECK(o.phase==stream::Owner::Poisoned&&o.acquire(&a)==-16);
+}
+static void leaseCloseTests() {
+  // IRIS-LEASE: the close decision for a session that ended with an error. One picture-level firmware
+  // event (0x06000001/2/4, kErrHfi) on a healthy core is recoverable; every other error source (a
+  // host-side error, a watchdog, fault bits, the core's error register, an existing quarantine, a
+  // timeout or system event, an internal fail without an event type, a disagreeing error register)
+  // keeps the V9c quarantine. The two lease outcomes follow the decision.
+  constexpr int hfi=-19,timeout=-20;
+  CHECK(stream::leaseRecoverable(hfi,hfi,0x06000001,false,false,0,false,0));
+  CHECK(stream::leaseRecoverable(hfi,hfi,0x06000002,false,false,0,false,0));
+  CHECK(stream::leaseRecoverable(hfi,hfi,0x06000004,false,false,0,false,0));
+  CHECK(!stream::leaseRecoverable(hfi,hfi,0x06000002,true,false,0,false,0));
+  CHECK(!stream::leaseRecoverable(hfi,hfi,0x06000002,false,true,0,false,0));
+  CHECK(!stream::leaseRecoverable(hfi,hfi,0x06000002,false,false,2,false,0));
+  CHECK(!stream::leaseRecoverable(hfi,hfi,0x06000002,false,false,0,true,0));
+  CHECK(!stream::leaseRecoverable(hfi,hfi,0x06000002,false,false,0,false,kErrFault));
+  CHECK(!stream::leaseRecoverable(timeout,timeout,0x06000002,false,false,0,false,0));
+  CHECK(!stream::leaseRecoverable(hfi,hfi,0,false,false,0,false,0));
+  CHECK(!stream::leaseRecoverable(hfi,hfi,0x04000001,false,false,0,false,0));
+  CHECK(!stream::leaseRecoverable(hfi,timeout,0x06000002,false,false,0,false,0));
+  { // recovered: the confirmed close returns the lease to Idle and the next reserve succeeds
+    stream::Owner lease;uint32_t a=0,b=0;const int rc=hfi;
+    CHECK(lease.acquire(&a)==0&&lease.start(a));
+    CHECK(stream::leaseRecoverable(rc,rc,0x06000002,false,false,0,false,0));
+    CHECK(lease.closing(a,false)==0);
+    lease.closed(false,0);
+    CHECK(lease.phase==stream::Owner::Idle&&lease.acquire(&b)==0&&b!=a);
+  }
+  { // not recovered (watchdog, or a shutdown that did not confirm): Poisoned, as today
+    stream::Owner lease;uint32_t a=0,b=0;const int rc=hfi;
+    CHECK(lease.acquire(&a)==0&&lease.start(a));
+    CHECK(!stream::leaseRecoverable(rc,rc,0x06000002,false,true,0,false,0));
+    CHECK(lease.closing(a,false)==0);
+    lease.closed(true,rc);
+    CHECK(lease.phase==stream::Owner::Poisoned&&lease.acquire(&b)==-16&&b==0);
+  }
 }
 static void persistentTests() {
   Fixture f;f.start();f.pump();CHECK(f.tx.r.ebd==1);
@@ -476,12 +793,167 @@ static void noOutputTests() {
   Fixture f;f.start(81);CHECK(f.tx.retireNoOutput(81)==-22);
   CHECK(f.tx.beginDrain()==0);f.pump();CHECK(f.tx.r.decoded==0&&f.tx.outputCount==0&&f.tx.drainStatus()==2);
   CHECK(f.tx.retireNoOutput(999)==-22&&f.tx.retireNoOutput(81)==0&&f.tx.retireNoOutput(81)==-22);
-  CHECK(f.tx.drainStatus()==1&&f.tx.ledger.pending==0);f.close();
+  // the retired AU still owes its completion: the memory-less no-output record is published with the retire
+  CHECK(f.tx.outputCount==1);
+  SelfTest<Peer>::OutputFrame out;CHECK(f.tx.popOutput(out)&&out.token==81&&out.index==~0u&&out.bytes==0);
+  CHECK(f.tx.drainStatus()==1&&f.tx.ledger.pending==0&&f.tx.ledger.loansEmpty());f.close();
+}
+static void corruptInfoTests() {
+  // The Aerial lock-screen loop (IRIS-LARGE-IDR-AND-AERIAL-REA.md part 2): the firmware reports
+  // HFI_INFO_DATA_CORRUPT (0x06000002, flags 2, port 2, no token) for one AU and no FBD follows.
+  // Upstream drops that one picture and keeps decoding. Every corrupt AU still gets a real completion
+  // the consumer retires: a bundled FBD publishes the NOSHOW shape (bytes==0), an info-only drop is
+  // attributed once exactly one Submitted AU can own it, and a late FBD for an already attributed
+  // token only returns its RAW slot — never a second completion, never a silent retirement.
+  const uint8_t au[]={0,0,0,1,0x41,0x9a,0x22};
+  { // the captured shape: an info-only packet, pending==1 at the drop: attributed to the sole AU
+    Fixture f;f.start(0x200000001ull);f.peer.output(0x200000001ull,2);f.pump();f.releaseAll();
+    CHECK(f.tx.r.decoded==1&&f.tx.ledger.pending==0&&f.tx.r.corrupt==0);
+    CHECK(f.tx.streamSubmit(au,sizeof au,0x200000002ull)==0&&f.tx.ledger.pending==1);
+    f.peer.reply({Peer::packet(0x06000002,2,2,0)});
+    f.pump();
+    CHECK(f.tx.r.error==0&&f.tx.r.corrupt==1&&f.tx.ledger.pending==0&&f.tx.outputCount==1&&f.tx.r.decoded==1);
+    CHECK(f.tx.deadline==UINT64_MAX);   // the retired credit must not become a 5 s progress timeout
+    CHECK(f.peer.hw.log.find("V6 corrupt-info session 56361234 header 2748 type 06000002 flags 00000002 port 2 packet 4660 per-picture 1")!=std::string::npos);
+    CHECK(f.peer.hw.log.find("V6 corrupt-drop session 56361234 token 8589934594 no-FBD type 06000002 flags 00000002 port 2 packet 4660 count 1 attributed-sole 1")!=std::string::npos);
+    // the completion reaches the consumer as the memory-less no-output record
+    SelfTest<Peer>::OutputFrame drop;CHECK(f.tx.popOutput(drop)&&drop.token==0x200000002ull&&drop.index==~0u&&drop.bytes==0);
+    CHECK(f.tx.ledger.pending==0&&f.tx.ledger.loansEmpty());
+    // a late FBD for the attributed token only returns its RAW slot: no second completion, no failure
+    const unsigned index=f.peer.freeRaw();CHECK(index<64);
+    auto b=f.peer.raws[index];f.peer.rawPending[index]=false;
+    b[7]=kRawBytes;b[8]=uint32_t(0x200000002ull);b[9]=uint32_t(0x200000002ull>>32);b[10]=0;
+    f.peer.reply({Peer::packet(Buffers,0,2,5,b)});
+    f.pump();
+    CHECK(f.tx.r.error==0&&f.tx.r.corrupt==1&&f.tx.outputCount==0&&f.tx.r.decoded==1);
+    CHECK(f.peer.hw.log.find("V6 late-FBD session 56361234 token 8589934594 index ")!=std::string::npos);
+    CHECK(f.tx.ledger.pending==0&&f.tx.ledger.loansEmpty());
+    // the next submitted AU decodes normally on the same, still-open session
+    CHECK(f.tx.streamSubmit(au,sizeof au,0x200000003ull)==0);
+    f.peer.output(0x200000003ull,2);f.pump();
+    CHECK(f.tx.r.decoded==2&&f.tx.outputCount==1&&f.tx.ledger.pending==1);
+    SelfTest<Peer>::OutputFrame out;CHECK(f.tx.popOutput(out)&&out.token==0x200000003ull);
+    CHECK(f.tx.releaseOutput(out.index,out.token)==0);
+    f.drain();f.close();
+    CHECK(f.tx.r.corrupt==1&&f.tx.ledger.pending==0&&f.tx.ledger.loansEmpty()&&f.tx.r.closed);
+  }
+  { // the bundled variant: the info event and the corrupt picture's FBD share one packet
+    Fixture f;f.start(0x200000011ull);f.peer.output(0x200000011ull,2);f.pump();f.releaseAll();
+    CHECK(f.tx.streamSubmit(au,sizeof au,0x200000012ull)==0);
+    const unsigned index=f.peer.freeRaw();
+    auto b=f.peer.raws[index];
+    f.peer.rawPending[index]=false;   // the hand-built FBD returns the slot exactly like output() does
+    b[7]=kRawBytes;b[8]=uint32_t(0x200000012ull);b[9]=uint32_t(0x200000012ull>>32);b[10]=0;
+    f.peer.reply({Peer::packet(0x06000004,2,2,0),Peer::packet(Buffers,0,2,5,b)});
+    f.pump();
+    CHECK(f.tx.r.error==0&&f.tx.r.corrupt==1&&f.tx.ledger.pending==1&&f.tx.outputCount==1&&f.tx.r.rawReturns==2);
+    CHECK(f.peer.hw.log.find("V6 corrupt-drop session 56361234 token 8589934610 index ")!=std::string::npos);
+    CHECK(f.peer.hw.log.find("count 1 bundled-FBD 1 no-output 1")!=std::string::npos);
+    // the no-output completion carries the returned slot: the consumer's release retires the ledger
+    // and requeues the RAW for the next picture
+    SelfTest<Peer>::OutputFrame out;CHECK(f.tx.popOutput(out)&&out.token==0x200000012ull&&out.bytes==0&&out.index==index);
+    const auto ftbs=f.peer.ftbs;
+    CHECK(f.tx.releaseOutput(out.index,out.token)==0);
+    CHECK(f.tx.ledger.pending==0&&f.tx.ledger.loansEmpty()&&f.peer.ftbs==ftbs+1);
+    // the requeued RAW serves the next picture; the session decodes normally
+    CHECK(f.tx.streamSubmit(au,sizeof au,0x200000013ull)==0);
+    f.peer.output(0x200000013ull,2);f.pump();f.releaseAll();
+    CHECK(f.tx.r.decoded==2&&f.tx.r.corrupt==1&&f.tx.ledger.pending==0&&f.tx.ledger.loansEmpty());
+    f.drain();f.close();
+  }
+  { // several AUs in flight: an info-only event waits instead of guessing; the valid AU's FBD completes
+    // normally and the drop is attributed as soon as one Submitted AU remains
+    Fixture f;f.start(0x200000031ull);f.peer.output(0x200000031ull,2);f.pump();f.releaseAll();
+    CHECK(f.tx.streamSubmit(au,sizeof au,0x200000032ull)==0);
+    CHECK(f.tx.streamSubmit(au,sizeof au,0x200000033ull)==0);
+    CHECK(f.tx.ledger.pending==2);
+    f.peer.reply({Peer::packet(0x06000002,2,2,0)});
+    f.pump();
+    CHECK(f.tx.r.error==0&&f.tx.r.corrupt==0&&f.tx.outputCount==0&&f.tx.ledger.pending==2);   // waiting, not guessing
+    f.peer.output(0x200000033ull,4);f.pump();   // the other AU's real FBD completes normally...
+    CHECK(f.tx.r.decoded==2&&f.tx.outputCount==2&&f.tx.r.corrupt==1);   // ...and attribution fired behind it
+    SelfTest<Peer>::OutputFrame good;CHECK(f.tx.popOutput(good)&&good.token==0x200000033ull&&good.bytes>0);
+    CHECK(f.tx.releaseOutput(good.index,good.token)==0);
+    SelfTest<Peer>::OutputFrame drop;CHECK(f.tx.popOutput(drop)&&drop.token==0x200000032ull&&drop.index==~0u&&drop.bytes==0);
+    CHECK(f.tx.ledger.pending==0&&f.tx.ledger.loansEmpty());
+    f.drain();f.close();
+  }
+  { // an info-only event with nothing in flight is unattributable and keeps the fatal reaction
+    Fixture f;f.start(0x200000041ull);f.peer.output(0x200000041ull,2);f.pump();f.releaseAll();
+    CHECK(f.tx.ledger.pending==0);
+    f.peer.reply({Peer::packet(0x06000002,2,2,0)});
+    CHECK(f.tx.pump()==kErrHfi&&f.tx.r.errorType==0x06000002&&f.tx.r.corrupt==0);
+    f.tx.shutdown();CHECK(f.peer.stops==2&&f.peer.closes==1);
+  }
+  { // a genuine fatal HFI error still fails the session: 0x06000007 is 0x06-range but not per-picture
+    Fixture f;f.start(0x200000021ull);f.peer.output(0x200000021ull,2);f.pump();f.releaseAll();
+    CHECK(f.tx.streamSubmit(au,sizeof au,0x200000022ull)==0&&f.tx.ledger.pending==1);
+    f.peer.reply({Peer::packet(0x06000007,0,2,0)});
+    CHECK(f.tx.pump()==kErrHfi&&f.tx.r.error==kErrHfi&&f.tx.r.errorType==0x06000007&&f.tx.r.corrupt==0);
+    CHECK(f.tx.ledger.pending==1);   // a failing session retires nothing silently
+    f.tx.shutdown();CHECK(f.peer.stops==2&&f.peer.closes==1);
+  }
+}
+static void aerialCorruptReturn() {
+  stream::Owner lease;
+  lease.serial=0x2b;
+  uint32_t aerialSid=0;
+  {
+    Fixture f;
+    CHECK(lease.acquire(&aerialSid)==0 && lease.start(aerialSid));
+    f.sid=aerialSid;
+    CHECK(f.layout.initHevc(3840,2176,10));
+    f.tx.activeWidth=3840; f.tx.activeHeight=2160;
+    f.tx.expectedDepth=10; f.tx.expectedLevel=11; f.tx.expectedTier=1;
+    f.tx.directOutput=true;
+    f.peer.pscResolution=0x0f000870; f.peer.pscDepth=0x000a000a;
+    f.peer.pscLevel=11; f.peer.pscTier=1; f.peer.n=8;
+    f.start(14386);
+    CHECK(f.tx.armOutput(1)==0);
+    f.peer.output(14386,2,0,1);f.pump();f.releaseAll();
+
+    // pv-err.txt: DATA_CORRUPT and a zero-byte RAW FBD share an HFI
+    // header. The RAW timestamp identifies frame 14387 without the NOSHOW bit.
+    CHECK(f.tx.armOutput(1)==0 && f.tx.streamSubmit(kAccessUnit,sizeof kAccessUnit,14387)==0);
+    auto raw=f.peer.raws[1];
+    CHECK(raw[5]==25067520 && raw[7]==0 && f.peer.rawPending[1]);
+    raw[8]=14387; raw[10]=0;
+    f.peer.rawPending[1]=false;
+    auto corrupt=Peer::packet(0x06000002,2,2,0);
+    corrupt[5]=0;
+    f.peer.reply({corrupt,Peer::packet(0x03000162,0,2,1,{0x84}),Peer::packet(Buffers,0,2,5,raw)});
+
+    const int rc=f.tx.pump();
+    CHECK(rc==0 && f.tx.r.error==0 && f.tx.r.ebd==2 && f.tx.r.decoded==1 && f.tx.r.corrupt==1);
+    if (!rc) {
+      SelfTest<Peer>::OutputFrame drop;
+      CHECK(f.tx.popOutput(drop) && drop.index==1 && drop.token==14387 && drop.bytes==0);
+      CHECK(f.tx.releaseOutput(drop.index,drop.token)==0 && !f.tx.nextOutput());
+      CHECK(f.tx.ledger.pending==0 && f.tx.ledger.loansEmpty() && f.tx.rawQueued()==0);
+      CHECK(f.tx.armOutput(1)==0 && f.tx.streamSubmit(kAccessUnit,sizeof kAccessUnit,14388)==0);
+      f.peer.output(14388,2,0,1);f.pump();f.releaseAll();
+      CHECK(f.tx.r.decoded==2 && f.tx.r.corrupt==1 && f.tx.ledger.pending==0);
+    }
+    CHECK(lease.closing(aerialSid,!f.tx.ledger.loansEmpty())==0);
+    f.tx.ledger.cancel();
+    const int close=f.tx.shutdown(true);
+    CHECK(close==0 && f.tx.r.stopRaw && f.tx.r.stopInput && f.tx.r.closed);
+    lease.closed(close!=0,close);
+  }
+  Fixture next;
+  const int reserve=lease.acquire(&next.sid);
+  CHECK(reserve==0 && next.sid!=aerialSid);
+  if (reserve) return;
+  CHECK(lease.start(next.sid));
+  next.start(1);next.peer.output(1,2);next.pump();next.releaseAll();
+  CHECK(next.tx.r.decoded==1 && next.tx.ledger.pending==0);
+  next.close();
 }
 static void capacityTests() {
   Fixture f;f.start(1);f.pump();const uint8_t au[]={0,0,0,1,0x41,0x9a,0x22};
-  for(unsigned token=2;token<=8;++token){CHECK(f.tx.streamSubmit(au,sizeof au,token)==0);f.pump();}
-  CHECK(f.tx.ledger.pending==8&&f.tx.ledger.highWater==8&&f.tx.streamSubmit(au,sizeof au,9)==1&&f.tx.r.etb==8);
+  for(unsigned token=2;token<=stream::Credits;++token){CHECK(f.tx.streamSubmit(au,sizeof au,token)==0);f.pump();}
+  CHECK(f.tx.ledger.pending==stream::Credits&&f.tx.ledger.highWater==stream::Credits&&
+    f.tx.streamSubmit(au,sizeof au,stream::Credits+1)==1&&f.tx.r.etb==stream::Credits);
   // Credits count pictures, not EBDs. An idle but firmware-pending picture
   // still has a deadline; a completely idle session does not.
   CHECK(f.tx.ledger.inputsEmpty());f.peer.hw.clock+=5000001;CHECK(f.tx.pump()==kErrHfiTimeout);
@@ -667,14 +1139,20 @@ static void passiveHardwareTests() {
   // Corrupt indices/size must never authorize an out-of-bounds pending-head read.
   m.mem.st(hfi::qhdr(0)+hfi::kQRead,size);diagnostic::Hardware bad;bad.capture(m);CHECK(!bad.headWords[0]);
 }
-int main() { preparedInputTests();productionWorkTests();nativeCleanupFailureTests();
+int main() {
+  CHECK(!frameLogging());
+  latencyAccounting();stageTranscripts(); stageRejection();
+  for (unsigned stage : {1u,2u}) CHECK(stageCadence(stage,false) == stageCadence(stage,true));
+  preparedInputTests();
+  decodeQuiet=0;productionWorkTests();decodeQuiet=1;
+  nativeCleanupFailureTests();
   stockReplyWindowTests();
   firstTimeoutObservationTests();passiveHardwareTests();
   ancillaryPictureTests();
   finishDispositionTests();
   admissionPublication();
   profileAbiTests();
-  ledgerTests();guestTests();ownerTests();persistentTests();firstPscTests();omittedPscTests();delayedGuestTests();drainPictureTests();noOutputTests();capacityTests();
+  ledgerTests();guestTests();ownerTests();leaseCloseTests();persistentTests();firstPscTests();omittedPscTests();delayedGuestTests();drainPictureTests();noOutputTests();corruptInfoTests();aerialCorruptReturn();capacityTests();
   for(unsigned i=0;i<16;++i)negativeTests(i);
   staleRetiredTests();outputCleanupTests();completionExtentTest();timeoutTests(true);timeoutTests(false);cancelTests();idleTests();
   std::printf("V6 persistent host: %s (real HFI parser/ledger; scripted peer, never hardware evidence)\n",failures?"FAIL":"PASS");return failures?1:0;

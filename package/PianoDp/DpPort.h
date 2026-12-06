@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
+// SPDX-License-Identifier: GPL-2.0-or-later
 // PianoDp D2: the DSP's USB-C port notifications (PMIC GLINK owner 0x800c, opcode 0x16) as PianoPower hands them over
 // (PianoAdspContract.h, piano_port_events): the decoder, the pin-assignment table, the link budget and the per-port HPD state machine
 // whose transitions the kext logs (attach, detach, DisplayPort entry and exit, pin assignment, orientation, HPD up/down, IRQ_HPD).
@@ -96,6 +96,17 @@ inline PinInfo pinInfo(uint8_t pin)
   }
 }
 inline uint8_t dioSelect(const PinInfo &p, bool reverse) { return uint8_t(p.dioSelect | (reverse ? kDioSelSbuReverse : 0)); }
+// Pin C/E with the USB 2 pair kept on (machdep.piano_usbc.dio_usb=1, the C0 default): ENABLE DEVICE|USB|SBU, SELECT USB (| SBU
+// reverse), as for D/F. Whether the board's D+/D- pass through the DIO4485 at all is unknown (the piano DT routes HS straight to
+// DWC3); the switch carries only D+/D- and SBU, never SS lanes, so keeping it on cannot disturb DP. 0 = Linux fsa4480's DP-only route.
+inline PinInfo dioRoute(PinInfo p, bool keepUsb2)
+{
+  if (p.supported && !p.usb3 && keepUsb2) {
+    p.dioEnable = uint8_t(p.dioEnable | kDioUsb);
+    p.dioSelect = uint8_t(p.dioSelect | kDioSelUsb);
+  }
+  return p;
+}
 // The USB-only state (fsa4480_set's USB mode): ENABLE DEVICE|USB, SELECT USB.
 constexpr uint8_t kDioUsbEnable = kDioDevice | kDioUsb, kDioUsbSelect = kDioSelUsb;
 

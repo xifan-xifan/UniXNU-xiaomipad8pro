@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-2-Clause-Patent
+// SPDX-License-Identifier: GPL-2.0-or-later
 // PianoDpu's run-time snapshot in the kernel (B1 milestone 1; DpuSnapshot.h is the portable part and its host tests): with the boot
 // argument `piano-dpu-snapshot=1` (default 0: nothing registered, nothing mapped), a read-only string sysctl
 //   sudo sysctl -n machdep.piano_dpu_snapshot
@@ -217,13 +217,33 @@ void refresh()
   snapshot::format(s, ++gSerial, at, out);
   flip::Stats stats;
   flip::CleanQualification clean;
-  if (flipStatsSnapshot(stats, clean)) {
+  flip::CursorSnapshot cursor;
+  if (flipStatsSnapshot(stats, clean, gSnapshotOn && s.readable ? &cursor : nullptr)) {
     stats.formatClean([&](auto... args) { out.line(args...); });
     if (clean.policy >= 0)
       out.line("clean: m2 policy %d writes %llu latched %llu full %llu to-boot %llu underruns %llu pending %08x serving %u",
                clean.policy, (unsigned long long)stats.cleanPolicyWrites, (unsigned long long)stats.flips,
                (unsigned long long)stats.cleanFull, (unsigned long long)stats.toBoot, (unsigned long long)stats.cleanUnderruns,
                clean.pendingUnderruns, unsigned(clean.serving));
+    if (cursor.haveBank)
+      out.line("cursor SMMU bank %u: sctlr %08x ttbr0 %08x%08x fsr %08x",
+               cursor.bank, cursor.sctlr, cursor.ttbrHi, cursor.ttbrLo, cursor.fsr);
+    if (cursor.haveMixers) {
+      out.line("cursor CTL0: pipe-active %08x fetch-active %08x", cursor.pipeActive, cursor.fetchActive);
+      for (unsigned side = 0; side < 2; ++side) {
+        const auto &base = cursor.base[side], &glyph = cursor.cursor[side];
+        out.line("cursor LM%u: stage 5 fg-src %08x op %08x alpha %08x; stage 6 fg-src %08x op %08x alpha %08x",
+                 side, base.source, base.op, base.constAlpha, glyph.source, glyph.op, glyph.constAlpha);
+      }
+    }
+  }
+  scaler::Snapshot rgb;
+  if (gSnapshotOn && s.readable && flipScalerSnapshot(rgb)) {
+    for (unsigned side = 0; side < 2; ++side) {
+      const auto &p = rgb.pipe[side];
+      out.line("scaler VIG%u: active %u pitch %u src-size %08x src-xy %08x out-size %08x out-xy %08x op %08x step %08x/%08x preload %08x",
+               side, unsigned(rgb.active), rgb.stride, p.srcSize, p.srcXY, p.outSize, p.outXY, p.mode, p.xStep, p.yStep, p.preload);
+    }
   }
   if (gClockRead) clkread::formatReadback(clocks, gSnapshotOn, out, formatVotes);
   if (gMapFailures) out.line("snapshot: %u page maps failed so far (those words read as ffffffff)", gMapFailures);

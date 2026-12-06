@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: BSD-2-Clause-Patent */
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Copyright (c) 2026, Leo Zhang. All rights reserved. */
 /* The display rotation agent's policy: see AutoRotate.h. */
 #include "AutoRotate.h"
@@ -52,6 +52,19 @@ int par_edge_of_degrees(const ParConfig *c, int degrees)
     for (int e = PS_EDGE_TOP; e <= PS_EDGE_RIGHT; ++e)
         if (c->rot.degrees[e] == degrees) return e;
     return PS_EDGE_NONE;
+}
+
+/* The speakers' rotation for the degrees shown (AutoRotate.h). Anchors, each confirmed: Android's audio HAL sends the MiSound
+ * rotation TKV 1 = ROTATION_90 at every stream start while docked ("landscape with the keyboard", our 0 degrees, where our
+ * stock default SPK_MIP_ROTATION_DEFAULT is 1 too), and Ubuntu's speaker-rotation route table permutes the same four amp
+ * positions (top-left top-right bottom-left bottom-right) per transform whose degrees are ours: 0 keeps the landscape's
+ * left/right pairs, 90 puts the landscape bottom pair on the user's left, 180 the right pair, 270 the top pair. Android's
+ * ROTATION_r rows compensate the tablet held r quarter turns from its natural portrait, the same poses in reverse order:
+ * 0 degrees (Android's ROTATION_90) is row 1, 90 row 0, 180 row 3, 270 row 2, i.e. r = (5 - degrees / 90) mod 4. */
+int par_audio_rotation(int degrees)
+{
+    if (!par_valid_degrees(degrees)) return -1;
+    return (int)((5u - (uint32_t)degrees / 90u) & 3u);
 }
 
 /* The cover now: 1 attached (0 degrees wanted), 2 detached a moment ago (the sensor does not count yet), 0 not in the way. */

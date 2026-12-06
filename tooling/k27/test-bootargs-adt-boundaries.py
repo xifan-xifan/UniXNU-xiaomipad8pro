@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: BSD-2-Clause-Patent
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Exercise the k27 boot handoff with synthetic payloads and the checked-in patches."""
 
 import hashlib
@@ -202,9 +202,12 @@ class PatchGuards(unittest.TestCase):
                 number = int(name[1])
                 numbers.append(number)
                 patch = path.read_text(encoding='utf-8')
-                # 0074 names the target OS's runtime mount source.
-                runtime_path = r'(?<![\w/.-])/private/var/ngpu/app-library(?=["\s]|$)'
-                self.assertNotIn('private/', re.sub(runtime_path, '', patch) if number == 74 else patch)
+                # These patches name target OS paths in their mount code/comments.
+                runtime_paths = {74: '/private/var/ngpu/app-library', 79: '/private/var'}
+                if number in runtime_paths:
+                    runtime_path = r'(?<![\w/.-])' + re.escape(runtime_paths[number]) + r'(?=["\s]|$)'
+                    patch = re.sub(runtime_path, '', patch)
+                self.assertNotIn('private/', patch)
                 diffs = re.split(r'^diff --git ', patch, flags=re.M)[1:]
                 self.assertTrue(diffs, 'missing Git file headers')
                 for diff in diffs:
@@ -216,9 +219,9 @@ class PatchGuards(unittest.TestCase):
                     self.assertIsNotNone(headers, f'missing unified headers for {new}')
                     self.assertIn(headers[1], (old, '/dev/null'))
                     self.assertIn(headers[2], (new, '/dev/null'))
-        # The baseline 0001–0052 lives upstream. docs/bringup-debugging.md records the 0072 gap.
+        # The baseline 0001–0052 lives upstream. docs/bringup-debugging.md records the 0072 gap and 0084 (patches/k27-armcpu).
         self.assertGreaterEqual(max(numbers, default=0), 77)
-        self.assertEqual(numbers, [n for n in range(53, max(numbers) + 1) if n != 72])
+        self.assertEqual(numbers, [n for n in range(53, max(numbers) + 1) if n not in (72, 84)])
         result = subprocess.run(['git', 'apply', '--numstat', *map(str, patches)], cwd=ROOT,
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -14,7 +14,11 @@ enum : size_t {NativeAdrenoSubmitMaxBuffers=128};
  * for want of a slot. 32 ranges since 2026-10-30 (every app may be a Metal client); a recovery's range masks are 32 bits.
  * UniXNU-piano (2026-11-22, private GPU-SLOTS.md): 64 ranges on macOS, one per connection slot of the publish shell (an installed session
  * refused every app after 24 GPU connections), so the masks are 64 bits (NativeAdrenoRangeMask) and the ring has 64 reserved + 12
- * shared jobs; the upstream build keeps 32 and 44. */
+ * shared jobs; the upstream build keeps 32 and 44.
+ * gpu-gap B (20261130-ui-perf/ANALYSIS.md, machdep.piano_gpu_ext_inflight=2): the newest shared slot is also the external ranges'
+ * second job slot (their reserved job active is the only way slotLocked looks there, so a range never holds two of the shared
+ * slots): the render server's own slot and the eleven shared slots before it are as before, and the fences, the order and the
+ * recovery's replay do not care which slot a job sits in. */
 #ifdef ADRENO830_MACOS
 enum : uint32_t {NativeAdrenoSubmitRangeCount=64};   /* NativeAdrenoRangeMask (NativeAdrenoStatus.h) is 64 bits */
 #else
@@ -50,6 +54,7 @@ enum : uint8_t {NativeAdrenoSubmitFallbackNone,NativeAdrenoSubmitFallbackPoisone
 struct NativeAdrenoSubmitPlan {
     uint8_t mode,fallback;
     uint32_t done,issued,restart;          /* the CP's completed fence at the plan, the last issued, the fence the CP restarts at */
+    uint32_t culprit_context;            /* owner token, including clients sharing range zero */
     uint32_t culprit_range,culprit_fence;  /* UINT32_MAX / 0: no culprit */
     uint32_t retired,failed,replay_jobs,replay_words;
     uint32_t first_replay,last_replay;     /* fences of the first and last job replayed (0: none) */
@@ -72,6 +77,9 @@ struct NativeAdrenoSubmitBuffer {
     uint64_t handle;
     uint64_t iova;
     size_t bytes;      /* Complete indirect-buffer range in bytes. */
+};
+struct NativeAdrenoSubmitScope {
+    uint64_t start=0,bytes=0;
 };
 struct NativeAdrenoSubmitStats {
     uint32_t submissions,completed,timeouts,poisoned_jobs;
@@ -134,13 +142,15 @@ class NativeAdrenoSubmit final {
         /* UniXNU-piano (2026-11-22): what the ring got, for a recovery's replay: the packets (in the replay store's slice of this job
          * slot, kept says they are there), the client's GPU context, the source. */
         uint32_t word_count=0,context=0,source=0;
-        bool kept=false;
+        bool kept=false,cancelled=false;
     } jobs_[NativeAdrenoSubmitJobs];
     NativeAdrenoVm *vm_=nullptr;
     NativeAdrenoRing *ring_=nullptr;
     NativeAdrenoSubmitLocks locks_{};
     NativeAdrenoSubmitStats stats_{};
     bool attached_=false,poisoned_=false,halted_=false;
+    uint32_t surface_epoch_=0;   /* Ring lock. 0 disables Method 20 tracking. */
+    void advanceSurfaceEpochLocked();
     /* submit()'s distinct buffers and ring words, used under the Ring lock: too large for the kernel stack at 128 IBs */
     uint64_t scratch_handles_[NativeAdrenoSubmitMaxBuffers]{};
     uint32_t scratch_words_[NativeAdrenoSubmitJobWords]{};
@@ -160,10 +170,13 @@ class NativeAdrenoSubmit final {
     /* The unlocked bodies; every public method takes the Ring lock around one of them. */
     Job *findLocked(uint32_t fence);
     Job *slotLocked(uint32_t range);
-    bool rangeOutstandingLocked(uint32_t first,uint32_t count) const;
+    /* gpu-gap B: the external range's second job slot (machdep.piano_gpu_ext_inflight=2), null with the one-job admission. */
+    Job *extSecondLocked(uint32_t range);
+    bool rangeOutstandingLocked(uint32_t first,uint32_t count,uint32_t context=0) const;
     size_t outstandingLocked() const;
     IOReturn releaseLocked(Job &);
     IOReturn retireCompletedLocked();
+    bool cancelContextLocked(uint32_t context);
     IOReturn poison();
     void dropReferences(const uint64_t *handles,size_t count);
     /* The CP's completed fence (memptrs + 4) and a fence's state without waiting: Complete, Timeout (not yet) or Argument (never
@@ -180,6 +193,10 @@ public:
     IOReturn detach();
     /* Installs (or with null clears) the lock hooks; only while no job is outstanding. */
     IOReturn attachLocks(const NativeAdrenoSubmitLocks *);
+    /* Enable before serving clients. Every possible GPU write invalidates all imported physical ranges. */
+    void enableSurfaceGeneration();
+    void surfaceMappingChanged();
+    uint64_t querySurfaceGen() const;
     void lock(NativeAdrenoSubmitLock which) const {if(locks_.lock)locks_.lock(locks_.cookie,which);}
     void unlock(NativeAdrenoSubmitLock which) const {if(locks_.unlock)locks_.unlock(locks_.cookie,which);}
     /* One submission into the ring for client range queue / NativeAdrenoSubmitRangeQueues (0..NativeAdrenoSubmitRanges - 1, i.e. 0..63;
@@ -200,14 +217,14 @@ public:
 #ifdef ADRENO830_MACOS
         ,NativeAdrenoSubmitRefusal *refusal=nullptr
 #endif
-        );
+        ,const NativeAdrenoStatus *owner=nullptr,NativeAdrenoSubmitScope scope={});
     bool queueOutstanding(uint32_t queue) const;
     /* Queues [first, first+count): whether any of their jobs is outstanding, and a wait for every one of them (oldest first) that
      * leaves other queues' jobs alone. Each client of the shared ring owns one such range. The waits poll with the clock's idle hook
      * between zero-timeout checks and hold no lock while idle (connection teardown only; fence waits of clients sleep on the fence
      * event in the publish shell instead). */
-    bool rangeOutstanding(uint32_t first,uint32_t count) const;
-    IOReturn waitRange(uint32_t first,uint32_t count,const NativeAdrenoRingClock *,uint32_t timeout_us);
+    bool rangeOutstanding(uint32_t first,uint32_t count,uint32_t context=0) const;
+    IOReturn waitRange(uint32_t first,uint32_t count,const NativeAdrenoRingClock *,uint32_t timeout_us,uint32_t context=0);
     /* Retires (without waiting) every job whose fence the CP has already passed, so completed work never pins buffers or job slots
      * just because nobody called wait(). The fence interrupt's retire_call runs it (native_adreno_retire_completed). */
     IOReturn retireCompleted();
@@ -216,7 +233,7 @@ public:
     /* Checks the fence (timeout_us 0: once, which is all the kernel's WaitFence does after its lock-free sleep) and on completion
      * retires the job's references. A fence whose job was already retired succeeds once the CP has passed it; a fence the ring never
      * issued is kIOReturnBadArgument. */
-    IOReturn wait(uint32_t fence,const NativeAdrenoRingClock *,uint32_t timeout_us);
+    IOReturn wait(uint32_t fence,const NativeAdrenoRingClock *,uint32_t timeout_us,const NativeAdrenoStatus *owner=nullptr);
     /* Whether the ring issued this fence (nonzero, at most the newest handed out): the only check a submission's wait_fence needs, as
      * the one ring executes in order and every framed submission starts with the BR/BV sync (ARCHITECTURE 4.13.3). */
     bool issued(uint64_t fence) const;
@@ -242,6 +259,13 @@ public:
     void resume();
     bool halted() const {return __atomic_load_n(&halted_,__ATOMIC_ACQUIRE);}
     IOReturn recover(NativeAdrenoRangeMask *abandoned_ranges);
+    /* Reap completed work, then mark the closing context's outstanding jobs. Their DMA references stay pinned until
+     * completion or a stopped GPU. */
+    bool cancelContext(uint32_t context);
+    /* Invalidate the owner and cancel its jobs if it still has work from the fault's fence interval. */
+    bool cancelFaultedContext(uint32_t context,uint32_t completed,uint32_t issued,NativeAdrenoStatus &status);
+    /* Reap again before deciding whether cancellation still needs recovery. */
+    bool hasCancelledJobs();
     /* UniXNU-piano (2026-11-22, replay; NativeAdrenoSubmitPlan above). plan(): once the GPU stopped (no fence moves any more), while
      * halted: the jobs the CP passed retire, the culprit is found (charge: the job at the completed fence + 1, never a kernel fence) and
      * *out says what the restart does; nothing is dropped yet. replay(): after the CP restarted at out->restart (NativeAdrenoRing::

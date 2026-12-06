@@ -1,19 +1,19 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /* MiPPS: Xiaomi's charger authentication over PD unstructured VDMs, for the charge pump's 6 A source budget (docs/drivers/
- * charging-policy.md; private/host-checks/20261123-charging/STACK.md). Behaviour, sequence and numbers as the Ubuntu port's kernel
+ * charging-policy.md; the private evidence notes). Behaviour, sequence and numbers as the Ubuntu port's kernel
  * charger shows them (read for behaviour only; no code of it here): the ADSP charger firmware carries the VDMs, the host only asks and
  * computes the digest.
  *
  *   - Eligible: a PD source (real type PD, PD verified or PD PPS) with an object above 5 V, MiPPS on (piano-power-mipps), the key file
  *     loaded, no voltage step and no pump yet, not tried on this attachment.
  *   - 0x21002 (VERIFY_PROCESS) = 1, then VDM command n through property 0x21003 + n - 1; after each write the engine waits 10 ms and
- *     polls VBUS (0x20002, >= 4 V or the source is gone) and the UVDM state (0x21012) every 10 ms until it reads n, within the
+ *     polls VBUS (0x20002, 4 V up to 6 V exclusive) and the UVDM state (0x21012) every 10 ms until it reads n, within the
  *     command's deadline (1: 500 ms, 2: 500, 3: 1000, 4: 1500, 5: 2500, 6: 1000 (500 when its flag is 1), 7: 1000); one resend.
  *   - Command 1, the version at 0x21003 (0 or all ones: no MiPPS adapter), 0x21010 (PD_VERIFIED) = 0, commands 2 and 3, command 4
  *     with one key's 16-byte seed, command 5 with a fresh 16-byte random challenge, the answer at 0x21007 (16 bytes), the adapter ID
  *     at 0x2100e. HMAC-SHA256(key, challenge || adapter ID big endian): its first 16 bytes must be the answer. An ID of 0 or a stale
  *     one: the IDs 0..65535 are tried against this answer only.
- *   - Then command 7 and command 6, both with flag 1 (command 8 stalls this firmware: never sent), VBUS still online, 0x21010 = 1.
+ *   - Then command 7 and command 6, both with flag 1 (command 8 stalls this firmware: never sent), VBUS still at 5 V, 0x21010 = 1.
  *   - Any failure after the version: 0x21010 = 0 and command 7 with flag 0. In EVERY case 0x21002 = 0 last; until that write is
  *     acknowledged no voltage may be asked (piano_mipps_cleanup_pending).
  *   - Verified: the pump's source budget is 6000 mA; else (no key, not eligible, failed) 5000 mA, standard PD/PPS.
@@ -49,6 +49,10 @@ extern "C" {
 #define PIANO_MIPPS_ID_CHUNK 256u                 /* IDs tried per piano_mipps_next call (the caller's thread yields between) */
 #define PIANO_MIPPS_BUDGET_VERIFIED_MA 6000u
 #define PIANO_MIPPS_BUDGET_STANDARD_MA 5000u
+/* The attach-scoped attempt budget (2026-12-02 pad1 RCA A6): at most this many authentications per physical attach; a
+ * non-Xiaomi (or non-PD) adapter then stays exhausted for the attach and the standard ladder (PPS -> PD 9 V / QC 9 V ->
+ * 5 V) takes over instead of looping. Reset on the next detach/re-attach. */
+#define PIANO_MIPPS_MAX_TRIES_PER_ATTACH 3u
 
 /* The private key file: "PMIPKEY1", u32 LE count (1..PIANO_MIPPS_KEYS_MAX), u32 LE 48, count x {seed[16], key[32]}, then the
  * SHA-256 of everything before it. Parsed by piano_mipps_keys_parse; the bytes are wiped by piano_mipps_keys_wipe. */
@@ -118,10 +122,16 @@ typedef struct {
     const PianoMippsKeys *keys;
 } PianoMipps;
 
-/* Eligibility (STACK.md MiPPS row): real_type 10/11/12 (PD, PD PPS, PD verified as the firmware's 0x2000c names them), any PDO
- * above 5000 mV, no voltage step and no pump yet, not tried on this attachment, a key loaded. */
+/* Eligibility (STACK.md MiPPS row): a live PD session (fresh UCSI status of a connected PD sink: the VDM exchange needs
+ * one; the firmware's cached 0x2000c alone says nothing — RCA A6), real_type 10/11/12 (PD, PD PPS, PD verified as the
+ * firmware's 0x2000c names them), any PDO above 5000 mV, no voltage step and no pump yet, not tried on this attachment,
+ * a key loaded. */
 int piano_mipps_eligible(int enabled, const PianoMippsKeys *keys, int real_type, const uint32_t *pdo_max_mv, unsigned pdos,
-                         int hv_off, int cp_off, int attempted_this_attach);
+                         int hv_off, int cp_off, int attempted_this_attach, int live_pd);
+/* The attach-scoped re-arm decision (RCA A6, host-tested): a spent budget (PIANO_MIPPS_MAX_TRIES_PER_ATTACH attempts
+ * this attach) stays exhausted; between attempts a backoff of twice the attempts so far (at most 30 s) waits from the
+ * last result (0: none yet — the first attempt of an attach may start at once). */
+int piano_mipps_rearm(unsigned attempts_this_attach, uint64_t now_ms, uint64_t last_result_ms);
 
 /* Starts one authentication: key_index (the caller's random choice below keys->count) and challenge (16 fresh random bytes). */
 int piano_mipps_start(PianoMipps *m, const PianoMippsKeys *keys, uint32_t key_index, const uint8_t challenge[16], uint64_t now_ms);
