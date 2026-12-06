@@ -37,6 +37,11 @@ the tail from the base image's ADT. The builder requires that tail and checks it
 The reassembled line takes the edits and is split again, including when given a fresh --adt. Each argument name is
 given at most once over --arg/--seed/--root-part (twice is refused, not silently duplicated).
 --arg piano-long-boot-args=1 opts into the layout in docs/boot-args-length.md.
+
+A base whose store does not sit at the fresh-window place (an installed store an older geometry laid out) builds with
+--carried-store: the line must open the window the base record itself records, of the recorded size, with the recorded seed,
+and a collection that carries the data-store guard; the record then says the store was carried (section 13.1 of
+docs/persistent-boot.md).
 """
 import argparse
 import hashlib
@@ -82,6 +87,35 @@ SWITCH_ACTIONS = ('[[entry]]\nid = "android"\ntitle = "Boot Android once"\ntype 
 
 def h(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def carried_store(base, seed, part, lba, base_name, store_guard):
+    """--carried-store: the BASE RECORD's own store window, checked against the entry's line and its payload seed. A store the tablet
+    already has is resumed exactly where the base's record says it is, so common.check_store_size's fresh-window model (which places a
+    NEW store at the partition end below the reserve) does not describe it. What is required instead is the record itself: the same
+    bound window, the same window size and seed identity, and a collection that carries the data-store guard.
+
+    A dual ESP's record keeps its 27.3 entry's store under k273.store (its partition and first LBA) and the window's size
+    and binding at the top level, so the two are merged with the entry's own placement winning; the seed is the top-level one.
+    """
+    entry_store = (base.get('k273') or {}).get('store') or {}
+    store = {**(base.get('store') or {}), **entry_store}
+    want_part, want_lba, want_blocks = store.get('partition'), store.get('first_lba'), store.get('blocks')
+    if not store.get('bound') or want_part is None or want_lba is None or want_blocks is None:
+        raise SystemExit(f'--carried-store: {base_name} records no bound store window (store partition, first_lba, blocks, bound)')
+    if (part, lba) != (want_part, want_lba):
+        raise SystemExit(f'--carried-store: the line opens {part} LBA {lba} where {base_name} records {want_part} LBA {want_lba}')
+    if seed['store_blocks'] != want_blocks:
+        raise SystemExit(f'--carried-store: the entry seed wants {seed["store_blocks"]} blocks where {base_name} records {want_blocks}')
+    recorded = (base.get('seed') or {}).get('identity_sha256')
+    if not recorded or recorded != seed['identity_sha256']:
+        raise SystemExit(f'--carried-store: the entry seed is {seed["identity_sha256"][:16]} where {base_name} records '
+                         f'{str(recorded)[:16]}')
+    if not store_guard:
+        raise SystemExit(f'--carried-store: {base_name}: the collection carries no data-store guard, so nothing here refuses a '
+                         'foreign store at that window')
+    return {'partition': want_part, 'first_lba': want_lba, 'blocks': want_blocks,
+            'from': f'carried from {base_name}: its bound window and its seed, not the fresh-window place at the partition end'}
 
 
 def name_of(arg):
@@ -154,6 +188,9 @@ def main():
     p.add_argument('--arg', action='append', default=[], type=common.boot_arg_edit, metavar='NAME=VALUE',
                    help='one more argument for the entry (replaces NAME); piano-long-boot-args=1 opts into the 1008-byte layout')
     p.add_argument('--drop-arg', action='append', default=[], metavar='NAME', help='an argument of the base line left out')
+    p.add_argument('--carried-store', action='store_true',
+                   help='keep the store where the BASE RECORD has it (its bound window, its seed): for an ESP rebuilt on an installed '
+                        'store that does not sit at the fresh-window place, where common.check_store_size would refuse it')
     p.add_argument('--root-part', metavar='NAME', help='the root image\'s partition (native-ufs-root-part; the store then stays on '
                    'linux_data through data-store-part): linux_rootfs for the whole-disk layout of 2026-11-14')
     p.add_argument('--split', action='store_true', help='move the piano-* arguments into the ADT (k27 0066) even when the line fits')
@@ -303,7 +340,9 @@ def build(a, base_json, base, base_img, image):
             raise SystemExit(f'{a.entry}: its line does not mount a root of its own (native-ufs-root-part={part}): not the 27.3 line')
         if lba is None or named.get('data-persist') != '2':
             raise SystemExit(f'{a.entry}: its line has no bound read-write store (data-store-lba, data-persist=2)')
-        common.check_store_size(seed, args)
+        carried = carried_store(base, seed, part, lba, base_json.name, store_guard) if a.carried_store else None
+        if carried is None:
+            common.check_store_size(seed, args)
         replace = named.get('data-store-replace')
         if replace is not None and replace != '1':
             digits = replace.lower().removeprefix('0x')
@@ -327,7 +366,7 @@ def build(a, base_json, base, base_img, image):
             raise SystemExit(f'{a.entry} puts its root and store on {part}, not {a.expect_store_part}')
         store = {'partition': part, 'first_lba': lba, 'blocks': seed['store_blocks'], 'last_lba': lba + seed['store_blocks'] - 1,
                  'bound': True, 'reserve_blocks': common.RESERVE_BLOCKS,
-                 'from': f'the {a.entry} line (native-ufs-root-part, data-store-lba) and its seed (store_blocks)'}
+                 'from': (carried['from'] if carried else f'the {a.entry} line (native-ufs-root-part, data-store-lba) and its seed (store_blocks)')}
         old_k = (base.get('k273') or {}).get('store') or {}
         if old_k and (old_k.get('first_lba'), old_k.get('partition')) != (lba, part):
             raise SystemExit(f'{base_json.name}: its k273 store ({old_k.get("partition")} LBA {old_k.get("first_lba")}) is not the line\'s')
@@ -501,6 +540,7 @@ def build(a, base_json, base, base_img, image):
                      **({'added_from_firmware_dir': sorted(added)} if added else {})},
         'seed': seed,
         'store': store,
+        'store_carried': bool(carried),
         # the one-time switch as the line carries it: maint-session.py writes such an ESP only with --replace-seed
         'data_store': {'seed': seed['identity_sha256'], 'partition': part, 'first_lba': lba, 'bound': True, 'replace': replace,
                        'kc_has_store_guard': store_guard},
