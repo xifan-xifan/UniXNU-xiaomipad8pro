@@ -241,13 +241,18 @@ foreach ($dvPair in @(@('android', 'HyperOS'), @('macos', 'macOS'))) {
   if ($dirn -eq 'macos') {
     # The round trip is only worth what the file it carried is worth: the marker written on macOS before the switch has to
     # come back with the same digest after HyperOS has had the tablet.
-    $wsrc = @($dvs | Where-Object { $_.Name -match '-android-' } | Sort-Object LastWriteTime -Descending)
+    # The writer half lives in the opposite direction's log, and $dvs only ever holds this direction's files, so the
+    # pair was unreachable and the row graded the boot while saying nothing about the file (ul145-dv1 07:02 on
+    # 2026-12-07). Take the newest android log that finished no later than this macos round: that is the round
+    # which carried the file.
+    $wsrc = @(Get-ChildItem ('logs\device-switch-*-android-*.log') -ErrorAction SilentlyContinue |
+      Where-Object { $_.Name -match $Alt -and $_.LastWriteTime -le $dvf.LastWriteTime } | Sort-Object LastWriteTime -Descending)
     $wrote = @()
     if ($wsrc) { $wrote = @([regex]::Matches((Read-Safe $wsrc[0].FullName), '(?m)^.*marker written: ([0-9a-f]{32}).*$') | ForEach-Object { $_.Groups[1].Value }) }
     $back = @([regex]::Matches($dvt2, '(?m)^.*read back .*?: ([0-9a-f]{32}).*$') | ForEach-Object { $_.Groups[1].Value })
     if ($wrote -and $back) {
       $dvstate = if ($wrote[-1] -eq $back[-1]) { 'PASS' } else { 'FAIL' }
-      $dvev += ('marker digest ' + $wrote[-1].Substring(0, 8) + ' written, ' + $back[-1].Substring(0, 8) + ' read back')
+      $dvev += ('marker digest ' + $wrote[-1].Substring(0, 8) + ' written in ' + $wsrc[0].Name + ', ' + $back[-1].Substring(0, 8) + ' read back')
     } else { $dvev += 'no marker digest pair to compare, so this row grades the boot, not the write' }
   }
   Add $dvRow $dvstate $dvev
