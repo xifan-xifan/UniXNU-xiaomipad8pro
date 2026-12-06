@@ -1,3 +1,27 @@
+diff --git a/uefi/pianoPkg/Library/DeviceBootManagerLib/PianoFastboot.c b/uefi/pianoPkg/Library/DeviceBootManagerLib/PianoFastboot.c
+index c349968..318871e 100644
+--- a/uefi/pianoPkg/Library/DeviceBootManagerLib/PianoFastboot.c
++++ b/uefi/pianoPkg/Library/DeviceBootManagerLib/PianoFastboot.c
+@@ -20,6 +20,7 @@
+   SPDX-License-Identifier: BSD-2-Clause-Patent
+ **/
+ #include <Uefi.h>
++#include "piano_fw_halt.h"
+ #include <Protocol/GraphicsOutput.h>
+ #include <Protocol/UsbIo.h>
+ #include <Library/BaseLib.h>
+@@ -610,7 +611,9 @@ TxDone (
+ 
+       break;
+     case FbNextReboot:
++      PianoFwHaltSite (PF_FASTBOOT);
+       gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
++      PianoFwHaltSite (0); // firmware refused the request
+       break;
+     case FbNextBoot:
+       mNext = FbNextCommand;
+diff --git a/uefi/pianoPkg/Library/DeviceBootManagerLib/PianoMenu.c b/uefi/pianoPkg/Library/DeviceBootManagerLib/PianoMenu.c
+index 3b5ff03..6a1cbbd 100644
 --- a/uefi/pianoPkg/Library/DeviceBootManagerLib/PianoMenu.c
 +++ b/uefi/pianoPkg/Library/DeviceBootManagerLib/PianoMenu.c
 @@ -6,6 +6,7 @@
@@ -8,7 +32,7 @@
  #include <Library/BaseLib.h>
  #include <Library/UefiBootServicesTableLib.h>
  #include <Library/UefiRuntimeServicesTableLib.h>
-@@ -200,9 +201,13 @@
+@@ -200,9 +201,13 @@ PianoMenuRun (VOID)
    }
  
    if (Sel == 0) {
@@ -22,23 +46,3 @@
    }
  
    Fill (0, 0, W, H, 0);
---- a/uefi/pianoPkg/Library/DeviceBootManagerLib/PianoFastboot.c
-+++ b/uefi/pianoPkg/Library/DeviceBootManagerLib/PianoFastboot.c
-@@ -20,6 +20,7 @@
-   SPDX-License-Identifier: BSD-2-Clause-Patent
- **/
- #include <Uefi.h>
-+#include "piano_fw_halt.h"
- #include <Protocol/GraphicsOutput.h>
- #include <Protocol/UsbIo.h>
- #include <Library/BaseLib.h>
-@@ -802,7 +803,9 @@
-       if (Next == FbNextBoot) {
-         BootDownloaded ();
-       } else {
-+        PianoFwHaltSite (PF_FASTBOOT);
-         gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
-+        PianoFwHaltSite (0); // firmware refused the request
-         mUsb->Send (FB_EP_RX, FB_RX_SIZE, mRx);
-       }
-       break;
