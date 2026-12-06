@@ -1,3 +1,12 @@
+## 2026-12-06 15:1x 停车的真凶是我们自己的重启闹钟；0088 已建好，ul138 在守 fastboot
+
+- 14:20:32 那一发 `shutdown -r now`（normal-restart 腿第 1 次）把板子留成"内核活着、用户态没了、四门全死"。串口把话说完了：`reboot_kernel entered, howto 0` 的下一行是 `Attempt to take mutex 0xfffffff4eda18798 with preemption disabled (1) @lock_mtx.c:184`，再后面是 guard 的 `a restart began at 129162 ms (PEHaltRestart)` 和四个空的 `Nested panic string:`。也就是说这不是"重启走到一半停下"，是**重启在 0079/0082 的 `piano_restart_failover_arm` 里 panic**：函数在 `piano_failover_lock`（simple lock，抢占已关）里调 `kernel_thread_start`，而开线程要分配、分配要拿 mutex。zone 快路径多数时候不拿锁，所以有的重启能过——自 0087 以来每一次"重启成功"都要重读成"panic 了、0087 把它reset 掉了"，停车就是 PSCI 没跟上的那几次。证据与推断：`docs\results-2026-12-06-a-restart-on-ul137-panics-on-its-own-failover-thread-and-the-host-cannot-reach-the-board.md`。
+- 为什么没有任何后备够到它：0082 的"接管看门狗"在 `kernel_thread_start` **之后**，panic 先发生；boot guard 还是看门狗的 holder，每 10 s 喂一次（`holders guard; 18 pings`），32 s 咬根本没武装；0087 的 panic-reset 要 `piano_restart_started`，那个位是平台入口才置的，比 panic 晚一行。
+- 修法：`patches\k27\0088-...patch`（repo `a150c7f1`）先在锁内置表、解锁、再开线程，`no thread` 分支仍把表还回去。Mac 上建好并 `git apply` 正反三轮过（`logs/kernel-0088.log` exit 0，内核 `9b6e6f87...`）；装机集 `ul138-restartlock.img` `5c7a0030...`（九条 carrier 全 CARRIED、daily-args PASS、启动行一字未动），Windows 副本哈希一致。**没上过机**。
+- 这一发的停车**主机解不了**，别再试：邮箱两次打 `reset`（14:39:55、14:41:06）串口没有任何回信，`fastboot devices` 空，2222 拒绝而 ICMP 通，COM6 打得开但不答；只有实体长按（电源+音量下 ~15 s）出得去。所以已把 `flash-on-arrival -Tag ul138 -Minutes 240` 挂上（15:09 起），板子一进 fastboot 就自动写 ul138，不需要人再操作第二下。
+- 顺手停掉了 `board-window-suite -Prefix ul137acc`（pid 114028，卡在 Rescue 的 900 min 等待里）：它自己会起 `flash-on-arrival -Set ul137-switcher`，会把要换的 ul137 写回去。常驻抓取（capture-com -Resident -Monitor，pid 140384）保留，信箱照用。
+- 业主点名的"半透明面板只剩底板没有内容"，从今天 14:14 的截图量出了数：日历那一块 `out\shots\glass-1206-1415.png` 里 x60..240,y160..400 只有 2367 ink（日格 dash 每格 20~40 ink，"今天"那个圆 263/464），文字墨迹为零；Dock 的图标反而全在。新增 `tooling\native\widget-ink.py`（自测：wash 0 / detail 9407，PASS）把这句话变成可判分的数，`tooling\native\tu-debug-ab.ps1` 用 `/private/var/ngpu/debug/tu-debug` 把 Turnip 0007 的 `fbflushall`/`nofbflush` 做成不用刷机的 A/B（WindowServer 只在开机读一次，所以 A/B 中间要一次重启——正好是 ul138 要修的那次）。
+
 ## 2026-12-06 14:0x 停车第一次被一条主机命令结束；控制台不再换手，救援腿补上镜像证明和看守
 
 - 13:23:28 slot-rearm 让控制台发 reset，内核进入重启后马上 panic（正文丢了，丢法和 07:07 一样：那一秒常驻抓取正把端口交给前台轮次）；`piano-panic-reset` 打了 4 次（4 个 CPU 各进一次）之后全卡在 PSCI 里，别的 CPU 还在打 PianoThermal/PianoDwc3，ssh/adb/fastboot/控制台四门全死，`park-exit` 判 parked-alive。
@@ -1083,6 +1092,7 @@ failures=0（三次冷启动、两轮往返、写盘中硬复位、槽位重新�
 
 
 - 06:00 构建机状态：`PIANO_K27_TREE=~/Codex/upstream-tip/out/k273/k27-tree bash tooling/k27/build-native-piano-dwc3.sh` 绿，`out/native-kexts/PianoDwc3` 里那 3 个对象**已经带 door**（任何从现在起的 kc 都会带上它）；`package/PianoDwc3/tests/run.sh` 全绿（含 reset_door_host）。
+
 
 
 
