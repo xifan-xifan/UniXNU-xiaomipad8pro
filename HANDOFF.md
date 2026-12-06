@@ -1,3 +1,11 @@
+## 2026-12-06 18:0x 重启的真相：console 残环走到 PSCI 才断，FAIL-4 只是拿表在判；-UptimeFloor 才是停车/回来的分界
+
+- `console-witness.ps1`（纯 RAM：fastboot boot dump 镜像 → `oem dump 9cb00000 700000` → get_staged → xnu-log.py decode）第一次解出 1,331,524 字节残环，最后一行是 `piano-psci-halt: PE_halt_restart(1) at 282891 ms: PSCI SYSTEM_RESET (0x84000009) through smc` —— 前面是 PianoWifi 全套拆机；**不是卡在 0089 的 swapfile 等待**。
+- 但 `-FromMacos` 会先让活着的 macOS 走串口门复位，而且每个 XNU boot 都重来环形缓冲，所以解出来的是"当时那一 boot 自己"，不是上一次卡死的尾巴。要看卡死尾巴只能在任何 XNU 起来之前从 RAM UEFI 里 dump；`restart reason normal` 那种回来方式永远来不及。
+- 停车分界已核：guard 在 180 s 健康点之前把 SDAM 0x48 保持 0x04(bootloader)，所以刚开机就 `shutdown -r` 必进 ABL。带上 `-UptimeFloor 200` 后两次都 151 s / 138 s 自己回到装机系统，但都被 FAIL-4（固定 100 s 地板）判成"靠 0079 救回"。
+- 判定下一发：`piano-restart-failover=600`（0079，SECONDS，0 关）——回来还是 ~140 s 就是自愈，地板要改成读 armed deadline；真等到 600 s 就是 halt 有缺陷，同一发再补 `piano-halt-trace=1`（0068，本机从来没有过这个词）。
+- 串口在重启窗口 0 字节（USB 随重启拆掉），重启尾巴只能走 pstore；常驻抓取要写成 `-Resident -Monitor COM5 -Supervised`（裸 `-Monitor` 会被绑成 `-MonitorPort` 直接起不来）。
+
 ## 2026-12-06 17:0x 日历板量成占位符，玻璃已排除；B 站白按钮的判决腿从来没跑过，两个仪表已修并加了防复发测试
 
 - 日历板：14:14 桌面帧上量过，6 行 38.6 px 行距、每格 10x3 px 实心条、页眉两枚胶囊、today 圆圈里一根横杠 —— 就是 ChronoCore 的占位网格（widget-ink 5.48 %），归 widget 时间线那条线，不是渲染，也不是透明度。
