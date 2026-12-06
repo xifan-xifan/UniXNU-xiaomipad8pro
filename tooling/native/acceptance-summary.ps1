@@ -590,6 +590,22 @@ Add 'the page raises its own bar on the panel, flipped and copied' $fArmV.State 
 # Legs that ended non-zero, whatever they were.
 $bad = GrabFiles ('logs\' + $Stem + '-suite.log') 'exit=1|failures=[1-9]'
 if ($bad) { Add 'legs that ended non-zero' 'see quotes' $bad } else { Add 'legs that ended non-zero' 'none' $null }
+# The one door between Safari and the Adreno: our Metal plugin has to sit where a SANDBOXED helper may map it, and the pixels that
+# depend on it are the ladder's 15 primitives. The owner's symptom was bilibili's control bar, which read transparent while a native
+# app painted the same groups exactly (docs/results-2026-12-06-the-gpu-sandbox-was-the-one-door-between-safari-and-the-adreno.md).
+$gv = GrabFiles ('logs\*' + $Stem + '*gpu-view*.log') 'verdict: (ok|FAIL)'
+$gvState = 'missing'
+if ($gv) { $gvState = if (($gv | Select-Object -Last 1) -match 'verdict: ok') { 'PASS' } else { 'FAIL' } }
+Add 'Metal plugin mapped by a sandboxed helper (sheng-gpu-addon view)' $gvState $gv
+$lad = GrabFiles ('logs\*' + $Stem + '*ink-ladder*.log') 'verdict: '
+$ladState = 'missing'
+if ($lad) { $ladState = if (($lad | Select-Object -Last 1) -match 'all 15 primitives') { 'PASS' } else { 'FAIL' } }
+Add 'every web compositing primitive reaches the panel (15-cell ladder)' $ladState $lad
+$wh = GrabFiles ('logs\*' + $Stem + '*widget-host*.log') 'verdict: '
+$whState = 'missing'
+if ($wh) { $whState = if (($wh | Select-Object -Last 1) -match 'host alive and ink') { 'PASS' } else { 'FAIL' } }
+Add 'a desktop widget has a content host (WidgetRenderer alive)' $whState $wh
+
 $v = AcceptanceVerdict $row
 $L = @($L[0..3]) + @($v.Line, '') + @($L[4..($L.Count - 1)])
 $L += $row

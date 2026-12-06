@@ -1,3 +1,19 @@
+## 2026-12-06 22:1x the GPU sandbox was the door: one boot argument and the hidden seed copy, and Safari paints all 15 primitives
+
+- Installed set is now `ul141-gpuview.img` (`26069e64...`), `ul140-failover600.img` plus `sheng-gpu-addon=1` and nothing else: the k27
+  kernel shows `/private/var/ngpu/addons` as a read-only bindfs union view over `/System/Library/Extensions`, the one plugin directory
+  GPUProcess.sb may map, and `/Library/GPUBundles` (searched first by IOGPU) is hidden on the store, so sandboxed helpers load the very
+  same plugin bytes (`630786a49a455274...`).
+- Proof on this boot and after a normal restart (202 s down): `ink-ladder-check.ps1` = `all 15 primitives reach the panel`, was
+  `4 of 15`; `tooling/native/gpu-view-check.ps1` = five legs green; bilibili's white header icons show with no pointer on them.
+- Found on the way: `check_store_size` refuses the installed store (117735999) because `common.DATA_LAST` predates this tablet's ESP
+  being appended at LBA 124289792 (linux_data then ends at 124289791). `build-k273-esp.py --carried-store` keeps the recorded window
+  (24b63d0d, test added); `c0310e23` reads the flip counters from the resident console capture.
+- Still open, unchanged by this fix: desktop widgets have no content host at all (`FuseBoard.framework` and `WidgetRenderer` are not on
+  this system volume, `chronod` logs `[com.apple.chrono:placeholder]`), the owed rows listed below (touch ud/lr, the shutdown stall, the
+  fullscreen audio arm, flip A/B, `acceptance-summary -Prefix ul141`), and the harness `-E` leg that has to take its JS from a file.
+- Written up: `docs/results-2026-12-06-the-gpu-sandbox-was-the-one-door-between-safari-and-the-adreno.md`.
+
 ## 2026-12-06 21:0x native apps reach the glass, the whole native chain paints every group, and the four web primitives are now WebKit's own problem
 
 - The wall that closed off layer-tree work is retired: a binary exec'd over ssh never draws, but `launchctl asuser 501 open <bundle>.app` does. Instruments added: `tooling/native/ink-host{.ps1,/main.m,/build-on-mac.sh}` (16 graded cells: eight CoreGraphics primitives into the window's own surface, eight CoreAnimation groups), `tooling/native/cg-alpha-headless.m`, `tooling/native/cg-surface-alpha.m`.
