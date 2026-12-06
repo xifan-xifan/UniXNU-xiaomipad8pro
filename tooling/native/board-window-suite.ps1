@@ -85,6 +85,7 @@ if (-not $SkipAcceptance) {
 }
 # Daily items, in the order that costs the least when one of them needs the owner in front of the glass.
 Leg 'gpu' 'gpu-load-probe.ps1' @('-Seconds', '60', '-Board', $board, '-SshPort', "$SshPort", '-Run', '/System/Library/CoreServices/ScreenSaverEngine.app', '-OutJson', (Join-Path $D ('logs\' + $Prefix + '-gpu.json')))
+Leg 'gpu-devices' 'gpu-device-probe.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', $Prefix, '-OutJson', (Join-Path $D ('logs\' + $Prefix + '-gpudev.json')))
 Leg 'overlay' 'overlay-controls-check.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', ($Prefix + 'ovl'), '-Fullscreen', '-GlassOff')
 Leg 'fullscreen-audio' 'fullscreen-audio-round.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', ($Prefix + 'churn'))
 if ($Audio) { Leg 'audio' 'daytime-audio-legs.ps1' @('-Prefix', $Prefix, '-Anytime') }
