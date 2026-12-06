@@ -40,6 +40,15 @@ function Rescue([string]$why) {
   # Two halves of this promise were not kept at 13:30: the door was asked with no image named, so park-exit refused to send,
   # and then the window waited 40 min for an ssh answer while a board the door did take sits in ABL fastboot with nothing
   # listening. Name the staged set to the door (the byte proof), and make sure something owns the ABL visit.
+  # Measured 2026-12-06 15:41: a watcher armed against a board that is already in ABL fastboot wrote nothing and left within four
+  # minutes, while this loop waited out its 40 min and the board sat in the door. The cheaper door goes first: a board parked by a
+  # held watchdog usually has the ESP this suite just wrote, and only needs its slot re-armed and its own reboot asked for.
+  if (((& (Join-Path $D 'out\pt33\platform-tools\fastboot.exe') devices 2>&1) | Out-String) -match '7ccdd855\s+fastboot') {
+    L 'rescue: in ABL fastboot, so asking slot-rearm to re-arm the slot and reboot before anything is written'
+    Leg 'rescue-slot' 'slot-rearm.ps1' @()
+    $b0 = Board
+    if ($b0) { L ('rescue: slot-rearm brought the board back at ' + $b0); return $b0 }
+  }
   $rec = Join-Path $D ('out\persistent\' + $Set + '.json')
   $sha = ''
   if (Test-Path $rec) { $sha = (Get-Content $rec -Raw | ConvertFrom-Json).sha256 }
