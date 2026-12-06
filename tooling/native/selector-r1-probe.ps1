@@ -7,6 +7,12 @@
 # marker on the Data store (userspace, the same file every cold round writes), asks ABL for fastboot, boots the image from RAM, and
 # reads the same marker and the same store back from the macOS that comes up. The board is left where it was found: the reboot at the
 # end is an ordinary restart into the boot_a that is already installed.
+# What this round learned on 2026-12-07, the hard way: `fastboot boot` of out\persistent\boot-a-combined-ul18-sealed.img
+# leaves no channel at all. The board answered in ABL (product: piano), took the 98 MB image, booted it, and then ssh,
+# fastboot and the USB-UART all went quiet and stayed quiet for the whole 700 s budget and past it - the payload never
+# reached macOS, never parked in a fastboot anyone could talk to, and the console adapter itself came off the host's
+# port list. There is no software way back from that state; a long power-button press is. Run this only with a hand next
+# to the tablet, and do not treat a `nothing` landing as a retryable round: the retry is physical.
 #   tooling/native/selector-r1-probe.ps1 [-Image out\persistent\boot-a-combined-ul18-sealed.img] [-Expect 624535ff...] [-Tag r1]
 param([string]$Image = 'out\persistent\boot-a-combined-ul18-sealed.img',
       [string]$Expect = '624535ffcbb689403b296dffe7866f5834d41364040feb0a069bc329ae6e9cd2',
@@ -53,8 +59,11 @@ L ("image: $have (matches the write plan)")
 if (-not (WaitBoard 120)) { L 'FAIL: the board does not answer ssh, so there is no macOS to leave and no marker to carry'; exit 3 }
 $before = (Board 'sysctl -n kern.boottime; sysctl -n machdep.piano_bootflag 2>&1; sysctl -n kern.bootargs') -replace '\s+', ' '
 L ("before: $before")
-$mk = (Board "printf 'PIANO-$Tag-r1-20261206\n' > /Users/piano/Desktop/$Tag-r1.txt; sync; md5 -q /Users/piano/Desktop/$Tag-r1.txt; date +%s") -split "`r?`n"
-$want = ($mk[0]).Trim(); $preEpoch = ($mk[-1]).Trim()
+$mk = (Board "printf 'PIANO-$Tag-r1-20261206\n' > /Users/piano/Desktop/$Tag-r1.txt; sync; md5 -q /Users/piano/Desktop/$Tag-r1.txt; date +%s")
+# Board() joins the remote lines with spaces, so the marker read arrives as one line: the md5 and the epoch have to be
+# picked out of it by shape, not by position in a split that never happens.
+$want = [regex]::Match($mk, '([0-9a-f]{32})').Groups[1].Value
+$preEpoch = [regex]::Match($mk, '(1[0-9]{9})').Groups[1].Value
 if ($want -notmatch '^[0-9a-f]{32}$') { L "FAIL: the marker did not land: $(Str $mk)"; exit 3 }
 L ("marker: $want at epoch $preEpoch")
 Start-Process 'C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe' -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','tooling/native/capture-com.ps1','-OutFile',"logs\$Tag-r1-com.log",'-Seconds','600' | Out-Null
