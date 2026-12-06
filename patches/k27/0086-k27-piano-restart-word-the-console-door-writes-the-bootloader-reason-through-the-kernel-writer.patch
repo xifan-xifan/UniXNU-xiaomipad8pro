@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: UniXNU-piano
+Date: Sat, 6 Dec 2026 08:40:00 +0800
+Subject: [PATCH] k27: piano-restart-word: the console door writes the bootloader reason through the kernel writer
+
+A `reset fastboot' sent on the console restarted into macOS twice on 2026-12-06, and the reason is in which writer moved the
+byte. PianoDwc3 writes the PMIC restart reason through SPMI itself (package/PianoDwc3/PianoDwc3.cpp:602), and on the installed
+sets that write has never been measured to land, while the kernel's own `piano_set_restart_reason` is the path that has: the boot
+guard holds the word at bootloader from EARLY_BOOT through its health point on every boot, and the bite at 00:29 on 2026-12-05
+moved it the same way. The kext cannot simply call the kernel writer, because writing the reason alone is what 0078's
+`piano_restart_take_normal` takes back: PEHaltRestart finds the reason without a restart claim and rewrites it to normal, which is
+exactly the observed "restarted, and it is the installed system again".
+
+So the door gets one OID write that does the whole sequence in kernel order: claim first through `piano_restart_begin_claimed`, so
+0078 cannot take the byte back, then write 2 (bootloader) through `piano_set_restart_reason`, which claims again to cover a guard
+write already in flight, and print whether it was written or refused - 0084's rule that a silent return owes an explanation. The
+kext's SPMI path stays as the fallback for kernels without this OID, and `machdep.piano_restart_started` now documents 2 next to 1.
+Edits `osfmk/arm64/machine_routines.c` (the writer) and `bsd/dev/arm64/sysctl.c` (value 2 and the description).
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -1522,6 +1522,22 @@
+ {
+ 	piano_restart_begin(who, 1);
+ 	piano_restart_claim(&piano_restart_word);
++}
++
++/*
++ * k27 0086: the one-stop door for PianoDwc3's console `reset fastboot' (machdep.piano_restart_started=2): mark, claim, and write
++ * the bootloader reason through this file's own writer - the path the boot guard's writes and the 00:29 bite both proved on the
++ * unit. The kext's own SPMI write stayed unproven on installed sets: two console asks on 2026-12-06 restarted into macOS.
++ * Claiming before writing keeps 0078's take-normal away from the byte; the claim after covers a guard write already in flight.
++ */
++int
++piano_restart_started_bootloader(void)
++{
++	piano_restart_begin_claimed("machdep.piano_restart_started=2");
++	const int err = piano_set_restart_reason(2, "machdep.piano_restart_started=2");
++	printf("piano-restart-word: the bootloader reason through the kernel writer: %s (%d)\n",
++	    err == 0 ? "written" : "refused", err);
++	return err;
+ }
+ 
+ /*
+
+--- a/bsd/dev/arm64/sysctl.c
++++ b/bsd/dev/arm64/sysctl.c
+@@ -221,6 +221,7 @@
+ extern void piano_restart_begin(const char *who, int wait);
+ extern void piano_restart_begin_claimed(const char *who);
+ extern int piano_restart_started(void);
++extern int piano_restart_started_bootloader(void);
+ extern int piano_psci_halt_get(void);
+ extern int piano_psci_halt_set(int on);
+ 
+@@ -231,10 +232,13 @@
+ 	int new_value = 0, changed = 0;
+ 	int error = sysctl_io_number(req, piano_restart_started(), sizeof(int), &new_value, &changed);
+ 	if (error == 0 && changed) {
+-		if (new_value != 1) {
++		if (new_value == 2) {
++			error = piano_restart_started_bootloader();          /* k27 0086: mark, claim, bootloader reason in one write */
++		} else if (new_value == 1) {
++			piano_restart_begin_claimed("machdep.piano_restart_started");
++		} else {
+ 			return EINVAL;
+ 		}
+-		piano_restart_begin_claimed("machdep.piano_restart_started");
+ 	}
+ 	return error;
+ }
+@@ -242,7 +246,7 @@
+ SYSCTL_PROC(_machdep, OID_AUTO, piano_restart_started,
+     CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_KERN | CTLFLAG_LOCKED,
+     0, 0, sysctl_piano_restart_started, "I",
+-    "piano: 1 once a restart or power-off has begun (write 1 before a restart reason of your own: the boot guard leaves it alone and this restart keeps that reason)");
++    "piano: 1 once a restart or power-off has begun (write 1 before a restart reason of your own: the boot guard leaves it alone and this restart keeps that reason); 2 also writes the bootloader reason through the kernel writer (k27 0086)");
+ 
+ static int
+ sysctl_piano_psci_halt SYSCTL_HANDLER_ARGS

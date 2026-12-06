@@ -872,9 +872,21 @@ void execute(const char *line)
     const int marked = kernel_sysctlbyname("machdep.piano_restart_started", nullptr, nullptr, &one, sizeof one);
     if (marked) cprintf("reset: no machdep.piano_restart_started (%d): the boot guard may still rewrite the restart reason\n", marked);
     if (word(s, "fastboot")) {
-      const int err = setRestartReason(2);
-      if (err) { cprintf("reset fastboot: SDAM write failed (%d); not restarting\n", err); return; }
-      cprintf("restart reason: bootloader (ABL fastboot after this reset)\n");
+      /* k27 0086: ask the kernel to write the reason through its own writer, which is the one path measured to land on an
+         installed set (the boot guard holds the word at bootloader every boot, and the 2026-12-05 00:29 bite moved it the same
+         way), while two console asks on 2026-12-06 with this kext's own SPMI write restarted into macOS. Writing 2 claims the
+         word and writes the reason in kernel order, so 0078's take-normal cannot find an unclaimed byte. A kernel without that
+         value refuses, and then the SPMI write below is the door as it was. */
+      int two = 2;
+      const int viaKernel = kernel_sysctlbyname("machdep.piano_restart_started", nullptr, nullptr, &two, sizeof two);
+      if (viaKernel == 0) {
+        cprintf("restart reason: bootloader, written by the kernel (ABL fastboot after this reset)\n");
+      } else {
+        cprintf("reset fastboot: kernel writer refused (%d), writing the reason through SPMI\n", viaKernel);
+        const int err = setRestartReason(2);
+        if (err) { cprintf("reset fastboot: SDAM write failed (%d); not restarting\n", err); return; }
+        cprintf("restart reason: bootloader (ABL fastboot after this reset)\n");
+      }
     }
     /* Ask the kernel for its own failover clock before the platform is asked: it holds the watchdog, freezes every keeper
        and prints its reason, including the three ways it declines (0084). A restart the platform does take never waits on
