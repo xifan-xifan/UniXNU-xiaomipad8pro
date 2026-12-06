@@ -221,10 +221,23 @@ if (-not $healthy) {
     }
   }
 }
+# 0079 reads its budget from the boot arguments, and its own arm line prints in the dying moments of the old kernel, where the
+# USB console is already gone: three cold boots on ul141 captured PianoDwc3 traffic and no failover line at all. The value the
+# kernel holds for this boot is still readable over ssh, so name that source instead of reporting a missing arm line as if the
+# restart had gone out without a watchdog budget.
+$budgetNote = "MISSING - this restart never printed its own arm line: arm() declined or was already armed earlier in this boot"
+if ($budget) {
+  $budgetNote = ($budget -replace "^.*piano-restart-failover", "piano-restart-failover").Substring(0, [Math]::Min(150, $budget.Length))
+} else {
+  $ba = SshRemote "sysctl -n kern.bootargs" 2 10
+  if ($ba.ok -and $ba.text -match "piano-restart-failover=[0-9]+") {
+    $budgetNote = ($Matches[0] + " read from kern.bootargs on this boot (0079 takes its budget from the boot arguments; the arm line prints as the old kernel dies, where the USB console is already gone)")
+  }
+}
 "armed:   $armed"
 "store:   $(if($store){ ($store -replace '^.*Data store state','Data store state').Substring(0,[Math]::Min(150,$store.Length)) }else{'MISSING'})"
 "launchd: $launchd"
-"restart budget: $(if($budget){ ($budget -replace '^.*piano-restart-failover','piano-restart-failover').Substring(0,[Math]::Min(150,$budget.Length)) } else { 'MISSING - this restart never printed its own arm line: arm() declined or was already armed earlier in this boot' })"
+"restart budget: $budgetNote"
 "healthy: $(if($healthy){$healthy}else{'MISSING'})"
 $r = SshRemote "date '+%F %T'; sysctl kern.boottime; sysctl -n machdep.piano_boot_guard; uptime; cd /Users/piano/Desktop; md5 $Marker.txt; ls | wc -l" 12
 if(-not $r.ok){ "READBACK FAILED after retries: $($r.text.Trim())"; "### round $Name FAIL no ssh read-back $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"; exit 1 }
