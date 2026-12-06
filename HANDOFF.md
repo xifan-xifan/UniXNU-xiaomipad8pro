@@ -1,3 +1,11 @@
+## 2026-12-06 09:5x 板窗链补齐：一发窗口现在覆盖整张验收表
+
+- 之前 `board-window-suite` 只跑时间线腿 + `acceptance-rounds`（冷启动、电脑切换），而验收表另有四行只认别的日志：`a restart asked for from macOS comes back on its own` 只读 `logs\*-normal-restart.log` 里的 `tally: pass=…`；设备内切换、切换后的槽预算、带写的硬复位三腿只在 `overnight-suite` 里。所以窗口里每条腿都绿、表上照样缺行。现在这四样都进了窗口（`1d05a0d1`）。
+- 顺序：restart 时间线 → `normal-restart -Tries 4 -Witness` → `acceptance-rounds`（3 冷启动 + 2 电脑切换）→ 设备内切换来回（`device-switch-round` 走 SDAM boot flag，ul136 的 macos 条目带 `piano-bootflag-write=1`）→ `slot-rearm`（重写 boot_a 之后 ABL 的 retry 预算要补回来）→ `hard-reset -Dirty`（不同步不复mount，读回全部 marker）→ GPU/overlay（这次带 `-GlassOff`，业主"关玻璃"那一猜终于有对照）/全屏音频/音频/触摸 ud+lr → summary。
+- 触摸两条腿都改跑 `-Judge`（读指针那版），ud 用 `-Tag $Prefix`、lr 用 `-Tag $Prefix-lr`，`daily-checks` 要的两条轴都有出处。
+- 链已重挂：pid 146016（`logs\ul136acc-chain.log`），看守仍是 pid 129420 盯 ul136，抓取仍是 pid 148324。参数名逐个对过 `param()` 声明（历史上 `-SshPort` 塞给 `switch-round.ps1` 曾一秒杀四条腿）。
+- Mac 已跟到 `1d05a0d1`。板子仍在停车态，09:4x 复核：fastboot 无设备、169.254.80.2 不可达、看守还在 still waiting。
+
 ## 2026-12-06 09:4x ul136 已就位，看守与验收链都挂上了；板子还停在原地，只差一次长按
 
 - 校验：`out\persistent\ul136-panicreset.img` 本机 SHA `eac13b6bb780e9c845f186eed9f15c24ff2e59b28ed223601146fb4ec5afadf6`，与 Mac 产物一致；`check-daily-args` PASS，`panic-reset-during-restart`（`0xe392b9e`）与 `kernel-writer-door`（`0x906f6ad`）都 CARRIED。
