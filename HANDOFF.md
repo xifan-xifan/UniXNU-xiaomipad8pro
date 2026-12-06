@@ -1,3 +1,11 @@
+## 2026-12-06 15:5x 0088 上机成立：arm 第一次打印出来，panic 没了；重启仍然走不到 halt 段，靠看门狗把人送回 ABL
+
+- 15:29:11 那一发重启，串口第一次出现 `piano-restart-failover: armed for the machdep.piano_restart_started restart: ... at 210 s`，整份 boot 里没有 `lock_mtx.c:184`、也没有 `Nested panic string:`。**0088 的锁序在真机上成立**（锁内置表→解锁→再开线程）。
+- 但重启本身还是没走完：arm 之后只有 `watchdog pings frozen, holders 0xa` 和 `petted only as its stages advance`，段一步没 advance；`=2`、usb-console reset、PEHaltRestart 三条路都只是"发现表已经走了多久"。ssh 在 +210 s 回来 = 看门狗咬的，不是重启自己走的。下一刀在 `reboot_kernel` 之后那个从来没进过的 halt 段，见 `docs\results-2026-12-06-the-arm-finally-prints-and-the-restart-still-stops-before-its-halt-stage.md`（文件名以 2026-12-06 开头）。
+- 停车是设计里的：重启一旦开始，guard 就"不动重启原因"，而 `=2` 把原因写成 0x04(bootloader)，所以看门狗那一咬必然落 ABL fastboot；平板的 CDC-ACM 是它自己的 gadget，进 ABL 那一刻 COM5/6/7 一起消失，串口对 ABL 这段是瞎的。15:35 那次 boot 在 15:36:19 答过 ssh、15:36:52 就进了 ABL，**这 33 s 里谁按了复位没查出来**（那段没有串口），不要拿"多半是看门狗"当结论。
+- 主机侧两件事：`normal-restart-round` 把这次健康返回判成 FAIL-1 且没留下原文，已修（`6439a4a9`）；套件 15:41:55 对"已经在 ABL 里的板子"起 `flash-on-arrival`，四分钟内什么都没写就退出，套件在 40 min 循环里干等——`slot-rearm.ps1 -Force`（`slot-successful:a yes`、`slot-retry-count:a 7`）不写镜像直接把它送回 macOS，已把这条插进 `board-window-suite.ps1` 的 Rescue 最前面。
+- 板子 15:47 由 slot-rearm 送回 macOS，套件还在它自己的 Rescue 循环里（约 16:16 到点），ul138 的验收腿因此还没跑。
+
 ## 2026-12-06 15:1x 停车的真凶是我们自己的重启闹钟；0088 已建好，ul138 在守 fastboot
 
 - 14:20:32 那一发 `shutdown -r now`（normal-restart 腿第 1 次）把板子留成"内核活着、用户态没了、四门全死"。串口把话说完了：`reboot_kernel entered, howto 0` 的下一行是 `Attempt to take mutex 0xfffffff4eda18798 with preemption disabled (1) @lock_mtx.c:184`，再后面是 guard 的 `a restart began at 129162 ms (PEHaltRestart)` 和四个空的 `Nested panic string:`。也就是说这不是"重启走到一半停下"，是**重启在 0079/0082 的 `piano_restart_failover_arm` 里 panic**：函数在 `piano_failover_lock`（simple lock，抢占已关）里调 `kernel_thread_start`，而开线程要分配、分配要拿 mutex。zone 快路径多数时候不拿锁，所以有的重启能过——自 0087 以来每一次"重启成功"都要重读成"panic 了、0087 把它reset 掉了"，停车就是 PSCI 没跟上的那几次。证据与推断：`docs\results-2026-12-06-a-restart-on-ul137-panics-on-its-own-failover-thread-and-the-host-cannot-reach-the-board.md`。
