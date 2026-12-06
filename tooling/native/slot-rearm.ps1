@@ -46,7 +46,7 @@ function Get-Slot {
   return $flags
 }
 function Wait-Abl {
-  & "$PSScriptRoot\piano-console.ps1" -Port $Port -Line 'reset fastboot' -WaitSeconds 5 | Out-Null
+  & "$PSScriptRoot\piano-console.ps1" -Port $Port -Line 'reset fastboot' -WaitSeconds 5 -NoReply | Out-Null
   $end = (Get-Date).AddSeconds(180)
   while ((Get-Date) -lt $end) {
     if ((Str (& $Fastboot devices 2>&1)) -match $Id) { return $true }

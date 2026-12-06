@@ -70,5 +70,28 @@ if ($py.Success) {
   Check "the marker starts at zero ports" ($src -match "\`$OutFile ports=0") "a marker without a count before the first poll is indistinguishable from a senders"
 }
 
+
+# The mailbox is why a restart leg no longer has to hold COM5 to type a verb. The shape it replaces: slot-rearm asked for
+# the marker, opened nothing, the resident stood down, and the panic the restart took at 13:23:28 printed into that window.
+$pm = [regex]::Match($src, '(?s)function Resolve-SendLine.*?\r?\n\}\r?\n')
+Check 'the mailbox parser is a function a test can load' ($pm.Success) 'no Resolve-SendLine to load'
+if ($pm.Success) {
+  Invoke-Expression $pm.Value
+  $cr = [char]13
+  $good = Resolve-SendLine -Text ('port=COM5' + $cr + 'reset fastboot') -MonitorPort 'COM5'
+  Check 'a box for this port with a verb is taken' ($good -and $good.Line -eq 'reset fastboot' -and $good.Port -eq 'COM5') 'the verb a sender left was not read back'
+  Check 'a box for another port stays where it is' ($null -eq (Resolve-SendLine -Text ('port=COM6' + $cr + 'live on') -MonitorPort 'COM5')) 'a COM5 capture would eat a line meant for COM6'
+  Check 'a box with no port line is not a request' ($null -eq (Resolve-SendLine -Text 'reset fastboot' -MonitorPort 'COM5')) 'a half-written box must not be typed'
+  Check 'a box with no verb is not a request' ($null -eq (Resolve-SendLine -Text ('port=COM5' + $cr + '   ') -MonitorPort 'COM5')) 'an empty verb would send a bare newline'
+  Check 'the capture types the verb through the port it names' ($src -match 'ports\[\$asked\.Port\]\.Write\(\$asked\.Line') 'a verb typed into the wrong port is not the verb'
+  Check 'the capture writes the reply the sender waits for' ($src -match 'Set-Content -Path \$sentbox') 'a sender would wait for a proof that never arrives'
+  Check 'the two ends share a directory' ($src -match '\.send' -and $src -match '\.sent') 'the sender and the capture would be looking in different places'
+  $pc = Get-Content tooling/native/piano-console.ps1 -Raw
+  Check 'piano-console has the send-through-capture switch' ($pc -match '\[switch\]\$NoReply') 'a verb sender would still take the ports'
+  Check 'piano-console falls back when no capture answers' ($pc -match 'no resident capture answered') '-NoReply with no resident capture would hang the leg'
+  Check 'piano-console believes only a reply naming its port' ($pc -match 'Escape\(\$Port\)') 'a reply for another port would be believed'
+  Check 'the restart leg asks through the mailbox' ((Get-Content tooling/native/slot-rearm.ps1 -Raw) -match '-NoReply') 'the leg that lost the 13:23 panic still grabs the ports'
+  Check 'the park exit asks through the mailbox' ((Get-Content tooling/native/park-exit.ps1 -Raw) -match '-NoReply') 'a rescue send would silence the capture again'
+}
 if ($script:fail) { Write-Output ('FAILURES: ' + $script:fail); exit 1 }
 Write-Output 'capture watchdog: all checks passed'

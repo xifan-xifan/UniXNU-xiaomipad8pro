@@ -9,6 +9,22 @@ $ErrorActionPreference='Continue'
 # Anchored on this script's own directory rather than the caller's working directory, so the marker is the same file the
 # resident capture watches even when a round is started from somewhere else.
 $pause = Join-Path (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'logs\usb-console') '.busy'
+$sendbox = Join-Path (Split-Path -Parent $pause) '.send'
+$sentbox = Join-Path (Split-Path -Parent $pause) '.sent'
+function Resolve-SendLine {
+  # What a verb-sender left in the mailbox, or nothing. Its first line names the port and the rest is what to type;
+  # a box for another port or with an empty verb stays where it is, because a capture watching COM5 must not eat a
+  # line meant for COM6. Pure, so tests/test-capture-watchdog.ps1 grades the table without a wire.
+  param([string]$Text, [string]$MonitorPort)
+  $lines = @(($Text -replace "`0", '') -split "`r`n|`n|`r" | Where-Object { $_ -ne '' })
+  if ($lines.Count -lt 2) { return $null }
+  if ($lines[0] -notmatch '^port=(\S+)$') { return $null }
+  $port = $Matches[1]
+  if ($port -ne $MonitorPort) { return $null }
+  $verb = (($lines[1..($lines.Count - 1)]) -join ' ').Trim()
+  if (-not $verb) { return $null }
+  return [pscustomobject]@{ Port = $port; Line = $verb }
+}
 function Resolve-PauseYield {
   # What the marker says the resident should do, decided from its fields and nothing else. Pure, so
   # tests/test-capture-watchdog.ps1 can grade the table without a wire: yield hands the ports to the round,
@@ -108,6 +124,23 @@ function Segment([string]$path, [int]$secs) {
           $sw.Write([Text.Encoding]::ASCII.GetString($buf, 0, $r)); $sw.Flush(); $beatBytes += $r
         }
       } catch { Log ("read error $k : " + $_.Exception.Message); try { $sp.Close() } catch {}; $ports.Remove($k) }
+    }
+    # A verb can be asked without taking the ports. Three parks lost the console's own last words this way (2026-12-06
+    # 07:07, 13:23): the round that holds the marker opens no port, the resident stands down, and whatever the board
+    # prints in that window exists nowhere. Typing it here keeps one session open and every byte in this file, and the
+    # reply file is what tells the sender that its line actually went out.
+    if (Test-Path $sendbox) {
+      $asked = $null
+      try { $asked = Resolve-SendLine -Text (Get-Content $sendbox -Raw -ErrorAction SilentlyContinue) -MonitorPort $MonitorPort } catch {}
+      if ($asked -and $ports.ContainsKey($asked.Port)) {
+        $verbBytes = [Text.Encoding]::ASCII.GetBytes($asked.Line + "`r").Length
+        try {
+          $ports[$asked.Port].Write($asked.Line + "`r")
+          Log ('sent ' + $verbBytes + ' B to ' + $asked.Port + ': ' + ($asked.Line -replace '[^\x20-\x7e]', '?'))
+          Set-Content -Path $sentbox -Value ((Get-Date -Format 'o') + ' ' + $asked.Port + ' ' + $verbBytes + ' ' + ($asked.Line -replace '[^\x20-\x7e]', '?'))
+        } catch { Log ('send failed on ' + $asked.Port + ' : ' + $_.Exception.Message) }
+        Remove-Item $sendbox -Force -ErrorAction SilentlyContinue
+      }
     }
     if (((Get-Date) - $lastBeat).TotalSeconds -ge $HeartbeatSeconds) {
       # The beat is what tells a reader whether the capture is alive but idle or wedged inside a port call:

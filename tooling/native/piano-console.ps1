@@ -2,7 +2,7 @@
 # Port 0 is the kernel's console monitor (piano-usb=2: it answers 'help'); port 1 is the user pipe (/dev/pianousb).
 # tooling/native/piano-shell.ps1 finds the user pipe by itself and refuses to send anything to the monitor; this names the port.
 #   tooling/native/piano-console.ps1 -Port COM5 -Line help -WaitSeconds 10
-param([Parameter(Mandatory=$true)][string]$Port,[Parameter(Mandatory=$true)][string]$Line,[int]$WaitSeconds=15,[string]$OutFile='',[int]$PrintLines=0,[switch]$PassThrough)
+param([Parameter(Mandatory=$true)][string]$Port,[Parameter(Mandatory=$true)][string]$Line,[int]$WaitSeconds=15,[string]$OutFile='',[int]$PrintLines=0,[switch]$NoReply,[switch]$PassThrough)
 $sp=New-Object IO.Ports.SerialPort -ArgumentList @($Port,115200,'None',8,'One')
 $sp.ReadBufferSize=1048576; $sp.ReadTimeout=200; $sp.WriteTimeout=3000; $sp.DtrEnable=$true; $sp.RtsEnable=$true
 # A resident console capture (capture-com.ps1 -Resident) may be holding the ports; announce ourselves with the same
@@ -10,6 +10,27 @@ $sp.ReadBufferSize=1048576; $sp.ReadTimeout=200; $sp.WriteTimeout=3000; $sp.DtrE
 # Anchored on this script's own directory rather than the caller's working directory, so the marker is the same file the
 # resident capture watches even when a round is started from somewhere else.
 $pause = Join-Path (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'logs\usb-console') '.busy'
+
+# -NoReply: the resident console capture types the line and its file is the record, so the ports never change hands.
+# The reason is the parks that lost the console's last words to a handover (2026-12-06 07:07 and 13:23): a sender takes
+# the marker, opens nothing, and the board prints its panic into a window in which no one holds the port. A sender that
+# does not need the reply back asks through the capture instead; if no capture answers, this opens the port itself.
+$box = Join-Path (Split-Path -Parent $pause) '.send'
+$boxDone = Join-Path (Split-Path -Parent $pause) '.sent'
+if ($NoReply) {
+  Remove-Item $box,$boxDone -Force -ErrorAction SilentlyContinue
+  Set-Content -Path $box -Value ('port=' + $Port + "`n" + $Line)
+  $until = (Get-Date).AddSeconds(12)
+  while ((Get-Date) -lt $until) { if (Test-Path $boxDone) { break }; Start-Sleep -Milliseconds 120 }
+  $reply = ''
+  if (Test-Path $boxDone) { $reply = (Get-Content $boxDone -TotalCount 1 -ErrorAction SilentlyContinue) }
+  if ($reply -match ('(?m)^\S+ ' + [regex]::Escape($Port) + ' ([1-9][0-9]*) ')) {
+    Write-Output ('sent by the resident capture: ' + $reply)
+    exit 0
+  }
+  Remove-Item $box -Force -ErrorAction SilentlyContinue
+  Write-Output ('no resident capture answered the mailbox in 12 s, opening ' + $Port + ' itself')
+}
 $giveup = (Get-Date).AddSeconds(30)
 while ($true) {
   if (-not (Test-Path (Split-Path -Parent $pause))) { New-Item -ItemType Directory -Path (Split-Path -Parent $pause) | Out-Null }

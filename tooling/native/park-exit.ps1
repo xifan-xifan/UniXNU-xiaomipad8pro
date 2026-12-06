@@ -110,7 +110,7 @@ if ($null -eq $carried) { L ('the staged image was not named or not on this host
 else { L ($(if ($carried) { ('the staged ' + $ImageLeaf + ' carries the door (the console reset takes the watchdog with it)') } else { ('the staged ' + $ImageLeaf + ' does NOT carry the door: asking it for a reset is what created the park of 04:46') })) }
 if (-not $Send) { Write-Output 'parked-alive; nothing sent (-Send is the switch that asks the console for the reset)'; exit 2 }
 if (-not $carried) { Write-Output 'parked-alive; refused to send, because the staged image does not prove the door is in it'; exit 6 }
-& (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line 'reset' -WaitSeconds 8 | Out-Null
+& (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line 'reset' -WaitSeconds 8 -NoReply | Out-Null
 L 'reset asked on the console; the driver takes the watchdog with it, so the bite ends this boot 32 s later at the latest'
 $end = (Get-Date).AddMinutes($ReturnMinutes); $seen = ''
 while ((Get-Date) -lt $end) {
