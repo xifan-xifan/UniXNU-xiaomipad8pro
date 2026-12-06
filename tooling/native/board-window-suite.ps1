@@ -66,7 +66,7 @@ Leg 'gpu' 'gpu-load-probe.ps1' @('-Seconds', '60', '-Board', $board, '-SshPort',
 Leg 'overlay' 'overlay-controls-check.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', ($Prefix + 'ovl'), '-Fullscreen')
 Leg 'fullscreen-audio' 'fullscreen-audio-round.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', ($Prefix + 'churn'))
 if ($Audio) { Leg 'audio' 'daytime-audio-legs.ps1' @('-Prefix', $Prefix, '-Anytime') }
-Leg 'touch-axis' 'touch-axis-probe.ps1' @('-Board', $board, '-Note', $(if ($Set) { $Set } else { $Prefix }))
+Leg 'touch-axis' 'touch-axis-probe.ps1' @('-Board', $board, '-Judge', '-Axis', 'ud', '-Tag', $Prefix, '-Seconds', '70', '-Note', $(if ($Set) { $Set } else { $Prefix }))
 Leg 'summary' 'acceptance-summary.ps1' @('-Prefix', $Prefix, '-Set', $Set)
 L ('=== chain ' + $Prefix + ' done; legs graded above, summary in logs\' + $Prefix + '-summary.md')
 exit 0
