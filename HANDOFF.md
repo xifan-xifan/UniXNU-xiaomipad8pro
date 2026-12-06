@@ -1,3 +1,11 @@
+## 2026-12-06 17:0x 日历板量成占位符，玻璃已排除；B 站白按钮的判决腿从来没跑过，两个仪表已修并加了防复发测试
+
+- 日历板：14:14 桌面帧上量过，6 行 38.6 px 行距、每格 10x3 px 实心条、页眉两枚胶囊、today 圆圈里一根横杠 —— 就是 ChronoCore 的占位网格（widget-ink 5.48 %），归 widget 时间线那条线，不是渲染，也不是透明度。
+- 玻璃：16:46 的 overlay 腿写 `reduceTransparency=1` 后 3200x2136 里只有 102 个采样像素变化（y 20..244 一条带），两臂 staged bar 都带字形 PASS → 白按钮与这个开关无关。
+- 判决腿：`daily-checks.ps1:543` 把日志路径拼成 `'logs' + $fTag`（落在工作目录），`:545` 的调用被折成两行，所以 flip/copy 两臂从 `ul102` 到 `ul137` 一次都没跑，验收行永远 `only 0 did`。修在 `f9d0bf58`，`tooling/native/tests/test-leg-paths.ps1` 钉住路径与折行签名；ul138acc 的 daily 腿是第一个真跑两臂的。
+- 同一形状的两处：`gpu-device-probe.ps1` 的 `Board` 把行拼成空格，`verdict:` 永远匹配不到、`devices` 永远是空（`533ac7ff` 已修）；`-Ramp` 低透明度那档也从没上机，suite 的 daily 腿现在带上它（本条链启动时还没有，链后补跑一次）。
+- 读法：flip FAIL + copy PASS → 翻页那条路丢了页面自己的 bar，`machdep.native_gop_flip_lossless` 就是判定改动的杠杆；两臂都 PASS → 剩页面自己的画法（icon font / mask 字形），下一台仪器是把每种画法分格摆在播放中的片子上逐格量。
+
 ## 2026-12-06 17:1x 0089 建好（ul139-swapwait 3309a6e7…）：重启在 entered 与第一段之间只有两处静默，现在都会说话
 
 - ul138 的验收链还在跑，已经落地 **cold1 PASS、cold2 PASS**（`logs\ul138acc-rounds.log`：重启前写的标记 MD5 重启后原样读回、boot 号前进、健康判过），data 持久化这条在 0088 上是通的。16:12 与 16:19 两轮 `switch-round` 各刷了一次 `boot_a` 并 reboot，板子 16:19 自己回来了（`find-tablet` 又看到 192.168.31.98），中间那段"什么都枚举不到"约 7 分钟自己好了，没让人按键。
