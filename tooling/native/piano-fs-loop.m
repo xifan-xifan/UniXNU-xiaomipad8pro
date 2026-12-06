@@ -330,10 +330,21 @@ int main(int argc, const char *argv[]) {
       else if (!strcmp(argv[i], "-F")) pollFull = true;
       else if (!strcmp(argv[i], "-T") && i + 1 < argc) evalDelay = atof(argv[++i]);
       else if (!strcmp(argv[i], "-E") && i + 1 < argc) {
-        evalJs = [NSString stringWithUTF8String:argv[++i]];
+        // @path takes the JavaScript from a file: the legs that start this tool run it through ssh and a nested `sh -c`, where a
+        // multi-line script inside "..." loses its quotes on the way and the graded pass came back without a single view line.
+        const char *given = argv[++i];
+        if (given[0] == '@') {
+          NSString *path = [NSString stringWithUTF8String:given + 1];
+          NSData *raw = [NSData dataWithContentsOfFile:path];
+          if (!raw) { printf("-E @%s: cannot read that file\n", given + 1); return 2; }
+          evalJs = [[NSString alloc] initWithData:raw encoding:NSUTF8StringEncoding];
+          if (!evalJs.length) { printf("-E @%s: empty or not UTF-8\n", given + 1); return 2; }
+        } else {
+          evalJs = [NSString stringWithUTF8String:given];
+        }
         [evals addObject:@{@"js": evalJs, @"delay": @(evalDelay)}];
       }
-      else { printf("usage: piano-fs-loop [-f clip] [-w page-url] [-n toggles] [-p period-ms] [-o log] [-d seconds] [-H] [-P] [-F] [-C fx,fy] [-T secs] [-E js] [-s]\n"); return 2; }
+      else { printf("usage: piano-fs-loop [-f clip] [-w page-url] [-n toggles] [-p period-ms] [-o log] [-d seconds] [-H] [-P] [-F] [-C fx,fy] [-T secs] [-E js|@file] [-s]\n"); return 2; }
     }
     @autoreleasepool {
       [NSApplication sharedApplication];

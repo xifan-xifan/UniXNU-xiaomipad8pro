@@ -81,7 +81,7 @@ L ('staged probe: ' + (BoardFile 'tooling\native\assets\control-rect-probe.js' '
 L ('clearing strays: ' + (Board ('mkdir -p ' + $dir + '; pkill -f ''[p]iano-fs-loop'' 2>/dev/null; sleep 3; echo cleared')))
 
 # The layout pass answers what the round cannot assume: where the page's controls sit, and where the harness's own view sits.
-$layoutTxt = Board ("cd /tmp; rm -f /Users/Shared/$Tag-layout.txt; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-layout.txt -w ""$Url"" -n 0 -p 100000 -d " + ($LayoutWaitS + 40) + " -T $LayoutWaitS -E ""`$(cat /Users/Shared/control-rect-probe.js)"" > /Users/Shared/$Tag-layout.txt 2>&1 &)'; echo launched")
+$layoutTxt = Board ("cd /tmp; rm -f /Users/Shared/$Tag-layout.txt; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-layout.txt -w ""$Url"" -n 0 -p 100000 -d " + ($LayoutWaitS + 40) + " -T $LayoutWaitS -E @/Users/Shared/control-rect-probe.js > /Users/Shared/$Tag-layout.txt 2>&1 &)'; echo launched")
 L ('layout pass: ' + $layoutTxt)
 Start-Sleep -Seconds ($LayoutWaitS + 6)
 $lay = Board "cat /Users/Shared/$Tag-layout.txt 2>/dev/null"
@@ -122,7 +122,7 @@ $settle = $SettleS
 if ($Fullscreen) { $hold = '-H'; $launchN = 1; $period = 6000; $settle = 3 }
 $deadline = [int]($settle + ($Cycles * ($period / 1000.0)) + 90)
 Board 'pkill -f ''[p]iano-fs-loop'' 2>/dev/null; sleep 2; echo cleared' | Out-Null
-L ('starting the graded pass: ' + (Board ("cd /tmp; rm -f /Users/Shared/$Tag-run.txt; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-run.txt -w ""$Url"" $hold -n $launchN -p $period -d $deadline -C $target -T 4 -E ""`$(cat /Users/Shared/control-rect-probe.js)"" > /Users/Shared/$Tag-run.txt 2>&1 &)'; echo launched")))
+L ('starting the graded pass: ' + (Board ("cd /tmp; rm -f /Users/Shared/$Tag-run.txt; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-run.txt -w ""$Url"" $hold -n $launchN -p $period -d $deadline -C $target -T 4 -E @/Users/Shared/control-rect-probe.js > /Users/Shared/$Tag-run.txt 2>&1 &)'; echo launched")))
 Start-Sleep -Seconds $settle
 
 # The burst belongs on the unit: gop-shot is a 20 MB copy per frame and the phase windows are a couple of seconds wide, so
