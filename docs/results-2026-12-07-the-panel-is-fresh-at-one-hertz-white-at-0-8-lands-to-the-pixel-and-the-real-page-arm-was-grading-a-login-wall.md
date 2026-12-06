@@ -95,3 +95,26 @@ second, and `logs/ul141queue-runner-err.log` says how: `& $script @args_` binds 
 `-Tag ul141` landed in the callee's first parameter and the thermal feed was asked for `SshPort=ul141`. The queue is
 now `logs/ul141queue2.ps1`, which hands each leg to `pwsh -File` so the switches are parsed as written, and started at
 00:03 with leg B dropped for the reason in section 4. `open rows now` at the end of that log is the count to read.
+
+## 6. Two things the daily queue added while this file was being written
+
+The alpha question now has the tree's own instrument on it, not just a hand measurement. `daily-checks.ps1 -Ramp` graded
+twelve shots of the page's own alpha ramp and every step landed where arithmetic puts it
+(`logs/ul141queue2-A.log`, 00:07:50):
+
+    background box 95, full white 255, so coverage is read on a span of 160 levels
+    alpha 0.2  panel 0.20  rgb (123.0, 123.0, 136.0)  +0.00
+    alpha 0.8  panel 0.80  rgb (222.0, 222.0, 225.0)  -0.00
+    verdict: PASS - the panel shows the coverage the page asked for (worst 0.00, exponent 1.00)
+
+So the 207 measured over the video in section 2 is not a coincidence of one frame: on this boot alpha 0.2/0.4/0.6/0.8
+come back at 0.20/0.40/0.60/0.80 with a worst error of nothing, exponent 1.00, no gamma of the blend. Whatever the owner
+is seeing on bilibili, it is not the panel losing alpha.
+
+The other item is a warning about a table row. `daily-checks.ps1 -FlipAB` is not an independent instrument: each arm is
+`control-on-panel-check.ps1 -Fullscreen -FlipLossless <1|0>` (daily-checks.ps1:545-552), so the flip A/B inherits the
+real-page arm, and the real-page arm is the one section 4 disqualifies. The flipped arm this round printed
+`FAIL flips=37148 cursor-copies=0` with the counters alive and 0 copies - the flip path served every '&BGA' plane-0
+swap - so what that row can honestly say today is that the flipped stage is counting flips and the page under it was a
+login plate. Filling it needs the staged bars (`pulse-controls-check.ps1`, `overlay-controls-check.ps1`, which share
+`glass-arm.ps1`) under both values of `machdep.native_gop_flip_lossless`; neither staged tool carries the flip arm yet.
