@@ -9,6 +9,9 @@ $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 function Str($b) { ($b | ForEach-Object { "$_" }) -join ' ' }
 function Board($c) { Str (& ssh -n -p $SshPort -i $Key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "root@$Board" $c 2>&1) }
+# The device list and the verdict come back one line each, so this call keeps the breaks: the
+# space-joining Board turned every run into "verdict: unreadable" with devices = [].
+function BoardRaw($c) { (& ssh -n -p $SshPort -i $Key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "root@$Board" $c 2>&1) }
 $BIN = '/Users/Shared/piano-metal-devices'
 if ((Board "test -x $BIN && echo yes") -notmatch 'yes') {
   # Stage it the way the axis page is staged: the reader is built on the Mac, its bytes are recorded in
@@ -19,7 +22,7 @@ if ((Board "test -x $BIN && echo yes") -notmatch 'yes') {
   Board ("chmod 755 " + $BIN) | Out-Null
 }
 if ((Board "test -x $BIN && echo yes") -notmatch 'yes') { Write-Output 'gpu devices: REFUSE - the tool is still not executable on the board after staging'; exit 3 }
-$out = Board "launchctl asuser 501 $BIN"
+$out = BoardRaw "launchctl asuser 501 $BIN"
 $rc = $LASTEXITCODE
 $lines = @($out -split "`r?`n" | Where-Object { $_.Trim() })
 $verdict = ($lines | Where-Object { $_ -match '^verdict:' } | Select-Object -First 1)

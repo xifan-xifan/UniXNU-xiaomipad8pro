@@ -16,4 +16,8 @@ if (-not $cop.Contains($write)) { throw 'the board leg no longer writes its log 
 if ($dc.Contains('& tooling' + [char]10 + 'ative')) { throw 'a leg is invoked through a path split across two lines' }
 $split = @(Get-ChildItem tooling\native -Filter *.ps1 | Where-Object { [regex]::IsMatch([IO.File]::ReadAllText($_.FullName), '(?m)^ *& tooling\r?$') })
 if ($split.Count) { throw ('invocation split across lines in ' + (($split | ForEach-Object { $_.Name }) -join ', ')) }
+
+$gpu = [IO.File]::ReadAllText('tooling\native\gpu-device-probe.ps1')
+if ($gpu -notmatch 'function BoardRaw') { throw 'the device probe has no line-preserving call, so its own output is one line' }
+if (-not $gpu.Contains([char]36 + 'out = BoardRaw ')) { throw 'the device probe joins the tool output with spaces again, which hides the verdict and the device list' }
 Write-Output 'leg paths: all checks passed'
