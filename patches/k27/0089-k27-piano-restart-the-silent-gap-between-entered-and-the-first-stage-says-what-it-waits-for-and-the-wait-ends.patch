@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: UniXNU-piano
+Date: Sat, 6 Dec 2026 16:20:00 +0800
+Subject: [PATCH] k27: piano-restart: the silent gap between "entered" and the first stage says what it waits for, and the wait ends
+
+With 0088 on the board (`ul138-restartlock`, 15:29:11) the restart of a `shutdown -r +1` finally got past its own arm: the console carries
+`piano-restart-word: the restart begun at 90970 ms ... carries normal (0)` and `piano-restart-failover: armed for the machdep.piano_restart_started
+restart: ... at 210 s`, and this boot has no `lock_mtx.c:184` and no nested panic anywhere. What it also has is silence: after the arm line there is
+no `piano-halt: begin`, and `syncing disks...` never appears, so the restart never reached the first named stage of `reboot_kernel` -
+`notify process exit` - and ssh came back only 210 s later, at the deadline 0082's held watchdog guards.
+
+Between the arm and that first stage there are exactly two ways to stop without printing anything:
+
+- `if (!OSCompareAndSwap(0, 1, &system_inshutdown)) { ... return EBUSY; }`. A second restart in the same boot is refused here, and 0084's own
+  log shows three restart routes arriving one after another, so this return is not hypothetical. It now says so.
+- `while (vm_swapfile_create_thread_running || vm_swapfile_gc_thread_running) { assert_wait(..., THREAD_UNINT); ... thread_block(...); }`.
+  An uninterruptible wait with no deadline, no pet and no word, on threads the restarting CPU does not own. `piano_watchdog_ping_stage` is
+  reached only from `piano_reboot_stage` and `piano_reboot_stage_begin`, so a board stopped here can never pet, which is exactly the
+  `watchdog pings frozen` line the failover printed seconds later.
+
+The wait now runs as ten one-second `msleep` rounds - the same budget `proc_shutdown` spends per round - pets the watchdog each round, prints
+the two counters when it starts and again when it gives up, and then lets the restart go on without the swap threads. A swapfile that outlives
+the restart is a leaked file; a board that never restarts is not a machine. The stage name `stop swapfile work` puts a witness line in front of
+the wait, so the next stall says which side of it the board is on.
+
+Kernel kernel-k273-0089-s0001-native.macho (docs/halt.md, docs/results-2026-12-06-the-arm-finally-prints-and-the-restart-still-stops-before-its-halt-stage.md)
+---
+--- a/bsd/kern/kern_shutdown.c
++++ b/bsd/kern/kern_shutdown.c
+@@ -225,23 +225,48 @@
+ 		if ((howto & RB_QUICK) == RB_QUICK) {
+ 			goto force_reboot;
+ 		}
++		/* k27 0089: 0084 made every way out of the arm say itself; this is the other silent way out of
++		 * reboot_kernel, and the only one that leaves the console with an entered line and nothing after it.
++		 * A second restart in the same boot is refused here, and until now it was refused without a word. */
++		printf("piano-restart: a restart already owns the shutdown (system_inshutdown) and RB_QUICK is not set: this reboot(2) is ignored\n");
+ 		return EBUSY;
+ 	}
++
++	/* k27 0089: the restart of 2026-12-06 15:29 printed "reboot_kernel entered", armed the clock, and
++	 * then said nothing at all. The first named stage of this function is "notify process exit" below, and
++	 * everything between those two lines was silent. The wait in this loop is THREAD_UNINT with no deadline
++	 * and no pet, so a swapfile create or gc thread that never finishes parks the restarting CPU here: 0082's
++	 * watchdog sees no stage advance, and the board survives only on the 32 s bite. Name the wait, pet while
++	 * waiting, and let it end. */
++	piano_reboot_stage_begin("stop swapfile work");
+ 
+ 	lck_mtx_lock(&vm_swap_data_lock);
+ 
+ 	/* Turn OFF future swapfile reclaimation / compaction etc.*/
+ 	compressor_store_stop_compaction = TRUE;
+ 
+-	/* wait for any current swapfile work to end */
+-	while (vm_swapfile_create_thread_running || vm_swapfile_gc_thread_running) {
+-		assert_wait((event_t)&compressor_store_stop_compaction, THREAD_UNINT);
+-
+-		lck_mtx_unlock(&vm_swap_data_lock);
+-
+-		thread_block(THREAD_CONTINUE_NULL);
+-
+-		lck_mtx_lock(&vm_swap_data_lock);
++	/* wait for any current swapfile work to end, but not forever: ten one-second rounds is the longest wait
++	 * this file already spends anywhere else, and a restart that outruns the swap threads is still a restart. */
++	{
++		int rounds = 0;
++		struct timespec swap_ts;
++
++		while (vm_swapfile_create_thread_running || vm_swapfile_gc_thread_running) {
++			if (rounds == 0) {
++				printf("piano-restart: waiting for swapfile work to end: create %d, gc %d\n",
++				    vm_swapfile_create_thread_running, vm_swapfile_gc_thread_running);
++			}
++			if (++rounds > 10) {
++				printf("piano-restart: swapfile work is still here after 10 s (create %d, gc %d): the restart goes on without it\n",
++				    vm_swapfile_create_thread_running, vm_swapfile_gc_thread_running);
++				break;
++			}
++			swap_ts.tv_sec = 1;
++			swap_ts.tv_nsec = 0;
++			piano_watchdog_ping_stage();      /* k27 0082: waiting on the swap threads; each round pets again */
++			(void) msleep((event_t)&compressor_store_stop_compaction, &vm_swap_data_lock, PWAIT,
++			    "pianoswapwait", &swap_ts);
++		}
+ 	}
+ 
+ 	lck_mtx_unlock(&vm_swap_data_lock);
+
