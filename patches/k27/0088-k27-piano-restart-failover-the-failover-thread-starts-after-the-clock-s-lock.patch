@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: UniXNU-piano <unixnu@example.invalid>
+Date: Sat, 06 Dec 2026 15:05:00 +0800
+Subject: [PATCH] k27 0088-k27-piano-restart-failover-the-failover-thread-starts-after-the-clock-s-lock
+
+k27: piano-restart-failover: the failover thread is started after the clock's lock is dropped
+
+The restart of 2026-12-06 14:20:47 printed `piano-restart: reboot_kernel entered, howto 0` and then
+`Attempt to take mutex 0xfffffff4eda18798 with preemption disabled (1) @lock_mtx.c:184` with four empty
+`Nested panic string:` markers, and the tablet went on living: its kext timers printed for another twenty
+minutes, sshd was never spawned again, and the console `reset` verb had nobody to answer it. The panic is
+this function's own doing. `piano_restart_failover_arm` claims the clock under `piano_failover_lock`, a
+simple lock, and started the failover thread inside it: `kernel_thread_start` allocates a thread, and an
+allocation takes a mutex, which is the call a simple lock forbids. The zone's fast path does not take one,
+which is why most restarts get through and some panic, and why the same line has been read as "a restart
+that stops" rather than as a restart that panics on its own backstop.
+
+So the clock is claimed and the lock is dropped first, and the thread is started with no lock held. The
+order keeps 0079's one-clock-per-boot rule: the claim is inside the lock, so a second caller still answers
+with 0084's `found the clock already started` line while this thread is being made, and the `no thread`
+branch still hands the clock back. Nothing else in the function moves.
+
+Two things this does not do, both recorded rather than assumed. It does not close the window where a panic
+between `reboot_kernel` and `PEHaltRestart` sees `piano_restart_started` clear, so 0087's panic-reset does
+not cover that window: the mark is taken on the platform entry, and moving it earlier would also move
+0078's decision to carry the restart reason to normal. And it does not make a watchdog bite trustworthy on
+this unit, which has still never been measured biting; the arm's watchdog hold stays as 0082 left it.
+---
+diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -1284,10 +1284,16 @@ piano_restart_failover_arm(const char *who)
+ 	piano_restart_failover_begun = now;
+ 	piano_restart_failover_who = (who != NULL) ? who : "unknown";
+ 	piano_restart_failover_at = now + (uint64_t)piano_restart_failover_secs * NSEC_PER_SEC;
++	/* k27 0088: the clock is claimed here, so a second caller answers with 0084 s "already started" line while this
++	 * thread is still being made. The lock goes down before kernel_thread_start, because that call allocates a thread
++	 * and so takes a mutex, and a simple lock runs with preemption disabled: the restart of 2026-12-06 14:20:47 died on
++	 * "Attempt to take mutex 0xfffffff4eda18798 with preemption disabled (1) @lock_mtx.c:184" a few instructions after
++	 * reboot_kernel printed its own line, which is a panic inside the restart - the tablet stayed alive with its kext
++	 * timers running, no user space, no restart and no holder of the watchdog, and nothing on the host could reach it. */
++	simple_unlock(&piano_failover_lock);
+ 	thread_t thread;
+ 	const kern_return_t kr = kernel_thread_start(piano_restart_failover_thread,
+ 	    (void *)(uintptr_t)piano_restart_failover_at, &thread);
+-	simple_unlock(&piano_failover_lock);
+ 	if (kr == KERN_SUCCESS) {
+ 		printf("piano-restart-failover: armed for the %s restart: the tablet resets on its own if it is still here at %llu s\n",
+ 		    piano_restart_failover_who, piano_restart_failover_at / NSEC_PER_SEC);
