@@ -142,6 +142,12 @@ $door = (Str (& $F -s $ID getvar slot-retry-count:a 2>&1)) -replace ' Finished.*
 L ('door: ' + $door)
 if ($door -match 'slot-retry-count:a:\s*0(\s|$)') { L ('the budget is spent, opening the door: ' + (Str (& $F -s $ID --set-active=a 2>&1))) }
 L 'phase 4: first boot on the new ESP, console captured'
+# A resident capture holds the CDC ports and lets go only while logs\usb-console\.busy ages, and on 2026-12-08 it kept
+# COM5 across a whole first boot: the round's own capture opened, wrote 0 bytes, and ul164's first boot has no console
+# at all - no 0066 append line, no piano-rtc line, nothing to grade. A round that is about to capture takes the port by
+# stopping the resident (tooling/native/chain-ul106.ps1 does the same) and puts it back when it is through.
+foreach ($old in @(& Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -EA SilentlyContinue | Where-Object { $_.CommandLine -match 'capture-com\.ps1' -and $_.CommandLine -match '-Resident' })) { Stop-Process -Id $old.ProcessId -Force -EA SilentlyContinue }
+Start-Sleep 2
 Start-Process 'C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','tooling\native\capture-com.ps1','-OutFile',"logs\usb-console\$Tag-first-com.log",'-Seconds','420' -WindowStyle Hidden | Out-Null
 Start-Sleep 3
 & $F -s $ID reboot 2>&1 | Out-Null
@@ -176,6 +182,8 @@ $shot = (Board 'cd /Users/Shared && rm -f q.png && caffeinate -u -t 8 >/dev/null
     }
     if ($shot -match 'q.png') { L ('shot: ' + $shot) } else { L ('shot SHOT-SKIPPED (the scanout kept changing): ' + $shot) }
 }
+# the telemetry the chain expects between rounds: put the resident capture back
+$null = Start-Process 'C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','tooling\native\capture-com.ps1','-Resident','-Supervised','-ExcludePorts','COM6','COM7' -WindowStyle Hidden
 L 'done'
 
 exit 0
