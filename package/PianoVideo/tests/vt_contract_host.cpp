@@ -217,16 +217,17 @@ static void hevcContractTests() {
     hevcfixture::Fixture highframe(depth,true,1920,1080,123);
     codec::Config sixty;CHECK(codec::parseHevc(highframe.hvcc.data(),uint32_t(highframe.hvcc.size()),sixty));
     CHECK(!codec::nativeAdmitted(sixty));
-    codec::hevcLevelOverride()=123;
-    CHECK(codec::nativeAdmitted(sixty));
+    // Upstream's lever for that stream is the wide reservation: its HEVC cap is level 153 (183 with the 6.1
+    // opt-in), and it moves the level question alone - the geometry gate does not move with it.
+    CHECK(codec::nativeAdmitted(sixty,true));
+    CHECK(codec::hevcMaxLevel(false)==codec::kHevcMaxLevel&&codec::hevcMaxLevel(true)==session::kWideHevcLevel&&codec::hevcMaxLevel(true,true)==session::kWideHevcLevelMax);
     std::vector<uint8_t> ext60;appendAtom(ext60,cc("hvcC"),highframe.hvcc.data(),uint32_t(highframe.hvcc.size()));
     ImageDescription d60;d60.codec=cc("hvc1");d60.width=1920;d60.height=1080;d60.extensions=ext60.data();d60.extensionsSize=uint32_t(ext60.size());
-    CHECK(vtcontract::format(d60,&report,&parsed)&&!strcmp(report.decision,"accept"));
+    CHECK(!vtcontract::format(d60,&report,&parsed)&&report.declinedEnvelope);
     hevcfixture::Fixture stillwide(depth,true,3840,2160,120);
     std::vector<uint8_t> ext4k;appendAtom(ext4k,cc("hvcC"),stillwide.hvcc.data(),uint32_t(stillwide.hvcc.size()));
     ImageDescription d4k;d4k.codec=cc("hvc1");d4k.width=3840;d4k.height=2160;d4k.extensions=ext4k.data();d4k.extensionsSize=uint32_t(ext4k.size());
-    CHECK(!vtcontract::format(d4k,&report,&parsed)&&!strcmp(report.decision,"hevc-native-envelope"));
-    codec::hevcLevelOverride()=0;
+    CHECK(!vtcontract::format(d4k,&report,&parsed)&&report.declinedEnvelope);
     CHECK(!codec::nativeAdmitted(sixty));
   }
 }
