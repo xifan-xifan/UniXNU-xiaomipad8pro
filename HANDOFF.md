@@ -1,3 +1,25 @@
+## 2026-12-07 18:1x why ul155-158 produced no image, the words that had no owner, and the lanes read commit by commit
+
+- The KC has not been rebuilt since ul141 because `build-native-piano-dwc3.sh` died in its extra-vtable mini link and the
+  wrapper reported `build exit=0`: the real error was `com.unixnu.driver.PianoDwc3: unresolved symbol _piano_spmi_words`.
+  The descriptor already names PianoA830 as a library, the kext list already links PianoA830 first and the import check already
+  carries `--library-prefix _piano_spmi_words`; only the definition was missing. PianoSpmi.h says the board kernel owns it (k27
+  0097, past this tree), docs/spmi-lock.md says PianoA830 owns it, and nothing defined it. `93bb181d` gives PianoA830 the words
+  beside the SCM/rail/MM-vote words it already owns; `07dfc7b3` repins the eight `args-governed-defaults` rows the block moved
+  (`check-args-defaults.py`: 222 checked, 0 failed, run with PYTHONUTF8=1 on Windows). ul161 rebuilds the collection on the
+  kernel we can link today (k273 0089).
+- The standalone root (`K27_BUILD_ROOT`) is not usable here: `K27_SOURCE_REPO=$HOME/Codex/xnu-src` is 21 MB, not a clone, so
+  staging dies at `patches/k27/0058` on pinned XNU. The relink route (clone the 4.7 GB tree, apply past 0066) dies at
+  `patches/k27/0067` on `bsd/kern/ubc_subr.c:106`. Both stay open; the halt trail and the masked-attach armcpu row therefore
+  stay out of the collection, exactly as the fallbacks in `a63fd8de` already assumed.
+- Upstream read went commit by commit for all 32 pins (`docs/results-2026-12-07-the-pinned-lanes-commit-by-commit-...`):
+  ArmCpu's 17 commits are already `patches/armcpu/0003-0008`, the solid-state identity is `58669342`, SAE is ours, the LE event
+  mask is `67980b14`. Taken: ShengNovatekTouch `988239b0` as `f47ed48c` (the reference waits eight clear frames and never stalls
+  under its own 1/8 rate), host suite green including the two new checks.
+- Next: watch ul161 to a linked collection, then `build-k273-esp.py --base out/persistent/ul141-gpuview.json` (the Mac has no
+  `installed.json`, pass `--base` explicitly) with the ul161 KC, scp to `out\persistent\`, `esp-write-round.ps1`, then the rows
+  still open from ul141: `machdep.piano_gpu_boost` above level 2 with `boost #N:` and rising submits, the touch-flip/axis suite,
+  and the switch chain (`firmware/selector` parity, `tooling/openarmboot/spec-check.py`).
 ## 2026-12-07 evening upstream v0.2.2, the five imports, and the ul157 collection that has to carry both
 
 - Merged `upstream/main` = tag `v0.2.2` (`f51637c9`, 44 commits, 81 files) as `665d0b13`; no conflicts, and the six
