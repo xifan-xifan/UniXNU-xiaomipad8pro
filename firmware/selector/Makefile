@@ -36,6 +36,19 @@ test: $(OUT)/test-bootflag $(OUT)/selector.bin
 	$(OUT)/test-bootflag
 	LLVM="$(LLVM)" python3 -I test/test-selector-bin.py $(OUT)/selector.o $(OUT)/selector.bin
 
+# The published OpenArmBoot v1.0 codec against our own: the same wire contract, checked
+# (docs/upstream-openarmboot-2026-12-07.md). The pin is a fetched checkout
+# (python3 scripts/fetch-pins.py --only openarmboot), so this is its own target and never part of test:
+# building the selector must not need the network.
+OA_ROOT ?= ../../unixnu-research/openarmboot
+
+$(OUT)/test-openarmboot-parity: test/test-openarmboot-parity.c bootflag.h | $(OUT)
+	@test -f "$(OA_ROOT)/include/openarmboot/bootflag.h" || { echo "no $(OA_ROOT)/include/openarmboot/bootflag.h: python3 scripts/fetch-pins.py --only openarmboot" >&2; exit 1; }
+	$(HOSTCC) -std=c99 -Wall -Wextra -Werror $(HOSTCFLAGS) -I. -I"$(OA_ROOT)/include" $< -o $@
+
+parity: $(OUT)/test-openarmboot-parity
+	$(OUT)/test-openarmboot-parity
+
 clean:
 	rm -rf $(OUT)
-.PHONY: all test clean
+.PHONY: all test parity clean
