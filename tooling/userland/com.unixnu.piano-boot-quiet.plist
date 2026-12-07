@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- UniXNU-piano: piano-boot-quiet (docs/userland.md "Boot quiet policy"): the receipt-backed boot storm policy for the
+     system domain, applied on load. If UID 501's GUI domain is still absent it waits for the piano-slim-session Aqua
+     notification, applies the GUI policy, and exits, so it needs no KeepAlive.
+     Install as /Library/LaunchDaemons/com.unixnu.piano-boot-quiet.plist (root:wheel 644) with the helper at
+     /usr/local/libexec/piano-boot-quiet.sh (root:wheel 755): configs/userland.toml. One run a boot.
+     Receipts: /private/var/db/piano-userland/boot-quiet/. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.unixnu.piano-boot-quiet</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>/usr/local/libexec/piano-boot-quiet.sh</string>
+    <string>--boot</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>LaunchOnlyOnce</key><true/>
+</dict>
+</plist>
