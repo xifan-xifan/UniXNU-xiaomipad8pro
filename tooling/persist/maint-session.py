@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """The persistent-boot install on piano, step by step (docs/persistent-boot.md; plan option A1 of the local
 persistent-boot-plan.md, with the owner's 2026-11-11 06:42 rules).
 
@@ -752,8 +752,15 @@ class Session:
         self.state.update(values)
 
     def log(self, text):
-        print(text, flush=True)
-        with open(self.dir / 'session.log', 'a') as f:
+        # A device string decoded through the host's ANSI codepage arrives here carrying U+FFFD, and open()'s
+        # ANSI default cannot encode it: on a GBK host that ended a write round in the store preflight
+        # (2026-12-08, ul169b) with the tablet left in the bootloader and nothing written.
+        text = str(text).encode('utf-8', 'replace').decode('utf-8', 'replace')
+        try:
+            print(text, flush=True)
+        except UnicodeEncodeError:
+            print(text.encode('ascii', 'replace').decode('ascii'), flush=True)
+        with open(self.dir / 'session.log', 'a', encoding='utf-8', errors='replace') as f:
             f.write(time.strftime('%H:%M:%S ') + text + '\n')
 
     def need(self, condition, what):

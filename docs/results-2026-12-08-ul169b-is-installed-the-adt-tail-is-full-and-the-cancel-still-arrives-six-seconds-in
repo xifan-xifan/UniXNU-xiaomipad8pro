@@ -1,0 +1,62 @@
+# 2026-12-08 early - ul169b is installed, the ADT tail is full, and the cancel still arrives six seconds in
+
+## What is on the tablet now
+
+`ul169b-wifidelay.img` (sha256 `0eeb8e417ca38a034f20ca6f697c8e5695f16bc8cfa0452bbf66350162b8ca6e`, kernel unchanged at
+`717cac1b`, ADT `9b5d7aae` 17224 bytes) was written at 05:58 with `tooling/native/esp-write-round.ps1 -FromAbl -ViaFastboot`:
+erase esp, then the 260 MB span; `slot-retry-count:a` stayed 5 and `slot-successful:a` stayed yes through the write. The
+first boot reached the desktop, `live args: MATCH`, `sshd` answered on 2222, and the DPU snapshot read
+`snapshot 1 at 102250490 us: 254 loads, 0 stores; gate open`. `out/persistent/installed.json` says ul169b.
+
+## The ADT tail has no room left
+
+The `macos` set in `/chosen/piano-boot-args-macos` was 1002 bytes with `piano-wifi-native-boot=0` as its last argument.
+Adding ` piano-wifi-delay=90` grew it to 1022, and the kernel never read the new pair: no `waiting 90 s` (the ladder's own
+line at `PianoWifi.cpp:9292`) appeared on two boots, and the ladder started on its usual schedule. The visible line stops at
+1023 for other reasons, but the appended set is evidently read only to about 1000 bytes - which is also why
+`piano-wifi-native-boot=0`, which begins at 976, works. **A new boot argument on this install has to arrive with a
+`--drop-arg` that frees the same number of bytes.** `boot_args.py --show` is the cheap pre-check.
+
+## The join: further than before, then the same cancel
+
+With the profile file put back 50 s into a boot rather than present from the start, level 7 got two steps further than the
+`step 705` it had reached all morning, and died at the same place:
+
+    step 701 waiting for the join profile  [+5667 ms]  handed over after 2 ms
+    step 702 the network                   [+5670 ms]
+    step 704 the station's parameters      [+5676 ms]
+    step 705 the peer                      [+5898 ms]
+    step 706 the peer's map                [+5930 ms]
+    step 707 the peer's data set-up        [+5938 ms]
+    PianoWifiPowerLifecycleV1 request on serial 0: power 1, join 1, cycle 0
+    step 715: the teardown                 [+5961 ms]
+
+`machdep.piano_wifi_tx_stats` still reads `submitted=0 ... acked=0 not_acked=0`, `ends` still counts `noassoc 1`, en0 stays
+`inactive`: no authentication frame was ever handed to the radio. The request that ends it carries the join bit and is
+acknowledged as `PianoWifiPowerAckV2 SET19 on accepted`, which is airportd's own power set at interface enumeration -
+`piano-wifi-controls` documents that it does not set power (`docs/drivers/wifi-menu.md:729`), so the ON is not the daemon's.
+It arrives about six seconds after level 7 begins on every boot, whatever the wall clock or the login timing, so ordering
+the profile later does not dodge it. What has to change is the cancel itself at `PianoWifi.cpp:4686`, or the request has to
+stop reaching the driver while a ladder join is in flight.
+
+## Two host-side traps that cost thirty minutes
+
+`maint-session.py` wrote `session.log` with `open(..., 'a')`, so on this GBK host a device string that had decoded to
+U+FFFD raised `UnicodeEncodeError` inside the store preflight - with the tablet already left in the maintenance RAM image
+and nothing written. `Session.log` now re-encodes through UTF-8 with replacement and survives an unencodable print; verified
+by calling it with a U+FFFD line (30 bytes written, no raise). `tooling/persist/test-maint-fast-io.py` still cannot run here:
+its `setUpClass` shells out to the image builder (needs the build host).
+
+A hand-run `maint-session.py` is not the same command the round runs: it needs `PIANO_V110`, `PIANO_UNIT_PROFILE`,
+`PIANO_BACKUP_DIR`, `PIANO_CRITICAL_BACKUP`, `PIANO_PERSIST_OUT`, `PIANO_MAINT_HOST` and `PIANO_SERIAL` (the round sets all
+seven; `PIANO_MAINT_HOST` comes from `out/persistent/maint/prepared.json`, this unit's `10.80.216.86`). The stock Android set
+it insists on is now `retained/backups/android-set` (moved into the workspace, `stock-unit.json` intact), and the maintenance
+shell is telnet on port 2323 - its reboot-to-bootloader verb `piano-maint fastboot` answered `maintenance connection
+unavailable` on this image, while the board came back into fastboot on its own shortly after.
+
+## Not done, and one thing to watch
+
+No acceptance row: no pre-marker existed for this write (the round was started from ABL, so phase 1 was skipped), so the
+write-and-reboot read-back is still unproven; no cold-boot triple, no Android round. And the board rebooted itself about two
+minutes after the ul169b boot, once, with no command from us - `pon-history-v1` samples are in the ring dump for whoever
+reads the restart next.
