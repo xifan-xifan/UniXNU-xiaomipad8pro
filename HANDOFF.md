@@ -1,3 +1,23 @@
+## 2026-12-07 15:0x the touch rules the upstream author fixed on hardware, and a diagnostic our own sync had dropped
+
+- Touch, on the desk Mac only: `TouchMatrix.h` freezes the reference now only for a rise with a coupled neighbour, so one
+  drifting electrode cannot hold the reference still for the rest of the session; `TrackConfig::minOnsetNodes = 2` stops a
+  single-node spike from starting a contact. Both from upstream `ShengNovatekTouch a88c26d`/`988239b`, expressed in our own
+  tracker rather than by taking their file (UPSTREAM says our tracker is ours). `tests/touch_host.cpp` covers both new
+  rules and passes, as do `touch_mt_host`, `touch_native_host`, `stylus_hid_host` (2281) and `touch_irq_status_test`.
+  Nothing measured on the board: the complaint this is aimed at (touching fine at boot, then reporting nothing, or
+  reporting taps nobody made) needs the board's own `touch-flip`/`touch-axis` legs and a long-usage watch.
+- Found while doing it: `touch_host.cpp` has not compiled since the dp2 take `dda76f3a`, which reverted `Nt36532.h` and
+  `PianoTouch.cpp` but kept the test. The torn-frame breakdown (`TornEvidence`, `piano-touch-reread`, the bad-frame
+  counters) is restored and resolved against the current frame loop. That file is the gate of
+  `tooling/k27/build-native-piano-touch.sh`, so the PianoTouch kext build was one step from red and nobody saw it because
+  the collection build dies earlier, today on the Adreno830 pinned-kit fetch.
+- The wider question -- did a take-upstream merge eat any of our other fixes -- is answered for 2026-12-03 onward: 12 lines
+  in 8 files, all of them `k27 NNNN` comments renumbered by the restart-series renumbering. Method and the PianoTouch story
+  are in `docs/upstream-pins-2026-12-07.md`, which also holds the scan of all 32 pinned sources against upstream.
+- Still open on the build line: `ul153` died on the Adreno830 host-suite kit fetch (the pinned `AdrenoFirmware` checkout on
+  the desk Mac is at its pin now, so the fetch is the flaky part, not the state); the Adreno830 firmware `test_sha256` pair
+  needs the stock firmware directory the way `run-host-tests.py --pins` expects it.
 ## 2026-12-07 14:0x every pinned source measured against its upstream branch, and the per-user keybag answer taken
 
 - All 32 `unixnu.lock` sources compared with their upstream branch: 9 identical, 21 drifted, `Mu-Silicium` unmeasured (its

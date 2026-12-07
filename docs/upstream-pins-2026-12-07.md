@@ -38,7 +38,7 @@ tree, and the whole GPU-firmware side -- the parts of the line we build most oft
 | `DarwinBoot` | `8544957e..59fcf5d4` | 9 | queue: dynamic high-bank windows, relocated HOBs, and a payload disk outside the window. Our FD carries the pinned loader plus `firmware/patches/darwinboot/0001`; a window change there re-opens RAM qualification, so this is a deliberate, dated decision rather than a routine bump. |
 | `AdrenoMetal` | `c68f9a1d..bfb49d4e` | 243 | reference only. It is the m2v/compositor autotune series for the sheng boards' Metal path; our GPU line is `PianoA830`. Useful as an index of what the GPU authors believed worth fixing (submit/release stack depth, fence watcher QoS, compositor worker scheduling). |
 | `UniXNU-sheng` | `00ba9098..1dea4c65` | 861 | reference only -- the board layer of another device (CPU boost/ACV voting, TouchProbe, GpuPowerProbe, BootDiagExport). Read the power and thermal threads of it when we touch `PianoThermal`. |
-| `UniXNU` (core) | `d830d23b..f383c9fa` | measuring | the CLI, bootimg and profiles; upstream R16 (sheng-r16-*) moves its driver pins as a set, so any future bump should take the set rather than one source. |
+| `UniXNU` (core) | `d830d23b..f383c9fa` | 705 | the CLI, bootimg and profiles; upstream R16 (sheng-r16-*) moves its driver pins as a set, so any future bump should take the set rather than one source. |
 | `piano-unixnu` | `377ad539..d4f160c8` | 24 | community piano device repo, still not the same build system, and its newest commits (A830 from `UniXNU-Piano-Drivers`, NT36532 start without a fixed delay, eight CPUs on macOS, macOS 27.3 stage 1) describe a parallel route to the same target. Cross-check, do not merge. |
 | `Device-Binaries` | `a1501e0c..f878f991` | 9 | not applicable: macan, onyx, annibale, ginkgo, gts8p, lime. |
 | `Mu-Silicium` | `e51cd877..f00902f7` | unmeasured | drifted; the clone flaked twice from this host. Re-measure before the next EDK II rebuild. |
@@ -61,12 +61,35 @@ assertions (device handle -3 answers, -501 answers NotFound) -- `PASS: no servic
 assertions, wraps and unwraps keys, and gives every other selector the no-connection code`. On the board it has to be
 measured, not assumed: the widget plate and the authorization prompt are the two plates it should move.
 
+## A loss an earlier sync left behind, and the audit that found it
+
+The same afternoon's reading turned up a defect of our own. `15143ece` (2026-11-30, `input: say what a bad touch frame is made
+of and offer one more read`) added `TornEvidence`/`tornAgainst` to `Nt36532.h`, the second-read opt-in
+(`piano-touch-reread`) and the bad-frame counters to `PianoTouch.cpp`, and the checks for all of it to
+`tests/touch_host.cpp`. The v0.2.0-dp2 take (`dda76f3a`, "taking upstream package and tooling trees") reverted the first two
+files and kept the third, so since then `touch_host.cpp` has not compiled -- and that file is the gate
+`tooling/k27/build-native-piano-touch.sh` runs, so the PianoTouch kext build has been one step away from red without anyone
+seeing it, because the collection build dies earlier (today it dies on the Adreno830 kit fetch). It is restored here,
+resolved against the current frame loop (the packet-fields signature changed under it, and the frame-sequence code replaced
+the counter fields).
+
+To find the rest of that class of loss: for each of our own non-merge commits, take the code lines it added under
+`package/`, `tooling/`, `firmware/`, `scripts/`, `configs/` and `dts/`, require the line to be present at the merge's
+first parent (so later deliberate removals do not count) and absent at `HEAD`. Over the 443 commits since 2026-12-03 that
+leaves 12 lines in 8 files, and every one is a `k27 NNNN` comment renumbered by the restart-series renumbering -- the
+public-tree sync kept our code. The PianoTouch loss predates that window, which is exactly why the search has to run over
+all of our own commits and not the last few days.
+
 ## Queue, in the order that buys the most
 
 1. WiFi: `Ath12kWifi` SAE/TKIP plus `ShengUfs` multi-UPL contiguity as one change, since the DMA window exists for the WiFi
    driver and neither half is useful alone.
-2. Touch: the reference-gating and 2-node-onset rules in `TouchMatrix.h`/`TouchTrack.h`, which needs synthetic-frame tests
-   in `package/PianoTouch/tests/` before the board leg.
+2. Touch: taken the same day. `TouchMatrix.h` now stops the reference only for a rise with a coupled neighbour (a lone hot
+   electrode can no longer freeze it), and `TrackConfig::minOnsetNodes = 2` keeps a single-node spike from starting a
+   contact. `tests/touch_host.cpp` gained both cases (a lone electrode the reference catches up with, a strong one-node
+   point that never becomes a contact) and passes on the desk Mac; the board leg -- the panel that worked and then stopped
+   reporting -- is still open, and `touch-flip`/`touch-axis`/`touch-axis-lr` in `board-window-suite.ps1` are the legs that
+   catch a regression here.
 3. Display: re-read the `GopFramebuffer` snapshot-lock/teardown pair against our drag-time flicker.
 4. Guard: the `uefi-sheng` guard behaviour and watchdog handoff, together with the pre-OS rollback entry that the
    OpenArmBoot queue already ranks first.
