@@ -725,3 +725,21 @@ keys, and what does one of our boots count for unnests.
 - Translator 10,194 behind, adapter 243 behind: the Metal rebase is the biggest unclaimed upstream value, and it is the lane the
   composition/alpha and first-draw stutter live in.
 - Board telemetry correction: `lvl=2 mhz=222 ... cap_mhz=1050 why=demand want=2 skin_ok=1` - demand ladder, not skin band.
+
+
+## 2026-12-08 02:40 ul165-rtcline is on the tablet; the clip fix; the upstream merge (results file: docs/results-2026-12-08-boot-line-clip-rtc-cell-and-the-upstream-merge.md)
+
+- On the tablet: `ul165-rtcline.img` (`5728a4b2436fa074`), written 02:16 in one unattended round (no key press).
+  Data marker read back identical, slot a successful, `live args: MATCH`. `out/persistent/installed.json` is still
+  stale (it names `ul141-gpuview.img`); the installed set is what `esp-write-round.ps1` logged, not that file.
+- Clock: `piano-rtc=1` reaches the kernel now (the clip fix), but the calendar still starts 12.52 days early because
+  the PMIC SDAM offset cell is stale and PianoPower - the only thing that rewrites it - is not installed on this unit.
+  The remaining unknown is the RTC `count`; see the results file for the three ways to get it.
+- Fixed and pushed (`4e5d048a`): the arguments read through `kern.bootargs` now take the head of the ADT tail, so a
+  longer entry line no longer pushes `piano-usb-shell` out of k27 0066's 1023-byte clip. The y12u replay test that
+  used to assert the refusal now asserts visibility.
+- Merged upstream `db68336a` (`bc1bb7e2`, branch `codex/merge-upstream-1208` until the host jobs pass): slot-role
+  display series + the dual-HEVC revert. `check-args-defaults.py`, `test-boot-args-length.py`,
+  `test_gop_cursor_path.py`, `test_gop_initial_start.py`, `test-daily-args-gate.py`, `test-boot-quiet.py` pass on the
+  mac; `scripts/ci/self-tests.py` is running (`logs/selftests-1208.log`). The merged tree is not on the tablet yet -
+  the next ESP has to be built from it before any display claim is made.
