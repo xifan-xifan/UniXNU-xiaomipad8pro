@@ -8,17 +8,33 @@ param([Parameter(Mandatory=$true)][string]$ESP,[Parameter(Mandatory=$true)][stri
       [string]$Board='192.168.31.98',[string[]]$Diag=@('dpu-snapshot','shot'),[switch]$FromAbl,[switch]$AllowTouchFlip,[switch]$AllowCarrier,[switch]$ViaFastboot)
 . (Join-Path $PSScriptRoot 'board-up.ps1')
 Set-Location (Join-Path $PSScriptRoot '..\..')
+$script:Addr = $Board
+$script:AddrResolved = $false
 $LOG = "logs\$Tag-flash.log"
 function L([string]$m) { Add-Content -Path $LOG -Value ((Get-Date -Format 'HH:mm:ss') + ' | ' + $m) }
 $F = "out\pt33\platform-tools\fastboot.exe"; $ID = '7ccdd855'; $KEY = 'retained\backups\usb-dev-key\dev2'
 function Str($b) { ($b | ForEach-Object { "$_" }) -join ' ' }
-function Board($c) { Str (& ssh -n -p 2222 -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "root@$Board" $c 2>&1) }
+function Board($c) { Str (& ssh -n -p 2222 -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 ('root@' + $script:Addr) $c 2>&1) }
+# The address is looked up again while waiting, and not from the network: this unit has no Wi-Fi join until airportd issues a
+# SET20 (docs/drivers/wifi-toggle-rejoin.md), and the USB gadget's link-local address is chosen afresh every boot, so the one
+# address a round was started with is usually the wrong one after a flash. The root pipe answers whatever the network state is,
+# so it is what says where en1 is now (tooling/native/board-address.ps1). Measured on 2026-12-08: ul163 was written at 23:06
+# and booted into a working desktop, and the round still said FAIL-4 because 192.168.31.98 had no lease to answer with.
+function Usb-Addr {
+  $a = (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'board-address.ps1') -Address 2>&1)
+  (($a | ForEach-Object { "$_" }) | Where-Object { $_ -match '^\s*\d+\.\d+\.\d+\.\d+\s*$' } | Select-Object -First 1)
+}
+function Try-Usb-Addr {
+  $a = (Usb-Addr)
+  if ($a -and $a.Trim() -ne $script:Addr) { $script:Addr = $a.Trim(); L ('address now: ' + $script:Addr) }
+}
 function Fb() { (Str (& $F devices 2>&1)) -match $ID }
 function Wait-Board([int]$lim) { $e = (Get-Date).AddSeconds($lim); $n = 0; while ((Get-Date) -lt $e) {
   # A silent ssh failure used to look exactly like a slow board: the round sat here for the whole budget and then said
   # only FAIL-1 board not reachable. Say what the board actually answered, every minute.
   $r = Board $script:UpMarkerAsk
   if ($r -match $script:UpPattern) { return $true }
+  if ((-not $script:AddrResolved) -or (($n % 3) -eq 2)) { Try-Usb-Addr; $script:AddrResolved = $true }
   if (($n % 6) -eq 0) { L ('wait-board: ' + $n + ' tries, the board said: ' + (($r -join ' ') -replace '[ ]+', ' ')) }
   $n++; Start-Sleep 10
  }; return $false }
