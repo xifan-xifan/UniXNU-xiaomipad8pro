@@ -997,6 +997,15 @@ class Session:
             def log_message(self, *args):
                 pass
 
+        # allow_reuse_address lets a second bind of this address succeed on Windows while a stale listener still owns
+        # it, and the tablet then fetches from that other server: the session sat on a wget that would never answer
+        # (2026-12-07 22:57, against an `http.server --bind 10.80.216.85 8000` left running since 06:31). Say so now.
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.settimeout(0.4)
+            if probe.connect_ex((self.host_ip(), self.a.http_port)) == 0:
+                raise Stop(f'something already answers on {self.host_ip()}:{self.a.http_port} - a stale host helper owns '
+                           f'the USB-link address, and a fetch would go to it instead of this session. Stop it '
+                           f'(Get-NetTCPConnection -LocalPort {self.a.http_port} -State Listen) or pass --http-port.')
         self.http = http.server.ThreadingHTTPServer((self.host_ip(), self.a.http_port), Handler)
         threading.Thread(target=self.http.serve_forever, daemon=True).start()
 

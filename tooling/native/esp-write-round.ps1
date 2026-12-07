@@ -101,7 +101,14 @@ $env:PIANO_BACKUP_DIR = "$R\retained\backups"
 # this machine, not under the reference machine's ~/Downloads path that common.BACKUP defaults to.
 if (-not $env:PIANO_CRITICAL_BACKUP) { $env:PIANO_CRITICAL_BACKUP = "$R\retained\backups" }
 $env:PIANO_PERSIST_OUT = "$R\out\persistent"
-$env:PIANO_MAINT_HOST = '192.168.88.2'
+# The maintenance image answers on this unit's own /30, not on the reference unit's 192.168.88.2: prepared.json beside the
+# prepared image says which device address the rewritten initramfs baked in (docs/persistent-boot.md, the per-unit table).
+if (-not $env:PIANO_MAINT_HOST) {
+  $MJ = 'out\persistent\maint\prepared.json'
+  if (Test-Path $MJ) { $env:PIANO_MAINT_HOST = (Get-Content $MJ -Raw | ConvertFrom-Json).identity.device_ip }
+}
+if (-not $env:PIANO_MAINT_HOST) { $env:PIANO_MAINT_HOST = '192.168.88.2' }
+L ('maint host ' + $env:PIANO_MAINT_HOST)
 $env:PIANO_SERIAL = $ID
 $MS = @("tooling\persist\maint-session.py", "--new-backup", "maint-boot", "map", "backup", "esp-final", "check", "maint-exit", "--esp", $ESP, "--esp-final", $ESP)
 if ($Session) { $MS = @("--session", $Session) + $MS }
