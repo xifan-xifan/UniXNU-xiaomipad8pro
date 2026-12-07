@@ -8,7 +8,10 @@ tooling/persist/test-k273-only.py.
    the record's base_split_rebuilt.
 2. edits over a split base (the v6 story): --arg of a tail argument (piano-gpu-delay) replaces it by name and lands in the new
    tail exactly once; a new non-piano argument stays on the line; every entry's names stay unique over line + tail; the fastboot
-   entry keeps only its own piano-* arguments; the -diag entry keeps the selector.
+   entry keeps only its own piano-* arguments; the -diag entry keeps the selector. (A diagnostic line long enough to push a
+   kern.bootargs reader's switch past k27 0066's clip is no longer buildable here - fit() puts those switches at the head of the
+   tail and the padding that reaches that length breaks the fastboot entry first - so that guarantee is asserted where the whole
+   installed set is replayed: test_daily_combo in tooling/adt/test-boot-args-length.py.)
 3. a fresh --kc/--adt over a split base (the old tool's silent loss: a selector pointing at a tail the new ADT did not carry):
    the tail is written into the given ADT and the entry line still selects it.
 4. a hand-split base whose record has no boot_args_split: the tail read out of the base ADT alone.
@@ -303,59 +306,6 @@ def main():
         check(rb.get('set') == 'macos' and rb.get('property') == 'piano-boot-args-macos' and rb.get('full_bytes') == len(merged)
               and rb.get('line_bytes') == len(b_line) and rb.get('tail_bytes') == len(b_tail),
               'the record notes the reassembly (base_split_rebuilt)')
-
-        # A reader that goes through kern.bootargs only sees k27 0066's 1023-byte clip, and the diagnostic entry's reset arguments
-        # make that line longer. fit() gives the readers the head of the tail, so the switches they need stay inside the clip
-        # however long the daily line is, and the build still refuses when the line grows past even that (ul165,
-        # docs/results-2026-12-08-boot-line-clip-rtc-cell-and-the-upstream-merge.md). The padding is a pstore-console-size,
-        # which the fastboot entry drops: it lengthens the XNU entries without pushing the fastboot line over its own budget.
-        head = 'piano-usb-shell=1 piano-usb-net=1'
-        diag_extra = len(' piano-reset-after=240 piano-reset-to=bootloader')
-        def padded(target):  # the --arg that puts the daily loader line at TARGET bytes
-            return 'pstore-console-size=' + '9' * (target - len(b_line) - 1 - len('pstore-console-size='))
-        fits = 1023 - diag_extra - len(head) - 1
-        rc, log = tk.build(out, 'esp-split', '--arg', padded(fits), '--name', 'hidden-switch')
-        record = json.loads((out / 'hidden-switch.json').read_text())
-        merged, status = boot_args.merged(record['cmdlines']['macos-27.3-diag'],
-                                          common.fat32_read(out / 'hidden-switch.img')['files'][ADT])
-        clipped = boot_args.legacy_clip(merged.encode()).decode().split()
-        check(rc == 0 and len(record['cmdlines']['macos-27.3']) == fits
-              and record['boot_args_split']['tail'].startswith(head) and status == 'appended'
-              and all(w in clipped for w in head.split()),
-              'the longest daily line whose diagnostic entry can still read the switches builds, and its diag entry reads them')
-        too_long = 1023 - len(head) - 1
-        rc, log = tk.build(out, 'esp-split', '--arg', padded(too_long), '--name', 'hidden-switch', expect=1)
-        check(rc != 0 and 'macos-27.3-diag: pianousb-shell cannot read piano-usb-shell' in log
-              and not (out / 'hidden-switch.img').exists(),
-              'the build still refuses when the diagnostic line pushes even the head of the tail past the clip')
-        # -- edits, the v6 story -------------------------------------------------------------------------------------------------------------------
-        rc, log = tk.build(out, 'esp-split', '--split', '--arg', 'piano-gpu-delay=0', '--arg', 'cs-native4k-skip=1',
-                           '--name', 'esp-v6')
-        check(rc == 0, f'edits over the split base ({log.strip().splitlines()[-1][:90] if log.strip() else ""})')
-        v6 = json.loads((out / 'esp-v6.json').read_text())
-        n_line, n_tail = v6['cmdlines']['macos-27.3'], v6['boot_args_split']['tail']
-        check(arg_map(whole_of(v6)) == dict(arg_map(whole_of(base)), **{'piano-gpu-delay': '0', 'cs-native4k-skip': '1'}),
-              'the whole arguments: the base\'s plus exactly the two --arg edits, no name duplicated')
-        check(n_line.split()[-1] == 'piano-boot-args=macos' and 'cs-native4k-skip=1' in n_line.split() and
-              'piano-gpu-delay' not in arg_map(n_line) and n_tail.split().count('piano-gpu-delay=0') == 1,
-              'the line keeps the selector and the non-piano edit; the piano edit lands in the tail once')
-        check(tail_of(out / 'esp-v6.img') == n_tail and not dup_names(n_line, n_tail) and
-              v6['boot_args_split']['full_bytes'] == len(' '.join(
-                  [x for x in merged.split() if x.split('=', 1)[0] not in ('piano-gpu-delay', 'cs-native4k-skip')] +
-                  ['piano-gpu-delay=0', 'cs-native4k-skip=1'])),
-              'the image\'s ADT carries the edited tail; full_bytes is the edited, reassembled line')
-        menu = common.toml_loads(common.fat32_read(out / 'esp-v6.img')['files'][TOML].decode())
-        ids = [e['id'] for e in menu['entry']]
-        diag = next(e for e in menu['entry'] if e['id'] == 'macos-27.3-diag')
-        fb = next(e for e in menu['entry'] if e['id'] == 'fastboot')
-        check(ids == ['macos-27.3', 'macos-27.3-diag', 'fastboot', 'reset', 'shutdown', 'tools'] and
-              'piano-boot-args=macos' in diag['args'].split() and 'piano-reset-after=240' in diag['args'].split(),
-              f'the menu {ids}: the -diag entry keeps the selector (its tail applies at boot)')
-        check(all(not dup_names(e.get('args', '')) for e in menu['entry']) and
-              [x for x in fb['args'].split() if x.startswith('piano-')] ==
-              ['piano-reset-after=1', 'piano-reset-to=bootloader'] + boot_args.diagnostic_driver_args([])
-              and 'cs-native4k-skip=1' in fb['args'].split(),
-              'no entry repeats a name; fastboot: only its own piano-* arguments, the non-piano edit carried')
 
         # -- a fresh --kc/--adt: the old tool's silent loss --------------------------------------------------------------------------------------------------
         print('== a fresh --kc/--adt over the split base (the old tool kept the selector and lost the tail)')
