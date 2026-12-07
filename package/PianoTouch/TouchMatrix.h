@@ -39,6 +39,7 @@ namespace pianotouch {
 
 constexpr uint32_t kMaxNodes = 4096, kRefFrames = 32, kProbeFrames = 16, kMaxPoints = 16, kMaxCandidates = 64, kBlobPoints = 4;
 constexpr uint32_t kQuietFrames = 4;   // matrixSettle: the fewest frames a type or a reference is formed from
+constexpr uint32_t kReferenceSettleFrames = 8;   // frames without a coupled rise before the reference may follow again (67 ms at 120 Hz)
 constexpr uint32_t kMaxBlobs = 254;   // blob labels 1..254; 255 collects every blob past them (counted as one, large)
 constexpr int32_t kPanelW = 3200, kPanelH = 2136;
 
@@ -173,6 +174,7 @@ struct Matrix {
   int32_t refType = -1;
   uint32_t probeCount = 0, probeTypes[256] = {}, refCount = 0, rows = 0, cols = 0, nodes = 0;
   bool haveReference = false;
+  uint32_t refQuiet = 0;   // frames since the last coupled rise, counted up to kReferenceSettleFrames
   int16_t samples[kRefFrames][kMaxNodes];
   int32_t reference[kMaxNodes], delta[kMaxNodes];
   int32_t maxDelta = 0, peaks = 0;
@@ -326,6 +328,9 @@ inline Feed matrixFeed(Matrix &m, const uint8_t *p, uint32_t len)
   // node keeps drifting under it, which is how a panel that worked at boot ends up reporting touches nobody made or none at
   // all. A rise with a coupled neighbour is a finger, and while one is on the glass the reference stays put everywhere: a
   // hand also moves nodes far from it, and a reference that follows them reads the change back as contacts when it lifts.
+  // Upstream ShengNovatekTouch 988239b0 adds the two rules ours was missing: the reference waits for the glass to stay clear
+  // for kReferenceSettleFrames before it follows again (what a lifting finger still shows is not written into it), and it moves
+  // at least one count, so a drift under the 1/8 rate's floor cannot freeze it 1..7 counts under the panel for a whole session.
   const int32_t halfLevel = m.cfg.threshold / 2, riseLevel = blobLevel(m.cfg);
   bool fingerRise = false;
   for (uint32_t n = 0; n < nodes && !fingerRise; ++n) {
@@ -340,8 +345,17 @@ inline Feed matrixFeed(Matrix &m, const uint8_t *p, uint32_t len)
       }
     }
   }
-  if (!fingerRise)
-    for (uint32_t n = 0; n < nodes; ++n) m.reference[n] += (int16_t(le16(p + 64 + n * 2)) - m.reference[n]) / 8;
+  if (fingerRise) {
+    m.refQuiet = 0;   // something is on the glass: the reference stays put everywhere
+  } else if (m.refQuiet < kReferenceSettleFrames) {
+    ++m.refQuiet;     // the glass has not been clear long enough to be written into the reference
+  } else {
+    for (uint32_t n = 0; n < nodes; ++n) {
+      const int32_t gap = int16_t(le16(p + 64 + n * 2)) - m.reference[n];
+      const int32_t step = gap / 8;
+      m.reference[n] += step ? step : (gap > 0 ? 1 : gap < 0 ? -1 : 0);
+    }
+  }
   auto at = [&](int32_t r, int32_t c) { return m.delta[r * C + c]; };
   auto inside = [&](int32_t r, int32_t c) { return r >= 0 && c >= 0 && r < R && c < C; };
   // Blobs: the 8-connected nodes at blobLevel, labelled in scan order (breadth first through m.queue).

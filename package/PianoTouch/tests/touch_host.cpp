@@ -575,6 +575,7 @@ int32_t blob(uint32_t r, uint32_t c)
 int32_t blobAndNoisyRow(uint32_t r, uint32_t c) { return blob(r, c) + (r == 30 ? 150 : 0); }
 int32_t drift(uint32_t, uint32_t) { return 40; }
 int32_t loneHotNode(uint32_t r, uint32_t c) { return r == 20 && c == 30 ? 320 : 0; }   // one electrode, nothing else moving
+int32_t tinyDrift(uint32_t, uint32_t) { return 1; }   // a shift below the reference rate\u2019s floor
 
 void testMatrix()
 {
@@ -611,8 +612,37 @@ void testMatrix()
   const uint32_t hot = 20 * 60 + 30;
   // The matrix still lists it (one peak, one point): what stops it becoming a tap is the tracker's width rule, below.
   CHECK(feed(1, loneHotNode) == Feed::decoded && m->maxDelta > 200 && m->touching && m->pointCount == 1);
-  for (unsigned n = 0; n < 20; ++n) CHECK(feed(1, loneHotNode) == Feed::decoded);
+  for (unsigned n = 0; n < kReferenceSettleFrames + 20; ++n) CHECK(feed(1, loneHotNode) == Feed::decoded);   // the wait costs eight frames first
   CHECK(m->reference[hot] > 1150 && m->maxDelta < 60 && !m->touching);
+  // Upstream ShengNovatekTouch 988239b0, the first half: the reference waits for the glass to stay clear. A finger resets the
+  // wait, so the eight frames that still show a lifting finger are never written into it, and the plane it waited through is
+  // caught up with afterwards.
+  CHECK(feed(1, blob) == Feed::decoded && m->touching);
+  const uint32_t probe = 5 * 60 + 7;
+  const int32_t level = m->reference[probe];
+  for (unsigned n = 0; n < kReferenceSettleFrames; ++n) CHECK(feed(1, drift) == Feed::decoded && !m->touching);
+  CHECK(m->reference[probe] == level);   // nothing moved while the glass had not been clear long enough
+  for (unsigned n = 0; n < 14; ++n) CHECK(feed(1, drift) == Feed::decoded);
+  CHECK(m->reference[probe] >= level + 25 && m->reference[probe] <= level + 44);   // and then it followed the plane
+  {   // The second half: a drift under the 1/8 rate\u2019s floor. A 1-count shift is below the rate\u2019s quantum, so without the
+    // unit step every node stays exactly where it is for the rest of the session; with it the plane\u2019s nodes climb.
+    auto fm = std::make_unique<Matrix>();
+    MatrixConfig fc;
+    matrixReset(*fm, fc);
+    uint16_t fno = 0;
+    auto ffeed = [&](uint8_t type, int32_t (*extra)(uint32_t, uint32_t)) {
+      const std::vector<uint8_t> p = packet(type, fno++, extra, false);
+      return matrixFeed(*fm, p.data(), uint32_t(p.size()));
+    };
+    for (unsigned n = 0; n < kProbeFrames + kRefFrames; ++n) CHECK(ffeed(1, nullptr) == Feed::learning);
+    CHECK(fm->haveReference && fm->nodes == 40u * 60u);
+    int64_t before = 0;
+    for (uint32_t n = 0; n < fm->nodes; ++n) before += fm->reference[n];
+    for (unsigned n = 0; n < kReferenceSettleFrames + 20; ++n) CHECK(ffeed(1, tinyDrift) == Feed::decoded);
+    int64_t after = 0;
+    for (uint32_t n = 0; n < fm->nodes; ++n) after += fm->reference[n];
+    CHECK(after - before >= int64_t(fm->nodes) / 2);   // every node climbed at least half a count on average
+  }
   CHECK(feed(1, nullptr) == Feed::decoded && !m->touching);
   // No flip (the default, BOE): Y along the rows as they come.
   MatrixConfig cfg;
