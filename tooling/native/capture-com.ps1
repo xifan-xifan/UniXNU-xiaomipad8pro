@@ -5,6 +5,10 @@
 #   between rounds run one resident capture: -Resident holds the port indefinitely, rotates the file every $RotateMinutes,
 #   and hands the ports back within a second while a foreground capture wants them.
 param([string]$MonitorPort='COM5',[string]$OutFile='ufs227-com.log',[int]$Seconds=200,[string[]]$ExcludePorts=@(),[switch]$Resident,[int]$RotateMinutes=30,[int]$HeartbeatSeconds=30,[switch]$Supervised,[int]$StallSeconds=240,[int]$WatchSeconds=20,[double]$YieldGraceSeconds=25)
+
+# -File hands each token over literally, so `-ExcludePorts COM6,COM7` arrives as the single string "COM6,COM7" and
+# -contains then misses every port: this is what let the resident capture take the user pipe on 2026-12-08 00:12.
+$ExcludePorts = @($ExcludePorts | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().ToUpperInvariant() } | Where-Object { $_ })
 $ErrorActionPreference='Continue'
 # Anchored on this script's own directory rather than the caller's working directory, so the marker is the same file the
 # resident capture watches even when a round is started from somewhere else.
@@ -230,6 +234,7 @@ if ($branch -eq 'supervisor') {
     $psi = New-Object Diagnostics.ProcessStartInfo
     $psi.FileName = $exe
     $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -OutFile "' + $OutFile + '" -Resident -Supervised -RotateMinutes ' + $RotateMinutes + ' -HeartbeatSeconds ' + $HeartbeatSeconds
+    if ($ExcludePorts) { $psi.Arguments += ' -ExcludePorts ' + ($ExcludePorts -join ',') }   # the child opens the ports, so the exclusion travels with it
     $psi.WorkingDirectory = (Get-Location).Path
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true

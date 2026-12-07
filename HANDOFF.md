@@ -1,3 +1,48 @@
+## 2026-12-08 00:1x the join gap: the kernel publishes 32 networks, CoreWLAN sees none
+
+- On the installed `ul163-upstream` the desktop, the auto-login and `sshd -p 2222` are all up; the only daily piece
+  missing is the network. The radio is not the problem: `PianoWifiScanRefreshV1 scan 411xx completed after 2032 ms:
+  32 network(s), 0 expired, published`, and the Apple80211 summary reads `1199 scan(s) ... 38379 result(s) served,
+  1199 list end(s), 32 network(s)`.
+- The installed `piano-wifi-join` (the `.m` variant) reaches `native provisioning=verified` and then loops
+  `scan attempt=38 ... candidates=0`: CoreWLAN's `scanForNetworksWithSSID:` returns nothing, so airportd has no
+  candidate and never sends SET20, `machdep.piano_wifi_join` stays "not set", and `piano-wifi-supplicant` waits for a
+  LINK that is never made. `networksetup -setairportnetwork` returns 0 and does nothing.
+- The profile and the gates are right: `/private/var/db/piano-wifi/profile` holds `ssid=Xiaomi_36A1` and
+  `security=wpa2-psk` under root-only 700/600; `/var/run/piano-airportd-kick` carries this boot's receipt;
+  `machdep.piano_wifi_native_boot=1`; boot args carry `piano-wifi=8 piano-wifi-iova=1`. en0 still has the shared
+  constant `02:50:49:41:4e:01`, so our ADT still needs `tooling/adt/set-wifi-address.py --from-wlan-mac`.
+- Next, as upstream did on the ul10 unit (docs/results-2026-11-28-ul10-wifi-join.md): hand the profile to the kernel
+  directly with `tooling/native/piano-wifi-join/piano-wifi-join.c`, installed as `piano-wifi-join-native`
+  (sha `457b7250...`, built on `mac-lan:~/Codex/upstream-tip`), so the driver picks the network out of its own level-6
+  list and the supplicant answers the four-way. If that joins, the CoreWLAN record path becomes its own work item.
+- `tooling/native/win-push-file.py` (new): the Windows end of `usb-console.py`'s file push - base64 in verified chunks
+  over the user pipe, sha-256 before rename. built, to be run: the push of the tool above is what it is being written for.
+- Two pipe traps found the hard way: the user pipe stops answering for the rest of the boot once a foreground
+  tool on it has run too long (logs/com-reset.py sends Ctrl-C and closes an open quote, which heals a stuck quote but
+  not a dead reader), and the resident COM5 capture took COM6/COM7 at 00:12 until capture-com.ps1 started splitting
+  its own -ExcludePorts argument (see below).
+
+### The same evening, later: the pipes, and what the console says about the lag
+
+- The resident capture is now the only thing that may hold COM5: `capture-com.ps1` took `-ExcludePorts COM6,COM7` but
+  `-File` delivers that as the single string `COM6,COM7`, so `-contains` missed and the resident capture opened the user
+  pipe and the HID port at 00:12. The parameter is normalised right after `param()`, and a `-Resident -Supervised`
+  start must arrive after the previous owner is gone, otherwise it refuses itself and exits 1.
+- `piano-console.ps1 -Port COM5 -Line help` answers with the kernel monitor's own list: `log`, `live on|off`,
+  `echo on|off`, `usb`, `usb cold`, `spmi`, `ioreg` and more below the cut - which is how the console is steered while
+  COM6 is silent. `live off` before a `help` keeps the reply readable.
+- COM6 (the user pipe, PianoDwc3 port 1) stops answering after `piano-wifi-join` runs in its foreground: the port opens
+  and closes cleanly (`port 1 opened (DTR/RTS 3)`) and the kernel keeps logging, but the guest shell never reads again.
+  Ctrl-C does not bring it back. Recovery needs a reboot, and the reboot itself is one of the acceptance items
+  (auto-login after a normal reboot), so it is the first thing to do at the next attended-free round.
+- Read while the console was open: `PianoA830: R3b WORK ... submitted=0 completed=0` with `row0 GPU SLP` most of the
+  time, yet `gpu va/map` lists WindowServer (10.7 GiB mapped), Dock, Finder, WallpaperAeria and VTDecoderXPCSe. Clients
+  are connected and mapped and the governor sits at `lvl=1 mhz=160 why=demand`: no CP jobs are being submitted, which is
+  the shape of the lag, not a clock ceiling. That is where the GPU work goes next.
+
+
+
 ## 2026-12-07 22:5x the ESP write path runs on this unit: three reference-machine assumptions removed
 
 - Image to write: `out/persistent/ul163-upstream.img` (`cb89e90d...`), whose `kernel.macho` is `94d10fec...` - the merged
