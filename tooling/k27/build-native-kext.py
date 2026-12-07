@@ -16,8 +16,6 @@ import sys
 # UniXNU-piano: provenance in tooling/k27/UPSTREAM. The k27 tree (PIANO_K27_TREE, tooling/k27/k27_tree.py) is only read (the kernel
 # objects' compile recipes); the objects go to this repository's out/native-kexts/NAME (--out), never into that tree.
 from k27_tree import k27_tree
-ROOT = k27_tree()
-X = ROOT / 'out/x12377'
 PIANO = Path(__file__).resolve().parents[2]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('name')
@@ -28,6 +26,8 @@ parser.add_argument('--out', type=Path, help='output directory (default: out/nat
 parser.add_argument('--obj', default='k27-native-obj', help='kernel object tree under out/x12377/build/xnu')
 parser.add_argument('--target', help='rewrite the recipe triple: a recipe kept from an older tree can pair --target=arm64e-apple-ios17.0.0 with its own -mios-version-min=27.0, which clang then rejects')
 parser.add_argument('--compiler', help="the recipe names its own compiler; a host without that path (or with a clang that lacks Apple's warning spellings) builds with --compiler instead, as the Mac runs of 2026-11-21 did with xcrun -f clang")
+parser.add_argument('--recipe-dir', type=Path, default=os.environ.get('K27_RECIPE_DIR') or None,
+                    help='directory containing the relocated kernel compile recipes')
 parser.add_argument('--c-recipe', default='bsd/DEVELOPMENT/bsd_init.o.json',
                     help="the kernel C file whose flags the C sources take (osfmk/DEVELOPMENT/startup.o.json for osfmk's private headers)")
 parser.add_argument('--objects-extra', action='append', default=[], help='prebuilt .o files to add to the kext object list (a generated policy object, a C object built by a second run): the kernel collection links them with the rest')
@@ -54,7 +54,7 @@ def upstream_accepted(upstream, apple, compiler):
     return probe.returncode == 0
 
 args = parser.parse_args()
-tree = X / 'build/xnu' / args.obj / 'DEVELOPMENT_ARM64_BCM2837'
+tree = args.recipe_dir or k27_tree() / 'out/x12377/build/xnu' / args.obj / 'DEVELOPMENT_ARM64_BCM2837'
 recipes = {suffix: json.JSONDecoder().raw_decode((tree / name).read_text())[0]   # C sources build like the kernel's C files
            for suffix, name in (('.cpp', 'iokit/DEVELOPMENT/IOPlatformExpert.cpo.json'), ('.c', args.c_recipe))}
 # Objects land in this repository; the compile runs in the recipe's own directory, so the output path is absolute.
@@ -81,7 +81,7 @@ for source in args.sources:
             command.append(value)
         index += 1
     for include in args.includes:
-        command += ['-I', include]
+        command += ['-I', str(Path(include).resolve())]
     # The headers several drivers share (PianoPowerContract.h: the power contract, docs/power.md §4), after the driver's own.
     command += ['-I', str(PIANO / 'package/include')]
     # The kext's name, for the shared protocols that tag their holder with it (PianoSpmi.h: the SPMI lock's owner word).
