@@ -50,6 +50,12 @@ static int shimPoll(struct pollfd *fds, nfds_t n, int timeout)
 __attribute__((used, section("__DATA,__interpose"))) static struct { const void *replacement, *original; } interpose[] = {
   {(const void *)shimPoll, (const void *)poll},
 };
+// The interposer belongs in this test's own helper and probe only. A hosted runner can refuse it in a platform binary;
+// in particular, leaking it to the shell's head/tr pipeline replaces the flood with a dyld diagnostic.
+__attribute__((constructor)) static void containInjection(void)
+{
+  unsetenv("DYLD_INSERT_LIBRARIES");
+}
 '''
 
 PROBE = r'''
@@ -63,6 +69,23 @@ int main(int argc, char **argv)
   const int n = poll(&p, 1, 2000);
   printf("%d %x\n", n, p.revents);
   return 0;
+}
+'''
+
+# Closing stdin used to go through `/bin/sh -c 'exec 0<&- ...'`, which also received the interposer on the runner.
+# This non-platform launcher restores the injection only for the helper it execs.
+STARTER = r'''
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+int main(int argc, char **argv)
+{
+  const char *shim = getenv("PIANOUSB_TEST_SHIM");
+  if (argc != 4 || !shim) return 64;
+  if (close(STDIN_FILENO) || setenv("DYLD_INSERT_LIBRARIES", shim, 1)) return 65;
+  execv(argv[1], argv + 1);
+  perror("execv");
+  return 127;
 }
 '''
 
@@ -191,12 +214,14 @@ class PianoUsbShellTest(unittest.TestCase):
         d = Path(cls.tmp.name)
         cls.directory = d
         cls.helper, cls.shim, cls.probe = d / 'pianousb-shell', d / 'shim.dylib', d / 'probe'
-        cls.gate = d / 'gate'
+        cls.gate, cls.starter = d / 'gate', d / 'starter'
         cc(cls.helper, *SANITIZERS, str(HERE / 'pianousb-shell.c'))
         (d / 'shim.c').write_text(SHIM)
         cc(cls.shim, '-dynamiclib', str(d / 'shim.c'))
         (d / 'probe.c').write_text(PROBE)
         cc(cls.probe, str(d / 'probe.c'))
+        (d / 'starter.c').write_text(STARTER)
+        cc(cls.starter, str(d / 'starter.c'))
         (d / 'gate.c').write_text(GATE_PROBE)
         cc(cls.gate, *SANITIZERS, '-I', str(HERE), str(d / 'gate.c'))
 
@@ -233,9 +258,12 @@ class PianoUsbShellTest(unittest.TestCase):
 
     def start(self, device, close_stdin=False):
         args = [str(self.helper), str(device), '/bin/sh']
+        env = self.env
         if close_stdin:
-            args = ['/bin/sh', '-c', 'exec 0<&-; exec "$@"', 'sh', *args]
-        self.proc = subprocess.Popen(args, env=self.env, stdin=subprocess.DEVNULL,
+            args = [str(self.starter), *args]
+            env = dict(self.env, PIANOUSB_TEST_SHIM=str(self.shim))
+            env.pop('DYLD_INSERT_LIBRARIES', None)
+        self.proc = subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
     def read_until(self, needle, seconds, master=None):
@@ -322,10 +350,14 @@ class PianoUsbShellTest(unittest.TestCase):
 
     def test_backpressure_in_one_direction_keeps_other_direction_live(self):
         marker = self.directory / 'read-under-backpressure'
+        diagnostics = self.directory / 'backpressure-shell-stderr'
         self.start(self.device)
         self.assertIn(b'a new shell', self.read_until(b'(exit starts another)', 5))
         command = (
-            "stty -echo; printf 'pressure%sready\\n' -; "
+            "set +m; stty -echo; "
+            "if [ -n \"${DYLD_INSERT_LIBRARIES+x}\" ]; then printf 'pressure-injection-%s\\n' leaked; exit 97; fi; "
+            f"exec 2>{shlex.quote(str(diagnostics))}; "
+            "printf 'pressure%sready\\n' -; "
             "(printf 'pressure-flood%sstart\\n' -; head -c 131072 /dev/zero | tr '\\000' Q; "
             "printf '\\npressure-flood%send\\n' -) & "
             f"IFS= read -r answer; printf '%s' \"$answer\" > {shlex.quote(str(marker))}; "
@@ -333,6 +365,8 @@ class PianoUsbShellTest(unittest.TestCase):
         )
         os.write(self.master, command.encode())
         got = self.read_until(b'pressure-ready\r\n', 5)
+        self.assertNotIn(b'pressure-injection-leaked', got,
+                         'the test interposer must not leak into the platform shell or its tools')
         self.assertIn(b'pressure-ready\r\n', got)
         time.sleep(0.3)
         os.write(self.master, b'frag')
@@ -342,12 +376,12 @@ class PianoUsbShellTest(unittest.TestCase):
         while not marker.exists() and time.monotonic() < until:
             time.sleep(0.025)
         self.assertTrue(marker.exists(), 'the shell must receive input while its output is backed up')
-        # The background subshell brackets the flood itself. Its parent's asynchronous `[1]+ Done ...` line and the
-        # interactive prompt are shell chatter, not relay corruption, and may share a read with either side of the flood on a
-        # slow host. Locate the markers in order and compare the bracketed bytes, rather than searching the whole transcript
-        # for a longest Q run (which also sees the Q in the echoed command and in that job-status line).
+        # Job-control notices and prompts are shell stderr, not relay stdout. Even `set +m` does not suppress every
+        # interactive `[1] PID` notice on a loaded host, so keep that stream in a separate file. The background subshell
+        # still brackets the flood itself; compare exactly its stdout bytes, and keep any tool refusal loud below.
         got += self.read_until(b'pressure-drained\r\n', 30)
         self.assertEqual(marker.read_bytes(), b'fragmented')
+        self.assertNotIn(b'dyld[', diagnostics.read_bytes(), 'a platform tool refused the test interposer')
         started = got.find(b'pressure-flood-start\r\n')
         self.assertGreaterEqual(started, 0, 'the flood never started')
         ended = got.find(b'\r\npressure-flood-end\r\n', started + len(b'pressure-flood-start\r\n'))

@@ -133,12 +133,18 @@ class InstallTests(unittest.TestCase):
         self.env = dict(os.environ, TEST_PAD_ROOT=str(self.root), PAD_INSTALL_REPO=str(self.repo),
                         PAD_INSTALL_LOCK_DIR=str(self.locks), PAD_INSTALL_RUNS=str(self.runs),
                         PAD_INSTALL_PAD2_GPT_DIR=str(self.root / "test GPT"),
+                        PIANO_GPT_DIR=str(self.repo / PAD1_GPT),
                         PAD_INSTALL_PAD2_PROFILE=str(self.root / "profile.json"),
                         PAD_INSTALL_SUDO_SECRET=str(self.root / "sudo.secret"),
                         PAD_INSTALL_PAD1_SSH_TARGET="leo@fake-tablet",
                         PAD_INSTALL_PAD2_SSH_TARGET="leo@fake-tablet", PAD_INSTALL_BOOT_TIMEOUT="10",
                         PAD_INSTALL_MAINT_TIMEOUT="10", PAD_INSTALL_POLL_SECONDS="0.01", PAD_INSTALL_REBOOT_UPTIME="0")
         self.env.pop("PAD_INSTALL_CONSOLE_DEVICE", None)
+        # The mailbox protocol is under test, not the runner's cross-linker. A fresh CI checkout otherwise builds this
+        # host tool first; a toolchain failure there masks the fake maintenance command's intended success or failure.
+        reader = self.root / "mailbox-reader"
+        reader.write_bytes(b"\x7fELF\x02fixture\0/dev/mem\0")
+        self.env["PIANO_XNU_MAILBOX_READER"] = str(reader)
         for key, name in (("PAD_INSTALL_FASTBOOT", "fastboot"), ("PAD_INSTALL_ADB", "adb"),
                           ("PAD_INSTALL_SSH", "ssh"), ("PAD_INSTALL_CAMERA", "imagesnap"),
                           ("PAD_INSTALL_IFCONFIG", "ifconfig"), ("PAD_INSTALL_PING6", "ping6"),
@@ -240,12 +246,42 @@ sys.stdout.buffer.write(raw[12:12+size])
         out = io.StringIO()
         base = time.monotonic()
         self.gui_sleeps = []
-        with patch.dict(os.environ, self.env, clear=True), patch("pad_install.UNITS", self.units), \
-                patch("pad_userland_gate.LEGACY_RECORDS", self.registry), \
-                patch("pad_install.maintenance_manifest", side_effect=lambda *args: self.maintenance_fixture()), \
-                patch("pad_gui_alive.monotonic", side_effect=lambda: base + sum(self.gui_sleeps)), \
-                patch("pad_gui_alive.sleep", side_effect=self.gui_sleeps.append), \
-                patch.object(sys, "argv", argv), contextlib.redirect_stdout(out):
+        clocks = []
+        for module in ("pad_install", "pad_userland"):
+            # Some timing tests install their own instrumented clock around run_tool; leave that outer fixture in charge.
+            if isinstance(sys.modules[module].time, Mock):
+                clocks.append(contextlib.nullcontext())
+                continue
+            pauses = []
+            clock = Mock(wraps=time)
+            clock.monotonic.side_effect = lambda pauses=pauses: time.monotonic() + sum(pauses)
+            def pause(seconds, pauses=pauses, module=module):
+                if module == "pad_install" and seconds == 0.02:
+                    time.sleep(seconds)  # Console readiness is a real subprocess pipe, not a simulated device wait.
+                    return
+                # A 10 ms device poll is one fake subprocess, not 10 ms of host work. Advance a second per poll so a
+                # negative 10 s boot case needs ten subprocesses, while a positive case still gets ten real attempts.
+                pauses.append(seconds * (100 if module == "pad_install" and seconds < 0.02 else 1))
+                time.sleep(0)  # Yield to a loaded host without making a simulated device wait consume wall time.
+            clock.sleep.side_effect = pause
+            clocks.append(patch(f"{module}.time", clock))
+        real_run = subprocess.run
+        def run_with_scheduling_allowance(*args, **kwargs):
+            # Virtual polling must not shrink the REAL timeout of the fake subprocess it launches. Keep the round-two
+            # ten-second scheduling allowance even after the simulated device deadline has nearly elapsed.
+            if kwargs.get("timeout") is not None:
+                kwargs["timeout"] = max(10, kwargs["timeout"])
+            return real_run(*args, **kwargs)
+        with contextlib.ExitStack() as stack:
+            for context in (
+                    patch.dict(os.environ, self.env, clear=True), patch("pad_install.UNITS", self.units),
+                    patch("pad_userland_gate.LEGACY_RECORDS", self.registry),
+                    patch("pad_install.maintenance_manifest", side_effect=lambda *args: self.maintenance_fixture()),
+                    patch("pad_gui_alive.monotonic", side_effect=lambda: base + sum(self.gui_sleeps)),
+                    patch("pad_gui_alive.sleep", side_effect=self.gui_sleeps.append),
+                    patch("pad_install.subprocess.run", side_effect=run_with_scheduling_allowance),
+                    *clocks, patch.object(sys, "argv", argv), contextlib.redirect_stdout(out)):
+                stack.enter_context(context)
             rc = main(verify_gui=verify_gui)
         return rc, out.getvalue()
 
@@ -1021,7 +1057,7 @@ finally:
     def test_gui_passes_with_captured_pad2_ssh_discovery_and_late_userland(self):
         self.setup_image()
         self.use_usb_ssh()
-        self.env["PAD_INSTALL_BOOT_TIMEOUT"] = "12"
+        self.env["PAD_INSTALL_BOOT_TIMEOUT"] = "120"  # 120 virtual one-second polls for the captured discovery replay.
         capture = (HERE / "fixtures/pad2-gui-ssh.log").read_text()
         records = {"ifconfig": [], "ping6": []}
         for output, code in re.findall(r"(.*?)^\[exit (\d+)\]\n", capture, re.MULTILINE | re.DOTALL):
@@ -1588,9 +1624,10 @@ finally:
         self.assertIn("Aqua READY for console user leo in gui/501", output)
         self.assertNotIn("Attempting keyboard login", output)
 
-    def run_keyboard_fixture(self, *, deploy, success_on=1, helper_error=False):
+    def run_keyboard_fixture(self, *, deploy, success_on=1, helper_error=False, ax_trusted=True):
         self.prepare_manual_login(deploy=deploy)
-        self.state.update(login_window_on_boots=[2], login_on_submit=success_on, keyboard_error=helper_error)
+        self.state.update(login_window_on_boots=[2], login_on_submit=success_on, keyboard_error=helper_error,
+                          login_ax_trusted=ax_trusted)
         args = ("--userland", self.root / "userland") if deploy else ("--boots", "2")
         secret = self.write("login.secret", "Sp ace!$,argv-sentinel\n")
         device = "/fixture/input port"
@@ -1645,6 +1682,9 @@ finally:
 
     def test_keyboard_login_unchanged_stage_with_explicit_input(self):
         self.run_keyboard_fixture(deploy=False)
+
+    def test_keyboard_login_ax_denial_uses_login_frame_fallback(self):
+        self.run_keyboard_fixture(deploy=False, ax_trusted=False)
 
     def test_keyboard_login_unconfirmed_twice_is_pending(self):
         self.run_keyboard_fixture(deploy=False, success_on=0)
@@ -1818,7 +1858,11 @@ finally:
                       (self.run_folder() / "boot-01/panel-pre-gate.log").read_text())
         self.assertEqual((self.root / "desktop-panel-script").read_bytes(),
                          (HERE.parent / "release-bindings/panel-pre-gate.sh").read_bytes())
-        self.assertEqual(self.calls("piano-input"), [])
+        # With an input device the gate wakes the panel once before the first frame sample; no login is attempted.
+        self.assertEqual([row[1] for row in self.calls("piano-input")], [
+            ["--device", "/fixture/input", "move", "1", "0"], ["--device", "/fixture/input", "move", "-1", "0"],
+            ["--device", "/fixture/input", "key", "shift"]])
+        self.assertNotIn("Attempting keyboard login", output)
 
     def test_panel_failure_still_fails_after_console_is_ready(self):
         self.setup_image()
@@ -1827,6 +1871,34 @@ finally:
         self.assertEqual(rc, 1, output)
         self.assertIn("Boot 1: FAIL gui-unverified (panel pre-gate", output)
         self.assertNotIn("PASS-PENDING-LOGIN", output)
+
+    def test_panel_pre_gate_holds_the_display_until_the_gate_ends(self):
+        self.setup_image()
+        rc, output = self.run_panel_fixture()
+        self.assertEqual(rc, 0, output)
+        commands = [row[1][-1] for row in self.calls("ssh")]
+        holds = [i for i, command in enumerate(commands) if "caffeinate -d -u" in command]
+        probes = [i for i, command in enumerate(commands) if shlex.split(command)[7:9] == ["pad-gui-alive", "panel"]]
+        kills = [i for i, command in enumerate(commands) if command.startswith("/bin/kill 456")]
+        self.assertEqual((len(holds), len(kills)), (1, 1))
+        self.assertLess(holds[0], probes[0])  # the hold starts before the first frame sample
+        self.assertLess(probes[-1], kills[0])  # and is stopped when the gate ends
+        log = (self.run_folder() / "boot-01/panel-pre-gate.log").read_text()
+        self.assertIn("[panel hold] caffeinate -d -u -t 120 running as PID 456", log)
+        self.assertIn("[panel hold] caffeinate 456 released", log)
+        self.assertIsNone(json.loads((self.root / "state.json").read_text())["gate_caffeinate"])
+
+    def test_failed_panel_gate_still_releases_the_display_hold(self):
+        self.setup_image()
+        self.state["panel_stalled"] = True
+        rc, output = self.run_panel_fixture()
+        self.assertEqual(rc, 1, output)
+        self.assertIn("Boot 1: FAIL gui-unverified (panel pre-gate", output)
+        commands = [row[1][-1] for row in self.calls("ssh")]
+        self.assertIn("/bin/kill 456 2>/dev/null; /bin/true", commands)  # cleanup also on the failure path
+        log = (self.run_folder() / "boot-01/panel-pre-gate.log").read_text()
+        self.assertIn("[panel hold] caffeinate 456 released", log)
+        self.assertIsNone(json.loads((self.root / "state.json").read_text())["gate_caffeinate"])
 
     def prepare_pad1_deploy_replay(self):
         self.pad = "pad1"
@@ -2053,7 +2125,11 @@ finally:
         pauses = []
         clock = Mock(wraps=time)
         clock.monotonic.side_effect = lambda: time.monotonic() + sum(pauses)
-        clock.sleep.side_effect = pauses.append
+        def pause(seconds):
+            pauses.append(seconds)
+            if seconds == 0.02:
+                time.sleep(seconds)  # Let the real capture subprocess record its start before the orderly reboot.
+        clock.sleep.side_effect = pause
         with patch("pad_install.time", clock):
             rc, output = self.run_tool("--userland", self.root / "userland")
         self.assertEqual(rc, 0, output)

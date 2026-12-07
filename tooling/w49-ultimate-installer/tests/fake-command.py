@@ -210,7 +210,6 @@ elif name == "usb-console":
     time.sleep(30)
 elif name == "imagesnap":
     Path(args[-1]).write_bytes(b"fake C920 frame")
-    time.sleep(0.05)
 elif name == "ifconfig":
     iface = state["ssh_iface"]
     assert args == [iface]
@@ -234,6 +233,8 @@ elif name == "piano-input":
         print(json.dumps([args, hashlib.sha256(data).hexdigest()]), file=handle)
     sys.stdout.buffer.write(data)
     sys.stderr.buffer.write(data)
+    if args[-2:] == ["key", "shift"]:
+        save(login_frames=state.get("login_frames", 100) + 1)
     if "--stdin" in args:
         submits = state.get("submits", 0) + 1
         save(submits=submits)
@@ -306,13 +307,26 @@ elif name == "ssh":
         if not state.get("login_window"):
             sys.exit(1)
         print("PIANO_LOGIN_WINDOW")
+    elif "pad-login-snapshot" in command:
+        assert sys.stdin.buffer.read() == b"fake-test-secret\n"
+        assert shlex.split(command)[-1] == boot_session()
+        if not state.get("login_window"):
+            sys.exit(1)
+        frames = state.get("login_frames", 100)
+        print("PIANO_LOGIN_SNAPSHOT", 166, 165, frames, sep="\t")
     elif "pad-login-focus" in command:
         assert sys.stdin.buffer.read() == b"fake-test-secret\n"
         session, mode, pid = shlex.split(command)[-3:]
         assert session == boot_session() and (mode, pid) in (("prepare", ""), ("ready", "166"))
         if not state.get("login_window"):
             sys.exit(1)
-        print("focus_probe=secure-focus-confirmed\nselected_login_account=yes\nfocused_password_field=yes")
+        if state.get("login_ax_trusted", True):
+            print("ax_trusted=yes")
+            print("focus_probe=secure-focus-confirmed\nselected_login_account=yes\nfocused_password_field=yes")
+        else:
+            print("ax_trusted=no\nfocus_probe=ax-not-trusted")
+        frames = state.get("login_frames", 100)
+        print("PIANO_LOGIN_SNAPSHOT", 166, 165, frames, sep="\t")
         print("PIANO_LOGIN_FOCUS_PID\t166")
     elif "pad-login-ready" in command:
         assert shlex.split(command)[-1] == boot_session()
@@ -520,6 +534,15 @@ elif name == "ssh":
         if not state.get("caffeinate"):
             save(caffeinate=True)
         print("123")
+    elif "caffeinate -d -u" in command:
+        # The panel gate's display hold: start it bounded, report its PID, stop it when the gate ends.
+        assert state.get("panel_fixture")
+        assert command.startswith("/usr/bin/nohup /usr/bin/caffeinate -d -u -t ") and command.endswith("& echo $!")
+        save(gate_caffeinate=456)
+        print("456")
+    elif command.startswith("/bin/kill 456"):
+        assert state.get("gate_caffeinate") == 456
+        save(gate_caffeinate=None)
     elif command.startswith("/bin/cat /private/var/piano/userland/"):
         print((root / command.rsplit("/", 1)[1]).read_text(), end="")
     elif command.startswith("/bin/sh -c ") and "pad-install-hash" in command:
