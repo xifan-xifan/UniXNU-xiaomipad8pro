@@ -63,7 +63,8 @@ piano-camera-faststart|A|1|package/PianoCamera/PianoCamera.cpp:263|uint32_t v = 
 piano-touch-pinch|A|1|package/PianoTouch/PianoTouch.cpp:223|gArgs\.pinch = clampArg\(bootArg\("piano-touch-pinch", (1)\), 0, 2\)
 piano-touch-native|A|1|package/PianoTouch/PianoTouch.cpp:244|gArgs\.native = clampArg\(bootArg\("piano-touch-native", (1)\), 0, 2\)
 piano-touch-mt|A|1|package/PianoTouch/PianoTouch.cpp:237|gArgs\.mt = bootArg\("piano-touch-mt", (1)\)|the multitouch trackpad default-on (owner 2026-12-02; the takeover takes >=2 fingers ahead of the native screen); piano-touch-mt=0 is the explicit rollback
-piano-backlight-android|A|1|package/PianoBacklight/PianoBacklight.cpp:124|gArgs\.android = gArgs\.native && bootArg\("piano-backlight-android", (1)\)
+piano-backlight-android|A|1|package/PianoBacklight/PianoBacklight.cpp:134|gArgs\.android = gArgs\.native && bootArg\("piano-backlight-android", (1)\)
+piano-backlight-stay-lit|E|0|package/PianoBacklight/PianoBacklight.cpp:132|bootArg\("piano-backlight-stay-lit", (0)\)|the phantom idle blank is held only when asked; the installed line has no room for the token (docs/results-2026-12-01-*.md)
 piano-wifi-iova|A|1|package/PianoWifi/PianoWifi.cpp:226|gArgs\.iova = bootArg\("piano-wifi-iova", (1)\)
 piano-wifi-defer|A|3|package/PianoWifi/PianoWifi.cpp:271|gArgs\.defer = bootArg\("piano-wifi-defer", (3)\)
 piano-wifi-native-boot|A|1|package/PianoWifi/PianoWifi.cpp:302|gArgs\.nativeBoot = bootArg\("piano-wifi-native-boot", (1)\)
@@ -189,7 +190,7 @@ piano-usb|A|2|package/PianoDwc3/PianoDwc3.cpp:164|bootArg\("piano-usb", pianoboo
 piano-usb|A|2|package/PianoUsbHost/PianoUsbHost.cpp:2868|bootArg\("piano-usb", pianoboot::(kDefaultUsbLevel)|driver level
 piano-keyboard|A|2|package/PianoKeyboard/PianoKeyboard.cpp:185|bootArg\("piano-keyboard", pianoboot::(kDefaultKeyboardLevel)|driver level
 piano-backlight|A|2|package/NativeGopDisplay/NativeGopDisplay.cpp:1598|unsigned backlight = pianoboot::(kDefaultBacklightLevel);|driver level
-piano-backlight|A|2|package/PianoBacklight/PianoBacklight.cpp:115|bootArg\("piano-backlight", pianoboot::(kDefaultBacklightLevel)|driver level
+piano-backlight|A|2|package/PianoBacklight/PianoBacklight.cpp:116|bootArg\("piano-backlight", pianoboot::(kDefaultBacklightLevel)|driver level
 piano-backlight|A|2|package/PianoSensors/PianoSensors.cpp:143|bootArg\("piano-backlight", pianoboot::(kDefaultBacklightLevel)|driver level
 piano-touch|A|2|package/NativeGopDisplay/NativeGopDisplay.cpp:1624|unsigned touch = pianoboot::(kDefaultTouchLevel);|driver level
 piano-touch|A|2|package/PianoTouch/PianoTouch.cpp:191|bootArg\("piano-touch", pianoboot::(kDefaultTouchLevel)|driver level
