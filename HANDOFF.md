@@ -1,3 +1,37 @@
+## 2026-12-07 evening upstream v0.2.2, the five imports, and the ul157 collection that has to carry both
+
+- Merged `upstream/main` = tag `v0.2.2` (`f51637c9`, 44 commits, 81 files) as `665d0b13`; no conflicts, and the six
+  files both trees touched kept both sides (the `--switcher` menu beside upstream's RAM-SKU read in
+  `tooling/k273/build-k273-esp.py`, our `fcntl`-free `maint-session.py`). What we actually wanted from it: the daily
+  profile pinned `piano-cpuidle-pd=0` (`REA-early-boot-freeze`), the row-66 wallpaper-aerials fix in
+  `package/PianoVideo/vt/PianoVideoVTHost.cpp`, and `desk-login.sh --device/--ssh` for the login window. The freeze pin
+  changes nothing here yet: `out/persistent/ul141-gpuview.json` carries no `piano-cpuidle*` token at all, so our unit
+  already runs the compiled default 0 - our parks are not that path. Full account:
+  `docs/results-2026-12-07-upstream-v0.2.2-came-in-clean-and-the-freeze-fix-it-pins-is-what-we-wanted-most.md`.
+- Validation of the merge on the desk Mac: 164 self-tests from the touched directories. Two were ours and are fixed in
+  `fceaa6c8` (restart patches 0135/0136/0138/0141 had no `diff --git` headers, 0141 had four stray CRs; `WRITE-PLAN.md`
+  link). Five needed Pillow, now installed on the Mac. The rest - `vt_contract_host`, `test-piano-guard.sh`,
+  `test-piano-halt.sh`, `test-restart-arm-lock-order.py`, `test-still-wallpaper.py`, `test-abl-state.py`,
+  `test-partition-safety.py`, `test-store-switch.py` (`maint.need_bound_store`), `test-unit-profile.py`
+  (`unit_profile.parse_head`), `test-nocache-read.py` (`maint_session.O_RDONLY_RAW`) - fail identically at the pre-merge
+  commit in a second worktree, so they are our fork's existing drift, not merge damage, and they are open work.
+- Kernel parity is the real gap and it is written down rather than papered over: the kext sources import the halt trail
+  (k27 0097) and the ArmCpu masked attach, and no 27.3 kernel this host can link against exports them. The 27.3 clone
+  refuses the renumbered patch (it is a pre-renumbering snapshot: its `sysctl.c` still calls the console door "k27 0086"),
+  and the standalone build from the Apple mirror stops at `k27/0058` not applying to pinned XNU - reproduced again today,
+  `logs/ul157-xnu-stage.log`. Upstream's own `docs/build-identities.md` says the reference kernel came from a private
+  tree 427 source files away from the tag, so this is not a pin we can refresh.
+- `a63fd8de` makes the kext side honest about it: `build-native-kext.py` reads `K27_KERNEL`'s exported symbols and defines
+  `PIANO_HALT_TRACE_KERNEL=0` / `PIANO_ARMCPU_MASKED_ATTACH=0` for whatever it lacks; the halt refusals are what the
+  installed image already does, and `PianoRscIrq` now performs the masked attach's own sequence (attach, mask before the
+  TCS is armed, read group/enabled/priority from the distributor) and still requires `kPriority << 8 | 1`.
+- Running now: `mac-lan:~/Codex/upstream-tip` `logs/ul157-kc.log` - `PIANO_KC_ONLY=1 K273_ROOT=k27` with kernel
+  `kernel-k273-0089-s0001-native.macho`; args governance passed (221 rows, 0 failed) and the A830 host suite is the long
+  leg. Next when it is green: the ESP from `out/persistent/ul141-gpuview.json` with `--switcher`
+  (seed `b2583ea51773`, store `linux_data@117735999`), scp back, `tooling/native/esp-write-round.ps1 -Tag ul157`, then
+  `board-window-suite.ps1` with the three touch legs, the widget plate and `acceptance-summary.ps1`. The board answers
+  neither ssh nor fastboot right now; the resident capture (`capture-com.ps1 -Resident`) is up, so its next words land
+  in `ufs227-com.log`.
 ## 2026-12-07 15:1x the bigger sync loss: the no-board GPU cap, and what upstream still has that we do not
 
 - `e6b67916` (the public-tree sync, 11:00 today) did not only drop the touch diagnostic: it reverted `4c190908` (2026-12-05,
