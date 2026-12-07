@@ -76,6 +76,9 @@ LEGACY_READERS = {
 }
 SHORT_READERS = {'NativeSoftMetal', 'NativeAdrenoMetal'}  # pass 1023 bytes to sysctl, including the NUL
 LEGACY_KEYS = {key for keys in LEGACY_READERS.values() for key in keys}
+# An argument in the ADT tail only reaches these readers while it sits inside k27 0066's 1023-byte
+# clip of kern.bootargs, so fit() keeps them at the head of the tail.
+CLIP_READER_KEYS = {key for keys in MERGED_READERS.values() for key in keys}
 ADT_DISPLAY_KEYS = {'native-gop-display-builtin', 'native-gop-display-flip-lossless',
                     'native-gop-display-shot', 'native-gop-display-night-shift'}
 
@@ -163,6 +166,12 @@ def fit(args, set_name, reserve=0, force=False, *, extra_tail_keys=()):
     kept, tail = [], []
     for word in args:
         (tail if moves(word) or name_of(word) in extra_tail_keys else kept).append(word)
+    if len(tail) > 1:
+        # A userland reader that goes through kern.bootargs only sees the legacy clip, so the arguments it
+        # needs take the head of the tail: a longer entry line otherwise pushes them past byte 1023, which
+        # is what ul165 did to piano-usb-shell on the macos-diag entry (+39 bytes of piano-rtc-offset).
+        head = [w for w in tail if name_of(w) in CLIP_READER_KEYS]
+        tail = head + [w for w in tail if name_of(w) not in CLIP_READER_KEYS]
     if not tail:
         if line_bytes > limit:
             if long_layout:

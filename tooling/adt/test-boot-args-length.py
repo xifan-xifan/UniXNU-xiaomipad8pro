@@ -69,7 +69,11 @@ def test_boundaries():
     size = 1008 - len(' '.join([*keep, '', 'piano-boot-args=ram', SMP]))
     prefix = [*keep, 'f' * size]
     one, smp, got = ram.boot_entry_args(ba, [*tail, *prefix])
-    assert (len(one), len(smp), got) == (1003, 1008, tail)
+    # fit() gives the kern.bootargs readers' keys the head of the tail, so a longer entry line cannot push
+    # them past the 1023-byte clip (ul165 lost piano-usb-shell on the diagnostic entry that way).
+    head = [w for w in tail if ba.name_of(w) in ba.CLIP_READER_KEYS]
+    assert got == [*head, *[w for w in tail if w not in head]], got
+    assert (len(one), len(smp)) == (1003, 1008)
     check_layout(smp, got, 'ram', [*prefix, SMP, *tail])
     refused('are 1009 bytes', ram.boot_entry_args, ba, [*tail, *keep, 'f' * (size + 1)])
 
@@ -207,11 +211,15 @@ def test_daily_combo():
         for hz in (120, 144):
             delta = ['native-gop-display-night-shift=1', 'piano-dpu-clean-skip=1', f'piano-dpu-modes={hz}', 'data-store-write-back=1']
             words = base + delta
-            # The previous split kept Night Shift and write-back in the
-            # loader, moving USB shell beyond the legacy clip.
+            # The previous split kept Night Shift and write-back in the loader, moving USB shell beyond the
+            # legacy clip and leaving that entry unable to start a shell. fit() now gives the kern.bootargs
+            # readers the head of the tail, so the same words stay inside the clip and the entry is accepted.
             before, tail = ba.fit(words, 'macos', force=True)
-            refused('pianousb-shell', ba.check_userland, {'main': ' '.join(before)},
-                    ba.with_set(ba.tiny_adt(), 'macos', tail), kc, live=True)
+            adt = ba.with_set(ba.tiny_adt(), 'macos', tail)
+            full, status = ba.merged(' '.join(before), adt)
+            assert status == 'appended'
+            assert set(base[-2:]) <= set(ba.legacy_clip(full.encode()).decode().split()), ' '.join(before)
+            ba.check_userland({'main': ' '.join(before)}, adt, kc, live=True)
             line, tail = esp.split_line(' '.join(words), force=True)
             assert line == baseline and tail[-4:] == delta
             adt = ba.with_set(ba.tiny_adt(), 'macos', tail)
