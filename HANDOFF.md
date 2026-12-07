@@ -1,3 +1,15 @@
+## 2026-12-07 12:4x the standalone kernel build is running on the desk Mac, through a mirror
+
+- Apple OSS `xnu` at `ac9718fb` cannot be fetched on either host over HTTPS (GitHub bulk transfer stalls at tens of
+  KiB/s; the Mac stalls under 1 KiB/s, and the Mac has no GitHub SSH key). Windows fetched it shallow in 12 min,
+  `E:\project\xnu-mirror-r1`, tarred the `.git` to `mac-lan:~/Codex/xnu-src`, and a by-SHA `--depth=1` fetch from
+  that copy returns the pinned commit. `K27_SOURCE_REPO` is upstream's supported hook for exactly this.
+- Running now: `mac-lan:~/Codex/ul152-standalone.sh` with `K27_BUILD_ROOT=~/Codex/upstream-tip/out/kernel-build`,
+  `K27_KC` from `fetch-k27`, `K273_KC` from `out/inputs/k273/kc/kc273-mac17j.bin`, `LD_CLASSIC`
+  `48cd5258`… and `K27_KDK_HEADERS` digest `78f485c0`…. Log: `logs/ul152-standalone.log`.
+- Our 27.2 KDK image has the thin modern layout (`KDK_SDK.pkg/Payload` with 31 headers, no `.kdk` bundle), so
+  `tooling/ci/stage-kdk-headers.sh` finds nothing; `~/Codex/kdk-stage2.sh` stages the same filters from that payload.
+  The kernel stage is the check that the subset is what the build wants.
 ## 2026-12-07 12:2x the upstream read is complete, and the three suites we were not running now run
 
 - Re-audited upstream: `upstream/main` is still `e6b67916`, `main` is 0 behind, every added line of the 529-path sync is
