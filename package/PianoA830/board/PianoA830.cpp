@@ -47,6 +47,7 @@
 #include <PianoGpuAndroidPreset.h>
 #include "PianoA830.h"
 #include "PianoA830Rows.h"
+#include "PianoSpmiWords.h"   // package/include: the SPMI lock words this board owns for every kext user
 #include "PianoPstoreConsole.h"   // package/include: the SoC-fixed pstore-console mailbox (args governance 2026-12-01)
 #include "A830Idle.h"
 #include "A830Dcvs.h"
@@ -766,6 +767,13 @@ extern "C" volatile uint32_t piano_mm_votes_owner;
 volatile uint32_t piano_mm_votes_owner = 0;
 extern "C" volatile uint32_t piano_mm_votes[32];
 volatile uint32_t piano_mm_votes[32] = {};
+
+// The shared SPMI bus lock (package/include/PianoSpmi.h, docs/spmi-lock.md): the words every kext user counts into and reads back,
+// kept here for the same reason as the words above. The board kernel's halt trail keeps its own copy of the struct (k27 0097's
+// osfmk/arm64/piano_spmi_words.h); the kernel this collection links against (k273 0089) has none, so until the tree's series
+// reaches 0097 this is the only copy and every user shares it, PianoDwc3's `usb spmi` read-out included.
+extern "C" PianoSpmiWords piano_spmi_words;
+PianoSpmiWords piano_spmi_words = {};
 
 namespace {
 __attribute__((format(printf, 1, 2))) void gpuLine(const char *format, ...)
