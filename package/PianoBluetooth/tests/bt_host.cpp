@@ -414,6 +414,19 @@ static void testLeMask()
     for (size_t i = 0; i < s.size(); ++i) p.patch(s.data() + i, 1, true, [&](const H4LeMaskPatcher::Seen &) { ++reports; });
     CHECK(reports == 4 && p.stats().patched == 2 && s[28] == 0x5f && s[29] == 0x18);
   }
+  // Mode 2 (the standard BLE 4.1-5.1 set): every mask that enables LE Connection Complete becomes 0x0086fa7f, the one that
+  // does not is passed on, and no byte outside the three mask bytes moves.
+  {
+    H4LeMaskPatcher p;
+    std::vector<uint8_t> s = in;
+    std::vector<H4LeMaskPatcher::Seen> seen;
+    p.patch(s.data(), s.size(), 2u, [&](const H4LeMaskPatcher::Seen &x) { seen.push_back(x); });
+    CHECK(p.stats().masks == 4 && p.stats().patched == 3 && seen.size() == 4 && seen[0].from == 0x101f &&
+          seen[0].to == 0x0086fa7f && seen[1].from == 0x061a7b && seen[1].to == 0x0086fa7f && seen[2].from == 0x1002 &&
+          seen[2].to == 0x1002 && seen[3].to == 0x0086fa7f);
+    const size_t first = 28;   // the first 0x101f mask's parameter bytes
+    CHECK(s[first] == 0x7f && s[first + 1] == 0xfa && s[first + 2] == 0x86);
+  }
   // A switch between two commands takes effect at the next mask; one inside a command does not split it.
   {
     H4LeMaskPatcher p;

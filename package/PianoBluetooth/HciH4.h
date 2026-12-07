@@ -164,6 +164,13 @@ class H4LeMaskPatcher {
   static constexpr uint16_t kOpcode = 0x2001;
   static constexpr uint8_t kAdd0 = 0x40;   // bit 6: LE Data Length Change
   static constexpr uint8_t kAdd1 = 0x08;   // bit 11: LE PHY Update Complete
+  // Mode 2, the standard BLE 4.1-5.1 meta-event set that a BLE 5.x controller advertises and its host waits on (QcaBluetooth
+  // 279e1ca): the OR bytes of 0x0086fa7f -- 5 Remote Connection Parameter Request, 6 Data Length Change, 9 Enhanced Connection
+  // Complete, 11 PHY Update Complete, 12 Extended Advertising Report, 13-15 Periodic Advertising Sync Established/Report/Lost,
+  // 17-18 Advertising Set Terminated/Scan Request Received, 23 Periodic Advertising Sync Transfer Received. An event of these
+  // only reaches the host for a command that asked for it (extended scanning, periodic sync), so the wider mask cannot add
+  // traffic to a link that uses none of them.
+  static constexpr uint8_t kStd0 = 0x7f, kStd1 = 0xfa, kStd2 = 0x86;
   struct Seen {
     uint64_t from = 0, to = 0;   // the host's mask and the one sent
   };
@@ -171,8 +178,11 @@ class H4LeMaskPatcher {
     uint64_t masks = 0, patched = 0, resyncs = 0;
   };
 
-  // Patches data[0..n) in place when enabled. sink(seen) is called once per complete LE Set Event Mask command.
+  // Patches data[0..n) in place for the mode (0 off, 1 the two link-ready bits, 2 the standard BLE 4.1-5.1 set). sink(seen) is
+  // called once per complete LE Set Event Mask command.
   template <class Sink> void patch(uint8_t *data, size_t n, bool enabled, Sink &&sink)
+  { patch(data, n, enabled ? 1u : 0u, sink); }
+  template <class Sink> void patch(uint8_t *data, size_t n, unsigned mode, Sink &&sink)
   {
     for (size_t i = 0; i < n; ++i) {
       uint8_t &b = data[i];
@@ -194,7 +204,7 @@ class H4LeMaskPatcher {
         remain_ = payloadLength();
         if (type_ == kH4Command && le16(hdr_) == kOpcode && hdr_[2] == 8) {
           mask_ = true;
-          enabled_ = enabled;
+          mode_ = uint8_t(mode > 2 ? 2 : mode);
           seen_ = Seen{};
           at_ = 0;
         }
@@ -203,9 +213,10 @@ class H4LeMaskPatcher {
       }
       if (mask_) {
         seen_.from |= uint64_t(b) << (8 * at_);
-        if (at_ == 0) add_ = enabled_ && (b & 0x01);
-        if (add_ && at_ == 0) b = uint8_t(b | kAdd0);
-        if (add_ && at_ == 1) b = uint8_t(b | kAdd1);
+        if (at_ == 0) add_ = mode_ && (b & 0x01);
+        if (add_ && at_ == 0) b = uint8_t(b | (mode_ >= 2 ? kStd0 : kAdd0));
+        if (add_ && at_ == 1) b = uint8_t(b | (mode_ >= 2 ? kStd1 : kAdd1));
+        if (add_ && at_ == 2 && mode_ >= 2) b = uint8_t(b | kStd2);
         seen_.to |= uint64_t(b) << (8 * at_);
         ++at_;
       }
@@ -246,7 +257,8 @@ class H4LeMaskPatcher {
   uint8_t hdr_[4] = {};
   uint8_t type_ = 0;
   size_t header_ = 0, have_ = 0, remain_ = 0;
-  bool mask_ = false, enabled_ = false, add_ = false;
+  bool mask_ = false, add_ = false;
+  uint8_t mode_ = 0;
   unsigned at_ = 0;
   Seen seen_;
   Stats stats_;

@@ -32,7 +32,7 @@
 // piano-bt-nvm-bid=B (level 4+): the board NVM gngbtnv20.bB when the controller reports board id 0x0000/0xffff; default 0x2e, this
 // unit's board (it reports 0); 0 loads the generic gngbtnv20.bin (btqca's rule); a missing file falls back to .bin. At level 5 root may
 // change it through machdep.piano_bt_nvm_bid for the next climb; machdep.piano_bt_nvm and piano-bt-nvm show what the last climb loaded.
-// Level 5 (on by default since bt/hid1; piano-bt-lemask=0 turns it off): the kext ORs LE Data Length Change and LE PHY Update Complete into the host's LE Set Event Mask (bluetoothd's
+// Level 5 (on by default since bt/hid1; piano-bt-lemask=0 turns it off, =2 takes the standard BLE 4.1-5.1 set instead): the kext ORs LE Data Length Change and LE PHY Update Complete into the host's LE Set Event Mask (bluetoothd's
 // type-zero mask lacks both, and its LE link-ready state machine waits for them: docs/drivers/bluetooth.md, "LE link ready"); machdep.piano_bt_lemask changes it at run time.
 // Level 5: piano-bt-lerdy=1 hands bluetoothd a no-change LE Data Length Change / PHY Update Complete for an LE link that has its
 // remote features but no such event and no GATT/SMP start from the host after 0.75 / 1.5 / 2.25 s (HciH4.h LeReadyAssist);
@@ -1191,7 +1191,8 @@ bool PianoBluetooth::start(IOService *provider)
   // piano-bt-poll-backoff=N (default 10 ms, 0 off): an idle worker may poll as far apart as N ms; see PianoPollBackoff.h.
   qbt_bt_poll_backoff = bootArg("piano-bt-poll-backoff", 10);
   if (qbt_bt_poll_backoff > PianoPollBackoff::kCapMs) qbt_bt_poll_backoff = PianoPollBackoff::kCapMs;
-  qbt_bt_lemask = bootArg("piano-bt-lemask", gArgs.level == 5 ? 1 : 0) == 1 ? 1 : 0;
+  qbt_bt_lemask = bootArg("piano-bt-lemask", gArgs.level == 5 ? 1 : 0);
+  if (qbt_bt_lemask > 2) qbt_bt_lemask = 2;   // 0 off, 1 the link-ready pair, 2 the standard BLE 4.1-5.1 set
   if (gArgs.level == 5) note("bt-lemask1: piano-bt-lemask=%u (machdep.piano_bt_lemask changes it for the next LE Set Event Mask)", qbt_bt_lemask);
   qbt_bt_lerdy = bootArg("piano-bt-lerdy", 1) == 1 ? 1 : 0;
   if (gArgs.level == 5) note("bt-lerdy1: piano-bt-lerdy=%u (machdep.piano_bt_lerdy changes it at run time)", qbt_bt_lerdy);
@@ -1657,11 +1658,11 @@ void PianoBluetooth::pump()
   flushRx();
   const uint32_t n = qbt_transport_tx_take(gTransportTx, sizeof gTransportTx);
   if (n) {
-    const bool lemask = qbt_bt_lemask == 1;
+    const unsigned lemask = qbt_bt_lemask;
     fLeMask.patch(gTransportTx, n, lemask, [&](const H4LeMaskPatcher::Seen &seen) {
       if (fLeMask.stats().masks <= 16)
         note("bt-lemask1: LE event mask %016llx -> %016llx (piano-bt-lemask=%u)", (unsigned long long)seen.from,
-             (unsigned long long)seen.to, lemask ? 1u : 0u);
+             (unsigned long long)seen.to, lemask);
     });
     const uint16_t scotypes = uint16_t(qbt_bt_scotypes);
     fScoTypes.patch(gTransportTx, n, scotypes, [&](const H4ScoTypesPatcher::Seen &seen) {

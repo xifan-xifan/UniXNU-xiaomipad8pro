@@ -419,7 +419,7 @@ recommendation: C for input devices, A kept open for audio if the owner accepts 
 | `piano-bt-blind=1` | 0 | vote a rail whose PMIC state could not be read (PianoWifi's `piano-wifi-blind`) |
 | `piano-bt-addr=0` | 1 | keep the NVM's default address even when the ADT has the unit's own |
 | `piano-bt-stop=N` | 0 | return after step N (201..205, 301..306, 400..412); the state of that step stays (a sleep still takes it down) |
-| `piano-bt-lemask=0` | 1 at level 5 (0 before bt/hid1, 2026-11-26) | level 5: OR LE Data Length Change (bit 6) and LE PHY Update Complete (bit 11) into the host's LE Set Event Mask (§8.5); root changes it at run time with `machdep.piano_bt_lemask` (applies to bluetoothd's next HCI start) |
+| `piano-bt-lemask=0\|1\|2` | 1 at level 5 (0 before bt/hid1, 2026-11-26) | level 5: OR LE Data Length Change (bit 6) and LE PHY Update Complete (bit 11) into the host's LE Set Event Mask (§8.5); 2 ORs the standard BLE 4.1-5.1 meta-event set instead (0x0086fa7f, from QcaBluetooth 279e1ca: bits 5, 6, 9, 11-15, 17, 18, 23), which is the mask a BLE 5.x controller advertises and its host waits on; root changes it at run time with `machdep.piano_bt_lemask` (applies to bluetoothd's next HCI start) |
 | `piano-bt-lerdy=1` | 0 | level 5: the LE link-ready assist (§8.5); `machdep.piano_bt_lerdy` at run time |
 | `piano-bt-nvm-bid=B` | 0x2e | level 4+: the board NVM `gngbtnv20.bB` when the controller reports board id 0x0000/0xffff (or the read fails); 0 loads the generic `gngbtnv20.bin` (btqca's rule, the behaviour before bt-nvm1); a missing board file falls back to `.bin` and says so. A real nonzero board id is never overridden (§8.8); `machdep.piano_bt_nvm_bid` at run time (level 5, the next climb) |
 
@@ -875,6 +875,11 @@ bluetoothd to the controller (`HciH4.h` `H4LeMaskPatcher`, stateful across write
 (`bt-lemask1: LE event mask 000000000000101f -> 000000000000185f`) and counts the link events it relays (`piano-bt-h4-le-connections`,
 `-le-length-changes`, `-le-phy-updates`, `-disconnections`; the first 32 logged with status, handle and reason, never an address).
 Note that bluetoothd's own HCI trace shows the mask before the patch.
+
+`piano-bt-lemask=2` (2026-12-07, host-tested, not yet run on the tablet) is the wider mask taken from QcaBluetooth's `279e1ca`: instead of
+the two link-ready bits it ORs the whole standard BLE 4.1-5.1 meta-event set, so bluetoothd hears Extended Advertising Report, Enhanced
+Connection Complete, Periodic Advertising and PAST events too. Each of those only arrives for a command that asked for the extended path,
+so a link that uses none of them sees the same stream as with `=1`; the tablet leg (a BLE 5.x peripheral reaching GATT) is still open.
 
 `piano-bt-lerdy=1` (2026-11-24, host-tested; default 0; `machdep.piano_bt_lerdy` switches it at run time) covers the case the mask
 alone cannot: a controller and peer that never run the data length or PHY procedure (the event is only sent when a procedure

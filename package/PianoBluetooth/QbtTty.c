@@ -507,7 +507,7 @@ static int bt_baseline_sysctl SYSCTL_HANDLER_ARGS
     return 0;
 }
 
-/* piano-bt-lemask at run time: reads the current value; root writes 0 or 1. bluetoothd sends its LE event mask at HCI start, so a
+/* piano-bt-lemask at run time: reads the current value; root writes 0, 1 or 2. bluetoothd sends its LE event mask at HCI start, so a
  * change takes effect at the daemon's next start (or a radio off/on). */
 static int bt_lemask_sysctl SYSCTL_HANDLER_ARGS
 {
@@ -519,7 +519,7 @@ static int bt_lemask_sysctl SYSCTL_HANDLER_ARGS
     int requested = 0;
     error = SYSCTL_IN(req, &requested, sizeof requested);
     if (error) return error;
-    if (requested != 0 && requested != 1) return EINVAL;
+    if (requested < 0 || requested > 2) return EINVAL;
     qbt_bt_lemask = (uint32_t)requested;
     BT_LOG("PianoBluetooth: bt-lemask1: machdep.piano_bt_lemask=%d", requested);
     return 0;
