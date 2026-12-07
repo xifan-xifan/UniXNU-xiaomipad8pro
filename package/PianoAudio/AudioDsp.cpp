@@ -334,7 +334,7 @@ void liveSummary(const AudioLive &l, char *line, size_t size)
     // The late-stop counts beside the charger's: a churn that stalls the pump shows here whether it is a run or a
     // lifetime, which is the difference between "the sound comes back" and "the path is off for the boot".
     char latebuf[48] = "";
-    if (l.late_stops) snprintf(latebuf, sizeof latebuf, ", late stops %u (%u in a row)", l.late_stops, l.late_run);
+    if (l.late_stops) snprintf(latebuf, sizeof latebuf, ", late stops %u (%u in a row)", l.late_total, l.late_stops);
     if (used > 0 && used < (int)size - 1)
         snprintf(line + used, size - (size_t)used, "; guard %s%s%s, quiet holds %u%s%s%s", state, *why ? ": " : "", why,
                  g ? g->holds : 0u, ridden, l.sleep_failed ? ", the sleep contract failed" : "", latebuf);

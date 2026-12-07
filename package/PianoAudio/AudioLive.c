@@ -1233,6 +1233,7 @@ static void spk_begin(AudioLive *l, uint32_t now)
     l->speaker.amps_off = live_amps_off;
     dma_zero(l, AUDIO_DMA_SPEAKER, AUDIO_SPK_SLOTS * AUDIO_SPK_PERIOD_BYTES);
     l->spk_starts++;
+    l->late_counted = 0;   /* a fresh start may contribute one late stop */
     {
         const int requested = load(&l->sh->duplex_hold);
         LOG(l, HOLD ": speaker start %u: hold %u (requested %d, Mic %s%s): %s", l->spk_starts, l->hold_mask, requested,
@@ -1419,7 +1420,7 @@ static void fill_period(AudioLive *l, uint32_t slot, uint32_t burst)
     if (l->ops.publish) l->ops.publish(l->ops.ctx);
     l->periods++;
     if (sound) l->sound_periods++;
-    if (l->late_run && !l->prot_active && l->spk_mode == SpkPlaying) {
+    if (l->late_stops && !l->prot_active && l->spk_mode == SpkPlaying) {
         /* A successful WRITE_DONE can cover silence or zero-padding. Require
          * real source PCM as well as nonzero output after gain and filtering. */
         int source_sound = 0;
@@ -1439,8 +1440,8 @@ static void late_recovery_complete_poll(AudioLive *l)
     for (uint32_t i = 0; i < l->pump.slots; ++i)
         if (l->pump.busy[i] && l->monitor_end - l->pump.sent_ms[i] > l->pump.late_ms) return;
 
-    LOG(l, "live: speaker: cleared %u late stops after %u ms of clean playback", l->late_run, AUDIO_LIVE_LATE_RECOVERY_MS);
-    l->late_run = 0;
+    LOG(l, "live: speaker: cleared %u late stops after %u ms of clean playback", l->late_stops, AUDIO_LIVE_LATE_RECOVERY_MS);
+    l->late_stops = 0;
     late_recovery_reset(l);
 }
 
@@ -1669,7 +1670,7 @@ static void spk_stream_tick(AudioLive *l, uint32_t now)
             !load(&l->sh->want_out) ? "the device stopped" : "muted", l->cfg.idle_ms);
         break;
     }
-    if (l->late_run && !l->prot_active) late_recovery_check_playback(l);
+    if (l->late_stops && !l->prot_active) late_recovery_check_playback(l);
     if (l->stream_unsent) {
         if (l->ops.send(l->ops.ctx, l->spkt, l->stream_len)) {l->queue_full++; return;}
         l->stream_unsent = 0;
@@ -1892,10 +1893,21 @@ static void spk_tick(AudioLive *l, uint32_t now)
             l->spk_state = LiveDown;
             store(&l->sh->sound, 0);
         } else if (reason == AudioGuardLate) {
-            ++l->late_stops;   /* the boot's total, what a diagnostic reports */
-            if (++l->late_run >= AUDIO_LIVE_LATE_STOPS) {
-                LOG(l, "live: speaker: %u late stops: the speaker path is OFF for this boot", l->late_run);
+            /* One stalled stream is one late stop, whichever number of late periods brought it down: the pump reports the
+             * stall once per period, so counting every report latches the path OFF inside a single stall. */
+            const int counted = !l->late_counted;   /* one stalled stream is one late stop */
+            l->late_counted = 1;
+            if (counted) ++l->late_total;           /* every late stop this boot, what the diagnostic reports */
+            if (counted && ++l->late_stops >= AUDIO_LIVE_LATE_STOPS) {
+                LOG(l, "live: speaker: %u late stops: the speaker path is OFF for this boot (%u late stops in a row, "
+                    "none of them forgiven inside the %u ms recovery stretch)", l->late_stops, l->late_stops,
+                    AUDIO_LIVE_LATE_RECOVERY_MS);
                 l->spk_state = LiveOff;
+            } else if (l->spk_state == LiveStopping) {
+                if (counted) LOG(l, "live: speaker: late stop %u (of %u in a row): the path comes back with the next stream",
+                                 l->late_stops, AUDIO_LIVE_LATE_STOPS);
+                l->spk_state = LiveDown;   /* without a state here the stop completion re-ran on every tick */
+                store(&l->sh->sound, 0);
             }
         } else if (reason && reason != AudioGuardLate && reason != AudioGuardQuiet) {
             LOG(l, "live: speaker: stopped by %s: the speaker path is OFF for this boot", audio_guard_reason(reason));

@@ -1484,6 +1484,7 @@ static void testDrift(double ppm)
 static int g_kind;
 static uint32_t g_at;
 static int g_bursts, g_seen_starts;      /* kind 7: late bursts fired, and the stream count they were fired against */
+static uint32_t late6_at[3];   /* kind 6: three stalls, each after AUDIO_LIVE_LATE_RECOVERY_MS of clean playback */
 static void fault(uint32_t t)
 {
     steady(t);
@@ -1493,7 +1494,7 @@ static void fault(uint32_t t)
     if (t == 1500 && g_kind == 4) w.o.quiet = 1;
     if (t == 2500 && g_kind == 4) w.o.quiet = 0;
     if (t == 1500 && g_kind == 5) {w.o.fatal = 1; w.o.fatal_reports = 1; w.off = 1;}
-    if (g_kind == 6 && (t == 1500 || t == 4000 || t == 6500)) {w.drop_writes_from = (int)w.writes + 1; w.drop_writes_until = w.drop_writes_from + 4;}
+    if (g_kind == 6 && (t == 1500u || t == late6_at[1] || t == late6_at[2])) {w.drop_writes_from = (int)w.writes + 1; w.drop_writes_until = w.drop_writes_from + 4;}
     // Every stream this scenario starts goes late before it reaches health: three of those in a row is the platform saying it
     // cannot sustain the stream at all, which is what the off-for-the-boot latch is for.
     if (g_kind == 7 && g_bursts < 8 && (int)live.spk_starts > g_seen_starts) {
@@ -1517,7 +1518,7 @@ static void testFaults(void)
     // late periods: down, back with the sound
     g_kind = 3;
     run(&sc);
-    CHECK(!w.violations && live.spk_starts == 2 && live.late_stops == 1 && logged("STOPPED: late period"));
+    CHECK(!w.violations && live.spk_starts == 2 && live.late_total == 1 && logged("STOPPED: late period"));
     // quiet: down, no new command while it lasts, back after
     g_kind = 4;
     run(&sc);
@@ -1531,16 +1532,18 @@ static void testFaults(void)
     // the lifetime counter this replaced put the speaker off for the boot three transitions into it.
     g_kind = 6;
     g_bursts = g_seen_starts = 0;
-    sc.end_ms = 12000;
+    const uint32_t gap = 1500u + AUDIO_LIVE_LATE_RECOVERY_MS;   /* the row expires only after a full recovery stretch */
+    late6_at[0] = 1500u; late6_at[1] = late6_at[0] + gap; late6_at[2] = late6_at[1] + gap;
+    sc.end_ms = late6_at[2] + 4000u;
     run(&sc);
-    CHECK(!w.violations && live.late_stops == 3 && live.late_run == 0 && live.spk_starts >= 4);
+    CHECK(!w.violations && live.late_total == 3 && live.late_stops == 1 && live.spk_starts >= 4);   /* the row forgave twice: only the stall the run ends on is still standing */
     CHECK(!logged("late stops in a row") && !logged("3 late stops:"));   // the harness's own stop at the end is the owner's, not a latch
     // three late stops with no healthy stream in between: off for the boot, as before
     g_kind = 7;
     g_bursts = g_seen_starts = 0;
     sc.end_ms = 20000;
     run(&sc);
-    CHECK(!w.violations && live.late_stops >= 3 && live.late_run >= AUDIO_LIVE_LATE_STOPS && live.spk_state == LiveOff);
+    CHECK(!w.violations && live.late_total >= 3 && live.late_stops >= AUDIO_LIVE_LATE_STOPS && live.spk_state == LiveOff);
     CHECK(logged("late stops in a row"));
     g_kind = 0;
 }
