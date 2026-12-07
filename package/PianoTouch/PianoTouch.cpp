@@ -2374,7 +2374,7 @@ FrameResult PianoTouch::frame(uint32_t readUs)
   if (sum == 0 && gArgs.reread) {
     ++fReread;
     const uint64_t rereadAt = nowUs();
-    if (!readFrame(fChip, fFrame)) {
+    if (!readFrame(fChip, fFrame, kMaxFrame)) {
       const uint32_t us = uint32_t(nowUs() - rereadAt);
       fReadUsSum += us;
       if (us > fReadUsMax) fReadUsMax = us;
