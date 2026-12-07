@@ -149,9 +149,17 @@ foreach ($a in $attempts) {
   if (-not $prev) { continue }
   $dt = $a.at - $prev[0]
   if ($dt -ge 1 -and $dt -le 3) { $shown += $a.file }
-  elseif ($dt -ge 5 -and $dt -le 7) { $hidden += $a.file }
+  # One click per hold round means one bar-raise, so the two windows are the only sampling the round gets. At 2 s a shot
+  # a 5-7 s window caught a hidden frame about as often as it missed one (ul145b-ctlf-1 at 07:52: 1 shown, 0 hidden of 34),
+  # and the bar is long gone by 5 s, so the hidden side is what can be widened honestly.
+  # Anything twelve seconds past the pointer event is the bar put away: it hides about three seconds after the last
+# activity, and a hold round only gets one click, so a bounded window is a coin toss - ul145c-ctlf-1 at 08:02 had its
+# click at epoch 1796601595 and then nothing but dt=29 and dt=57-and-up shots, because gop-shot stalls for tens of
+# seconds across the transition. A late frame that still shows the bar only ever pushes the verdict toward FAIL.
+  elseif ($dt -ge 12) { $hidden += $a.file }
 }
 L ('phases: ' + $shown.Count + ' shown shot(s), ' + $hidden.Count + ' hidden shot(s) of ' + $attempts.Count + ' taken')
+if ($shown.Count -lt 1 -or $hidden.Count -lt 1) { L ('phase census: clicks at ' + (($clicks | Select-Object -First 6) -join ',') + '; attempts span ' + ((($attempts | ForEach-Object { $_.at } | Measure-Object -Minimum -Maximum | ForEach-Object { '' + $_.Minimum + '-' + $_.Maximum }) -join '') + ' (click epochs and shot epochs are both wall seconds)')) }
 Restore-Flip
 if ($shown.Count -lt 1 -or $hidden.Count -lt 1) { L 'verdict: FAIL - the burst did not cover both phases, so the panel cannot be graded this round'; exit 1 }
 # The boxes have to come from the same pass as the shots. bilibili reflows its player between the two passes (a trial
