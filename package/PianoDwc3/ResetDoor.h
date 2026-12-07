@@ -2,7 +2,7 @@
 // The USB console's `reset' asks the platform for a restart with PEHaltRestart(kPERestartCPU). On the 27.3 line that entry has
 // twice left the tablet running with no userspace and no restart: the platform refused, PEHaltRestart came back or hung, and
 // nothing ended the boot, so the only way out was 15-20 s on the power button (docs/halt.md, the parks of 2026-12-05 02:15 and
-// 04:46). The kernel's own backstop for that is the Gunyah watchdog: piano-restart-failover (k27 0079-0084) takes
+// 04:46). The kernel's own backstop for that is the Gunyah watchdog: piano-restart-failover (k27 0131-0136) takes
 // PIANO_WDT_RESTART, freezes every keeper's ping and lets the 32 s bite end what the platform would not - but its clock is
 // armed once per boot, so a second restart request in the same boot is left with no deadline at all, and an arm that declines
 // (piano-restart-failover=0, or a conduit that is not SMC) leaves the same hole silently.
@@ -16,7 +16,7 @@
 
 namespace resetdoor {
 
-// PIANO_WDT_RESTART, osfmk/arm64/piano_guard_policy.h:17 (k27 0080). The kernel's header is not on a kext's include path, so
+// PIANO_WDT_RESTART, osfmk/arm64/piano_guard_policy.h:17 (k27 0132). The kernel's header is not on a kext's include path, so
 // the bit is named here and the host test pins its value, because a wrong bit silently holds somebody else's watchdog.
 constexpr uint32_t kRestartHolder = 0x8u;
 

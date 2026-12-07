@@ -23,14 +23,14 @@
       "id": "panic-reset-during-restart",
       "needle": "PSCI SYSTEM_RESET returned: spinning as before",
       "commit": "dbeed289",
-      "source": "osfmk/arm64/machine_routines.c piano_panic_reset_here, called from osfmk/kern/debug.c panic_spin_forever (patches/k27/0087)",
+      "source": "osfmk/arm64/machine_routines.c piano_panic_reset_here, called from osfmk/kern/debug.c panic_spin_forever (patches/k27/0139)",
       "answers": "a panic inside a restart that spun for ten minutes with the console printing and nothing reachable - the three parks of 12-06 03:04, 12-05 16:31, 12-06 07:49"
     },
     {
       "id": "kernel-writer-door",
       "needle": "written by the kernel (ABL fastboot after this reset)",
       "commit": "a092cc7a",
-      "source": "package/PianoDwc3/PianoDwc3.cpp monitorReset's fastboot branch, whose reason word moves through patches/k27/0086 in osfmk/arm64/machine_routines.c",
+      "source": "package/PianoDwc3/PianoDwc3.cpp monitorReset's fastboot branch, whose reason word moves through patches/k27/0138 in osfmk/arm64/machine_routines.c",
       "answers": "a `reset fastboot' that restarts into macOS because the kext's own SPMI write never landed on an installed set"
     },
     {
@@ -43,7 +43,7 @@
     {
       "id": "restart-arm-trace",
       "needle": "reboot_kernel entered",
-      "commit": "patches/k27/0084",
+      "commit": "patches/k27/0136",
       "source": "bsd/kern/kern_shutdown.c reboot_kernel; the arm line next to it in osfmk/arm64/machine_routines.c",
       "answers": "a restart asked for from macOS that never reaches the kernel, and an arm() that returns without saying why"
     },

@@ -1,6 +1,6 @@
 # Read what the console said during the boot that just ended, without touching the installed set: our own UEFI can dump the retained
 # XNU console ring (pstore-console=, k27 0055) while it runs from RAM, and that ring survives the reset, so a boot that stopped
-# mid-restart still has its last lines - including k27 0079's piano-restart-failover print, which names the halt stage it stopped on.
+# mid-restart still has its last lines - including k27 0131's piano-restart-failover print, which names the halt stage it stopped on.
 #   tooling/native/console-witness.ps1 -Tag wit1 [-FromMacos] [-Grep 'piano-restart-failover|panic|halt']
 # RAM only: fastboot boot of the dump image, one oem dump, one get_staged, then back to the installed set. Nothing is written,
 # and the image itself is a data-persist=0 build, so it never opens the owner's store.

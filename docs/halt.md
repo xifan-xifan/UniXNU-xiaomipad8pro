@@ -115,13 +115,13 @@ panic path's PSCI calls work; an unattended test cannot press the power key afte
 
 Source walk and the probe's design: `private/host-checks/20261114-halt/REPORT.md` (local). Patches: `patches/k27/0068-*`, `0069-*`.
 
-## The claim (k27 0078)
+## The claim (k27 0130)
 
 piano_restart_begin() takes the restart reason back to normal for a restart nobody claimed. A writer that writes a reason while
 a restart is under way claims it (PIANO_RESTART_CLAIMED, piano_restart_claim), which is what keeps PianoDwc3's `reset
 fastboot'' on its way to ABL fastboot; the boot guard cannot claim, because piano_restart_guard_enter only lets it write from a
 word of 0, and piano-reset-to writes long before any restart has begun. The host test drives both courses.
-## The deadline and its backstop (k27 0079, 0080, 0082)
+## The deadline and its backstop (k27 0131, 0132, 0134)
 
 0079 gives a requested restart a deadline (`piano-restart-failover=SECS'', armed by `reboot_kernel'' and `piano_restart_begin'',
 one per boot) and a kernel thread that holds the tablet to it: it prints who asked, when the restart began, how long it has sat, the
@@ -139,8 +139,8 @@ entered, while a restart is under way. Before this a witness could only name the
 rather than a place.
 
 Built and host-tested (0063''s guard test drives the fourth holder); not yet run on the tablet, whose kernel set is the acceptance
-subject - see `docs/boot-guard.md'' and `HANDOFF.md''. Patches: `patches/k27/0079-*'', `0080-*''.
-## The watchdog held by the restart itself (k27 0082)
+subject - see `docs/boot-guard.md'' and `HANDOFF.md''. Patches: `patches/k27/0131-*'', `0132-*''.
+## The watchdog held by the restart itself (k27 0134)
 
 The deadline above belongs to a thread, and a restart takes the CPUs before that thread can run its 250 ms loop: the park of
 2026-12-04 23:0x had 0080 in its collection and never printed a failover line. 0082 therefore arms the watchdog when the restart
@@ -151,7 +151,7 @@ in the installed system about 32 s later, because 0078 took the restart reason t
 arrangement above, and `piano-restart-failover-panic=1` hands the watchdog back before it prints the threads. Measured, built and
 to be run: `docs/results-2026-12-05-k27-0082-the-restart-holds-the-watchdog-from-its-own-start-and-pets-it-as-its-stages-adva.md`.
 
-## The restart's pets stop at its own budget (k27 0083)
+## The restart's pets stop at its own budget (k27 0135)
 
 The arrangement above bounds nothing: `proc_shutdown`'s and `bufferclean`'s loops are rounds that may repeat forever, and each round
 pets, so the two parks of 2026-12-04 23:30 (11 min) and 23:46 (4 min) sat with a live console, a dead userspace and no message at

@@ -14,7 +14,7 @@
 #define PIANO_WDT_RESET_AFTER   0x1u    /* k27 0056, piano-reset-after: the whole boot */
 #define PIANO_WDT_GUARD         0x2u    /* k27 0063, piano-boot-guard: the whole boot */
 #define PIANO_WDT_SLEEP         0x4u    /* k27 0062, piano-sleep: from a suspend's entry to 240 s after its wake */
-#define PIANO_WDT_RESTART       0x8u    /* k27 0080, piano-restart-failover: from the deadline that fires to the end of the boot */
+#define PIANO_WDT_RESTART       0x8u    /* k27 0132, piano-restart-failover: from the deadline that fires to the end of the boot */
 
 /* After a hold or a release (HOLDERS now, ENABLED the watchdog's state): 1 enable it (also a retry after a failed enable),
  * -1 disable it (the last holder left), 0 leave it. */

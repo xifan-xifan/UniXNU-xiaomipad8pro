@@ -87,7 +87,7 @@
     {
       "name": "piano-panic-reset-ms",
       "value": "1500",
-      "why": "k27 0087: a panic inside a restart would otherwise spin forever (three parks measured: 12-06 03:04, 12-05 16:31, 12-06 07:49); armed on the daily line only after the first board round proves the reset lands (docs/halt.md)"
+      "why": "k27 0139: a panic inside a restart would otherwise spin forever (three parks measured: 12-06 03:04, 12-05 16:31, 12-06 07:49); armed on the daily line only after the first board round proves the reset lands (docs/halt.md)"
     }
   ],
   "forbidden": [

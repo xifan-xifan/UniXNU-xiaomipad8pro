@@ -161,7 +161,7 @@ Add 'the restart carries its own watchdog budget' $bst @($blast)
 $guard = GrabFiles ('logs\*' + $Stem + '*.log') 'machdep.piano_boot_guard|healthy after'
 if ($guard) { Add 'boot verdict provenance' 'evidence' $guard } else { Add 'boot verdict provenance' 'weak (boottime only)' $null }
 
-# A restart asked for from macOS: k27 0078 carries the restart reason with it and 0079 ends one that stops on its own way. The leg's
+# A restart asked for from macOS: k27 0130 carries the restart reason with it and 0131 ends one that stops on its own way. The leg's
 # own tally is the verdict, and the try lines say which kind of failure it was (parked / never completed / back only at the deadline).
 $nrFiles = @(Get-ChildItem -Path 'logs\*-normal-restart.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
 $nrState = 'missing'; $nrEvidence = @()

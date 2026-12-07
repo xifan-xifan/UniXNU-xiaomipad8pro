@@ -1,6 +1,6 @@
 # Spend the A/B retry budget on purpose, so ABL hands us a fastboot door with nobody at the tablet.
 #
-# Why this is the door: `reset fastboot` is broken on the installed set until k27 0081 is installed (the OID lacks
+# Why this is the door: `reset fastboot` is broken on the installed set until k27 0133 is installed (the OID lacks
 # CTLFLAG_KERN and the mark does not claim the restart word, docs/results-2026-12-04-the-console-reset-lost-its-reason-twice-over.md),
 # an early restart no longer parks since 0078 (measured: a restart inside the guard's 180 s window comes back by itself), and the
 # selector's other road to ABL is a held volume-down key. What is left is ABL's own budget: `slot-successful:a` is no on this
@@ -55,7 +55,7 @@ for ($i = 1; $i -le $MaxCycles; $i++) {
   while ((Get-Date) -lt $e) {
     if (InAbl) { L "cycle ${i}: the board is in ABL fastboot - the budget is spent, and this is the door"; exit 0 }
     if ((Board $script:UpMarkerAsk) -match $script:UpPattern) { $back = $true; break }
-    # A restart asked of the installed set (k27 0078, no piano-restart-failover on its line) stops after the processes are
+    # A restart asked of the installed set (k27 0130, no piano-restart-failover on its line) stops after the processes are
     # killed: the network stack still answers, sshd does not, and only the monitor's reset - PEHaltRestart(kPERestartCPU),
     # 0069's native PSCI SYSTEM_RESET - finishes it (docs/results-2026-12-04-a-restart-asked-for-from-macos-stops-after-the-processes-are-killed-and-the-usb-monitor-finishes-it.md).
     if (((Get-Date) - $asked).TotalSeconds -gt 120 -and ((Get-Date) - $askedForReset).TotalSeconds -gt 90) {

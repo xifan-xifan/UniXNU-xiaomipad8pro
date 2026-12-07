@@ -79,3 +79,31 @@ Build: `K27_VARIANT=native "$PIANO_K27_TREE/build-k27-piano.sh"` in the k27 tree
 Kernel levels: `tooling/k27/build-native-image.sh` and the kexts' import checks link against `kernel-k27-0059-native.macho` unless
 `K27_KERNEL` names another, so the default build kernel stops at 0059; 0060-0065 are opt-in by kernel (`K27_KERNEL=<kernel-k27-00NN-native.macho>`)
 and then each by its own boot argument (`docs/power.md` §6).
+
+## The restart series is numbered 0130-0141
+
+The `piano-restart-*`, `piano-stackshot` and `piano-panic-reset` patches were numbered 0078-0089, the same band this
+directory's documented patches use, so twelve prefixes named two patches at once (`scripts/ci/test-repo-manifests.py`
+`validate_patches` refuses that, and `package/include/tests/region0_allow_check.py` globbing `0089-*.patch` for the
+kernel's WC list got two files). Upstream's numbers stay where `patches/k27/README.md`, `scripts/ci/privacy-scan.allow`
+and the kexts' own comments name them, and the restart series moves after the shared tail:
+
+| Was | Now | Patch |
+| --- | --- | --- |
+| 0078 | 0130 | `piano-restart-word`: a restart asked for takes the restart reason with it |
+| 0079 | 0131 | `piano-restart-failover`: a restart that will not finish resets the tablet on its own |
+| 0080 | 0132 | `piano-restart-failover`: a fired deadline holds the watchdog, and every halt stage says so |
+| 0081 | 0133 | `piano-restart-word`: the restarter's mark claims the word, and the kernel may write it |
+| 0082 | 0134 | `piano-restart-failover`: the restart holds the watchdog from its start and pets it as its stages advance |
+| 0083 | 0135 | `piano-restart-budget`: a restart that outlives its own budget stops petting the watchdog |
+| 0084 | 0136 | `piano-restart-arm`: every silent return says why, and `reboot_kernel` says it was reached |
+| 0085 | 0137 | `piano-stackshot`: a task whose thread count changed mid-snapshot gives the snapshot up |
+| 0086 | 0138 | `piano-restart-word`: the console door writes the bootloader reason through the kernel writer |
+| 0087 | 0139 | `piano-panic-reset`: a panic during a restart takes the measured reset instead of spinning |
+| 0088 | 0140 | `piano-restart-failover`: the failover thread starts after the clock's lock |
+| 0089 | 0141 | `piano-restart`: the silent gap between entered and the first stage says what it waits for |
+
+The kernels built before this commit are named by the old numbers (`kernel-k273-0089-s0001-native.macho` is the installed
+kernel, which carries 0130-0141 as 0078-0089); the dated records under `docs/` and `artifacts/` keep the numbers they used
+at the time. Patch bodies also keep the numbers their own text was written with. `patches/k27-kc/0002`'s second owner moved
+to `0003` the same way.

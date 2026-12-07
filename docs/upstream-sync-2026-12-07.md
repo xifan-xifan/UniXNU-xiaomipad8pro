@@ -76,9 +76,14 @@ compile recipes, and `build-native-kext.py` gained `--recipe-dir`.
 
 - **The k27 patch numbers now collide.** Both lines wrote `patches/k27/0078` through `0089`: upstream's are the ten
   listed above, ours are the `piano-restart-*` family the installed kernel runs. Twelve prefixes are duplicated, which is
-  what `scripts/ci/test-repo-manifests.py::test_patches` has been red about. Nothing can be rebuilt into a kernel until
-  the two are one ordered series; our series continues to 0129, so upstream's belong renumbered at the tail, keeping
-  their internal order, with `patches/k27/README.md` and any row that names a number updated in the same commit.
+  what `scripts/ci/test-repo-manifests.py::test_patches` has been red about, and `package/include/tests/region0_allow_check.py`
+  globbing `patches/k27/0089-*.patch` for the kernel's write-combining list got two files. Fixed in the same round: upstream
+  keeps its numbers, because its own files name them (`README.md` links the ten, `scripts/ci/privacy-scan.allow` hardnames
+  `0083-k27-volgrp-ids-...patch`, `tooling/kc/UPSTREAM` names `patches/k27-kc/0002`, and the kexts' comments read 0086/0087/0088
+  as the sleep series), and our twelve go after the shared 0129 tail as 0130-0141 - which is also their chronology. The map and
+  the reason are in `patches/k27/README.md`; `patches/k27-kc/0002`'s second owner became `0003`. What is left for the next
+  kernel build is the content: our restart chain now applies after upstream's `0080` orderly-reboot guard in the same
+  `machine_routines.c` path, so the relink is a review, not a `git am` of the two sets.
 - **`NativeGopDisplay` hit kalloc's 16 KiB instance ceiling on the 27.3 line.** The sync's driver is 3798 lines larger
   than the one the board runs, and with the 27.3 `IOMobileFramebufferLegacy` at 9120 bytes the instance measured 16392,
   so `OSDefineMetaClassAndStructors` failed `sizeof(NativeGopDisplay) <= KALLOC_SAFE_ALLOC_SIZE`
