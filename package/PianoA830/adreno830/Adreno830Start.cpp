@@ -3484,7 +3484,7 @@ void qualificationVoteFault(void *,uint8_t requested,uint8_t bus,IOReturn error)
  * reads: two buffers, the qualification thread writes the one not published, then publishes it (a once-a-second diagnostic).
  * combined8: gSkinTableInForce, the table the guard used last (2/3 = handheld/docked envelopes while PianoThermal's
  * machdep.piano_cpufreq_skin_policy reads 1, A830R3bThermal::selectTable), for the board's sysctl lines. */
-uint32_t gSkinTable,gSkinProfile,gCeilingHolder=4,gSkinTableInForce;
+uint32_t gSkinTable,gSkinProfile,gNoBoard,gCeilingHolder=4,gSkinTableInForce;
 char gGpuState[2][288];uint32_t gGpuStateAt;
 /* gpu-thermal-latch (2026-12-06): the guard thread's per-zone gpuss filter (Sm8750TsensZonesFilter; the thread is its only
  * writer) and the read-only words machdep.piano_gpu_state appends: why the guard holds the GPU at its 160 MHz hard cap now,
@@ -3592,6 +3592,7 @@ void qualificationThread(void *)
                     __atomic_load_n(&gSkinTable,__ATOMIC_ACQUIRE),now/1000);
         }
         gQualification.thermal().legacyBoardFreshness=__atomic_load_n(&adreno830_legacy_board_mode,__ATOMIC_ACQUIRE)!=0;
+        gQualification.thermal().noBoardLevel=uint8_t(__atomic_load_n(&gNoBoard,__ATOMIC_ACQUIRE)>14u?14u:__atomic_load_n(&gNoBoard,__ATOMIC_ACQUIRE));
         gQualification.tick(now,zgpu,board,ok,injectTrip,fulloppSkin);
         {
             /* gpu-thermal-latch: why the 160 MHz hard cap holds now (first cause in the guard's own order), published for
@@ -3601,7 +3602,7 @@ void qualificationThread(void *)
             uint32_t why=0;
             if(gQualification.r3b()) {
                 if(!t.gpuUsable)why=1;
-                else if(!t.boardUsable)why=2;
+                else if(!t.boardUsable && !t.boardLost)why=2;
                 else if(!t.leaseOk)why=3;
                 else if(t.raw>=t.hardDeci)why=4;
                 else if(t.android && t.xoHard)why=5;
@@ -3658,7 +3659,7 @@ void qualificationThread(void *)
 #endif
                 if(external && external<cap)cap=external;
                 cap=g830.power_state.qualificationEffectiveCap(A830ExitContext::Guard,cap?cap:1);
-                static const char *const causes[]={"none","ladder","skin25","skin45","xo","skin-unknown","hard","skinband"};
+                static const char *const causes[]={"none","ladder","skin25","skin45","xo","skin-unknown","hard","skinband","no-board"};
                 A830BindIn bi;
                 // Each board lineage supplies its own LV fields below. Route the complete record through its binding class.
                 auto qualLog = [&](const char *format, ...) __attribute__((format(printf,2,3))) {
@@ -3672,10 +3673,10 @@ void qualificationThread(void *)
                 bi.externalName=ceilingHolderName(__atomic_load_n(&gCeilingHolder,__ATOMIC_ACQUIRE));
                 bi.knob=g830.dcvs.knobCeiling();
                 const char *bind=a830BindName(bi),*why=a830BindWhy(bi);
-                qualLog("R3b LV at-us=%llu lvl=%u mhz=%u cap=%u cause=%s raw=%d filt=%d skin=%d skin-ok=%u xo=%d acd=%u bind=%s why=%s tab=%u profile=%s mode=%u",
-                    now/1000,unsigned(lv),unsigned(lv<=14?FulloppMhz[lv]:0),unsigned(cap),causes[t.cause<=7?t.cause:0],t.raw,
+                qualLog("R3b LV at-us=%llu lvl=%u mhz=%u cap=%u cause=%s raw=%d filt=%d skin=%d skin-ok=%u xo=%d acd=%u bind=%s why=%s tab=%u profile=%s mode=%u noboard=%u",
+                    now/1000,unsigned(lv),unsigned(lv<=14?FulloppMhz[lv]:0),unsigned(cap),causes[t.cause<=8?t.cause:0],t.raw,
                     t.filter16/16,t.skinMilli/100,unsigned(t.skinValid),t.xoMilli/100,unsigned(g830.acd_running),bind,why,
-                    unsigned(t.skinTable),t.dockedProfile?"docked":"handheld",profile);
+                    unsigned(t.skinTable),t.dockedProfile?"docked":"handheld",profile,unsigned(t.boardLost));
                 {
                     const uint32_t next=(__atomic_load_n(&gGpuStateAt,__ATOMIC_ACQUIRE)+1)&1u;
                     snprintf(gGpuState[next],sizeof gGpuState[next],
@@ -4341,6 +4342,8 @@ extern "C" void adreno830_set_skin_table(uint32_t table) {__atomic_store_n(&gSki
 extern "C" uint32_t adreno830_skin_table(void) {return __atomic_load_n(&gSkinTable,__ATOMIC_ACQUIRE);}
 /* combined8: the table the guard used last (0 android, 1 manual docked, 2 handheld, 3 docked envelope; 0x100 set once a round ran), for the board's lines */
 extern "C" uint32_t adreno830_skin_table_in_force(void) {return __atomic_load_n(&gSkinTableInForce,__ATOMIC_ACQUIRE);}
+extern "C" void adreno830_set_no_board(uint32_t level) {__atomic_store_n(&gNoBoard,level>14u?14u:level,__ATOMIC_RELEASE);}
+extern "C" uint32_t adreno830_no_board(void) {return __atomic_load_n(&gNoBoard,__ATOMIC_ACQUIRE);}
 extern "C" void adreno830_note_ceiling_holder(uint32_t client) {__atomic_store_n(&gCeilingHolder,client,__ATOMIC_RELEASE);}
 extern "C" size_t adreno830_gpu_state(char *out,size_t size)
 {

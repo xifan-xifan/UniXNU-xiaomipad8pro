@@ -2182,6 +2182,8 @@ extern "C" void adreno830_note_ceiling_holder(uint32_t client);
 extern "C" uint32_t adreno830_skin_profile();
 extern "C" void adreno830_set_skin_profile(uint32_t mode);
 extern "C" void adreno830_set_skin_table(uint32_t table);
+extern "C" void adreno830_set_no_board(uint32_t level);
+extern "C" uint32_t adreno830_no_board(void);
 extern "C" uint32_t adreno830_skin_table(void);
 extern "C" uint32_t adreno830_skin_table_in_force(void);
 extern "C" size_t adreno830_gpu_state(char *out, size_t size);
@@ -2276,6 +2278,20 @@ int sysctlGpuSkinProfile(struct sysctl_oid *oid, void *, int, struct sysctl_req 
   adreno830_set_skin_profile(uint32_t(mode));
   return 0;
 }
+// machdep.piano_gpu_noboard (root, GMU level or 0): the cap when the board thermistor pair is gone and the SoC tsensors are
+// alive. 0 (default, the old latch) pins the Adreno at its floor for the rest of the boot, which is what a stale skin feed did
+// on the warm-reset boots of 2026-12-05; a level (9 = 734 MHz, Android's bound for an unreadable skin sensor) keeps the GPU
+// working from the tsensors instead and lets the die ladder run under it. The floor still holds on a hot raw reading.
+int sysctlGpuNoBoard(struct sysctl_oid *oidp, void *, int, struct sysctl_req *req)
+{
+  int value = int(adreno830_no_board());
+  const int err = sysctl_handle_int(oidp, &value, 0, req);
+  if (err || !req->newptr) return err;
+  if (value < 0 || value > 14) return EINVAL;
+  adreno830_set_no_board(uint32_t(value));
+  gpuLine("no-board cap %s (machdep.piano_gpu_noboard %d)", value ? "tsensor-bound" : "the floor", value);
+  return 0;
+}
 int sysctlGpuState(struct sysctl_oid *, void *, int, struct sysctl_req *req)
 {
   if (req->newptr) return EPERM;
@@ -2312,7 +2328,7 @@ void registerGpuLegacyBoard()
 }
 void registerGpuThrottle()
 {
-  static struct sysctl_oid table, profile, state, limits;
+  static struct sysctl_oid table, profile, noboard, state, limits;
   table.oid_parent = &sysctl__machdep_children; table.oid_number = OID_AUTO;
   table.oid_kind = int(CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_OID2);
   table.oid_name = "piano_gpu_skin_table"; table.oid_handler = sysctlGpuSkinTable; table.oid_fmt = "I";
@@ -2323,6 +2339,11 @@ void registerGpuThrottle()
   profile.oid_name = "piano_gpu_skin_profile"; profile.oid_handler = sysctlGpuSkinProfile; profile.oid_fmt = "I";
   profile.oid_descr = "GPU envelope profile: 0 automatic (keyboard cover), 1 handheld, 2 docked";
   profile.oid_version = SYSCTL_OID_VERSION; sysctl_register_oid(&profile);
+  noboard.oid_parent = &sysctl__machdep_children; noboard.oid_number = OID_AUTO;
+  noboard.oid_kind = int(CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_OID2);
+  noboard.oid_name = "piano_gpu_noboard"; noboard.oid_handler = sysctlGpuNoBoard; noboard.oid_fmt = "I";
+  noboard.oid_descr = "GPU cap when the board thermistors are lost: 0 the floor (piano-gpu-noboard), n GMU level n";
+  noboard.oid_version = SYSCTL_OID_VERSION; sysctl_register_oid(&noboard);
   state.oid_parent = &sysctl__machdep_children; state.oid_number = OID_AUTO;
   state.oid_kind = int(CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_OID2);
   state.oid_name = "piano_gpu_state"; state.oid_handler = sysctlGpuState; state.oid_fmt = "A";
@@ -3108,12 +3129,14 @@ bool PianoA830::start(IOService *provider)
                     "machdep.piano_gpu_sweep_ceiling (root, test only) sets ceiling slot 2");
     // gpu/throttle1: the docked skin table by default (owner 2026-11-24 05:45), piano-gpu-skin-table=0 keeps Android's normal scene
     adreno830_set_skin_table(bootArg("piano-gpu-skin-table", 1) == 1 ? 1u : 0u);
+    adreno830_set_no_board(bootArg("piano-gpu-noboard", 0));
     registerGpuThrottle();
-    piano_a830_note("throttle: skin table %s (piano-gpu-skin-table, machdep.piano_gpu_skin_table), the hardware safety envelope "
+    piano_a830_note("throttle: skin table %s (piano-gpu-skin-table, machdep.piano_gpu_skin_table); no-board cap %u "
+                    "(piano-gpu-noboard, machdep.piano_gpu_noboard), the hardware safety envelope "
                     "(table 2 handheld / 3 docked) instead while PianoThermal's machdep.piano_cpufreq_skin_policy reads 1; machdep.piano_gpu_state; "
                     "machdep.piano_gpu_limits (gpu-nolatch: the active limit, its reason, since, peak, next re-check); "
                     "android-curve preset %s (piano-gpu-android-curve); hang watchdog %u ms (piano-gpu-hang-ms, 0: the watchdogs' "
-                    "own 2000 ms)", adreno830_skin_table() ? "docked" : "android normal",
+                    "own 2000 ms)", adreno830_skin_table() ? "docked" : "android normal", adreno830_no_board(),
                     pianogpu::presetActive(bootArgGetter, nullptr, gLevel) ? "on (no GPU qualification argument given)" :
                     "off (the boot arguments give the GPU knobs)", adreno830_board_hang_ms());
   }
