@@ -65,4 +65,7 @@ neither of which costs the tablet anything:
 
 The lane constraint is the reason it is not in this build: our reproducible kernel lane stops at `0089`
 (`kernel-k273-0089-s0001-native.macho`), so any kernel patch means a kernel rebuild, not the kext-collection rebuild that is
-running now. It stays queued behind the collection that carries the touch reference rule and the GPU boost default.
+running now. It stays queued behind the collection that carries the touch reference rule and the GPU boost default. A note for whoever
+picks it up: neither `out/k273/k27-tree` nor `out/k273/k27-tree/k27` holds XNU sources on this Mac (they are the staging and recipe
+trees: `README.md`, `configs`, `overlay`, `build-kernel27.sh`), so the two facts above need a kernel source fetch before they can be
+measured - the same missing clone that stopped the standalone kernel build at `patches/k27/0058`.
