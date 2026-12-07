@@ -535,7 +535,7 @@ private:
         bool off;
     };
     static constexpr unsigned kLayerKinds = 32;
-    LayerKind fKinds[kLayerKinds];
+    LayerKind *fKinds = nullptr;   // ensureBuffers: the census' array (the instance sits at kalloc's 16 KiB ceiling)
     unsigned fKindCount;
     uint32_t fMasksSeen;
     // What the last new frame copied to the panel looked like, from every 4th pixel of every 4th row of the copied (BGRA) rows, in any
@@ -2009,6 +2009,8 @@ void NativeGopDisplay::releaseDisplayResources()
     releaseSurfaceMaps();
     if (fTables)
         IOFree(fTables, sizeof(gopcompose::Tables));
+    if (fKinds)
+        IOFree(fKinds, kLayerKinds * sizeof(LayerKind));
     if (fBlocks)
         IOFree(fBlocks, sizeof(BlockState));
     if (fRow)
@@ -2018,6 +2020,7 @@ void NativeGopDisplay::releaseDisplayResources()
     if (fOverlayRow)
         IOFree(fOverlayRow, fRowBytes / 2);
     fTables = nullptr;
+    fKinds = nullptr;
     fBlocks = nullptr;
     fRow = nullptr;
     fLine = nullptr;
@@ -4124,6 +4127,8 @@ void NativeGopDisplay::noteLayers(const gopcompose::SwapLayers &swap, uint32_t s
             kind.height = static_cast<uint32_t>(ioSurfaceHeight(surface));
             kind.format = ioSurfacePixelFormat(surface);
         }
+        if (!fKinds)
+            continue;   // no census array (ensureBuffers did not run or failed): the kinds are diagnostics
         bool seen = false;
         for (unsigned i = 0; i < fKindCount && i < kLayerKinds && !seen; i++)
             seen = fKinds[i].layer == kind.layer && fKinds[i].off == kind.off && fKinds[i].width == kind.width &&
@@ -5457,7 +5462,7 @@ void NativeGopDisplay::releaseSurfaceMaps()
             dropSurfaceMap(entry);
 }
 
-// The row buffers (the panel's width) and the conversion tables, once.
+// The row buffers (the panel's width), the conversion tables and the layer-kind census, once.
 bool NativeGopDisplay::ensureBuffers()
 {
     if (fLine)
@@ -5466,19 +5471,23 @@ bool NativeGopDisplay::ensureBuffers()
     fRow = static_cast<uint8_t *>(IOMalloc(fRowBytes));
     fOverlayRow = static_cast<uint32_t *>(IOMalloc(fRowBytes / 2));
     fTables = static_cast<gopcompose::Tables *>(IOMalloc(sizeof(gopcompose::Tables)));
+    fKinds = static_cast<LayerKind *>(IOMalloc(kLayerKinds * sizeof(LayerKind)));
     uint32_t *line = static_cast<uint32_t *>(IOMalloc(fRowBytes / 2));
-    if (!fRow || !fOverlayRow || !fTables || !line) {
+    if (!fRow || !fOverlayRow || !fTables || !fKinds || !line) {
         if (fRow)
             IOFree(fRow, fRowBytes);
         if (fOverlayRow)
             IOFree(fOverlayRow, fRowBytes / 2);
         if (fTables)
             IOFree(fTables, sizeof(gopcompose::Tables));
+        if (fKinds)
+            IOFree(fKinds, kLayerKinds * sizeof(LayerKind));
         if (line)
             IOFree(line, fRowBytes / 2);
         fRow = nullptr;
         fOverlayRow = nullptr;
         fTables = nullptr;
+        fKinds = nullptr;
         GOPLOG("no memory for the row buffers\n");
         return false;
     }
