@@ -1335,14 +1335,16 @@ static void testTracker()
     trackerUpdate(tr, points, kMaxPoints, 40);
     CHECK(trackerLive(tr) == kMaxTracks && tr.t[0].id != ids[0]);
   }
-  {   // a point one node wide is a channel spike: strong, confirmed, and never a contact (TrackConfig::minOnsetNodes)
+  {   // a point one node wide under the fast-peak level is a channel spike: strong, confirmed, and never a contact
+    // (TrackConfig::minOnsetNodes); the same node at fastPeak or above is a tap, which is what TouchMatrix.h's
+    // loneFingerPeak and upstream's single-node contacts in touch_mt_gesture_stress_host.cpp both assume.
     Tracker tr;
     TrackConfig cfg;
     trackerReset(tr, cfg);
     MatrixPoint pts[1] = {};
     pts[0].x = 900;
     pts[0].y = 900;
-    pts[0].peak = 600;
+    pts[0].peak = cfg.fastPeak - 80;
     pts[0].area = 1;
     pts[0].strong = true;
     for (unsigned t = 0; t < cfg.confirm + 2; ++t) trackerUpdate(tr, pts, 1, 8 * t);

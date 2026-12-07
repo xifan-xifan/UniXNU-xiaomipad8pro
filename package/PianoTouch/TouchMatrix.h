@@ -331,8 +331,14 @@ inline Feed matrixFeed(Matrix &m, const uint8_t *p, uint32_t len)
   // Upstream ShengNovatekTouch 988239b0 adds the two rules ours was missing: the reference waits for the glass to stay clear
   // for kReferenceSettleFrames before it follows again (what a lifting finger still shows is not written into it), and it moves
   // at least one count, so a drift under the 1/8 rate's floor cannot freeze it 1..7 counts under the panel for a whole session.
+  // The coupling alone is not enough: a touch can be one node wide and still be a finger, and a reference that follows it reads
+  // the contact away frame by frame (upstream's own tracker suite drives exactly that - ten single-node contacts peaking at six
+  // times the blob level). So a lone node counts when it reaches kLoneFingerPeak, four times the blob level, the level the
+  // tracker also treats as "confirm this first frame at once" (TrackConfig::fastPeak); the coupled rule stays for the peaks
+  // under it, which is where a single drifted electrode lives and must not freeze anything.
   const int32_t halfLevel = m.cfg.threshold / 2, riseLevel = blobLevel(m.cfg);
-  bool fingerRise = false;
+  const int32_t loneFingerPeak = 4 * riseLevel;
+  bool fingerRise = m.maxDelta >= loneFingerPeak;
   for (uint32_t n = 0; n < nodes && !fingerRise; ++n) {
     if (m.delta[n] < halfLevel) continue;
     const int32_t r = int32_t(n / cols), c = int32_t(n % cols);
