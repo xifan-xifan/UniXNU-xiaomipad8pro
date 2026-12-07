@@ -41,6 +41,11 @@ given at most once over --arg/--seed/--root-part (twice is refused, not silently
 --root-part macos_root selects the Phase A macos_root/macos_data pair. For an existing unified pool, pass
 --arg native-ufs-pool-only=1 --drop-arg native-ufs-root-part and explicitly bind the Data store.
 --ubuntu-from adds the Ubuntu EFI-stub payload, or the build carries forward a verified Ubuntu entry.
+
+A base whose store does not sit at the fresh-window place (an installed store an older geometry laid out) builds with
+--carried-store: the line must open the window the base record itself records, of the recorded size, with the recorded seed,
+and a collection that carries the data-store guard; the record then says the store was carried (section 13.1 of
+docs/persistent-boot.md).
 """
 import argparse
 import gzip
@@ -97,6 +102,35 @@ SWITCH_ACTIONS = ('[[entry]]\nid = "android"\ntitle = "Boot Android once"\ntype 
 
 def h(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def carried_store(base, seed, part, lba, base_name, store_guard):
+    """--carried-store: the BASE RECORD's own store window, checked against the entry's line and its payload seed. A store the tablet
+    already has is resumed exactly where the base's record says it is, so common.check_store_size's fresh-window model (which places a
+    NEW store at the partition end below the reserve) does not describe it. What is required instead is the record itself: the same
+    bound window, the same window size and seed identity, and a collection that carries the data-store guard.
+
+    A dual ESP's record keeps its 27.3 entry's store under k273.store (its partition and first LBA) and the window's size
+    and binding at the top level, so the two are merged with the entry's own placement winning; the seed is the top-level one.
+    """
+    entry_store = (base.get('k273') or {}).get('store') or {}
+    store = {**(base.get('store') or {}), **entry_store}
+    want_part, want_lba, want_blocks = store.get('partition'), store.get('first_lba'), store.get('blocks')
+    if not store.get('bound') or want_part is None or want_lba is None or want_blocks is None:
+        raise SystemExit(f'--carried-store: {base_name} records no bound store window (store partition, first_lba, blocks, bound)')
+    if (part, lba) != (want_part, want_lba):
+        raise SystemExit(f'--carried-store: the line opens {part} LBA {lba} where {base_name} records {want_part} LBA {want_lba}')
+    if seed['store_blocks'] != want_blocks:
+        raise SystemExit(f'--carried-store: the entry seed wants {seed["store_blocks"]} blocks where {base_name} records {want_blocks}')
+    recorded = (base.get('seed') or {}).get('identity_sha256')
+    if not recorded or recorded != seed['identity_sha256']:
+        raise SystemExit(f'--carried-store: the entry seed is {seed["identity_sha256"][:16]} where {base_name} records '
+                         f'{str(recorded)[:16]}')
+    if not store_guard:
+        raise SystemExit(f'--carried-store: {base_name}: the collection carries no data-store guard, so nothing here refuses a '
+                         'foreign store at that window')
+    return {'partition': want_part, 'first_lba': want_lba, 'blocks': want_blocks,
+            'from': f'carried from {base_name}: its bound window and its seed, not the fresh-window place at the partition end'}
 
 
 def name_of(arg):
@@ -255,6 +289,9 @@ def main():
     p.add_argument('--drop-args-file', type=Path, metavar='FILE',
                    help='bare names to drop, or governance rows that match the installed value '
                         '(tooling/k27/args-governed-defaults.txt, checked by tooling/k27/check-args-defaults.py)')
+    p.add_argument('--carried-store', action='store_true',
+                   help='keep the store where the BASE RECORD has it (its bound window, its seed): for an ESP rebuilt on an installed '
+                        'store that does not sit at the fresh-window place, where common.check_store_size would refuse it')
     p.add_argument('--root-part', choices=common.XNU_ROOT_PARTS,
                    help='the XNU root partition. macos_root selects the separate macos_data store')
     p.add_argument('--ubuntu-from', '--ubuntu-dir', type=Path, metavar='DIR',
@@ -502,14 +539,31 @@ def build(a, base_json, base, base_img, image):
             raise SystemExit(f'{a.entry}: unsupported native-ufs-root-part={root_part}')
         if lba is None or named.get('data-persist') != '2':
             raise SystemExit(f'{a.entry}: its line has no bound read-write store (data-store-lba, data-persist=2)')
+        carried = carried_store(base, seed, part, lba, base_json.name, store_guard) if a.carried_store else None
         bounds = a.store_bounds
         prior_store = base.get('store') or {}
         if pool_only and bounds is None and prior_store.get('resume_only') and a.esp_hiddsec is None:
             bounds = (prior_store['partition_first_lba'], prior_store['partition_last_lba'])
-        common.check_store_size(seed, args, bounds=bounds, esp_first=esp_first)
+        if carried is None:
+            common.check_store_size(seed, args, bounds=bounds, esp_first=esp_first)
         shared_part = common.shared_part_of(args)
         if old_k and (old_k.get('partition'), old_k.get('first_lba')) != common.store_args_of(base_args):
             raise SystemExit(f'{base_json.name}: its k273 store ({old_k.get("partition")} LBA {old_k.get("first_lba")}) is not the line\'s')
+        replace = named.get('data-store-replace')
+        if replace is not None and replace != '1':
+            digits = replace.lower().removeprefix('0x')
+            if not re.fullmatch(r'[0-9a-f]{8}', digits):
+                raise SystemExit(f'data-store-replace={replace}: 1 (any other seed\'s store) or the store\'s seed as 8 hex digits '
+                                   '(the 8 hex digits NativeRamBlock prints)')
+            # NativeRamBlock acts on 1 or 0x<8 hex> only (docs/data-store.md section 3): a bare bb6dd1c3 on the line is an argument
+            # it ignores, so the boot keeps that store and runs Data volatile. The line always carries the form it acts on.
+            canonical = '0x' + digits
+            if replace != canonical:
+                line = ' '.join([canonical if x == f'data-store-replace={replace}' else x for x in line.split()])
+                args = line.split()
+                named = dict(x.split('=', 1) for x in args if '=' in x)
+                print(f'NOTE data-store-replace={canonical}: written as NativeRamBlock reads it (bare {digits} on the line is ignored)')
+                replace = canonical
         if a.expect_seed and not seed['identity_sha256'].startswith(a.expect_seed.lower()):
             raise SystemExit(f'{a.entry}\'s seed is {seed["identity_sha256"][:16]}, not {a.expect_seed}')
         if a.expect_store_lba is not None and lba != a.expect_store_lba:
@@ -518,7 +572,7 @@ def build(a, base_json, base, base_img, image):
             raise SystemExit(f'{a.entry} puts its Data store on {part}, not {a.expect_store_part}')
         store = {'partition': part, 'first_lba': lba, 'blocks': seed['store_blocks'], 'last_lba': lba + seed['store_blocks'] - 1,
                  'bound': True, 'reserve_blocks': common.RESERVE_BLOCKS,
-                 'from': f'the {a.entry} line (native-ufs-root-part, data-store-lba) and its seed (store_blocks)'}
+                 'from': (carried['from'] if carried else f'the {a.entry} line (native-ufs-root-part, data-store-lba) and its seed (store_blocks)')}
         if pool_only:
             store = common.pool_store(args, seed, bounds=bounds, esp_first=esp_first)
 
@@ -930,7 +984,9 @@ def build(a, base_json, base, base_img, image):
         'seed': seed,
         'store': store,
         'root_partition': root_part,
-        'data_store': {'seed': seed['identity_sha256'], 'partition': part, 'first_lba': lba, 'bound': True, 'replace': None,
+        'store_carried': bool(carried),
+        # the one-time switch as the line carries it: maint-session.py writes such an ESP only with --replace-seed
+        'data_store': {'seed': seed['identity_sha256'], 'partition': part, 'first_lba': lba, 'bound': True, 'replace': replace,
                        'kc_has_store_guard': store_guard},
         'linux_rootfs': ('Ubuntu root' if ubuntu is not None else 'XNU root' if root_part == common.LEGACY_ROOT_PART else 'unused'),
         'dropped': [path for path in dropped if path not in want],

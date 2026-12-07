@@ -1210,6 +1210,50 @@ def test_session(tmp, out, dual, seed273, inputs, keep=False):
     check('the tablet\'s ESP = the installed esp-k273-v2.img' in log and 'FAIL' in log, 'esp-delta refuses an ESP region that is not the installed image')
 
 
+def test_carried_store(tmp):
+    print('== build-k273-esp.py --carried-store')
+    out = tmp / 'out-carried'
+    out.mkdir(exist_ok=True)
+    moved = STORE_LBA - 4096
+    base, inputs, seed273 = make_dual(out, 'esp-moved', line_273(f'native-ufs-root-part=linux_data data-store-lba={moved} '))
+    rc, log = build(out, 'esp-moved')
+    check(rc != 0 and 'needs data-store-lba' in log, 'the window the fresh-window model does not place is refused without the switch')
+    base_rec = json.loads((out / 'esp-moved.json').read_text())
+    base_rec['seed'] = seed273
+    base_rec['store'] = {'partition': 'linux_data', 'first_lba': moved, 'blocks': seed273['store_blocks'], 'bound': True}
+    base_rec['data_store'] = {'kc_has_store_guard': True}
+    if (base_rec.get('k273') or {}).get('store'):
+        base_rec['k273']['store'] = {'partition': 'linux_data', 'first_lba': moved}
+    common.write_json(out / 'esp-moved.json', base_rec)
+    rc, log = build(out, 'esp-moved', '--carried-store')
+    check(rc == 0, f'--carried-store accepts the window the base record itself records ({(r"")}{log.strip().splitlines()[-1][:90] if log.strip() else ""})')
+    if rc == 0:
+        rec = json.loads((out / 'esp-k273-only.json').read_text())
+        check(rec['store_carried'] and rec['store']['first_lba'] == moved and 'carried from esp-moved.json' in rec['store']['from'],
+              'the record says the store was carried from its base, not placed at the partition end')
+    spec = importlib.util.spec_from_file_location('build_k273_esp', BUILDER)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    seed = dict(seed273)
+    good = {'seed': seed, 'store': dict(base_rec['store']), 'data_store': {'kc_has_store_guard': True}}
+    ok_row = mod.carried_store(good, seed, 'linux_data', moved, 'x.json', True)
+    check(ok_row['first_lba'] == moved and ok_row['blocks'] == seed['store_blocks'], 'a record that agrees on window, size, seed and guard: accepted')
+    for bad, what in (({**good, 'store': {**good['store'], 'first_lba': moved + 1}}, 'the record binds another window'),
+                      ({**good, 'store': {**good['store'], 'blocks': seed['store_blocks'] + 1}}, 'the record window holds another size'),
+                      ({**good, 'store': {**good['store'], 'bound': False}}, 'the record window is not bound'),
+                      ({**good, 'seed': {'identity_sha256': 'f' * 64}}, 'the record carries another seed')):
+        try:
+            mod.carried_store(bad, seed, 'linux_data', moved, 'x.json', True)
+            check(False, f'{what}: refused')
+        except SystemExit as exc:
+            check(str(exc).startswith('--carried-store'), f'{what}: refused')
+    try:
+        mod.carried_store(good, seed, 'linux_data', moved, 'x.json', False)
+        check(False, 'a collection without the data-store guard: refused')
+    except SystemExit as exc:
+        check('guard' in str(exc), 'a collection without the data-store guard: refused')
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--keep', type=Path)
@@ -1223,6 +1267,7 @@ def main():
         test_builder_sensor_pack(tmp)
         test_builder_rollback_from(tmp)
         test_builder_maint_and_shell(tmp)
+        test_carried_store(tmp)
         (tmp / 'sh').mkdir()
         test_tablet_sh(tmp / 'sh')
         test_session(tmp, out, dual, seed273, inputs, keep=bool(a.keep))
