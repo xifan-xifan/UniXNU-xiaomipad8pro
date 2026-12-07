@@ -55,6 +55,7 @@
 #include "../PianoDp/DpFake.h"                 // D6: the second, RAM-backed test display (piano-dp-fake)
 #include "GopCompose.h"                        // the composition and the swap pipeline (portable, tests/gop_host.cpp)
 #include "GopDirectScanout.h"
+#include "GopLayerRoles.h"                     // swap slots -> desktop/cursor roles under MaxNumLayers=2 (tests/gop_host.cpp)
 #include "GopDpHead.h"
 #include "../PianoDp/DpStream.h"
 #include "GopFence.h"
@@ -466,6 +467,7 @@ private:
     void noteLayers(const gopcompose::SwapLayers &, uint32_t swapID);
     static void jobDoneAction(OSObject *, IOInterruptEventSource *, int);
     bool createDisplayAttributes();
+    bool publishLayerLimit(unsigned count);
     void drawBars();
     static void vblFired(OSObject *, IOTimerEventSource *);
     // K11 #6 (audit #37/#38): the DPU's vsync (PianoDpu's SPI 83 line) as the tick source instead of the software vblank
@@ -773,6 +775,9 @@ private:
     uint8_t *fScaledStage = nullptr;   // only for the lease path's producer revalidation
     size_t fScaledStageBytes = 0;
     uint8_t fDirectSlots = 0;                         // work loop, including layers the compositor omits
+    // These 6 bytes sit in the padding before fDirectSources: the class is at the 16 KiB kalloc_type limit.
+    uint8_t fMaxLayers = 1;                           // IOMFBNumLayers.MaxNumLayers as published (fixed before registration)
+    gopcompose::LayerRoles fRoles;                    // work loop: CA's slots -> desktop/cursor (fMaxLayers == 2)
     uint8_t fDirectReadySlots = 0;
     gopcompose::ScanoutSource fDirectSources[2] = {};       // work-loop state for unchanged layers
     OSObject *fDirectSurface = nullptr;               // copy worker, held through the next confirmed latch
@@ -2154,6 +2159,11 @@ bool NativeGopDisplay::start_hardware()
             return false;
         }
         GOPLOG("no work-loop source for the deferred completions: every swap completes at once, flip mode off\n");
+        // No flip, no DMA4 cursor: back to the one composed plane, still before the family registers us.
+        if (fMaxLayers != 1 && !publishLayerLimit(1)) {
+            stop_hardware_gated();
+            return false;
+        }
     }
     if (NATIVE_GOP_IOMFB_ABI == 2 && !fExternal) {
         // WindowServer reads this root boolean separately from the ordinary detach
@@ -2351,6 +2361,7 @@ bool NativeGopDisplay::removeDpHead()
     const auto serial = fPipe.serial;
     fPipe = {};
     fPipe.serial = serial;
+    fRoles = {};
     fDirectSlots = fDirectReadySlots = 0;
     fPanel = {};
     OSSafeReleaseNULL(fRamSurface);
@@ -3420,11 +3431,32 @@ void NativeGopDisplay::program_hardware_gated()
         memcpy(&layers.x1, reinterpret_cast<const uint8_t *>(swap) + kSwapLayer1X, sizeof(layers.x1));
         memcpy(&layers.y1, reinterpret_cast<const uint8_t *>(swap) + kSwapLayer1Y, sizeof(layers.y1));
     }
+    // MaxNumLayers=2 (the cursor's own layer) lets CA detach: whatever slot it uses, layer 0 stays the desktop and layer 1
+    // the cursor (GopLayerRoles.h). One layer: the slots are the roles, as before.
+    const bool roleMapped = fMaxLayers > 1;
+    gopcompose::SlotKind kinds[kSwapLayerCount] = {};
+    if (roleMapped)
+        for (unsigned i = 0; i < kSwapLayerCount; i++) {
+            if (!(layers.mask >> i & 1))
+                continue;
+            memcpy(&layers.destination[i], reinterpret_cast<const uint8_t *>(swap) + kSwapLayerDestRect + 16 * i,
+                   sizeof(layers.destination[i]));
+            layers.geometryMask |= 1u << i;
+            if (const auto *surface = static_cast<const IOSurface *>(layers.surface[i]))
+                kinds[i] = gopcompose::slotKind(i, ioSurfacePixelFormat(surface), ioSurfaceWidth(surface), ioSurfaceHeight(surface),
+                                                fVideo.v_width, fVideo.v_height);
+        }
+    bool cursorSwap = layers.surface[1] != nullptr;
+    if (roleMapped) {
+        cursorSwap = false;
+        for (unsigned i = 0; i < kSwapLayerCount; ++i)
+            cursorSwap |= kinds[i] == gopcompose::SlotKind::cursor && layers.surface[i];
+    }
     if (!fScaleWatching && fFlipMode && !__atomic_load_n(&fDirectMayFetch, __ATOMIC_ACQUIRE) &&
-        fCursorMode && layers.surface[1] && cursorPlaneEnabled())
+        fCursorMode && cursorSwap && cursorPlaneEnabled())
         watchPresentation(); // also receive an asynchronous DMA4 retirement failure
     fSequence.next(swapID);
-    if ((layers.mask & 1) && layers.surface[0]) {   // a new frame: what of it changed, if the swap says (unaligned words)
+    if ((layers.mask & 1) && layers.surface[0] && (!roleMapped || kinds[0] == gopcompose::SlotKind::base)) {   // a new desktop frame
         uint32_t dirty[4];
         memcpy(dirty, reinterpret_cast<const uint8_t *>(swap) + kSwapDirtyRegion, sizeof(dirty));
         const bool valid = at<uint8_t>(swap, kSwapDirtyValid) & 1;
@@ -3494,18 +3526,32 @@ void NativeGopDisplay::program_hardware_gated()
         if (dpu)
             dpu->callPlatformFunction(fDpuSwapSymbol, false, nullptr, nullptr, nullptr, nullptr);
     }
+    gopcompose::SwapLayers composed = layers;
+    gopcompose::SwapLayers composedJob = composed;
+    uint32_t readySlots = at<uint32_t>(swap, kSwapFenceReady);
+    bool detachedOther = false;   // role-mapped: a slot the compositor cannot show holds a surface
+    if (roleMapped) {
+        const unsigned baseSlot = fRoles.baseSlot;
+        composed = fRoles.resolve(layers, kinds, &fPipe.layers, readySlots);
+        composedJob = composed;   // retain pending/high-slot references before the scanout view drops their mask bits
+        if (fRoles.baseSlot != baseSlot)   // rare (a detach layout change): every change is logged
+            GOPLOG("swap %u: the desktop moved from slot %u to slot %u; composed as layer 0\n", swapID, baseSlot,
+                   unsigned(fRoles.baseSlot));
+        // Direct scanout sees the roles too (layer 0 the desktop, layer 1 the cursor): its slot masks, ready bits and sources
+        // must name the surfaces the job composes, or every detached layout is refused and dropped (review agy, Diff B P0).
+        readySlots = fRoles.readyRoles();
+        composed.mask &= 3u;
+        for (unsigned i = 0; i < kSwapLayerCount; ++i)
+            detachedOther |= fRoles.role(i) == gopcompose::SlotKind::other;
+    }
+    const gopcompose::SwapLayers &scanoutView = composed;   // == layers on the one-layer contract
     uint8_t rawChanges = 0;
     if (fDirectEnabled || fPhysical) {
-        rawChanges = uint8_t(layers.mask);
-        fDirectSlots &= ~rawChanges;
-        fDirectReadySlots = uint8_t((fDirectReadySlots & ~rawChanges) | (at<uint32_t>(swap, kSwapFenceReady) & rawChanges));
-        for (unsigned i = 0; i < kSwapLayerCount; ++i)
-            if (layers.surface[i])
-                fDirectSlots |= 1u << i;
+        rawChanges = gopcompose::trackDirectSlots(scanoutView, readySlots, roleMapped, fDirectSlots, fDirectReadySlots);
     }
     if (!fCursorMode) {   // native-gop-display-cursor=0: layer 1 is neither drawn nor held
-        layers.mask &= ~2u;
-        layers.surface[1] = nullptr;
+        composedJob.mask &= ~2u;
+        composedJob.surface[1] = nullptr;
     }
     uint32_t fence = 0;
     pianodisplay::Fence producer;
@@ -3517,7 +3563,7 @@ void NativeGopDisplay::program_hardware_gated()
         fence = selection.fence;
     }
     gopcompose::LayerChange change;
-    Job job = fPipe.swapJob(layers, fenced, fence, fFlipMode, &change);
+    Job job = fPipe.swapJob(composedJob, fenced, fence, fFlipMode, &change);
     if (fPhysical) {
         job.displayGeneration = dpGeneration();
         job.scanoutFamilyReady = (fDirectSlots & ~fDirectReadySlots & 3u) == 0;
@@ -3536,14 +3582,15 @@ void NativeGopDisplay::program_hardware_gated()
         job.scanoutChanged = rawChanges;
         for (unsigned i = 0; i < 2; ++i) {
             if (rawChanges & (1u << i)) {
-                const auto *surface = static_cast<const IOSurface *>(layers.surface[i]);
+                const auto *surface = static_cast<const IOSurface *>(scanoutView.surface[i]);
                 fDirectSources[i] = surface ? gopcompose::ScanoutSource{producer, ioSurfaceMemory(surface), ioSurfaceUnlockSeed(surface)}
                                             : gopcompose::ScanoutSource{};
             }
             job.scanout[i] = fDirectSources[i];
         }
         job.scanoutFamilyReady = (fDirectSlots & ~fDirectReadySlots) == 0;
-        if ((rawChanges & 1u) && job.base) {
+        // The swap's rectangles are slot 0's: a desktop from another slot, or one under a detached video, is never handed off.
+        if ((rawChanges & 1u) && job.base && !fRoles.baseSlot && !detachedOther) {
             gopdirect::Rect src, dst;
             const auto *bytes = reinterpret_cast<const uint8_t *>(swap);
             memcpy(&src, bytes + kSwapLayerSourceRect, sizeof src);
@@ -6245,10 +6292,19 @@ bool NativeGopDisplay::createDisplayAttributes()
             break;
         if (!(appendNumber(scalingLimits, "RGBLayer_MinScaleFraction", 4) && appendNumber(scalingLimits, "RGBLayer_MaxScale", 4)))
             break;
-        // The CPU compositor consumes one composed desktop plane. Without this root property, CA may detach a fullscreen
-        // desktop/video onto slots reserved here for the cursor or ignored. start_hardware runs before the family registers us;
-        // failing this contract must fail start, never expose the permissive default.
-        if (!appendNumber(numLayers, "MaxNumLayers", 1, 32) || !setProperty("IOMFBNumLayers", numLayers))
+        // QuartzCore 27.3 reads MaxNumLayers only as "> 1" (supports detaching); without it the cursor never gets its own swap
+        // layer and WindowServer redraws the desktop for every pointer move (REA r5 row 23). The built-in flip path with the
+        // DMA4 cursor publishes 2 (the slots are mapped back to desktop/cursor roles, GopLayerRoles.h); every other display
+        // keeps one composed plane. start_hardware runs before the family registers us; failing this contract must fail start.
+        fMaxLayers = NATIVE_GOP_IOMFB_ABI == 2 && !fExternal && fFlipMode && fCursorMode && cursorPlaneEnabled() ? 2 : 1;
+        if (!appendNumber(numLayers, "MaxNumLayers", fMaxLayers, 32) || !setProperty("IOMFBNumLayers", numLayers))
+            break;
+        // QuartzCore 27.3 update_display_limits reads these exact booleans: YUVSupport controls capability bit 3 and the two
+        // UnSupported keys control bits 4/5 inverted; detachable_layer_impl rejects a format whose capability is absent. Our
+        // compositor and DPU cursor path present RGB only, so keep 420v/packed video in CA's single composed base instead of
+        // accepting a detached swap we would silently drop. This is required with MaxNumLayers=2, not a claim of YUV support.
+        if (!setProperty("IOMFBYUVSupportKey", false) || !setProperty("IOMFBYUV420UnSupported", true) ||
+            !setProperty("IOMFBYUVPackedUnSupported", true))
             break;
         if (fPhysical) {
             const auto &sink = fDpMode.sink;
@@ -6287,7 +6343,23 @@ bool NativeGopDisplay::createDisplayAttributes()
         GOPLOG("createDisplayAttributes failed (%s)\n", done ? "set_digital_out_mode" : "an element or a property");
         return false;
     }
-    GOPLOG("layer policy: IOMFBNumLayers MaxNumLayers=1 (32-bit); single composed plane; gpuoom-plane1\n");
+    GOPLOG("layer policy: IOMFBNumLayers MaxNumLayers=%u (32-bit); %s; gpuoom-plane1\n", fMaxLayers,
+           fMaxLayers > 1 ? "desktop layer 0, cursor layer 1 (slots role-mapped)" : "single composed plane");
+    return true;
+}
+
+// The layer limit again (start_hardware lost the flip path after createDisplayAttributes): still before registration.
+bool NativeGopDisplay::publishLayerLimit(unsigned count)
+{
+    OSDictionary *numLayers = OSDictionary::withCapacity(1);
+    const bool done = numLayers && appendNumber(numLayers, "MaxNumLayers", count, 32) && setProperty("IOMFBNumLayers", numLayers);
+    OSSafeReleaseNULL(numLayers);
+    if (!done) {
+        GOPLOG("layer policy: could not publish MaxNumLayers=%u\n", count);
+        return false;
+    }
+    fMaxLayers = uint8_t(count);
+    GOPLOG("layer policy: IOMFBNumLayers MaxNumLayers=%u (32-bit); single composed plane (no flip path)\n", count);
     return true;
 }
 
