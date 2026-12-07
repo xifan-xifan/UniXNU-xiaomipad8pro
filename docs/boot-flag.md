@@ -9,7 +9,7 @@ boot_a. The codec is `firmware/selector/bootflag.h` (read-only spec here); the s
 ## The cell
 
 PMIC SID 0 SDAM `0x7100` (`PPID 0x071`), offset `0x49`, between ABL's restart reason (`0x48`) and the pre-XNU
-boot-guard byte (`0x4A`, [bootguard_sdam.h](../firmware/selector/bootguard_sdam.h)). It went live with the
+boot-guard byte (`0x4A`, [PianoBootGuardSdam.h](../package/include/PianoBootGuardSdam.h)). It went live with the
 v13.1y12u switcher install after the read-only survey showed `0x00` across boots.
 
 ## Values (v2; v1 values keep their meaning byte for byte)
