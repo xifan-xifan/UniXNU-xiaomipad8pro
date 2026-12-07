@@ -249,12 +249,20 @@ if ($budget) {
 $r = SshRemote "date '+%F %T'; sysctl kern.boottime; sysctl -n machdep.piano_boot_guard; uptime; cd /Users/piano/Desktop; md5 $Marker.txt; ls | wc -l" 12
 if(-not $r.ok){ "READBACK FAILED after retries: $($r.text.Trim())"; "### round $Name FAIL no ssh read-back $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"; exit 1 }
 "READBACK at $(Get-Date -Format HH:mm:ss)`n$($r.text)"
+# The join is part of a cold boot now: airportd stays off the interface (tooling/native/piano-wifi-airportd.ps1), the
+# ladder runs once at level 7, and a desktop without a network is not daily-usable. Give the supplicant its window.
+# The address moves across the reboot, so this reads whatever the round is now talking to.
+Start-Sleep -Seconds 20
+$wf = SshRemote "ifconfig en0 | grep -E 'inet |status'; route -n get default 2>&1 | grep -m1 gateway; curl -s -o /dev/null -w 'https=%{http_code}' --max-time 12 https://www.apple.com/library/test/success.html; launchctl print-disabled system 2>/dev/null | grep airportd | head -1" 4 25
+"wifi:    $(if($wf.ok){($wf.text -replace '\s+',' ').Trim()}else{'MISSING - ' + $wf.text.Trim()})"
 $rbBoot = [regex]::Match($r.text,'sec = (\d+)').Groups[1].Value
 $reasons = @()
 if(-not $want){ $reasons += 'the written marker md5 was never parsed' }
 elseif($r.text -notmatch [regex]::Escape($want)){ $reasons += "the marker $Marker.txt does not read back as $want" }
 if(-not $rbBoot -or [int64]$rbBoot -le $preEpoch){ $reasons += "kern.boottime $(if($rbBoot){$rbBoot}else{'unreadable'}) is not after the trigger $preEpoch" }
 if(-not $healthy -and -not $inferred){ $reasons += 'no healthy line and no ssh inference' }
+if(-not $wf.ok){ $reasons += "the network leg did not answer over ssh: " + $wf.text.Trim() }
+elseif($wf.text -notmatch 'status: active'){ $reasons += "en0 is not associated on this boot (the ladder is one-shot per boot, so grade it after a reboot with tooling/native/piano-wifi-airportd.ps1 -Mode check)" }
 if($reasons){ "### round $Name FAIL $('; ' -join $reasons) $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"; Stop-Transcript | Out-Null; exit 1 }
 "### round $Name PASS marker $want read back, boot $rbBoot after $preEpoch, healthy $(if($healthy){'console'}else{'inferred'}) $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
 Stop-Transcript | Out-Null
