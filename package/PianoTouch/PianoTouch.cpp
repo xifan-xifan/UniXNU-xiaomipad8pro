@@ -2378,7 +2378,7 @@ FrameResult PianoTouch::frame(uint32_t readUs)
       const uint32_t us = uint32_t(nowUs() - rereadAt);
       fReadUsSum += us;
       if (us > fReadUsMax) fReadUsMax = us;
-      if (frameKind(fFrame) == FrameKind::data) {
+      if (frameKind(fFrame, len) == FrameKind::data) {
         const int again = packetChecksum(packet, fChip.payload);
         if (again > 0) { sum = again; ++fRereadOk; }
       }
@@ -2460,7 +2460,8 @@ void PianoTouch::stats(uint64_t now)
        (unsigned long long)(fEdgesSinceStats * 1000ull / span), fEdges, fReads, fData, fGood, fBad, fInconsistent, fHand, fWdt,
        fReadErrors, fGaps, fStale, types, (unsigned long long)(fReads ? fReadUsSum / fReads : 0), fReadUsMax,
        fMatrix->haveReference ? "referenced" : fMatrix->refType >= 0 ? "learning the reference" : "learning the type", fMatrix->frames,
-       fMatrix->maxDelta, fTracker.downs,
+       fMatrix->maxDelta, fTracker.downs);
+  note("second reads %u: %u took a bad frame back; reads by line state %u on an edge, %u on the level, %u blind; torn words %u front, %u middle, %u tail, %u no whole run",
        fReread, fRereadOk, fBadEdge, fBadLevel, fBadBlind, fBadFront, fBadMiddle, fBadTail, fBadNoWhole);
   // The pace's evidence (TouchPace.h): reads no edge started (by the line's level, by the timeout), the line now, the watchdog.
   note("frames: reads %u: %u on an edge, %u on the line still high, %u without either; gpio162 now %u; watchdog frames %u, downloads "
