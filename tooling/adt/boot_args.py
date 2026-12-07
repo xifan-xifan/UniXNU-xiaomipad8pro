@@ -49,7 +49,11 @@ MERGED_SYSCTL_MARKER = b'Piano merged boot arguments (0066 ADT tail)\0'
 READER_ABI = b'kern.piano_bootargs\0PianoBootArgs ABI 1\0'
 EFI_MAP_AUDIT = 'piano-efi-map-audit'  # DarwinBoot reads this before the kernel appends the tail.
 EFI_MAP_AUDIT_BYTES = 32768
-KEEP = ('piano-reset-after', 'piano-reset-to', 'piano-boot-guard', 'piano-extra-ram-stage', EFI_MAP_AUDIT, PROP)
+# k27 0060 reads piano-rtc and piano-rtc-offset inside bsd_init's calendar init, before 0066 appends the ADT tail: a
+# set that carried them only in the tail booted with the RTC path silent and the clock at a stale instant
+# (logs/live-args-1208.txt, ul163 and ul164 both without a piano-rtc: line on the console).
+KEEP = ('piano-reset-after', 'piano-reset-to', 'piano-boot-guard', 'piano-extra-ram-stage', EFI_MAP_AUDIT, PROP,
+        'piano-rtc', 'piano-rtc-offset')
 SET_RE = re.compile(r'[A-Za-z0-9._-]{1,%d}' % SET_MAX)
 
 MERGED_READERS = {
