@@ -3,3 +3,7 @@ firmware/diagnostic/ram-no-filesystem-policy.patch -text whitespace=cr-at-eol
 firmware/diagnostic/ram-menu-only-bds.patch -text whitespace=cr-at-eol,-blank-at-eol
 # patches are applied by git apply, so the checkout must not carry CRLF
 *.patch text eol=lf
+# these three patch a file that itself carries CRLF lines, so the checkout must keep them byte for byte
+firmware/patches/0006-pianoPkg-clean-clang-fd-build.patch -text whitespace=cr-at-eol
+firmware/patches/mu-silicium/0001-sec-entry-arg-hob.patch -text whitespace=cr-at-eol
+firmware/patches/mu-silicium/0002-minimal-ring-boot-splash.patch -text whitespace=cr-at-eol
