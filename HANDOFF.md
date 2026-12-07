@@ -1,3 +1,27 @@
+## 2026-12-07 11:5x the 529-path upstream sync lands, three export gaps close, and the 27.3 GOP instance hits kalloc's ceiling
+
+
+
+- Read `e6b67916` and merged it: `main` `dbe2cff5` (pushed), build tree `mac-lan:~/Codex/upstream-tip` `eb461182`, whose
+  content is now byte-identical to `main`. Full read, what we took, what it costs: `docs/upstream-sync-2026-12-07.md`.
+- Closed by the sync, not by us: `NativeUfs/StoreWindow.h` (the Data write gate header no revision had, which is why
+  neither `main` nor `upstream/main` could build a collection), `build-native-apple-keystore-state.sh` (the keystore kext
+  that the widget gate needs), and `NativeGopDisplay/CopyRows.h` with the seventh `gopshot::BusyReason` our driver already
+  uses. `unixnu.lock` drops the private `pin "k27"` for public `xnu`/`libdispatch`/`libplatform`/`AvailabilityVersions`,
+  `tooling/repro/pins.json` pins both Apple KC bases (the 27.0.1 vma2 member fetched from Apple's IPSW matched
+  `kc27.bin` byte for byte upstream), and the baseline origin commit `abcbc18f` is present here in `~/Codex/k27-tree`.
+  The legacy relink contract changed: `K273_TREE=$PWD/out/k273/k27-tree` must be named now.
+- Cost, fixed here: with the sync's 3798-lines-larger driver and the 27.3 `IOMobileFramebufferLegacy` at 9120 bytes,
+  `sizeof(NativeGopDisplay)` measured 16392 and `OSDefineMetaClassAndStructors` refused it (16 KiB kalloc ceiling; the
+  k27 line's 7640-byte base is why this never showed). The layer-kind census is now allocated in `ensureBuffers`
+  (instance 15760, measured with `NATIVE_GOP_IOMFB_ABI=2`); the gop host suite passes on the Mac.
+- Cost, open: `patches/k27/0078-0089` is twelve duplicated prefixes (upstream's volfs/volgrp/sleep/boot-guard series and
+  our `piano-restart-*` family, which is what the installed kernel runs). No kernel rebuild until they are one ordered
+  series - our numbering runs to 0129, so upstream's renumber at the tail.
+- Running: `logs/ul151b-kc-aks.log` (keystore kext + the sync's display driver, one collection). Next: confirm
+  `kc_natives` 29 to 30 with `com.unixnu.driver.AppleKeyStoreState` present, ESP set from the ul141 record, the
+  maint-session write round, then `widget-gate-check.ps1 -Minutes 10` and the display gates as the newer driver's baseline.
+
 ## 2026-12-07 10:5x upstream read, our codec proven equal to the published one, and the collection rebuilt byte for byte on the installed lineage
 
 - Upstream itself is quiet: `lenzhang/UniXNU-xiaomipad8pro` main is still `1bcbbfaa` (v0.2.1, merged as `5ce0cad2`) and PRs 10-12 are
