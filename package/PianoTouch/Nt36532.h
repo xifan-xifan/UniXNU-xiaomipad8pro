@@ -486,6 +486,31 @@ struct PacketFields {
   uint8_t marker, scanMode, cols, rows, type;
   uint16_t counter, frameNo;
 };
+// Where a frame that failed its checksum differs from the last whole one, over the covered words (the only ones the checksum sees).
+// A torn read leaves a suffix different and the head intact, so its first difference sits late; a bus that dropped bytes mid
+// transfer shifts everything after the loss, so the first difference sits early and nearly every word after it differs.
+struct TornEvidence {
+  uint32_t words;      // the packet's covered words, 0 when its length fields are unusable
+  uint32_t first;      // the first covered word that differs, words when none does
+  uint32_t diff;       // how many covered words differ
+  bool usable() const { return words && first < words; }
+};
+inline TornEvidence tornAgainst(const uint8_t *packet, const uint8_t *whole, uint32_t len)
+{
+  if (!packet || !whole || len < 20) return TornEvidence{0, 0, 0};
+  const uint32_t words = le32(packet + 8);
+  if (!words || words > (len - 20) / 4) return TornEvidence{0, 0, 0};
+  uint32_t first = words, diff = 0;
+  for (uint32_t w = 0; w < words; ++w) {
+    const uint32_t o = 20 + w * 4;
+    if (packet[o] != whole[o] || packet[o + 1] != whole[o + 1] || packet[o + 2] != whole[o + 2] || packet[o + 3] != whole[o + 3]) {
+      if (first == words) first = w;
+      ++diff;
+    }
+  }
+  return TornEvidence{words, first, diff};
+}
+
 inline bool packetFields(const uint8_t *p, uint32_t len, PacketFields &out)
 {
   if (!p || len < kPacketHeaderBytes) return false;
