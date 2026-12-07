@@ -255,12 +255,20 @@ if(-not $r.ok){ "READBACK FAILED after retries: $($r.text.Trim())"; "### round $
 Start-Sleep -Seconds 20
 $wf = SshRemote "ifconfig en0 | grep -E 'inet |status'; route -n get default 2>&1 | grep -m1 gateway; curl -s -o /dev/null -w 'https=%{http_code}' --max-time 12 https://www.apple.com/library/test/success.html; launchctl print-disabled system 2>/dev/null | grep airportd | head -1" 4 25
 "wifi:    $(if($wf.ok){($wf.text -replace '\s+',' ').Trim()}else{'MISSING - ' + $wf.text.Trim()})"
+# The panel can be dark with a healthy kernel. A logout writes lastUser=loggedOut into loginwindow plist and the
+next boot stops short of a desktop: the cold-boot triple on 2026-12-08 passed three boots in exactly that state,
+with WindowServer up, no console user, no Dock and the scanout still showing the boot framebuffer.
+Start-Sleep -Seconds 5
+$ss = SshRemote "who; pgrep -x Dock | head -1; launchctl print gui/501 2>&1 | head -1" 4 20
+"session: $(if($ss.ok){($ss.text -replace '\s+',' ').Trim()}else{'MISSING - ' + $ss.text.Trim()})"
 $rbBoot = [regex]::Match($r.text,'sec = (\d+)').Groups[1].Value
 $reasons = @()
 if(-not $want){ $reasons += 'the written marker md5 was never parsed' }
 elseif($r.text -notmatch [regex]::Escape($want)){ $reasons += "the marker $Marker.txt does not read back as $want" }
 if(-not $rbBoot -or [int64]$rbBoot -le $preEpoch){ $reasons += "kern.boottime $(if($rbBoot){$rbBoot}else{'unreadable'}) is not after the trigger $preEpoch" }
 if(-not $healthy -and -not $inferred){ $reasons += 'no healthy line and no ssh inference' }
+if(-not $ss.ok){ $reasons += "the session leg did not answer over ssh: " + $ss.text.Trim() }
+elseif($ss.text -notmatch 'piano console'){ $reasons += "no Aqua console session this boot (who reads nobody): loginwindow stopped short of the desktop, so the panel keeps the boot framebuffer - check lastUser in /Library/Preferences/com.apple.loginwindow.plist (loggedOut stops the auto-login that the desktop needs)" }
 if(-not $wf.ok){ $reasons += "the network leg did not answer over ssh: " + $wf.text.Trim() }
 elseif($wf.text -notmatch 'status: active'){ $reasons += "en0 is not associated on this boot (the ladder is one-shot per boot, so grade it after a reboot with tooling/native/piano-wifi-airportd.ps1 -Mode check)" }
 if($reasons){ "### round $Name FAIL $('; ' -join $reasons) $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"; Stop-Transcript | Out-Null; exit 1 }
