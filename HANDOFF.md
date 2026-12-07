@@ -1,3 +1,20 @@
+## 2026-12-07 14:0x every pinned source measured against its upstream branch, and the per-user keybag answer taken
+
+- All 32 `unixnu.lock` sources compared with their upstream branch: 9 identical, 21 drifted, `Mu-Silicium` unmeasured (its
+  clone flakes from this host). Per-source verdict and the ranked queue: `docs/upstream-pins-2026-12-07.md`. Raw tips,
+  commit lists and the blobless clone trees are on this host (`logs/pin-tips.json`, `logs/pin-local-log.json`,
+  `E:/project/upstream-drift/upstream-drift`) so the next scan starts from fetches rather than clones.
+- Taken: upstream `AppleKeyStoreState a6f1434` into `package/AppleKeyStoreState` -- a device-state query for a per-user
+  macOS session handle (below -3, e.g. -501) answers `kIOReturnNotFound` instead of the device bag's DER, which is what
+  MobileKeyBag needs to report -8 and let LocalAuthentication go through OpenDirectory. That is the road the
+  password-accepting-nothing prompt and the placeholder widget plate are on. `test_closed_boundary.py` PASS on the desk
+  Mac with the two new assertions; nothing measured on the board yet, so the two plates stay open.
+- Not taken, ranked next in the same doc: WiFi (SAE/TKIP supplicant + the UFS multi-UPL DMA window as one change), the
+  touch reference-gating and 2-node-onset rules (`TouchMatrix.h:321` freezes on any node at half the threshold, the same
+  failure the upstream author fixed after hardware), the `GopFramebuffer` snapshot-lock/teardown pair against our
+  drag-time flicker, and the `uefi-sheng` pre-OS guard pair with the OpenArmBoot rollback entry.
+- `scripts/fetch-pins.py --outdated` cannot run on Windows (HTTPS to github.com:443 resets); SSH `ls-remote` plus
+  `--filter=blob:none` clones do. `upstream/main` is still `e6b67916` and `main` stays 0 behind it.
 ## 2026-12-07 13:1x the tablet's zone was US/Pacific, now Asia/Shanghai, and the widget row re-measured without luck
 
 - Clock was never wrong (UTC matched the PC to the second); `/etc/localtime` pointed at `US/Pacific`. Fixed on the
