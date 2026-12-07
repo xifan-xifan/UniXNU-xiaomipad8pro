@@ -1,3 +1,17 @@
+## 2026-12-07 12:2x the upstream read is complete, and the three suites we were not running now run
+
+- Re-audited upstream: `upstream/main` is still `e6b67916`, `main` is 0 behind, every added line of the 529-path sync is
+  present at `main`, and the 30 paths that still differ are deliberate. Detail in `docs/upstream-sync-2026-12-07.md`.
+- First local runs on `mac-lan:~/Codex/upstream-tip` (now `755e5152`, merged to `main` `5915bd13`, stale
+  `NativeGopDisplay.cpp` working copy replaced by the committed fix): `make -C firmware/bootmenu test` passes 8 suites
+  including the AArch64 register check, and `tooling/kernel/test-k27-kernel.py` passes 5 tests.
+- `k27-inputs.py fetch-k27` produced the pinned vma2 base at `out/inputs/k27/kc27.bin` (fileset digest matches
+  `tooling/repro/pins.json`); the 27.3 base stays `out/inputs/k273/kc/kc273-mac17j.bin`.
+- Standalone kernel build started under `out/kernel-build` (`logs/ul152-standalone.log`), which retires the last
+  private-source input. Found on the way: `stage-kdk-headers.sh` does not match our KDK payload layout, so the subset is
+  staged by `~/Codex/kdk-stage2.sh` with the same file filters and a locally computed `--hash-tree` digest.
+- Next: rerun the A830 host suite with the standalone env (`test_r3b_noboard` passes on its own, the kit fetch flaked),
+  then the kext stage with `K273_KERNEL` and `K27_RECIPE_DIR` from this build instead of `K273_TREE`.
 ## 2026-12-07 11:5x the 529-path upstream sync lands, three export gaps close, and the 27.3 GOP instance hits kalloc's ceiling
 
 

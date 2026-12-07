@@ -102,3 +102,34 @@ compile recipes, and `build-native-kext.py` gained `--recipe-dir`.
   taken from the author's closed PR 11 rather than the export's `IOKit`; the lock keeps our `openarmboot` pin.
   Three upstream `.patch` files carry CRLF lines of their own and are now `-text` in `.gitattributes` (`a6ac71c1`), which
   is what made two of them read as permanently modified.
+
+## Adoption audit: nothing upstream is left unread, and three capabilities were still unused
+
+`upstream/main` is still `e6b67916` and `main` is 0 commits behind it, so there is no upstream content left to fetch.
+Two checks back the claim that the merge kept what it carried:
+
+- Every line the sync added (529 paths, added lines of 24 characters or more) was compared against the blob at `main`.
+  None is absent, including the four files resolved by hand during the merge: `package/PianoDwc3/tests/run.sh`,
+  `package/PianoThermal/PmicAdc.h`, `tooling/k27/build-native-kext.py`, `tooling/k27/kext/AppleKeyStoreState.json`.
+- 30 sync-touched paths still differ from upstream, and each difference is a choice: 9 under `docs/`, plus
+  `package/PianoTouch/TouchMatrix.h`, `package/PianoAudio/AudioDspLink.c` and its tests,
+  `tooling/native/piano-frametime/*`, `tooling/native/pianousb-shell/*`, `tooling/k273/build-k273-image.sh`,
+  `tooling/k27/build-native-kext.py`, `tooling/userland/com.unixnu.piano-boot-quiet.plist` and `unixnu.lock`.
+
+What had not been adopted was usage rather than content. The upstream suites now have a local record:
+
+| Upstream capability | Entry point | Local result on the desk Mac |
+| --- | --- | --- |
+| Device picker logic | `make -C firmware/bootmenu test` | first run here: 8 suites pass, including the AArch64 check that the picker and keyboard disassembly use general registers only |
+| Standalone kernel contract | `python3 tooling/kernel/test-k27-kernel.py` | first run here: 5 tests, OK |
+| Pinned Apple base kernels | `python3 tooling/repro/k27-inputs.py fetch-k27` | vma2 member fetched and decoded: 81,444,864 bytes, fileset `ca55ea8c4c86170e870380ae5501b8b43adb2d2d3db28be4531b3040653be203`, the digest pinned in `tooling/repro/pins.json` |
+| Kernel build without a private tree | `K27_BUILD_ROOT` with `tooling/ci/k27-kernel.sh` | started here; `K273_TREE`, the override our builds had been passing, is upstream's deprecated legacy path and is no longer needed |
+
+Two differences from the author's environment belong in writing. The CI job `kernel-kexts`
+(`.github/workflows/build.yml:66`) takes `PIANO_KEXT_HEADERS_URL` from a maintainer-hosted artifact, so the four kext
+header sets (`inc-hid`, `inc-net-piano`, `inc-gfx`, `storage-abi/include`) arrive prebuilt there; here they have to come
+out of our own build, and `build-kernel.py --check-kext-headers` is the check that they do. And
+`tooling/ci/stage-kdk-headers.sh` looks for the headers under `*Payload/Library/Developer/KDKs/*.kdk`, while our verified
+27.2 KDK image expands to a different payload path and reports `no KDK payload in the verified DMG`. The staged subset is
+the same set of files (`System` and `usr`, `*.h`, `*.modulemap`, `*.plist`, Tightbeam pruned); only the search path
+differs, and the digest recorded by `--hash-tree` is computed here instead of copied from the author's tree.
