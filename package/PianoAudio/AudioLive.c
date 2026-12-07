@@ -1419,7 +1419,7 @@ static void fill_period(AudioLive *l, uint32_t slot, uint32_t burst)
     if (l->ops.publish) l->ops.publish(l->ops.ctx);
     l->periods++;
     if (sound) l->sound_periods++;
-    if (l->late_stops && !l->prot_active && l->spk_mode == SpkPlaying) {
+    if (l->late_run && !l->prot_active && l->spk_mode == SpkPlaying) {
         /* A successful WRITE_DONE can cover silence or zero-padding. Require
          * real source PCM as well as nonzero output after gain and filtering. */
         int source_sound = 0;
@@ -1439,8 +1439,8 @@ static void late_recovery_complete_poll(AudioLive *l)
     for (uint32_t i = 0; i < l->pump.slots; ++i)
         if (l->pump.busy[i] && l->monitor_end - l->pump.sent_ms[i] > l->pump.late_ms) return;
 
-    LOG(l, "live: speaker: cleared %u late stops after %u ms of clean playback", l->late_stops, AUDIO_LIVE_LATE_RECOVERY_MS);
-    l->late_stops = 0;
+    LOG(l, "live: speaker: cleared %u late stops after %u ms of clean playback", l->late_run, AUDIO_LIVE_LATE_RECOVERY_MS);
+    l->late_run = 0;
     late_recovery_reset(l);
 }
 
@@ -1669,7 +1669,7 @@ static void spk_stream_tick(AudioLive *l, uint32_t now)
             !load(&l->sh->want_out) ? "the device stopped" : "muted", l->cfg.idle_ms);
         break;
     }
-    if (l->late_stops && !l->prot_active) late_recovery_check_playback(l);
+    if (l->late_run && !l->prot_active) late_recovery_check_playback(l);
     if (l->stream_unsent) {
         if (l->ops.send(l->ops.ctx, l->spkt, l->stream_len)) {l->queue_full++; return;}
         l->stream_unsent = 0;
@@ -1891,9 +1891,12 @@ static void spk_tick(AudioLive *l, uint32_t now)
             l->prot_fallbacks++;
             l->spk_state = LiveDown;
             store(&l->sh->sound, 0);
-        } else if (reason == AudioGuardLate && ++l->late_stops >= AUDIO_LIVE_LATE_STOPS) {
-            LOG(l, "live: speaker: %u late stops: the speaker path is OFF for this boot", l->late_stops);
-            l->spk_state = LiveOff;
+        } else if (reason == AudioGuardLate) {
+            ++l->late_stops;   /* the boot's total, what a diagnostic reports */
+            if (++l->late_run >= AUDIO_LIVE_LATE_STOPS) {
+                LOG(l, "live: speaker: %u late stops: the speaker path is OFF for this boot", l->late_run);
+                l->spk_state = LiveOff;
+            }
         } else if (reason && reason != AudioGuardLate && reason != AudioGuardQuiet) {
             LOG(l, "live: speaker: stopped by %s: the speaker path is OFF for this boot", audio_guard_reason(reason));
             l->spk_state = LiveOff;

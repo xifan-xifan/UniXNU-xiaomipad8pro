@@ -311,7 +311,8 @@ typedef struct {
     int unmuted, dsp_error, stream_unsent, hold_from_sound;
     int spk_primed;
     uint32_t prime_left;                 /* exclude the first four PCM periods from drift calibration */
-    unsigned amp_bad, late_stops;
+    unsigned amp_bad, late_stops, late_run;   /* late_stops: late stops this boot; late_run: the ones in a row, cleared by a
+                                                  * clean-playback recovery, and the one that decides the path is OFF */
     uint32_t late_clean_periods;          /* consecutive audible periods returned on time, capped at recovery */
     uint32_t late_clean_slots;            /* outstanding writes eligible for the recovery count */
     uint32_t late_recovery_interrupts;    /* last observed playback_interrupts */
