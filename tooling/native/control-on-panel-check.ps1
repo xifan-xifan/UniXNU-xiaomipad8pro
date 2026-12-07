@@ -121,15 +121,27 @@ $launchN = $Cycles + 1
 $settle = $SettleS
 if ($Fullscreen) { $hold = '-H'; $launchN = 1; $period = 6000; $settle = 3 }
 $deadline = [int]($settle + ($Cycles * ($period / 1000.0)) + 90)
+# The burst belongs on the unit and it has to be running before the pass clicks. It used to be a blocking ssh call placed
+# after the pass started, so the shots began whenever ssh happened to get a session up - 21 s late on a busy board, which is
+# after the hold arm's single click at six seconds (ul147-ctlf-0 at 08:50: click at 1796604458, first attempt at +21). Now the
+# loop is backgrounded on the unit through a job, the attempts file is named per round (a shared attempts.txt let an earlier
+# round's shot-N lines be read as this round's frames), and the pass starts against a burst that is already shooting.
+$gap = [Math]::Round($ShotGapMs / 1000.0, 2)
+$shots = [int]([Math]::Ceiling(($Cycles * $period / 1000.0) / $gap)) + 4
+$attemptsFile = $dir + '/attempts-' + $Tag + '.txt'
+$burstOut = Board ('rm -f ' + $dir + '/' + $Tag + '-*.png ' + $attemptsFile + ' ' + $dir + '/attempts.txt; echo cleared-round')
+$remoteBurst = '(caffeinate -u -t ' + [int]($shots * ($gap + 2) + 20) + ' >/dev/null 2>&1 &); for k in $(seq 1 ' + $shots + '); do t=1; while [ $t -le 25 ]; do /usr/local/bin/gop-shot ' + $dir + '/' + $Tag + '-$k.png >/dev/null 2>&1 && break; t=$(($t+1)); sleep 0.1; done; echo shot-$k-' + '$(date +%s) >> ' + $attemptsFile + '; sleep ' + $gap + '; done; cat ' + $attemptsFile + ' '
+# The job is a separate process and starts in the user profile, so the relative key path the rest of this script uses has no meaning there`n# (ul149-ctlw at 09:09: "Identity file retained\backups\usb-dev-key\dev2 not accessible", then Permission denied).
+$keyAbs = [IO.Path]::GetFullPath((Join-Path (Get-Location) $KEY))
+$burstJob = Start-Job -ArgumentList @($Board, $keyAbs, $UKH, $SshPort, $remoteBurst) -ScriptBlock { param($b, $k, $ukh, $port, $cmd) ((& ssh -n -p $port -i $k -o StrictHostKeyChecking=no -o UserKnownHostsFile=$ukh -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=15 -o ServerAliveInterval=5 -o ServerAliveCountMax=6 "root@$b" $cmd 2>&1) -join [char]10) }
 Board 'pkill -f ''[p]iano-fs-loop'' 2>/dev/null; sleep 2; echo cleared' | Out-Null
 L ('starting the graded pass: ' + (Board ("cd /tmp; rm -f /Users/Shared/$Tag-run.txt; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-run.txt -w ""$Url"" $hold -n $launchN -p $period -d $deadline -C $target -T 12 -E @/Users/Shared/control-rect-probe.js > /Users/Shared/$Tag-run.txt 2>&1 &)'; echo launched")))
 Start-Sleep -Seconds $settle
+Wait-Job $burstJob -Timeout ([int]($shots * ($gap + 2) + 150)) | Out-Null
+$burst = ((Receive-Job $burstJob) -join "`n")
+Remove-Job $burstJob -Force -ErrorAction SilentlyContinue
 
 # The burst belongs on the unit: gop-shot is a 20 MB copy per frame and the phase windows are a couple of seconds wide, so
-# neither the count nor the spacing should depend on ssh latency. Seconds are enough: clicks and shots share this clock, but the harness stamps Date.now() in milliseconds and date +%s in seconds, so the click epochs are converted before the window is applied - unconverted they sit a thousand times ahead of every shot and both phases read empty.
-$gap = [Math]::Round($ShotGapMs / 1000.0, 2)
-$shots = [int]([Math]::Ceiling(($Cycles * $period / 1000.0) / $gap)) + 4
-$burst = Board ('(caffeinate -u -t ' + [int]($shots * ($gap + 2) + 20) + ' >/dev/null 2>&1 &); for k in $(seq 1 ' + $shots + '); do t=1; while [ $t -le 25 ]; do /usr/local/bin/gop-shot ' + $dir + '/' + $Tag + '-$k.png >/dev/null 2>&1 && break; t=$(($t+1)); sleep 0.1; done; echo shot-$k-' + '$(date +%s) >> ' + $dir + '/attempts.txt; sleep ' + $gap + '; done; cat ' + $dir + '/attempts.txt ')
 L ('burst: ' + ($burst -replace '\s+', ' '))
 # The quotes around tr's arguments do not survive the ssh hop on this bench (2026-12-07 07:13 said
 # "usage: tr [-Ccsu] string1 string2" and nothing else), and with no shot- in the burst line the round
@@ -156,7 +168,12 @@ foreach ($a in $attempts) {
 # activity, and a hold round only gets one click, so a bounded window is a coin toss - ul145c-ctlf-1 at 08:02 had its
 # click at epoch 1796601595 and then nothing but dt=29 and dt=57-and-up shots, because gop-shot stalls for tens of
 # seconds across the transition. A late frame that still shows the bar only ever pushes the verdict toward FAIL.
-  elseif ($dt -ge 12) { $hidden += $a.file }
+  # Twelve seconds was too tight for the windowed arm and fine for nothing: that arm clicks every eight seconds, so a shot
+  # is never twelve seconds from its preceding click and the hidden side came back empty (ul146-ctlw 08:24: 11 shown, 0
+  # hidden of 44). Five seconds after the last pointer event is the bar put away, and with one click the shots simply run
+  # on past it, so the window is open-ended. The 5-7 bound was the original miss (ul145c-ctlf-1: click at 1796601595 and
+  # then dt=29 and dt=57 only, because gop-shot stalls for tens of seconds across a transition).
+  elseif ($dt -ge 5) { $hidden += $a.file }
 }
 L ('phases: ' + $shown.Count + ' shown shot(s), ' + $hidden.Count + ' hidden shot(s) of ' + $attempts.Count + ' taken')
 if ($shown.Count -lt 1 -or $hidden.Count -lt 1) { L ('phase census: clicks at ' + (($clicks | Select-Object -First 6) -join ',') + '; attempts span ' + ((($attempts | ForEach-Object { $_.at } | Measure-Object -Minimum -Maximum | ForEach-Object { '' + $_.Minimum + '-' + $_.Maximum }) -join '') + ' (click epochs and shot epochs are both wall seconds)')) }

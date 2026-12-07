@@ -106,8 +106,13 @@ def load(paths):
     out = []
     for p in paths:
         try:
-            out.append(Image.open(p))
-        except (IOError, OSError) as e:
+            im = Image.open(p)
+            # Image.open is lazy, and a shot scp'd while gop-shot was still writing it opens cleanly and then blows up
+            # inside convert() (ul145d-ctlf-1 at 08:11: a zero-length PNG took the whole grade down with a traceback and
+            # the flip arm came back UNKNOWN although both phases were on disk). Decode here, and drop what will not.
+            im.load()
+            out.append(im)
+        except Exception as e:
             print('cannot read %s: %s' % (p, e))
     return out
 
