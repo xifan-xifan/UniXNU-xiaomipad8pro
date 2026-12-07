@@ -1,3 +1,28 @@
+## 2026-12-07 15:1x the bigger sync loss: the no-board GPU cap, and what upstream still has that we do not
+
+- `e6b67916` (the public-tree sync, 11:00 today) did not only drop the touch diagnostic: it reverted `4c190908` (2026-12-05,
+  the no-board GPU cap) in all four source files and kept only `tests/test_r3b_noboard.cpp`. Since then
+  `run-a830-host-tests.py` could not build that test, so `build-native-piano-a830.sh`'s gate was red and every collection
+  build died there (`logs/ul154-kc.log`). Restored and resolved against the gpu-thermal-latch and docked-band code, with
+  `machdep.piano_gpu_state`'s hold reason 2 now silent while the guard runs on the tsensors, and the `R3b LV` line carrying
+  `noboard=` beside the newer profile/mode columns. `tooling/k27/args-governed-defaults.txt` re-pointed (8 rows, +13..+15
+  lines): `221 governed defaults checked, 0 failed`. Nothing measured on the board yet.
+- `--switcher` was gone from `tooling/k273/build-k273-esp.py` (dropped by `dda76f3a`): the constant, the `config_text`
+  parameter, the option, the record field and the menu read-back. All restored, plus four new cases in
+  `tooling/persist/test-k273-only.py` (with and without `--switcher`): `PASS: 0 failure(s)`, 205 checks. Pushed as `d9f7417e`.
+- Every ranked upstream item re-checked against this tree rather than against the pin (section 3 of
+  `docs/results-2026-12-07-the-public-tree-sync-had-also-dropped-the-no-board-gpu-cap-and-upstreams-queue-is-mostly-ours.md`):
+  the UFS write-invalidate fix and the ArmCpu timer-PPI raise are already ours (`RootCommands.h:367`,
+  `patches/armcpu/0004`); the GopFramebuffer snapshot rules and the QcaBluetooth LE changes are for other bases; SAE is an
+  architectural port (their supplicant restructure against our own `PianoWifi` + `piano-wifi-supplicant`); the only cheap new
+  thing is `ArmCpu 7620b651`'s boot SPI-IPI serialization, queued as our patch 0008 for the collection after this one. Pins
+  stay locked.
+- Build line: the A830 host suite is running with the restore (`logs/ul155b-a830.log`), and a chain
+  (`~/Codex/ul155-chain.sh`) starts the 27.3 collection (`PIANO_KC_ONLY=1 K273_ROOT=k27`, `ADRENO_FIRMWARE_KIT`,
+  `PIANO_GPU_FW`) as soon as it is green. Next: the ESP from `out/persistent/ul141-gpuview.json` (seed `b2583ea5`,
+  store `linux_data@117735999`), then `tooling/native/esp-write-round.ps1`. The switching legs stay on
+  `tooling/native/switch-round.ps1` (PC-side `boot_a` swap; the installed `boot_a` is `df6d5a18`, so pass
+  `PIANO_MACOS_BOOT_A_SHA256`): `fastboot boot` of a selector image stays forbidden (the 2026-12-07 write-plan gate failure).
 ## 2026-12-07 15:0x the touch rules the upstream author fixed on hardware, and a diagnostic our own sync had dropped
 
 - Touch, on the desk Mac only: `TouchMatrix.h` freezes the reference now only for a rise with a coupled neighbour, so one
