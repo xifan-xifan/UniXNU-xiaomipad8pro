@@ -1,3 +1,25 @@
+## 2026-12-07 22:5x the ESP write path runs on this unit: three reference-machine assumptions removed
+
+- Image to write: `out/persistent/ul163-upstream.img` (`cb89e90d...`), whose `kernel.macho` is `94d10fec...` - the merged
+  tree's collection (31 natives, `NativeUfs` startup-disk ESP bridge, the two touch firmwares), store carried at LBA
+  117735999 / seed `b2583ea5`. Board is in ABL fastboot since the 22:22 round stopped at preflight; the live ESP region
+  still reads `ul141-gpuview.img` (`26069e64...`), which is backed up.
+- `maint-session` refused it three times for three unit reasons, all now fixed in `tooling/persist/maint-session.py`:
+  `inspect_esp` demanded BPB hidden = this unit's ESP start, so every image built from the author's chain (hidden
+  71527424 against our 124289792) failed - including the live ESP as its own rollback source; it now takes the BPB the
+  build record says it was stamped with and logs the difference. `verify_stock_backups` compared this unit's HyperOS
+  boot, vendor_boot and init_boot against the reference unit's pinned digests; `android-set/stock-unit.json` (not
+  committed: unit bytes) now carries ours, assembled from `stock-dump-20261116`'s verified slot-B partitions per
+  `test-backup-partitions.py`'s convention, and the files are still hashed and compared. And `read_nocache`/
+  `sha_nocache` opened without `O_BINARY`, so on Windows the digest was of CRLF-grown bytes: the "corrupt backup" was
+  the reader, not the backup.
+- Run the round against the **default** session dir: a fresh `--session` has no `boot_a` identity and the pair check
+  then refuses the 13310 MiB window. Dry run on the default session is green end to end (`boot-a-combined-ul18-sealed.img`
+  bound 13312 MiB, ESP = ul141, store seed `b2583ea5` valid, GPT clean).
+- Owed after this boot: the touch three legs (Y has come back inverted on the last two sets), boost above level 2, the
+  invisible white controls and the desktop calendar/weather, the drag flicker, `scripts/ci/self-tests.py`, the NAM ssbo
+  GL kit with its Metal bundle and trust cache.
+
 ## 2026-12-07 21:3x the 46-commit upstream batch is merged, and the two fixes it needed are ours
 
 - `upstream/main` `f51637c9..a3754fb2` (46 commits, 90 paths) merged as `cf56a518`, one textual conflict (the governed

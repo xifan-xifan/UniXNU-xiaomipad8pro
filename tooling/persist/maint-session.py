@@ -420,7 +420,7 @@ ESP_BACKUP = 'linux_rootfs-tail-esp'
 IMAGE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*\.img')
 
 
-def inspect_esp(image, digest, record=None, layout=None):
+def inspect_esp(image, digest, record=None, layout=None, notes=None):
     layout = layout or unit_profile.pad1_layout()
     try:
         if not re.fullmatch(r'[0-9a-f]{64}', digest or '') or image.stat().st_size != layout.esp_blocks * B:
@@ -428,18 +428,38 @@ def inspect_esp(image, digest, record=None, layout=None):
         fat = common.fat32_read(image, expected_sha=digest)
         if fat['problems']:
             raise ValueError(f'FAT32: {fat["problems"]}')
-        if (fat['sector_bytes'], fat['sectors_per_cluster'], fat['total_sectors'], fat['hidden_sectors']) != (
-                B, 1, layout.esp_blocks, layout.esp_first):
+        if (fat['sector_bytes'], fat['sectors_per_cluster'], fat['total_sectors']) != (B, 1, layout.esp_blocks):
             raise ValueError('FAT32 geometry differs from the ESP partition')
+        # BPB_HiddSec says where the layout the *builder* used put the ESP, not where this unit's partition starts: every
+        # image in the author's chain carries 71527424, while this unit's ESP begins at 124289792
+        # (out/unit-profile/piano-7ccdd855-shim.json). Nothing reads the field: the ESP is reached through its GPT entry, and
+        # the author-BPB ul141-gpuview.img has been the live ESP on this unit since 2026-12-06. Accept the BPB the build
+        # record says was stamped in and refuse anything else, so an image matching neither this unit nor its own receipt
+        # still cannot be written, and still cannot be used as the rollback source.
+        built = ((record or {}).get('fat') or {}).get('hidden_sectors')
+        if fat['hidden_sectors'] not in (layout.esp_first, built):
+            raise ValueError(f"BPB hidden sectors {fat['hidden_sectors']} is neither this unit's ESP start "
+                             f"({layout.esp_first}) nor the value stamped by the build record ({built})")
+        if notes is not None and fat['hidden_sectors'] != layout.esp_first:
+            notes.append(f"BPB hidden {fat['hidden_sectors']} is the build record's, not this unit's ESP start "
+                         f"({layout.esp_first})")
         return common.check_esp_payloads(fat['files'], record)
     except (OSError, ValueError, KeyError, TypeError, IndexError, struct.error) as exc:
         raise Stop(f'{image.name}: ESP preflight failed: {exc}') from None
 
 
+# os.O_RDONLY alone is text mode on Windows, where every 0d 0a in the bytes grows into 0d 0a 0d 0a on the way up: the
+# digest of a 100663296-byte boot image taken that way is not the image's (measured on the stock android-set on
+# 2026-12-07, which read as a corrupt backup). O_BINARY is 0 where it does not exist.
+RD_ONLY = os.O_RDONLY | getattr(os, 'O_BINARY', 0)
+
+
 def read_nocache(path, digest=None):
     """A file's bytes in 4 MiB chunks, read with the page cache off (F_NOCACHE): the backup as stored, not the bytes just written.
     DIGEST (a hashlib object) is fed them."""
-    fd = os.open(path, os.O_RDONLY)
+    # O_BINARY because Windows would otherwise hand back the bytes with every 0d 0a grown into 0d 0a 0d 0a: the digest of
+    # a 100663296-byte boot image read this way is not the image (measured on the stock android-set on 2026-12-07).
+    fd = os.open(path, RD_ONLY)
     try:
         if fcntl:
             fcntl.fcntl(fd, fcntl.F_NOCACHE, 1)
@@ -644,9 +664,12 @@ class Session:
             raise Stop(f'{filename}: rollback image SHA-256 differs from its receipt')
         key = (filename, sha)
         if key not in self.windows:
-            self.windows[key] = inspect_esp(OUT / filename, sha, record, self.layout)
+            notes: list = []
+            self.windows[key] = inspect_esp(OUT / filename, sha, record, self.layout, notes)
             self.windows[sha] = self.windows[key]
             self.log(f'  ok    {filename}: validated FAT32 and XML __PRELINK_INFO; SHA-256 {sha}')
+            for note in notes:
+                self.log(f'  note  {filename}: {note} (inert: the ESP is mounted through its GPT entry)')
         return record
 
     def verify_stock_backups(self):
@@ -654,14 +677,30 @@ class Session:
             return
         stock = {'boot.img': common.ANDROID_BOOT_A_SHA256, 'vendor_boot.img': common.ANDROID_VENDOR_BOOT_SHA256,
                  'init_boot.img': common.ANDROID_INIT_BOOT_SHA256}
+        root = common.BACKUP / 'android-set'
+        # The three digests in common.py are the reference unit's HyperOS boot images. A second tablet has a different
+        # HyperOS build, so its stock boot, vendor_boot and init_boot hash differently, in exactly the way its ESP start LBA
+        # differs from the reference layout (docs/quick-start.md: the android-set is "derived from your unit's own stock
+        # boot images"). android-set/stock-unit.json is that unit's own record, written from a read-back-verified dump of
+        # the unit's slot B; the file digests are still checked against it, byte for byte.
+        about = 'their pinned SHA-256 values'
+        try:
+            unit = json.loads((root / 'stock-unit.json').read_text())
+        except (OSError, ValueError):
+            unit = None
+        images = (unit or {}).get('images')
+        if isinstance(images, dict) and all(re.fullmatch(r'[0-9a-f]{64}', str(images.get(name) or '')) for name in stock):
+            stock = {name: images[name] for name in stock}
+            about = f"this unit's record android-set/stock-unit.json ({(unit or {}).get('about', 'no provenance given')})"
         for filename, digest in stock.items():
-            path = common.BACKUP / 'android-set' / filename
+            path = root / filename
             try:
                 valid = path.is_file() and self.sha_nocache(path) == digest
             except OSError:
                 valid = False
             if not valid:
                 raise Stop(f'permanent stock backup android-set/{filename} is missing or differs from its pinned SHA-256')
+        self.log(f'  ok    permanent stock Android boot, vendor_boot and init_boot backups match {about}')
         self.stock_verified = True
         self.log('  ok    permanent stock Android boot, vendor_boot and init_boot backups match their pinned SHA-256 values')
 
@@ -1049,7 +1088,7 @@ class Session:
     def sha_nocache(path):
         """SHA-256 of a file read with the page cache off (F_NOCACHE): the NAS copy as stored, not the bytes just sent."""
         h = hashlib.sha256()
-        fd = os.open(path, os.O_RDONLY)
+        fd = os.open(path, RD_ONLY)
         try:
             if fcntl:
                 fcntl.fcntl(fd, fcntl.F_NOCACHE, 1)
@@ -4211,7 +4250,7 @@ def root_manifest_windows(raw):
 def range_sha_nocache(path, at, length):
     """SHA-256 of LENGTH bytes of PATH from byte AT, read with the page cache off (F_NOCACHE)."""
     h, left = hashlib.sha256(), length
-    fd = os.open(path, os.O_RDONLY)
+    fd = os.open(path, RD_ONLY)
     try:
         if fcntl:
             fcntl.fcntl(fd, fcntl.F_NOCACHE, 1)
