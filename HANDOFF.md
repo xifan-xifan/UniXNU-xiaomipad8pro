@@ -1,3 +1,17 @@
+## 2026-12-07 19:3x why the collection would not link-then-pass: the coupling rule we took from a88c26d ate single-node touches
+
+ul162 came back red at `touch_mt_gesture_stress_host.cpp:323` with `out=0 live=0` while the matrix reported ten blobs, ten
+points and `maxDelta=600` against a blob level of 100. The rig's contacts are one node wide, so the coupling test that
+`9f2d7ffc` took from upstream ShengNovatekTouch a88c26d never called them a finger: the reference kept following them, the
+`1/8` floor that used to hide this by leaving 1..7 counts behind was gone (the +-1 rule from `f47ed48c`), and the ten contacts
+were equalised away before the tracker ever saw them - `minOnsetNodes = 2` finished the job. Reverting `TouchMatrix.h` alone
+still failed, which is how we knew both halves were involved. `a82976a4` keeps both protections where they belong: a lone node
+counts as a finger at four times the blob level, the level the tracker already confirms at once, and the coupled rule keeps the
+weaker band where a drifted electrode actually lives; the spike row in `tests/touch_host.cpp` moved below that level so the two
+suites state one rule. All five PianoTouch host suites are green on the Mac (ASan/UBSan) and ul162 is rebuilding at
+`a82976a4`; **the finger legs on the board have not been run on either of these rules**, so the touch-flip, touch-axis and
+touch-axis-lr legs stay mandatory on the next round.
+
 ## 2026-12-07 19:2x the upstream read, ref by ref: nothing left to merge, and the one kernel take still open
 
 `upstream/main` `f51637c9` and `hlf1997/main` `56684681` are both ancestors of our HEAD, and `openarmboot` tip `64a50606` is
