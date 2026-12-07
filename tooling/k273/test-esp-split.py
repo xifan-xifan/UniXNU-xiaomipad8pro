@@ -314,6 +314,7 @@ def main():
             return 'qual-padding=' + 'q' * (target - len(b_line) - 1 - len('qual-padding='))
         fits = 1023 - diag_extra - len(head) - 1
         rc, log = tk.build(out, 'esp-split', '--arg', padded(fits), '--name', 'hidden-switch')
+        print('DEBUG rc=%s log=%s' % (rc, log[-700:]))
         record = json.loads((out / 'hidden-switch.json').read_text())
         merged, status = boot_args.merged(record['cmdlines']['macos-27.3-diag'],
                                           common.fat32_read(out / 'hidden-switch.img')['files'][ADT])
