@@ -1,3 +1,17 @@
+## 2026-12-07 21:3x the 46-commit upstream batch is merged, and the two fixes it needed are ours
+
+- `upstream/main` `f51637c9..a3754fb2` (46 commits, 90 paths) merged as `cf56a518`, one textual conflict (the governed
+  defaults pins). Read group by group in `docs/results-2026-12-07-evening-the-46-commit-upstream-batch-read-group-by-group.md`:
+  the two-session native VT decoder work is upstream's answer to the overlap row in their own release notes and lands on
+  our bilibili symptom; the GL worker and shader-cache work is real but sits in the kit's newer Metal bundle, which our
+  installed bundle (`acbc2022?`, no `glcoreir` strings at all) cannot host - queued as its own item with its trust cache.
+- After the merge: `run-bringup-host.sh` 32 suites all passed (`d2d682e0` fixed the `hevcLevelOverride` call our earlier
+  sync orphaned), `check-args-defaults.py` 222 defaults 0 failed, `test-piano-pm.sh` clean, `test-policy-checks.py` 3/3
+  after `63d0aaeb` (0097's kernel halt header had lost our `PIANO_HALT_TRACE_KERNEL=0` fallback), `check-tooling-local-paths.py` OK.
+- Running: `mac-lan:~/Codex/ul163-build.sh` at `63d0aaeb`, log `~/Codex/logs/ul163-build.log`; the KC SHA must move off
+  `17cae9e2?` before an ESP round. Board is in macOS (booted 07:01, ssh -p 2222 root@192.168.31.98 works, `lvl=2 cap_mhz=1050`).
+- Windows hazard recorded: repository symlinks are text in this checkout, so policy-header checks run on the Mac only.
+
 ## 2026-12-07 20:4x four latent breakages between the sync and the collection build, all of them now compiled and tested on the host
 
 Every one of these was hidden because each build died at an earlier kext: `f47ed48c` and `9f2d7ffc` together ate single-node
