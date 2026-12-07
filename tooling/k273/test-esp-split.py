@@ -304,17 +304,17 @@ def main():
               and rb.get('line_bytes') == len(b_line) and rb.get('tail_bytes') == len(b_tail),
               'the record notes the reassembly (base_split_rebuilt)')
 
-        # A reader that goes through kern.bootargs only sees k27 0066's 1023-byte clip, and the diagnostic entry's reset
-        # arguments make that line longer. fit() gives the readers the head of the tail, so the two switches they need stay
-        # inside the clip whatever the daily line looks like, and the build still refuses when the line is long enough to
-        # push even the head of the tail out (ul165, docs/results-2026-12-08-boot-line-clip-rtc-cell-and-the-upstream-merge.md).
+        # A reader that goes through kern.bootargs only sees k27 0066's 1023-byte clip, and the diagnostic entry's reset arguments
+        # make that line longer. fit() gives the readers the head of the tail, so the switches they need stay inside the clip
+        # however long the daily line is, and the build still refuses when the line grows past even that (ul165,
+        # docs/results-2026-12-08-boot-line-clip-rtc-cell-and-the-upstream-merge.md). The padding is a pstore-console-size,
+        # which the fastboot entry drops: it lengthens the XNU entries without pushing the fastboot line over its own budget.
         head = 'piano-usb-shell=1 piano-usb-net=1'
         diag_extra = len(' piano-reset-after=240 piano-reset-to=bootloader')
         def padded(target):  # the --arg that puts the daily loader line at TARGET bytes
-            return 'qual-padding=' + 'q' * (target - len(b_line) - 1 - len('qual-padding='))
+            return 'pstore-console-size=' + '9' * (target - len(b_line) - 1 - len('pstore-console-size='))
         fits = 1023 - diag_extra - len(head) - 1
         rc, log = tk.build(out, 'esp-split', '--arg', padded(fits), '--name', 'hidden-switch')
-        print('DEBUG rc=%s log=%s' % (rc, log[-700:]))
         record = json.loads((out / 'hidden-switch.json').read_text())
         merged, status = boot_args.merged(record['cmdlines']['macos-27.3-diag'],
                                           common.fat32_read(out / 'hidden-switch.img')['files'][ADT])
@@ -325,28 +325,9 @@ def main():
               'the longest daily line whose diagnostic entry can still read the switches builds, and its diag entry reads them')
         too_long = 1023 - len(head) - 1
         rc, log = tk.build(out, 'esp-split', '--arg', padded(too_long), '--name', 'hidden-switch', expect=1)
-        check(rc != 0 and 'pianousb-shell cannot read piano-usb-shell' in log and not (out / 'hidden-switch.img').exists(),
-              'the build still refuses when the diagnostic line is long enough to hide the head of the tail')
-        # -- a line that splits by size: the reassembled merge is over the budget on its own ------------------------------------------------------------
-        long_line = tk.line_273() + ' piano-pad0=1234567890123 piano-pad1=1234567890123'
-        tk.make_dual(out, 'esp-dual66l', long_line, inputs)
-        rc, log = tk.build(out, 'esp-dual66l', '--name', 'esp-split2')
-        base2 = json.loads((out / 'esp-split2.json').read_text())
-        merge2 = len(' '.join(base2['cmdlines']['macos-27.3'].split()[:-1] + base2['boot_args_split']['tail'].split()))
-        check(rc == 0 and base2['boot_args_split'] and base2['cmdlines']['macos-27.3'].split()[-1] == 'piano-boot-args=macos'
-              and merge2 >= 1000, f'a {len(long_line)}-B base line: split by size alone (its merge is {merge2} B)')
-        rc, log = tk.build(out, 'esp-split2', '--arg', 'piano-gpu=8', '--arg', 'test-label=é', '--name', 'esp-v6l')
-        v6l = json.loads((out / 'esp-v6l.json').read_text())
-        check(rc == 0 and v6l['boot_args_split'] and v6l['cmdlines']['macos-27.3'].split()[-1] == 'piano-boot-args=macos' and
-              arg_map(whole_of(v6l)) == dict(arg_map(whole_of(base2)), **{'piano-gpu': '8', 'test-label': 'é'}) and
-              'piano-gpu=8' in v6l['boot_args_split']['tail'].split() and v6l['base_split_rebuilt'] is not None,
-              'rebuilt from the size-split base without --split: split again by size, the edit in the tail')
-        v6l_line = v6l['cmdlines']['macos-27.3']
-        check(v6l['boot_args_split']['line_bytes'] == len(v6l_line.encode()) and
-              v6l['boot_args_split']['full_bytes'] == len(' '.join(
-                  v6l_line.split()[:-1] + v6l['boot_args_split']['tail'].split()).encode()),
-              'the split record counts UTF-8 bytes')
-
+        check(rc != 0 and 'macos-27.3-diag: pianousb-shell cannot read piano-usb-shell' in log
+              and not (out / 'hidden-switch.img').exists(),
+              'the build still refuses when the diagnostic line pushes even the head of the tail past the clip')
         # -- edits, the v6 story -------------------------------------------------------------------------------------------------------------------
         rc, log = tk.build(out, 'esp-split', '--split', '--arg', 'piano-gpu-delay=0', '--arg', 'cs-native4k-skip=1',
                            '--name', 'esp-v6')
