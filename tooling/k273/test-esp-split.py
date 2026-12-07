@@ -304,20 +304,28 @@ def main():
               and rb.get('line_bytes') == len(b_line) and rb.get('tail_bytes') == len(b_tail),
               'the record notes the reassembly (base_split_rebuilt)')
 
-        # The diagnostic reset arguments used to move a switch that was visible in the daily entry past the clip.
-        # The padding is sized to do exactly that, and the build now keeps the switch readable instead of refusing:
-        # fit() gives the arguments that reach userland through kern.bootargs the head of the tail, so the length of
-        # the entry line no longer decides whether a shell starts (ul165, docs/results-2026-12-08-*.md).
-        offset = (b_line + ' ' + b_tail).index('piano-usb-shell=1')
+        # A reader that goes through kern.bootargs only sees k27 0066's 1023-byte clip, and the diagnostic entry's reset
+        # arguments make that line longer. fit() gives the readers the head of the tail, so the two switches they need stay
+        # inside the clip whatever the daily line looks like, and the build still refuses when the line is long enough to
+        # push even the head of the tail out (ul165, docs/results-2026-12-08-boot-line-clip-rtc-cell-and-the-upstream-merge.md).
+        head = 'piano-usb-shell=1 piano-usb-net=1'
         diag_extra = len(' piano-reset-after=240 piano-reset-to=bootloader')
-        pad = 'qual-padding=' + 'q' * (1016 - offset - diag_extra - len(' qual-padding='))
-        rc, log = tk.build(out, 'esp-split', '--arg', pad, '--name', 'hidden-switch')
-        diag_record = json.loads((out / 'hidden-switch.json').read_text())
-        merged, status = boot_args.merged(diag_record['cmdlines']['macos-27.3-diag'],
+        def padded(target):  # the --arg that puts the daily loader line at TARGET bytes
+            return 'qual-padding=' + 'q' * (target - len(b_line) - 1 - len('qual-padding='))
+        fits = 1023 - diag_extra - len(head) - 1
+        rc, log = tk.build(out, 'esp-split', '--arg', padded(fits), '--name', 'hidden-switch')
+        record = json.loads((out / 'hidden-switch.json').read_text())
+        merged, status = boot_args.merged(record['cmdlines']['macos-27.3-diag'],
                                           common.fat32_read(out / 'hidden-switch.img')['files'][ADT])
-        check(rc == 0 and status == 'appended' and 'piano-usb-shell=1' in boot_args.legacy_clip(merged.encode()).decode(),
-              'the diagnostic entry keeps the USB shell inside the legacy clip')
-
+        clipped = boot_args.legacy_clip(merged.encode()).decode().split()
+        check(rc == 0 and len(record['cmdlines']['macos-27.3']) == fits
+              and record['boot_args_split']['tail'].startswith(head) and status == 'appended'
+              and all(w in clipped for w in head.split()),
+              'the longest daily line whose diagnostic entry can still read the switches builds, and its diag entry reads them')
+        too_long = 1023 - len(head) - 1
+        rc, log = tk.build(out, 'esp-split', '--arg', padded(too_long), '--name', 'hidden-switch', expect=1)
+        check(rc != 0 and 'pianousb-shell cannot read piano-usb-shell' in log and not (out / 'hidden-switch.img').exists(),
+              'the build still refuses when the diagnostic line is long enough to hide the head of the tail')
         # -- a line that splits by size: the reassembled merge is over the budget on its own ------------------------------------------------------------
         long_line = tk.line_273() + ' piano-pad0=1234567890123 piano-pad1=1234567890123'
         tk.make_dual(out, 'esp-dual66l', long_line, inputs)
