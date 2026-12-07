@@ -90,6 +90,7 @@
 #include <PianoPowerContract.h>
 #include <PianoDisplayFollow.h>
 #include "PianoThermalAdc.h"
+#include "PianoHaltTrace.h"   // package/include: PIANO_HALT_TRACE_KERNEL, set to 0 when the kernel has no halt trail
 #include "ThermalLog.h"
 #include "PianoThermalIrq.h"
 #include "PianoCpuIcc.h"
@@ -109,8 +110,11 @@ extern "C" {
 // the GPU driver is inert (piano-gpu unset: no DCVS).
 void adreno830_dcvs_park(void);
 int32_t adreno830_thermal_state(uint32_t *flags);
-// The kernel (resolved from its symbol table by the KC builder).
+// The kernel (resolved from its symbol table by the KC builder). The halt with a message needs k27 0097's halt trail;
+// the kernel of the collection we link against (k273 0089) has none, so the same rule falls back to the plain RB_HALT
+// (PianoHaltTrace.h's rule: the export decides, not a flag).
 int piano_thermal_halt(char *message);
+int reboot_kernel(int howto, char *message);
 kern_return_t processor_info(processor_t processor, processor_flavor_t flavor, host_t *host, processor_info_t info,
                              mach_msg_type_number_t *count);
 processor_t thread_bind(processor_t processor);
@@ -1734,7 +1738,12 @@ void PianoThermal::haltIfCritical()
   if (gArgs.level < 2 || policy_.state() != State::critical || !gArgs.shutdown || halting_) return;
   halting_ = true;
   static char why[] = "PianoThermal: critical temperature";
+#if PIANO_HALT_TRACE_KERNEL
   piano_thermal_halt(why);
+#else
+  constexpr int kRbHalt = 0x08;   // bsd/sys/reboot.h RB_HALT
+  reboot_kernel(kRbHalt, why);
+#endif
   note("[%us] reboot_kernel(RB_HALT) returned: the system did not halt", upS());
 }
 
