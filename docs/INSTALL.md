@@ -24,8 +24,38 @@
 | 型号 | 小米平板 8 Pro，25091RP04C，骁龙 8 至尊版（SM8750）；不是 SM8950 版本 | [SKILL §1.3](../skills/install-piano-macos/SKILL.zh-CN.md) |
 | 存储 | 512 GB（工具的默认布局）；1 TB 布局在工具中存在；256 GB 尚未覆盖 | SKILL「Known gaps」G10 |
 | 系统 | 原厂 HyperOS **OS3.0.303.0**，**A 槽**；更新的版本需先降级 | [quick-start.md](quick-start.md) §0 |
+| 内存 | 16 GB：两台参考设备上验证。8 GB / 12 GB：RAM 配置表已定义，**未在真机上验证**；其他容量被工具拒绝 | 本文「RAM SKU（8 GB / 12 GB / 16 GB）」 |
 | Bootloader | 已通过小米官方流程解锁（需小米账号与等待期）；`fastboot getvar unlocked` 为 `yes` | SKILL §1.3 |
 | 电量与线材 | 电量高于 50 %；USB-C 数据线直连电脑，不经 Hub | SKILL §1.3 |
+
+### RAM SKU（8 GB / 12 GB / 16 GB）
+
+XNU 只管理一段连续的 DRAM：每台设备的无空洞区间都从 `0x8c0000000` 开始，到该 SKU 的 DDR 顶端为止。下表是三个 SKU 的配置，
+数值只来自 `tooling/adt/ram_profiles.py`（2026-12-07 的 RAM 配置分析给出的设计，并按同样的规则扩展到 8 GB）：
+
+| SKU | DDR 顶端 | DRAM 区间 | XNU 窗口 | `/pram`（崩溃日志区） | GPU 内存上限 | 状态 |
+|---|---|---|---|---|---|---|
+| 16g | `0xc00000000` | 13 GiB | 13308 MiB | `0xbffe00000` | 10240 MiB | 参考设备的运行设备树实测；两台参考设备安装的都是它 |
+| 12g | `0xb00000000` | 9 GiB | 9212 MiB | `0xaffe00000` | 6144 MiB | **未在真机上验证**：按磁盘上 SM8750 12 GB 机型（2+4+6 GiB）的内存图推断 |
+| 8g | `0xa00000000` | 5 GiB | 5116 MiB | `0x9ffe00000` | 2048 MiB | **未在真机上验证**：只按地址算术推断（DDR 顶端 = `0x800000000` + 标称容量），从未读到过 8 GB 的内存图 |
+
+- **窗口** = 区间减 4 MiB（`/pram` 的 1 MiB 加内核集合在其 2 MiB 块中的偏移）；**GPU 内存上限** = 窗口减 3068 MiB（16 GB 发布版留在
+  上限之外的余量），取整到 GiB。8 GB 行里其余内核预算不需要单独的值，理由逐项写在 `ram_profiles.py` 的文件头。
+- **属于哪个 SKU 由平板自己的设备树决定**（XBL 训练 DDR，ABL 据此写入 `/memory`），不看 `hw.memsize`（那是我们自己的窗口），
+  也不猜。Android 下无需 root：
+
+  ```sh
+  adb shell cat /sys/firmware/devicetree/base/memory/reg > memory-reg.bin
+  python3 tooling/adt/ram_profiles.py --dt-reg memory-reg.bin
+  ```
+
+  它打印 SKU；表里没有的容量会被拒绝（exit 2）并给出量到的顶端。
+- **构建：** `PIANO_RAM_PROFILE=12g`（或 `8g`）运行 `tooling/k27/build-native-image.sh`，得到 `out/adt/piano-k27-12g.adt`；再
+  `tooling/persist/build-esp.py --profile daily --ram 12g`。显式 `--ram 8g|12g|16g` 是覆盖：给出的 ADT 必须就是该 SKU 的，条目
+  会带上该 SKU 的 `piano-gpu-mem-cap-mib`。`check-ram-window.py --unit-run-top` 用量到的顶端核对一个 ADT。
+- **16 GB 设备的一切产物与之前逐字节相同**（默认与 `--ram 16g` 的 ADT 相同；16 GB 的 ESP 记录不加字段）。
+- **安装器**只在 ESP 的 SKU 放得进这台设备的 DDR 区间时才写入（放不进时两边顶端都会打印）；8 GB / 12 GB 的 ESP 从未在真机上
+  验证，所以还需要显式的 `--unverified-ram`。
 
 ### 电脑与输入
 
@@ -65,11 +95,25 @@ SKILL §2.4。放在 `private/`（git 忽略），绝不贴到 issue。GPU、键
 - **四项构建输入尚未公开**（SKILL「Known gaps」G1-G4）：KDK 头文件与 `ld-classic`，以及四组原生 kext 头文件（后者目前既没有
   公开下载也没有生成脚本）；基础信任包（`K273_BASE_TRUST`）；干净的 Data 种子（`K273_SEED`，开发者的种子含账户数据，永不分发）；
   GPU 驱动输入（Mesa/Turnip、Metal 翻译层、绑定辅助程序、arm64e bridge，[tooling/metal/UPSTREAM](../tooling/metal/UPSTREAM)）。
-- **写盘安装只支持两台参考设备**（G6-G8）：写入工具绑定了参考设备的存储几何、GPT 哈希、AVB 公钥与已有安装记录，会**有意拒绝**
-  其他任何平板。
+- **写盘安装：仅两台参考设备已实测，四种存储容量按规则计算**（G6-G8）。布局工具不再写死磁盘容量或某一台设备的原厂 GPT：容量等级是按设备自身
+  LUN 0 块数划分的区间，默认分区表（可启动的三系统布局）只由这个数字按等级推算。对以下平板，写入工具仍会**有意拒绝**：缺少设备配置文件、
+  原厂 GPT 与其自身记录的哈希不符、或 Android 前缀分区不是原厂布局；日常更新器仍绑定参考设备的 AVB 公钥与安装记录。
+
+  | 存储等级 | Android `userdata` | ESP | macOS 池 | Linux | `shared_data` | 预留尾部 | 布局 |
+  |---|---|---|---|---|---|---|---|
+  | 128 GB（约 122 GiB） | 16 GiB | 2 GiB | 其余空间，约 88 GiB（80 GiB Data 种子） | — | — | 2 GiB | 仅 Android + macOS |
+  | 256 GB（约 245 GiB） | 32 GiB | 2 GiB | 128 GiB | 32 GiB | 约 34 GiB | 2 GiB | 三系统 |
+  | 512 GB（约 475 GiB） | 64 GiB | 2 GiB | 128 GiB | 128 GiB | 约 136 GiB | 2 GiB | 三系统 |
+  | 1 TB（约 984 GiB） | 128 GiB | 2 GiB | 512 GiB | 128 GiB | 约 197 GiB | 2 GiB | 三系统 |
+
+  **未在真实的 128 / 256 / 512 GB 设备上验证。** 512 GB 与 1 TB 两行是规则对两台参考设备所报告块数给出的结果；从未读取过 128 GB 或 256 GB
+  设备，同一标称容量的其他 UFS 颗粒可能报告不同的块数（区间会吸收这种差异，尺寸随之按同一规则移动）。已安装的设备保留各自的分区表：
+  1 TB 参考设备在其配置文件中为 Windows 预留 199 GiB，512 GB 设备沿用原有布局、不重新分区。**128 GB 等级只有 Android + macOS**
+  （没有 Linux，没有共享卷）：macOS 需要至少 16 GiB 的 Data 池；放不下 Android 的 16 GiB `userdata`、2 GiB ESP、这样的池和 2 GiB
+  尾部的设备会被点名拒绝。
 - **没有 Linux 构建主机路径**（见上表）。
-- **没有「原厂 Android → 直接安装」的公开路径。** 工具中的三系统安装器（`tooling/persist/install-pad2.sh`）绑定一台参考设备的
-  原厂 GPT，没有用户文档，请勿运行。
+- **没有「原厂 Android → 直接安装」的公开路径。** 工具中的三系统安装器（`tooling/persist/install-pad2.sh`）只在带有该设备自身
+  原厂 GPT 哈希的设备配置文件下运行，没有用户文档，请勿运行。
 
 ## 安装
 

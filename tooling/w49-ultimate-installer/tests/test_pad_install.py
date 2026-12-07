@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import pad_install
 from pad_install import (
     MAILBOX_SIZE, MIB, NVMEM, PAD1_GPT, RAM_WINDOW, UNITS, Install, Stop, main, module_count, sdam_command, verify_live,
 )
@@ -52,8 +53,18 @@ def cache(count):
 
 
 COMMON = """
-import hashlib, json, struct, tomllib
+import hashlib, importlib.util, json, struct, tomllib
+from pathlib import Path
 OLD_DARWINBOOT_WINDOW_MAX = 8192 << 20
+# The real RAM SKU table (tooling/adt/ram_profiles.py): the installer's window gate is tested against it.
+_spec = importlib.util.spec_from_file_location('ram_profiles', __RAM_PROFILES__)
+_table = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_table)
+def ram_profiles():
+    return _table
+def ram_profile_of_window(window):
+    row = _table.of_window(window)
+    return row.name if row else None
 toml_loads = tomllib.loads
 def trust_hashes(data):
     first = struct.unpack_from('<I', data, 4)[0]
@@ -69,11 +80,27 @@ def fat32_read(image, expected_sha):
     data = struct.pack(f'<{count+1}I', count, *offsets) + first + struct.pack('<I16sI', 2, b'', 0) * (count - 1)
     return {'problems': [], 'sector_bytes': 4096, 'hidden_sectors': cfg['lba'], 'files': {
       'EFI/UniXNU/Payloads/k273/kernel.macho.trustcache': data,
-      'EFI/UniXNU/Payloads/k273/kernel.macho.adt': cfg['window'],
+      'EFI/UniXNU/Payloads/k273/kernel.macho.adt': adt_of(cfg),
       'EFI/UniXNU/unixnu.toml': b'[boot]\\ndefault="macos-27.3"\\n[[entry]]\\nid="macos-27.3"\\ntype="xnu"\\npath="Payloads/k273/kernel.macho"\\n'}}
+def adt_of(cfg):
+    # The ESP's ADT as make-piano-adt.py writes one for a RAM profile row: /chosen dram-base, dram-size and
+    # darwinboot-memory-size, and /pram. The real ram_profiles reads them: the installer takes the window's row only when the
+    # DRAM run and /pram are that row's too (window_profile).
+    def node(props, children=()):
+        out = struct.pack('<II', len(props), len(children))
+        for name, value in props:
+            out += name.encode().ljust(32, b'\\0') + struct.pack('<I', len(value)) + value + b'\\0' * (-len(value) % 4)
+        return out + b''.join(children)
+    q = lambda value: struct.pack('<Q', value)
+    return node([('name', b'\\0')], [
+        node([('name', b'chosen\\0'), ('dram-base', q(_table.RUN_BASE)), ('dram-size', q(cfg.get('dram') or 0x340000000)),
+              ('darwinboot-memory-size', q(cfg['window']))]),
+        node([('name', b'pram\\0'), ('reg', struct.pack('<QQ', cfg.get('pram') or 0xbffe00000, _table.PRAM_SIZE))])])
 def adt_ram_window(adt):
-    return adt
-"""
+    return _table.adt_facts(adt)['window']
+""".replace("__RAM_PROFILES__", repr(str(HERE.parents[1] / "adt" / "ram_profiles.py")))
+sys.path.insert(0, str(HERE.parents[1] / "adt"))
+import ram_profiles  # noqa: E402  the RAM SKU table the installer reads through the repository's common.py
 
 
 class InstallTests(unittest.TestCase):
@@ -101,14 +128,16 @@ class InstallTests(unittest.TestCase):
         self.units = {pad: replace(unit, esp_mib=1, gpt=(sha(self.head), sha(self.tail)))
                       for pad, unit in UNITS.items()}
 
+        # The fake tablet is a set of real subprocesses, so these wall-clock deadlines also include host scheduling time.
+        # Ten seconds leaves ample room on the four-vCPU CI runner; timeout_boot still exercises the real timeout path.
         self.env = dict(os.environ, TEST_PAD_ROOT=str(self.root), PAD_INSTALL_REPO=str(self.repo),
                         PAD_INSTALL_LOCK_DIR=str(self.locks), PAD_INSTALL_RUNS=str(self.runs),
                         PAD_INSTALL_PAD2_GPT_DIR=str(self.root / "test GPT"),
                         PAD_INSTALL_PAD2_PROFILE=str(self.root / "profile.json"),
                         PAD_INSTALL_SUDO_SECRET=str(self.root / "sudo.secret"),
                         PAD_INSTALL_PAD1_SSH_TARGET="leo@fake-tablet",
-                        PAD_INSTALL_PAD2_SSH_TARGET="leo@fake-tablet", PAD_INSTALL_BOOT_TIMEOUT="0.55",
-                        PAD_INSTALL_MAINT_TIMEOUT="0.55", PAD_INSTALL_POLL_SECONDS="0.01", PAD_INSTALL_REBOOT_UPTIME="0")
+                        PAD_INSTALL_PAD2_SSH_TARGET="leo@fake-tablet", PAD_INSTALL_BOOT_TIMEOUT="10",
+                        PAD_INSTALL_MAINT_TIMEOUT="10", PAD_INSTALL_POLL_SECONDS="0.01", PAD_INSTALL_REBOOT_UPTIME="0")
         self.env.pop("PAD_INSTALL_CONSOLE_DEVICE", None)
         for key, name in (("PAD_INSTALL_FASTBOOT", "fastboot"), ("PAD_INSTALL_ADB", "adb"),
                           ("PAD_INSTALL_SSH", "ssh"), ("PAD_INSTALL_CAMERA", "imagesnap"),
@@ -148,10 +177,14 @@ sys.stdout.buffer.write(raw[12:12+size])
         path.write_text(text)
         return path
 
-    def setup_image(self, count=40, window=RAM_WINDOW, lba=None):
+    def setup_image(self, count=40, window=RAM_WINDOW, lba=None, dram=None, pram=None):
+        lba = self.units[self.pad].esp_lba if lba is None else lba   # a registry unit's: its ESP LBA, given by the test
+        row = ram_profiles.of_window(window)
+        if row and dram is None:   # a profile's window asks for its own DRAM run and /pram, as make-piano-adt.py writes them
+            dram, pram = row.run, row.pram_base
         self.write("ESP with spaces/esp.fixture", json.dumps(
-            {"count": count, "window": window, "lba": self.units[self.pad].esp_lba if lba is None else lba}))
-        self.write("original.fixture", json.dumps({"count": 1, "window": 256 * MIB, "lba": self.units[self.pad].esp_lba}))
+            {"count": count, "window": window, "lba": lba, "dram": dram, "pram": pram}))
+        self.write("original.fixture", json.dumps({"count": 1, "window": 256 * MIB, "lba": lba}))
         self.write("ESP with spaces/esp.img.sha256", f"{self.digest}  {self.image}\n")
         self.stage_expected("test contents")
         self.register_rollback_userland("test contents")
@@ -241,12 +274,112 @@ sys.stdout.buffer.write(raw[12:12+size])
     def use_usb_ssh(self, iface=None):
         prefix = f"PAD_INSTALL_{self.pad.upper()}_SSH"
         del self.env[f"{prefix}_TARGET"]
-        self.env["PAD_INSTALL_BOOT_TIMEOUT"] = "3"
+        self.env["PAD_INSTALL_BOOT_TIMEOUT"] = "10"
         if iface:
             self.env[f"{prefix}_IFACE"] = iface
         self.state.update(ssh_iface=iface or self.units[self.pad].ssh_iface,
                           ssh_addresses={"1": "fe80::c98:671c:abcd:1", "2": "fe80::1c36:8e49:abcd:2",
                                          "3": "fe80::c98:671c:abcd:3", "4": "fe80::1c36:8e49:abcd:4"})
+
+    def layout_profile(self, serial, blocks):
+        """A unit layout profile of BLOCKS (layout_pad2.py's default policy) for SERIAL: what layout_pad2.py --json
+        completes and the operator fills the serial into."""
+        out = self.root / f"layout-{blocks}-{serial or 'noserial'}.json"
+        r = subprocess.run([sys.executable, "-B", str(HERE.parents[1] / "persist" / "layout_pad2.py"), "--blocks", str(blocks),
+                            "--json", str(out)], capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        profile = json.loads(out.read_text())
+        profile["serial"] = serial
+        out.write_text(json.dumps(profile))
+        return out
+
+    def registry_record(self, serial, profile=None):
+        """A registry record (PAD_INSTALL_UNITS) for SERIAL: its own `profile`, or its geometry written out."""
+        record = {"serial": serial, "maint_host": "10.80.1.46", "ssh_iface": "en11",
+                  "gpt": [sha(self.head), sha(self.tail)], "ram_run_top": 0xc00000000}
+        if profile:
+            record["profile"] = str(profile)
+        else:
+            record.update(esp_lba=90139648, esp_mib=1024, data_partition=[90401792, 34150395])
+        return record
+
+    def test_registry_profile_must_be_the_units_own(self):
+        """A registry record for unit A naming unit B's profile (B's ESP LBA and Data span) is a Stop before any device
+        call, and so are a profile that names no serial and a REFUSED detection (detect-unit.py keeps its layout); the
+        unit's own profile gives the Unit its geometry."""
+        self.pad, self.state["serial"] = "third", "aaaa0001"
+        foreign = self.layout_profile("bbbb0002", 257933312)
+        refused = self.layout_profile("aaaa0001", 32083968)
+        refused.write_text(json.dumps({**json.loads(refused.read_text()), "verdict": "REFUSED",
+                                       "checks": [{"what": "bootloader unlocked", "ok": False, "detail": "no"}]}))
+        for bad, message in (
+                (foreign, "the profile is unit bbbb0002's, not unit aaaa0001's"),
+                (self.layout_profile("", 32083968), "the profile names no serial, so it cannot be taken for unit aaaa0001"),
+                (refused, "a REFUSED detection (verdict REFUSED: bootloader unlocked: no)")):
+            with self.subTest(profile=bad.name):
+                self.env["PAD_INSTALL_UNITS"] = str(self.write("units.json", json.dumps(
+                    {"third": self.registry_record("aaaa0001", bad)})))
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    rc, output = self.run_tool()
+                self.assertEqual(rc, 1, output)
+                self.assertIn(f"STOP: registry unit 'third': {bad.name}: {message}", err.getvalue())
+        self.assertFalse(self.calls())
+        own = self.layout_profile("aaaa0001", 32083968)
+        self.env["PAD_INSTALL_UNITS"] = str(self.write("units.json", json.dumps(
+            {"third": self.registry_record("aaaa0001", own)})))
+        with patch.dict(os.environ, self.env, clear=True):
+            unit = pad_install.extra_units()["third"]
+        self.assertEqual((unit.serial, unit.esp_lba, unit.esp_mib, unit.data_partition),
+                         ("aaaa0001", 7827456, 2048, (8351744, 31557631 - 8351744 + 1)))   # the 128 GB table's esp and macos_data
+        self.assertEqual((unit.layout, unit.profile), ("pad2", own))       # the kind and the profile travel with the Unit
+
+    def registry_unit(self, label, serial, record, esp_mib):
+        """A third unit from PAD_INSTALL_UNITS (its maintenance image written as setUp does for the reference units); the
+        ESP image is ESP_MIB MiB, the size the registry record makes of the Unit."""
+        self.pad, self.state["serial"] = label, serial
+        self.env["PAD_INSTALL_UNITS"] = str(self.write("units.json", json.dumps({label: record})))
+        self.env[f"PAD_INSTALL_{label.upper()}_SSH_TARGET"] = "leo@fake-tablet"
+        self.write(f"repo/out/persistent/{serial}/maint/prepared.img", "fake maintenance")
+        self.write(f"repo/out/persistent/{serial}/maint/prepared.json", json.dumps({"serial": serial,
+                   "identity": {"device_ip": record["maint_host"]}, "prepared_sha256": sha(b"fake maintenance")}))
+        with self.image.open("wb") as image:
+            image.truncate(esp_mib * MIB)                               # sparse
+        with self.image.open("rb") as image:
+            self.digest = hashlib.file_digest(image, "sha256").hexdigest()
+
+    def test_a_registry_unit_with_a_profile_installs_through_the_profile_writer(self):
+        """P1-1: a third unit registered with its own unit layout profile is the pad2 kind whatever its label: the profile
+        writer runs with THAT profile on its command line (never pad1's legacy writer, never the pad2 reference unit's
+        profile), its maintenance boot is serial-checked, and its own serial is on every fastboot call."""
+        own = self.layout_profile("aaaa0001", 32083968)
+        self.registry_unit("third", "aaaa0001", self.registry_record("aaaa0001", own), esp_mib=2048)
+        self.setup_image(lba=7827456)                                    # the 128 GB table's ESP: LBA 7827456, 2 GiB
+        rc, output = self.run_tool()
+        self.assertEqual(rc, 0, output)
+        self.assertIn("Boot 1: PASS", output)
+        self.assertEqual(self.calls("writer1"), [])
+        call = self.calls("writer2")[0]
+        self.assertEqual(call[2:], ["10.80.1.46", "1"])
+        self.assertEqual(call[1][call[1].index("--profile") + 1], str(own))
+        self.assertNotIn("--legacy-writer", call[1])
+        self.assertNotIn(self.env["PAD_INSTALL_PAD2_PROFILE"], call[1])
+        self.assertIn("androidboot.serialno=aaaa0001", self.calls("maint-shell")[0][1][0])
+        self.assertTrue(all(call[1][:2] == ["-s", "aaaa0001"] for call in self.calls("fastboot")))
+        self.assertFalse(list(self.locks.iterdir()))
+
+    def test_a_registry_unit_with_its_geometry_written_out_keeps_the_pad1_writer(self):
+        """A record without a profile (the fixed legacy layout's numbers written out) is the pad1 kind: the legacy cutover
+        writer, as pad1 itself (the record's default window is the 16g one, so the writer gets the FD flag as pad2's does)."""
+        self.registry_unit("third", "aaaa0001", {**self.registry_record("aaaa0001"), "esp_mib": 1}, esp_mib=1)
+        self.setup_image(lba=90139648)
+        rc, output = self.run_tool()
+        self.assertEqual(rc, 0, output)
+        self.assertIn("Boot 1: PASS", output)
+        self.assertEqual(self.calls("writer2"), [])
+        call = self.calls("writer1")[0]
+        self.assertEqual(call[2:], ["10.80.1.46", "1"])
+        self.assertEqual(call[1][call[1].index("--legacy-writer") + 1], str(HERE.parent / "esp-write.py"))
 
     def test_stock_esp_writer_commands_use_bundled_copies(self):
         env = {key: value for key, value in self.env.items() if not key.endswith("WRITER")}
@@ -448,6 +581,7 @@ finally:
     def test_preflight_rejects_image_cap_wrong_unit_and_checksum(self):
         for options, message in (({"count": 41}, "41 modules"), ({"lba": 123}, "not built for LBA"),
                                  ({"window": 9000 * MIB}, "Unsupported DarwinBoot"),
+                                 ({"window": 12288 * MIB}, "Unsupported DarwinBoot"),
                                  ({"window": 0}, "Unsupported DarwinBoot")):
             with self.subTest(options=options):
                 self.setup_image(**options)
@@ -461,6 +595,84 @@ finally:
         self.assertEqual(rc, 1, output)
         self.assertIn("ESP image SHA-256 differs", output)
         self.assertFalse(self.calls())
+
+    def test_ram_profile_windows_need_the_unverified_flag_and_set_the_fd_flag(self):
+        """8g and 12g (tooling/adt/ram_profiles.py) pass the window gate only with --unverified-ram; the log names the SKU, and the
+        writer gets the FD flag exactly when the request is above the old DarwinBoot's 8 GiB (12g yes, 8g no)."""
+        for name, flag in (("12g", "1"), ("8g", None)):
+            row = ram_profiles.get(name)
+            with self.subTest(sku=name):
+                self.setUp()
+                self.setup_image(window=row.owned)
+                rc, output = self.run_tool()
+                self.assertEqual(rc, 1, output)
+                self.assertIn(f"ESP RAM profile {name} was never verified on a real unit", output)
+                self.assertFalse(self.calls())
+                rc, output = self.run_tool("--unverified-ram")
+                self.assertEqual(rc, 0, output)
+                self.assertIn(f"{row.window_mib} MiB RAM window ({name})", output)
+                self.assertIn(f"RAM profile {name}: NOT verified on a real unit (--unverified-ram)", output)
+                self.assertEqual(self.calls("writer2")[0][3], flag)
+        self.assertEqual(RAM_WINDOW, ram_profiles.get("16g").owned, "the default window is the 16g row's")
+
+    def test_ram_profile_must_fit_the_units_ddr_run(self):
+        """A 16g ESP on a unit whose DDR run ends at the 12 GB top is refused with both tops named before anything is written;
+        the 12g ESP fits it (still unverified on a unit), and the 8g one fits every unit."""
+        self.units = {pad: replace(unit, ram_top=0xb00000000) for pad, unit in self.units.items()}
+        self.setup_image()
+        rc, output = self.run_tool()
+        self.assertEqual(rc, 1, output)
+        self.assertIn("ESP RAM profile 16g (DDR run to 0xc00000000) does not fit this unit's DDR run (top 0xb00000000)", output)
+        self.assertFalse(self.calls())
+        for name in ("12g", "8g"):
+            with self.subTest(sku=name):
+                self.setUp()
+                self.units = {pad: replace(unit, ram_top=0xb00000000) for pad, unit in self.units.items()}
+                self.setup_image(window=ram_profiles.get(name).owned)
+                rc, output = self.run_tool("--unverified-ram")
+                self.assertEqual(rc, 0, output)
+                self.assertIn(f"RAM window ({name})", output)
+
+    def test_esp_adt_must_be_one_sku(self):
+        """P1-3: the RAM profile is read from the ADT's WHOLE geometry. On a 12 GB unit a 12g window over the 16 GB DRAM
+        run and /pram (make-piano-adt.py --ram 16g --ram-window 0x23fc00000) passes the fit check by its window alone; it
+        is refused before anything is written, and so is a 12g ADT whose /pram is another SKU's. The 12g ADT itself
+        installs as before."""
+        twelve, sixteen = ram_profiles.get("12g"), ram_profiles.get("16g")
+        for dram, pram, text in (
+                (sixteen.run, sixteen.pram_base,
+                 f"a 12g window over another SKU's geometry: window {twelve.owned} is not 16g's 13308 MiB ({sixteen.owned:#x}); "
+                 "the window is 12g's but the DRAM run is 16g's"),
+                (twelve.run, sixteen.pram_base,
+                 f"a 12g window over another SKU's geometry: /pram at {sixteen.pram_base} is not 12g's {twelve.pram_base:#x}")):
+            with self.subTest(text=text):
+                self.setUp()
+                self.units = {pad: replace(unit, ram_top=0xb00000000) for pad, unit in self.units.items()}
+                self.setup_image(window=twelve.owned, dram=dram, pram=pram)
+                rc, output = self.run_tool("--unverified-ram")
+                self.assertEqual(rc, 1, output)
+                self.assertIn(f"STOP: ESP ADT: {text}", output)
+                self.assertFalse(self.calls())
+        self.setUp()
+        self.units = {pad: replace(unit, ram_top=0xb00000000) for pad, unit in self.units.items()}
+        self.setup_image(window=twelve.owned)                     # the 12g ADT: its own DRAM run and /pram
+        rc, output = self.run_tool("--unverified-ram")
+        self.assertEqual(rc, 0, output)
+        self.assertIn("RAM window (12g)", output)
+
+    def test_unit_without_a_ddr_top_takes_16g_and_needs_the_flag_for_another_sku(self):
+        """A unit registered without a DDR top (Unit.ram_top None): the 16g ESP installs as no image was ever checked against
+        a unit; another SKU still needs --unverified-ram."""
+        for window, args, code, text in ((RAM_WINDOW, (), 0, "13308 MiB RAM window"),
+                                         (ram_profiles.get("12g").owned, (), 1, "never verified on a real unit"),
+                                         (ram_profiles.get("12g").owned, ("--unverified-ram",), 0, "RAM window (12g)")):
+            with self.subTest(window=window // MIB, args=args):
+                self.setUp()
+                self.units = {pad: replace(unit, ram_top=None) for pad, unit in self.units.items()}
+                self.setup_image(window=window)
+                rc, output = self.run_tool(*args)
+                self.assertEqual(rc, code, output)
+                self.assertIn(text, output)
 
     def test_nested_builder_manifest_without_window_selects_darwinboot(self):
         self.setup_image()
@@ -1472,16 +1684,31 @@ finally:
             clock.monotonic.side_effect = lambda: sum(elapsed)
             return self.run_tool(*args, continue_run=continue_run)
 
+    def stage_desk_login(self):
+        """The real desk-login.sh and panel-lit.sh in the fixture repo; the fake camera and an ffmpeg that grades its
+        frame lit come first on PATH (desk-login.sh finds its tools there; the installer's own keep their paths)."""
+        (self.repo / "tooling/native").mkdir(parents=True, exist_ok=True)
+        for name in ("desk-login.sh", "panel-lit.sh"):
+            shutil.copyfile(HERE.parents[1] / "native" / name, self.repo / "tooling/native" / name)
+        self.write("ffmpeg", "#!/bin/sh\necho 'lavfi.signalstats.YAVG=130'\n")
+        (self.root / "ffmpeg").chmod(0o700)
+        self.env["PATH"] = f"{self.root}:{self.env['PATH']}"
+
     def check_login_precedes_panel(self, *, deploy):
         self.prepare_manual_login(deploy=deploy)
         self.state["login_window_on_boots"] = [1, 2]
-        secret = self.write("login with spaces.secret", "fixture-panel-password\n")
+        # Under the fixture repo's private/: where desk-login.sh accepts a secret from (boot 1's deployment probe).
+        secret = self.write("repo/private/login with spaces.secret", "fixture-panel-password\n")
         args = ("--userland", self.root / "userland") if deploy else ("--boots", "2")
+        if deploy:
+            self.stage_desk_login()
         with patch("pad_userland.read_login_secret", wraps=read_login_secret) as read_secret:
             rc, output = self.run_panel_fixture(*args, "--login-secret", os.path.relpath(secret),
                                                 "--input-device", "/fixture/input")
         self.assertEqual(rc, 0, output)
-        self.assertEqual([call.args for call in read_secret.call_args_list], [(secret,), (secret,)])
+        # Boot 1's deployment probe logs in through desk-login.sh (the script reads the secret itself); every other
+        # login is the boot-2 sequence.
+        self.assertEqual([call.args for call in read_secret.call_args_list], [(secret,)] * (1 if deploy else 2))
         calls = self.calls()
         submits = [i for i, (name, args, *_) in enumerate(calls) if name == "piano-input" and "--stdin" in args]
         panels = [i for i, (name, args, *_) in enumerate(calls) if name == "ssh" and args[-1] == "/bin/sh -s"]
@@ -1501,6 +1728,41 @@ finally:
 
     def test_login_precedes_panel_on_each_boot_without_deployment(self):
         self.check_login_precedes_panel(deploy=False)
+
+    def test_deployment_probe_logs_in_through_desk_login_at_the_login_window(self):
+        # 12-07, run 20261207-111836-pad1: --login-secret and --input-device were given, yet the probe waited 180 s at
+        # the window and stopped on "new ESP, old userland". The probe now logs in once through desk-login.sh with this
+        # installer's SSH transport and the run's input device (the secret by file), then the Aqua session is READY.
+        self.prepare_manual_login()
+        self.state["login_window_on_boots"] = [1]
+        self.write("repo/tooling/native/piano-input.py", (HERE / "fake-command.py").read_text())
+        self.stage_desk_login()
+        secret = self.write("repo/private/login.secret", "fixture-panel-password\n")
+        rc, output = self.run_panel_fixture("--userland", self.root / "userland", "--login-secret", secret,
+                                            "--input-device", "/fixture/input")
+        self.assertEqual(rc, 0, output)
+        for line in ("Console at the login window without a confirmed auto-login user. Typing the HID login before "
+                     "live deployment.", "Aqua: logged in through HID", "Aqua READY for console user leo in gui/501",
+                     "Boot 1: DEPLOYED"):
+            self.assertIn(line, output)
+        self.assertNotIn("Attempting keyboard login", output)
+        run = self.run_folder()
+        self.assertEqual((run / "boot-01/outcome").read_text(), "DEPLOYED\n")
+        self.assertEqual((run / "boot-02/outcome").read_text(), "PASS\n")
+        log = (run / "boot-01/desk-login.log").read_text()
+        self.assertIn("the desktop: the Finder opened (new PID and console user confirmed)", log)
+        self.assertTrue(log.endswith("[exit 0]\n"), log)
+        reads = [args for _, args, *_ in self.calls("ssh") if "CGSSessionScreenIsLocked" in args[-1]]
+        self.assertEqual(len(reads), 2)                      # --now: the state before typing, then the proof
+        self.assertEqual([args[-2] for args in reads], ["leo@fake-tablet"] * 2)
+        self.assertTrue(all("BatchMode=yes" in args for args in reads))
+        keys = [args for _, args, *_ in self.calls("piano-input")]
+        self.assertEqual(keys[0], ["--device", "/fixture/input", "status"])
+        self.assertIn(["--device", "/fixture/input", "key", "shift"], keys)
+        self.assertEqual(keys.count(["--device", "/fixture/input", "type", "--stdin", "--enter"]), 1)
+        self.assertNotIn(secret.read_text().strip(), output)
+        for path in [self.root / "calls.jsonl", self.root / "keyboard.jsonl", *run.rglob("*.log")]:
+            self.assertNotIn(secret.read_bytes().rstrip(), path.read_bytes(), path.name)
 
     def test_panel_passes_at_login_window_without_input_options(self):
         self.prepare_manual_login()

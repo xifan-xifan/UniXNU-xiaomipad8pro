@@ -28,8 +28,42 @@ reference units.
 | Model | Xiaomi Pad 8 Pro, 25091RP04C, Snapdragon 8 Elite (SM8750); not the SM8950 model | [SKILL §1.3](../skills/install-piano-macos/SKILL.md) |
 | Storage | 512 GB (the tooling's default layout); a 1 TB layout exists in the tooling; 256 GB is not covered | SKILL "Known gaps" G10 |
 | System | stock HyperOS **OS3.0.303.0** on **slot A**; newer builds must be downgraded first | [quick-start.md](quick-start.md) §0 |
+| RAM | 16 GB: verified on both reference units. 8 GB / 12 GB: defined in the RAM profile table, **not verified on a real unit**; any other size is refused by the tooling | "RAM SKUs (8 GB / 12 GB / 16 GB)" below |
 | Bootloader | unlocked through Xiaomi's official process (Xiaomi account and waiting period); `fastboot getvar unlocked` says `yes` | SKILL §1.3 |
 | Battery and cable | above 50 %; a USB-C data cable straight to the computer, no hub | SKILL §1.3 |
+
+### RAM SKUs (8 GB / 12 GB / 16 GB)
+
+XNU manages one contiguous DRAM range: on every unit the hole-free run starts at `0x8c0000000` and ends at the SKU's DDR top. The
+table below is the three SKUs; every number comes from `tooling/adt/ram_profiles.py` (the design of the 2026-12-07 RAM
+profile analysis, extended to 8 GB by the same rules):
+
+| SKU | DDR top | DRAM run | XNU window | `/pram` (panic log region) | GPU memory cap | Status |
+|---|---|---|---|---|---|---|
+| 16g | `0xc00000000` | 13 GiB | 13308 MiB | `0xbffe00000` | 10240 MiB | measured on the reference unit's running device tree; both reference units run it |
+| 12g | `0xb00000000` | 9 GiB | 9212 MiB | `0xaffe00000` | 6144 MiB | **not verified on a real unit**: inferred from the SM8750 12 GB memory maps on disk (2+4+6 GiB) |
+| 8g | `0xa00000000` | 5 GiB | 5116 MiB | `0x9ffe00000` | 2048 MiB | **not verified on a real unit**: inferred by address arithmetic only (DDR top = `0x800000000` + the nominal size); no 8 GB map was ever read |
+
+- **Window** = run less 4 MiB (`/pram`'s 1 MiB and the kernel collection's offset in its 2 MiB block); **GPU memory cap** = window less
+  3068 MiB (the margin the 16 GB release kept outside the cap), rounded to the GiB. The 8 GB row's other kernel budgets need no
+  value of their own; the reason per item is in the header of `ram_profiles.py`.
+- **The SKU is decided by the tablet's own device tree** (XBL trains the DDR, ABL writes `/memory` from it), never by `hw.memsize`
+  (that is our own window) and never by a guess. On Android, no root needed:
+
+  ```sh
+  adb shell cat /sys/firmware/devicetree/base/memory/reg > memory-reg.bin
+  python3 tooling/adt/ram_profiles.py --dt-reg memory-reg.bin
+  ```
+
+  It prints the SKU; a size no row describes is refused (exit 2) with the measured top.
+- **Build:** `PIANO_RAM_PROFILE=12g` (or `8g`) with `tooling/k27/build-native-image.sh` makes `out/adt/piano-k27-12g.adt`; then
+  `tooling/persist/build-esp.py --profile daily --ram 12g`. An explicit `--ram 8g|12g|16g` is the override: the ADT given must be
+  that SKU's, and the entries get the SKU's `piano-gpu-mem-cap-mib`. `check-ram-window.py --unit-run-top` checks an ADT against a
+  measured top.
+- **Everything built for a 16 GB unit is byte for byte what it was** (the default and the `--ram 16g` ADT are the same bytes; the
+  16 GB ESP record gains no field).
+- **The installer** writes an ESP only when its SKU fits the unit's DDR run (both tops are printed when it does not); the 8 GB and
+  12 GB ESPs were never verified on a real unit, so they also need an explicit `--unverified-ram`.
 
 ### Computers and inputs
 
@@ -71,11 +105,28 @@ them at your own copies. **This project ships no vendor firmware in the reposito
   kext-header sets with no public download or generator yet; the base trust bundle (`K273_BASE_TRUST`); a clean Data seed
   (`K273_SEED`; the developers' seeds hold account data and are never shipped); the GPU driver inputs (Mesa/Turnip, the Metal
   translation layer, the bind helper, the arm64e bridge, [tooling/metal/UPSTREAM](../tooling/metal/UPSTREAM)).
-- **Disk install on the two reference units only** (G6-G8): the write tools are pinned to the reference units' storage
-  geometry, GPT hashes, AVB public key and existing install records, and **refuse** any other tablet on purpose.
+- **Disk install: verified on the two reference units only; four storage classes computed** (G6-G8). The layout tooling no longer pins a
+  disk size or one unit's stock GPT: a capacity class is a band over the unit's own LUN 0 block count, and the default table (the bootable
+  triple-OS layout) is sized per class from that number alone. The write tools still **refuse** on purpose any tablet whose unit profile is
+  missing, whose stock GPT does not hash to its own recorded pins, or whose Android prefix is not the stock one; the daily updater stays
+  bound to the reference units' AVB public key and install records.
+
+  | Storage class | Android `userdata` | ESP | macOS pool | Linux | `shared_data` | Reserved tail | Layout |
+  |---|---|---|---|---|---|---|---|
+  | 128 GB (about 122 GiB) | 16 GiB | 2 GiB | the rest, about 88 GiB (an 80 GiB Data seed) | — | — | 2 GiB | Android + macOS only |
+  | 256 GB (about 245 GiB) | 32 GiB | 2 GiB | 128 GiB | 32 GiB | about 34 GiB | 2 GiB | triple-OS |
+  | 512 GB (about 475 GiB) | 64 GiB | 2 GiB | 128 GiB | 128 GiB | about 136 GiB | 2 GiB | triple-OS |
+  | 1 TB (about 984 GiB) | 128 GiB | 2 GiB | 512 GiB | 128 GiB | about 197 GiB | 2 GiB | triple-OS |
+
+  **Not verified on real 128 / 256 / 512 GB units.** The 512 GB and 1 TB rows are what the rule gives for the block counts the two reference
+  units report; no 128 GB or 256 GB unit was ever read, and another UFS part of the same nominal capacity may report another block count (the
+  band absorbs that and the sizes shift by the same rule). The installed units keep their own tables: the 1 TB reference unit reserves 199 GiB
+  for Windows in its profile, and the 512 GB unit runs its original layout and is not re-tabled. **The 128 GB class gets Android + macOS
+  only** (no Linux, no shared volume): macOS needs a Data pool of at least 16 GiB, and a unit that cannot hold Android's 16 GiB `userdata`,
+  a 2 GiB ESP, such a pool and the 2 GiB tail is refused by name.
 - **No Linux build host** (table above).
-- **No public "stock Android → installed" path.** The triple-OS installer in the tooling (`tooling/persist/install-pad2.sh`) is
-  pinned to one reference unit's stock GPT and has no user documentation; do not run it.
+- **No public "stock Android → installed" path.** The triple-OS installer in the tooling (`tooling/persist/install-pad2.sh`) runs only
+  from a unit profile carrying that unit's own stock-GPT pins and has no user documentation; do not run it.
 
 ## Install
 

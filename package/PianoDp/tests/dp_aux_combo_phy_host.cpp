@@ -75,7 +75,7 @@ struct Fake {
   uint32_t failRegisterValue = 0;
   unsigned claimAttempts = 0, claimCount = 0, unclaimCount = 0;
   unsigned reads = 0, resets = 0, dioAttempts = 0, failDioAt = 0;
-  unsigned statusReads = 0, dropHpdAt = 0;
+  unsigned statusReads = 0, dropHpdAt = 0, capsDelays = 0, dropCapsAt = 0;
   size_t storesAtDrop = 0, requestsAtDrop = 0;
   DpTrainingHpd *trainingHpd = nullptr;
   void (*replug)(Fake &) = nullptr;
@@ -140,6 +140,11 @@ struct Fake {
   void delay(unsigned interval)
   {
     us += interval;
+    // The receiver-caps window: HPD (the route) is lost during the Nth wait between two caps reads.
+    if (interval == kSinkCapsRetryUs && ++capsDelays == dropCapsAt) {
+      trainingHpd->observe(unplug);
+      dropCapsAt = 0;
+    }
     if (dropDuringPllWait && pllAt) {
       CHECK(regs[kPhy + 0x10] == 0x09);
       if (replug) replug(*this);
@@ -915,6 +920,95 @@ void testTrainingFailures()
   }
 }
 
+void testSinkCapsRetry()
+{
+  // The window's bound: the first read plus kSinkCapsRetries more, each kSinkCapsRetryUs after the last.
+  const auto capsReads = [](const Fake &f) {
+    return std::count_if(f.requests.begin(), f.requests.end(),
+                         [](const Transfer &r) { return !r.i2c() && r.read && r.address == 0; });
+  };
+  {
+    // One silent read (a hub re-attaching its upstream link), then the sink answers: trained, one wait.
+    Fake f;
+    prepareEdid(f, 1);
+    f.faults = {Fault::Nack};
+    DpComboPhy combo(f.ops());
+    DpAuxEngine engine(2, combo);
+    DpTrainingHpd hpd;
+    const auto plug = event(4, true);
+    DpDiscovery result;
+    CHECK(engine.trainingEvent(1, plug, {hpd, hpd.observe(plug)}, result) == DpDiscoveryStatus::Trained);
+    CHECK(result.capsRetries == 1 && capsReads(f) == 2 && f.capsDelays == 1 && f.faults.empty());
+    CHECK(engine.close());
+    checkUsbRestored(f, combo);
+  }
+  {
+    // The AUX attempt bound of each read is unchanged: a timed-out read still spends its four attempts inside the window.
+    Fake f;
+    prepareEdid(f, 1);
+    f.faults = {Fault::Nack, Fault::Timeout, Fault::Nack};
+    DpComboPhy combo(f.ops());
+    DpAuxEngine engine(2, combo);
+    DpTrainingHpd hpd;
+    const auto plug = event(4, true);
+    DpDiscovery result;
+    CHECK(engine.trainingEvent(1, plug, {hpd, hpd.observe(plug)}, result) == DpDiscoveryStatus::Trained);
+    CHECK(result.capsRetries == 2 && capsReads(f) == 4 && f.capsDelays == 2 && f.faults.empty() && f.resets == 1);
+    CHECK(engine.close());
+    checkUsbRestored(f, combo);
+  }
+  {
+    // A sink that never answers: the window closes the route after exactly the bound, with the last wire status reported.
+    Fake f;
+    prepareEdid(f, 1);
+    f.faults.assign(kSinkCapsRetries + 1, Fault::Nack);
+    DpComboPhy combo(f.ops());
+    DpAuxEngine engine(2, combo);
+    DpTrainingHpd hpd;
+    const auto plug = event(4, true);
+    DpDiscovery result;
+    const auto status = engine.trainingEvent(1, plug, {hpd, hpd.observe(plug)}, result);
+    CHECK(status == DpDiscoveryStatus::CapsError && result.training.status == DpTrainStatus::AuxError);
+    CHECK(result.training.auxStatus == DpAuxStatus::Nack && result.capsRetries == kSinkCapsRetries);
+    CHECK(capsReads(f) == kSinkCapsRetries + 1 && f.capsDelays == kSinkCapsRetries && f.faults.empty());
+    CHECK(f.us >= kSinkCapsRetryUs * kSinkCapsRetries && !engine.active() && !result.restorePending);
+    checkUsbRestored(f, combo);
+  }
+  {
+    // HPD lost inside the window: the route is closed at once, no further read.
+    Fake f;
+    prepareEdid(f, 1);
+    f.faults.assign(3, Fault::Nack);
+    f.unplug = event(4, true, false);
+    f.dropCapsAt = 2;
+    DpComboPhy combo(f.ops());
+    DpAuxEngine engine(2, combo);
+    DpTrainingHpd hpd;
+    f.trainingHpd = &hpd;
+    const auto plug = event(4, true);
+    DpDiscovery result;
+    CHECK(engine.trainingEvent(1, plug, {hpd, hpd.observe(plug)}, result) == DpDiscoveryStatus::HpdLost);
+    CHECK(result.capsRetries == 2 && result.training.auxStatus == DpAuxStatus::HpdLost);
+    // The revocation is checked before the third read: nothing more reaches the wire (one scripted fault stays).
+    CHECK(capsReads(f) == 2 && f.capsDelays == 2 && f.faults.size() == 1 && !engine.active());
+    checkUsbRestored(f, combo);
+  }
+  {
+    // Caps the sink answered but that do not parse are not a wire failure: no retry, no wait.
+    Fake f;
+    prepareEdid(f, 1);
+    f.dpcd[1] = 0;
+    DpComboPhy combo(f.ops());
+    DpAuxEngine engine(2, combo);
+    DpTrainingHpd hpd;
+    const auto plug = event(4, true);
+    DpDiscovery result;
+    CHECK(engine.trainingEvent(1, plug, {hpd, hpd.observe(plug)}, result) == DpDiscoveryStatus::CapsError);
+    CHECK(result.capsRetries == 0 && result.training.auxStatus == DpAuxStatus::Ack && capsReads(f) == 1 && f.capsDelays == 0);
+    checkUsbRestored(f, combo);
+  }
+}
+
 void testTrainingFallback()
 {
   Fake f;
@@ -1297,6 +1391,8 @@ struct StreamFixture {
   pianodpu::smmu::BankPlan bank;
   pianodpu::dp::DmaArena arena;
   unsigned tlbiCount = 0, synced = 0;
+  // With the cursor plane on (the daily line) its pipe is reserved: the lease stages DMA5 (kPipes 9) instead of DMA4.
+  uint32_t reservedFetch = 0, firstPipe = 8;
   bool mapped = false, stream = false, halted = false, holdDrain = false, detachOnLatch = false;
   unsigned flips = 0;
   static constexpr uint32_t intf = 0x34000, flush = 0x16018;
@@ -1322,6 +1418,10 @@ struct StreamFixture {
       {kIntfBase + kIntfStride + kIntfStatus, 1}, {kIntfBase + 2 * kIntfStride + kIntfStatus, 1},
       {kIntfBase + 2 * kIntfStride + kIntfMux, 1},
       {kPipes[0].base + kSrc0Addr, 0xfc800000}, {kDsppBase + kPcc, 1}, {kTopIntrEn, 0x08000000},
+      // LM4 as an unused mixer is found: nothing staged anywhere, arbitrary words in the blend op, the constant alpha and the op mode.
+      {kLmBase + 4 * kLmStride + kLmBgSrcSel, 0xc0c0}, {kLmBase + 4 * kLmStride + lmStage(0) + kLmFgSrcSel, 0xc0c0},
+      {kLmBase + 4 * kLmStride + lmStage(0) + kLmBlendOp, 0x250}, {kLmBase + 4 * kLmStride + lmStage(0) + kLmConstAlpha, 0x01ff0000},
+      {kLmBase + 4 * kLmStride + kLmOpMode, 0x3},
     };
     aux.beforeClose([](void *p) {
       auto &f = *static_cast<StreamFixture *>(p);
@@ -1373,8 +1473,9 @@ struct StreamFixture {
     return {
       this,
       [](void *p, uint64_t gen) { return get(p).session.current(gen); },
-      [](void *, Occupancy &, Budget &b) {
+      [](void *p, Occupancy &, Budget &b) {
         b = {4257792000, 4257792000, 575000000, 7000000000, 4500000000, 575000000};
+        b.reservedFetch = get(p).reservedFetch;
         return true;
       },
       [](void *p, uint32_t reg, uint32_t &out) { out = get(p).regs[reg]; return true; },
@@ -1383,7 +1484,7 @@ struct StreamFixture {
         const bool external = (reg >= 0x16000 && reg < 0x17000) ||
                               (reg >= intf && reg < intf + 0x1000) ||
                               (reg >= 0x48000 && reg < 0x49000) ||
-                              (reg >= 0x2c000 && reg < 0x2d000) ||
+                              (reg >= kPipes[8].base && reg < kPipes[9].base + 0x400) ||
                               (reg >= 0x50000 && reg <= 0x50004);
         CHECK(external && f.stream);
         if (reg == 0x16000 + kCtlSwReset || (reg == intf + kIntfEn && !value))
@@ -1454,6 +1555,30 @@ struct StreamFixture {
         return true;
       },
     };
+  }
+
+  // While the lease is up, each DP pipe carries the words the live DMA4 cursor and the reference use (op-mode override, format,
+  // unpack, a zero pixel extension whose window is the source size), and sits on its mixer's first numbered stage under the opaque
+  // blend: the base stage and the stages above it blend nothing. The mixers' other op-mode bits are the ones they were found with.
+  void checkStagedPipe(unsigned count, uint32_t width, uint32_t height)
+  {
+    using namespace pianodpu;
+    constexpr uint32_t foundOpMode = 0x3;   // what the unused mixers were found with (above)
+    const uint32_t w = width / count, size = height << 16 | w;
+    CHECK(regs.count(kPipes[8].base + kSrcFormat) == (firstPipe == 8) && regs.count(kPipes[9].base + kSrcFormat) == (firstPipe == 9));
+    for (unsigned i = 0; i < count; ++i) {
+      const uint32_t s = kPipes[firstPipe + i].base, m = kLmBase + (4 + i) * kLmStride;
+      CHECK(regs.at(s + kOpMode) == dp::kPipeOpMode && regs.at(s + kSrcFormat) == dp::kPipeFormat &&
+            regs.at(s + kUnpack) == dp::kPipeUnpack && regs.at(s + kMultirect) == 0);
+      CHECK(regs.at(s + kSrcSize) == size && regs.at(s + kOutSize) == size && regs.at(s + kSrcXy) == i * w && regs.at(s + kOutXy) == 0);
+      for (uint32_t ext : dp::kPipePixelExt)
+        CHECK(regs.at(s + ext) == 0 && regs.at(s + ext + 4) == 0 && regs.at(s + ext + 8) == size);
+      CHECK(regs.at(m + kLmBgSrcSel) == 0xc0c0 && regs.at(m + kLmOutSize) == size);
+      CHECK(regs.at(m + lmStage(0) + kLmFgSrcSel) == (0xc000u | kPipes[firstPipe + i].id) &&
+            regs.at(m + lmStage(0) + kLmBlendOp) == dp::kPipeStageBlend && regs.at(m + lmStage(0) + kLmConstAlpha) == dp::kPipeStageAlpha);
+      for (unsigned stage = 1; stage < kLmStages; ++stage) CHECK(regs.at(m + lmStage(stage) + kLmFgSrcSel) == 0xc0c0);
+      CHECK(regs.at(m + kLmOpMode) == ((i ? 0x80000000u : 0u) | (foundOpMode & 0x7fffffffu)));
+    }
   }
 };
 
@@ -1526,6 +1651,9 @@ void testStreamLifecycle()
       auto combo = DpComboPhy(link.ops());
       DpAuxEngine aux(2, combo);
       StreamFixture f(aux, flip);
+      // The reversed orientation runs as the daily line does, the cursor plane's pipe reserved to it.
+      f.reservedFetch = flip ? (1u << pianodpu::kPipes[8].activeBit) : 0;
+      f.firstPipe = flip ? 9 : 8;
       const auto panel = f.regs;
       uint64_t previous = 0;
       for (unsigned cycle = 0; cycle < 16; ++cycle) {
@@ -1549,6 +1677,7 @@ void testStreamLifecycle()
         const auto generation = f.session.generation();
         CHECK(generation > previous);
         CHECK(f.scanout.connect(generation, {sink, modes.modes[0], result.training.link}, f.backend()) == Result::ok);
+        f.checkStagedPipe(1, kTest1080p60.horizontal.active, kTest1080p60.vertical.active);
         if (profile == Stream::desktop) {
           CHECK(f.display.observe(f.scanout.head()).plug);
           CHECK(f.scanout.head().sink == sink && f.scanout.head().mode == kTest1080p60);
@@ -1610,6 +1739,7 @@ int main()
   testDefaultOff();
   testTrainingDiscovery();
   testTrainingFailures();
+  testSinkCapsRetry();
   testTrainingFallback();
   testTrainingHpdDrop();
   testTrainingMailbox();

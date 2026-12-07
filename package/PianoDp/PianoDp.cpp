@@ -54,6 +54,9 @@ namespace {
 
 struct Args {
   uint32_t level, survey, raw, delay, train;
+  // The D1 survey reads DISPCC behind GCC's enabled and hardware-gated display AHB branch under PianoDpu's rule
+  // (piano-dpu-ahb-vote=1, the level-2 default); the strict rule (else) reads nothing there.
+  bool hwGatedAhb;
 };
 Args gArgs;
 
@@ -73,6 +76,8 @@ void readArgs()
   if (gArgs.raw > 1000) gArgs.raw = 1000;
   gArgs.delay = bootArg("piano-dp-delay", 0);
   if (gArgs.delay > 600) gArgs.delay = 600;
+  const uint32_t dpu = bootArg("piano-dpu", pianoboot::kDefaultDpuLevel);
+  gArgs.hwGatedAhb = bootArg("piano-dpu-ahb-vote", dpu >= 2 ? 1 : 0) == 1;
 }
 
 void note(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -99,16 +104,21 @@ uint64_t nowMs()
   return ns / 1000000;
 }
 
-// The live sleep gate (C0; the DP sleep notifier is C3): DP has no PM path, so on a boot with system sleep (piano-sleep=1) a route is
-// admitted only while sleep is disabled at run time (pmset disablesleep 1 sets the root domain's SleepDisabled).
-bool dpSleepBlocked()
+// The live sleep gate (DpSleepGate.h sleepGateRefuses): on a boot with system sleep (piano-sleep=1) a route is admitted only while
+// sleep is disabled at run time (pmset disablesleep 1 sets the root domain's SleepDisabled) — unless this service is in the power tree
+// with the X6 lane and the kernel lets a driver cancel a suspend (piano-sleep-cancel=1): then setPowerState(kOff) closes a live route
+// on the worker's own ladder before the freeze, and a route that did not close cancels the suspend. Without both, a live route could be
+// frozen mid-stream (the 2026-11-28 C0 rule, kept for a service that is not joined or cannot cancel).
+bool dpSleepBlocked(bool joined)
 {
-  if (bootArg("piano-sleep", 0) != 1) return false;
-  IOService *root = IOService::getPMRootDomain();
-  OSObject *value = root ? root->copyProperty("SleepDisabled") : nullptr;
-  const bool disabled = value == kOSBooleanTrue;
-  if (value) value->release();
-  return !disabled;
+  bool disabled = false;
+  if (bootArg("piano-sleep", 0) == 1) {
+    IOService *root = IOService::getPMRootDomain();
+    OSObject *value = root ? root->copyProperty("SleepDisabled") : nullptr;
+    disabled = value == kOSBooleanTrue;
+    if (value) value->release();
+  }
+  return pianodp::sleepGateRefuses(bootArg("piano-sleep", 0) == 1, joined, bootArg("piano-sleep-cancel", 0) == 1, disabled);
 }
 
 bool liveWitness(uint64_t epoch, uint8_t orientation)
@@ -173,6 +183,26 @@ void unmapAll()
 }
 
 const char *onOff(uint32_t cbcr) { return pianodpu::branchOn(cbcr) ? "on" : "off"; }
+
+// What a refused connect named (the DPU's answer, pianodpd::Result): the attended log's line per mode tried.
+const char *scanoutResultName(pianodpd::Result result)
+{
+  using pianodpd::Result;
+  switch (result) {
+    case Result::offline: return "PianoDpu has no DP scanout (its arena is off this boot)";
+    case Result::ok: return "accepted";
+    case Result::stale: return "the generation retired during the connect";
+    case Result::busy: return "the scanout is busy (the panel is not ready, or its lock is taken)";
+    case Result::mode: return "the timing does not fit (wide bus, link cap, refresh)";
+    case Result::resources:
+      return "the DPU path is taken (a CTL, the mixer pair, MERGE_3D, or a free pipe: the cursor plane reserves DMA4 while it is enabled)";
+    case Result::budget: return "the MDP clock or the bandwidth vote cannot carry it beside the panel";
+    case Result::backend: return "the provider or the DPU failed while bringing it up";
+    case Result::held: return "the previous lease is still held";
+  }
+  return "?";
+}
+constexpr unsigned kConnectTries = 4;   // connect attempts per trained link across the admitted modes
 
 // ------------------------------------------------------------------------------------------------------------ the report
 void reportGate(const Survey &s)
@@ -376,7 +406,7 @@ class PianoDp : public IOService {
   pianodpd::Sink fSink;
   DpExternalModes fModes;
   uint64_t fNextConnect = 0;
-  unsigned fConnectRetries = 0;
+  unsigned fConnectRetries = 0, fConnectTries = 0;
   bool fStreamOnline = false;
   uint32_t fFrame = 0;
   uint64_t fLastFrameMs = 0, fFrameReportDue = 0;
@@ -529,7 +559,7 @@ void PianoDp::portEvent(void *context, const PianoPortEvent *event)
 void PianoDp::runSurvey(bool full)
 {
   Survey s;
-  survey(s, load);
+  survey(s, load, gArgs.hwGatedAhb);
   if (full) {
     reportGate(s);
     reportCtrl(s);
@@ -632,9 +662,13 @@ void PianoDp::connectStream()
       fSession.begin(fTicket);
       Request request{.action = pianodpd::Action::connect, .generation = fSession.generation()};
       const Connection connection{fSink, timing, fLink};
+      ++fConnectTries;
       const IOReturn status = scanout(request, &connection, &source);
       reason = status == kIOReturnBusy ? Result::busy :
                status == kIOReturnSuccess ? request.result : Result::backend;
+      if (reason != Result::ok && reason != Result::busy)
+        note("D5: %ux%u@%u refused (try %u of %u): %s", timing.horizontal.active, timing.vertical.active,
+             (timing.refresh16_16 + 32768) >> 16, fConnectTries, kConnectTries, scanoutResultName(reason));
       if (reason == Result::ok) {
         fStreamOnline = true;
         fLastFrameMs = nowMs();
@@ -648,14 +682,17 @@ void PianoDp::connectStream()
       fSession.revoke();
       if (reason == Result::held) break;
       fSession.drained();
-      if (reason == Result::busy || reason == Result::stale || reason == Result::backend) break;
+      // A failure after the acquire (the provider or the stream) may still leave a narrower mode: the next one is tried, a bounded
+      // number of times per trained link. A busy or a stale answer ends the pass.
+      if (reason == Result::busy || reason == Result::stale || (reason == Result::backend && fConnectTries >= kConnectTries)) break;
     }
   }
   if (reason == Result::busy && fConnectRetries) {
     --fConnectRetries;
     fNextConnect = nowMs() + 100;
   } else {
-    note("DP stream refused (scanout result %u)", unsigned(reason));
+    note("DP stream refused: %s (%u mode(s) admitted, %u connect attempt(s))", scanoutResultName(reason), unsigned(fModes.count),
+         fConnectTries);
   }
 }
 
@@ -706,29 +743,32 @@ bool PianoDp::serviceStream()
 bool PianoDp::trainLink(const PortEvent &e, DpAuxEngine &aux, const DpTrainingTicket &ticket)
 {
   const auto status = aux.trainingEvent(gArgs.train, e, ticket, fDiscovery);
+  const auto &result = fDiscovery;
+  char caps[48] = "";
+  if (result.capsRetries)
+    snprintf(caps, sizeof caps, "; receiver caps after %u retr%s", unsigned(result.capsRetries), result.capsRetries == 1 ? "y" : "ies");
   if (status == DpDiscoveryStatus::Trained) {
-    const auto &result = fDiscovery;
     fModes = buildDpExternalModes(result.edid, result.training.link, DpPixelFormat::Rgb8);
-    note("D3: CR/EQ and alignment, %u lanes at %u kHz after %u attempts; DPCD %#x, EDID %u blocks, %u RGB8 timings, audio %s",
+    note("D3: CR/EQ and alignment, %u lanes at %u kHz after %u attempts; DPCD %#x, EDID %u blocks, %u RGB8 timings, audio %s%s",
          result.training.link.lanes, result.training.link.rateKhz, result.training.attempts, result.caps.revision,
-         1u + result.edid.extensionCount, unsigned(fModes.count), result.edid.hasAudio() ? "yes" : "no");
+         1u + result.edid.extensionCount, unsigned(fModes.count), result.edid.hasAudio() ? "yes" : "no", caps);
     if (fStream != pianodpd::Stream::off && fModes.count && fAppliedLevel >= 3) {
       fTicket = ticket;
       fLink = result.training.link;
       fSink = displaySink(result.edid);
       fConnectRetries = 50;
+      fConnectTries = 0;
       connectStream();
     }
   } else if (status == DpDiscoveryStatus::Probed) {
-    const auto &result = fDiscovery;
-    note("D3: probed at machdep.piano_usbc.dp=1: DPCD %#x, EDID %u blocks (no link training); route restored%s", result.caps.revision,
-         1u + result.edid.extensionCount, result.restorePending ? " pending" : "");
+    note("D3: probed at machdep.piano_usbc.dp=1: DPCD %#x, EDID %u blocks (no link training); route restored%s%s", result.caps.revision,
+         1u + result.edid.extensionCount, result.restorePending ? " pending" : "", caps);
   } else if (status == DpDiscoveryStatus::Disconnected) {
     note("D3: mainlink and AUX stopped, shared route restored");
   } else if (status != DpDiscoveryStatus::Ignored) {
-    note("D3: discovery %u (EDID read %u, parse %u, training %u, AUX %u)%s", unsigned(status),
-         unsigned(fDiscovery.edidRead), unsigned(fDiscovery.edidParse), unsigned(fDiscovery.training.status),
-         unsigned(fDiscovery.training.auxStatus), fDiscovery.restorePending ? ", shared route restore pending" : "");
+    note("D3: discovery %u (EDID read %u, parse %u, training %u, AUX %u, caps retries %u)%s", unsigned(status),
+         unsigned(result.edidRead), unsigned(result.edidParse), unsigned(result.training.status),
+         unsigned(result.training.auxStatus), unsigned(result.capsRetries), result.restorePending ? ", shared route restore pending" : "");
   }
   return aux.restorePending();
 }
@@ -812,8 +852,9 @@ unsigned PianoDp::liveLevel()
     fLevelWhy = policy.expired ? "dead-man timer" : "machdep.piano_usbc.dp=0";
     return 0;
   }
-  if (dpSleepBlocked()) {
-    fLevelWhy = "system sleep enabled (piano-sleep=1 without pmset disablesleep 1)";
+  if (dpSleepBlocked(fPowerJoined)) {
+    fLevelWhy = fPowerJoined ? "system sleep enabled without suspend cancel (piano-sleep=1, piano-sleep-cancel=0, no pmset disablesleep 1)"
+                             : "system sleep enabled without the power-tree join (piano-sleep=1, no pmset disablesleep 1)";
     return 0;
   }
   return unsigned(level);
@@ -841,7 +882,9 @@ void PianoDp::run()
     IOSleep(gArgs.delay * 1000);
   }
   if (gArgs.survey) {
-    stage(1, "D1 survey (read only; every block behind its clock gate)");
+    stage(1, gArgs.hwGatedAhb ? "D1 survey (read only; every block behind its clock gate; an enabled and hardware-gated GCC display AHB "
+                                "counts as on, PianoDpu's piano-dpu-ahb-vote=1 rule)"
+                             : "D1 survey (read only; every block behind its clock gate; strict: CLK_OFF must read clear)");
     runSurvey(true);
   } else {
     stage(1, "no survey (piano-dp-survey=0)");
@@ -858,8 +901,12 @@ void PianoDp::run()
       // X6: the power-tree join (docs/power.md §4): IOPM takes PianoDp down (setPowerState kOff) before a suspend and up after
       // it, instead of the audit's "unknown" (sleep-wake-audit.md X6). Survey-only boots own no powered state and stay out.
       fPowerJoined = pianopower::join(this) == kIOReturnSuccess;
-      note("D3: power tree %s", fPowerJoined ? "joined: setPowerState refuses the live path and quiesces it across a suspend"
-                                             : "join failed: no PM path (the C0 sleep gate still rules the live admission)");
+      const bool sleepBoot = bootArg("piano-sleep", 0) == 1, cancelBoot = bootArg("piano-sleep-cancel", 0) == 1;
+      note("D3: power tree %s", fPowerJoined ?
+             (!sleepBoot ? "joined (system sleep off this boot: piano-sleep=0)" :
+              cancelBoot ? "joined with suspend cancel: a suspend closes a live route on this worker first, an unclosed route cancels it" :
+                           "joined without suspend cancel (piano-sleep-cancel=0): a piano-sleep=1 boot still refuses the live path") :
+             "join failed: no PM path (the C0 sleep gate still rules the live admission)");
     }
   }
   DpAuxEngine aux(gArgs.level, combo);

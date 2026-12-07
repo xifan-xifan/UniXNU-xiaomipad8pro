@@ -2,17 +2,20 @@
 """The unit layout profile (LAYOUT.md R2/R6, M3; MULTICONFIG.md §4.3 rank 1): the LUN 0 layout a unit's installer steps use.
 
 Three kinds:
-  pad1 — the fixed, installed layout pinned in common.py (the default: no profile given). Every number is read from common
-         at resolve() time, so tests that patch common's pins see their own values.
-  pad2 size rule — the size-rule instance of a detect-unit.py profile JSON (out/profiles/<serial>.json, key "layout" from
-         tooling/persist/layout_pad2.py), marked "layout_kind": "pad2-size-rule". The stored table is recomputed from the
-         rule and compared before use: a profile of an older rule version is refused, never guessed.
-  pad2 triple os — a unit profile marked "layout_kind": "pad2-triple-os" (LAYOUT.md "Layout v3"): pad1's installed
-         structure with the profile's explicit sizes ("layout_spec"), its "layout" table recomputed from that spec and
-         compared before use the same way. The serial-bearing file stays out of the repo (private/ or
-         ~/.config/piano/<serial>/); the committed template is tooling/persist/pad2-triple-os.template.json.
+  pad1 — the fixed, installed layout pinned in common.py: taken when there is neither a profile nor a serial (the pad1 tools'
+         default kind), or for an explicit legacy_pad1=True (`--legacy-pad1`). Every number is read from common at resolve()
+         time, so tests that patch common's pins see their own values.
+  pad2 triple os — a unit profile marked "layout_kind": "pad2-triple-os" (LAYOUT.md "Layout v3" and the 2026-12-07 storage-SKU
+         design): the default policy (triple-os per capacity class, or full-disk-macos on the 128 GB class) or the profile's
+         explicit sizes ("layout_spec"); its "layout" table is recomputed from that spec and compared before use. The
+         serial-bearing file stays out of the repo (private/ or ~/.config/piano/<serial>/); the committed template is
+         tooling/persist/pad2-triple-os.template.json.
+  pad2 size rule — marked "layout_kind": "pad2-size-rule": the A/B tables already in the field. The stored table is recomputed
+         from the rule and compared before use (unit_probe verifies phase-a units with it), but it is NOT installable: its
+         partition names are refused by the driver (UnitLayout.installable), and build-gpt-pad2.py refuses it.
 
-Nothing here touches a device."""
+A --serial without a usable profile is REFUSED (ValueError naming the profile path): an unknown unit never silently becomes
+pad1 (2026-12-07 storage-SKU design D4). Nothing here touches a device."""
 import json
 import re
 from pathlib import Path
@@ -20,6 +23,7 @@ from pathlib import Path
 import common
 
 MARKER = 'pad2-size-rule'
+REFUSED = 'REFUSED'   # detect-unit.py's verdict of a detection that failed a check
 D = common.DEVICE
 PROFILES_DIR = None   # the out/profiles root (default D/'out/profiles'); a patch point for the tests
 
@@ -33,7 +37,7 @@ class UnitLayout:
 
     def __init__(self, kind, serial=None, *, lun0_blocks, part_keys, root_parts, esp_number, esp_first, esp_blocks,
                  esp_backup_key, esp_backup_what, gpt_old_pins, guid_overrides=None, nodes=None, starts=None,
-                 data_store_lba=None, store_last=None, table=None):
+                 data_store_lba=None, store_last=None, table=None, refused_names=()):
         self.kind = kind                  # 'pad1' | 'pad2'
         self.serial = serial
         self.lun0_blocks = lun0_blocks
@@ -53,10 +57,17 @@ class UnitLayout:
         self.data_store_lba = data_store_lba
         self.store_last = store_last
         self.table = table                # the raw profile layout (pad2), else None
+        self.refused_names = tuple(refused_names)   # partition names the installed driver refuses (a size-rule table)
 
     @property
     def legacy(self):
         return self.kind == 'pad1'
+
+    @property
+    def installable(self):
+        """(True, []) for a table the installed driver can boot, else (False, the refused names): no install tool builds or
+        writes a size-rule table (RootLayout.h knows none of macos_root_a/b, macos_store, linux_area)."""
+        return not self.refused_names, list(self.refused_names)
 
     def __repr__(self):
         return f'UnitLayout({self.kind}, serial={self.serial!r}, esp=LBA {self.esp_first}+{self.esp_blocks})'
@@ -116,7 +127,7 @@ def _guid_overrides(path, profile):
     return overrides
 
 
-def _unit_layout(want, path, profile, root_parts):
+def _unit_layout(want, path, profile, root_parts, lp):
     """The UnitLayout the unit's steps use, from a verified table and the profile's pins/nodes."""
     parts = {e['name']: e for e in want['entries']}
     part_keys = {name: name for name in parts}
@@ -136,13 +147,21 @@ def _unit_layout(want, path, profile, root_parts):
                       starts={name: e['first'] for name, e in parts.items()},
                       data_store_lba=want['data_store_lba'],
                       store_last=want['store_bounds'][1],
-                      table=want)
+                      table=want,
+                      refused_names=lp.uninstallable_names(want))
 
 
-def profile_of(path):
+def profile_of(path, serial=None):
     """The pad2 UnitLayout of a unit layout profile JSON (size rule or triple os). Refuses anything the current rule or
     the profile's own spec does not reproduce today: a stale profile (older numbers), an unknown capacity, or a profile
-    without a known marker."""
+    without a known marker.
+
+    SERIAL, when a unit is named (resolve's --serial, a registry record's), must be the profile's own nonempty serial: a
+    profile is one unit's ESP LBA, ESP size and Data span, and is never taken for another unit.
+
+    A detect-unit.py profile of verdict REFUSED is refused before its layout is looked at: the detector keeps the computed
+    table in a refused detection so a partial read is never lost, and no install tool may consume it (a getvar/LUN 0
+    disagreement, a locked bootloader, an unknown fingerprint: the unit is not what the table was computed for)."""
     path = Path(path)
     try:
         profile = json.loads(path.read_text())
@@ -150,6 +169,20 @@ def profile_of(path):
         raise ValueError(f'{path.name}: cannot read the profile ({exc})') from None
     if not isinstance(profile, dict):
         raise ValueError(f'{path.name}: not a JSON object')
+    if serial is not None:
+        own = profile.get('serial')
+        if not isinstance(own, str) or not own:
+            raise ValueError(f'{path.name}: the profile names no serial, so it cannot be taken for unit {serial}: complete '
+                             'the profile with its serial (a copy of the template with the serial filled in, completed again '
+                             'with layout_pad2.py --triple-os SPEC.json --json PROFILE.json)')
+        if own != serial:
+            raise ValueError(f'{path.name}: the profile is unit {own}\'s, not unit {serial}\'s: its ESP LBA and Data span are '
+                             'that other unit\'s and are never taken for this one')
+    if profile.get('verdict') == REFUSED:
+        failed = [str(check.get('what')) + (f': {check["detail"]}' if check.get('detail') else '')
+                  for check in profile.get('checks') or [] if isinstance(check, dict) and check.get('ok') is False]
+        raise ValueError(f'{path.name}: a REFUSED detection (verdict {REFUSED}' + (f': {"; ".join(failed)}' if failed else '') +
+                         '): its layout is never taken; re-detect the unit (detect-unit.py) and clear what it refused')
     lp = _load_layout_module()
     marker = profile.get('layout_kind')
     if marker == MARKER:
@@ -178,7 +211,7 @@ def _size_rule_profile(path, profile, lp):
     for name in ('esp', 'macos_root_a', 'macos_root_b', 'macos_store', 'userdata'):
         if name not in parts:
             raise ValueError(f'{path.name}: the size-rule table lacks {name}')
-    return _unit_layout(want, path, profile, ('macos_root_a', 'macos_root_b'))
+    return _unit_layout(want, path, profile, ('macos_root_a', 'macos_root_b'), lp)
 
 
 def _triple_os_profile(path, profile, lp):
@@ -197,21 +230,36 @@ def _triple_os_profile(path, profile, lp):
                                                 'seed_gib', 'window_blocks', 'blocks', 'last_usable', 'reserved_tail')):
         raise ValueError(f'{path.name}: its stored layout differs from the triple-os spec\'s table: rebuild the profile '
                          '(layout_pad2.py --triple-os SPEC.json --json PROFILE.json) with the current spec')
-    return _unit_layout(want, path, profile, ('linux_rootfs',))
+    # full-disk-macos has no Linux root to write: root_parts is empty there.
+    return _unit_layout(want, path, profile, ('linux_rootfs',) if 'linux_rootfs' in {e['name'] for e in want['entries']}
+                        else (), lp)
 
 
-def resolve(profile=None, serial=None):
-    """(layout, where it came from): --profile PATH wins, else the serial's out/profiles/<serial>.json when it is a
-    size-rule profile, else the fixed pad1 layout. A --serial whose profile is missing or unreadable as a size-rule
-    profile stays pad1 (the reason is in the source string)."""
+def resolve(profile=None, serial=None, legacy_pad1=False):
+    """(layout, where it came from): --profile PATH wins, else the serial's out/profiles/<serial>.json. A unit that is
+    named must be the profile's own: the profile's serial is checked against the requested one whenever one is given
+    (the --serial's file, or --profile with --serial: maint-session).
+
+    A --serial whose profile is missing or unreadable is REFUSED (ValueError naming the path): an unknown unit never
+    silently becomes pad1 (2026-12-07 storage-SKU design D4). The fixed pad1 layout is taken only for an explicit
+    legacy_pad1=True (`--legacy-pad1`: the 512 GB reference unit's own flows) or when there is neither a profile nor a
+    serial (the pad1 tools' default kind, as before)."""
     if profile is not None:
-        return profile_of(profile), f'--profile {profile}'
+        return profile_of(profile, serial), f'--profile {profile}'
     if serial:
         path = profiles_root() / f'{serial}.json'
         if path.is_file():
             try:
-                return profile_of(path), str(path)
+                return profile_of(path, serial), str(path)
             except ValueError as exc:
-                return pad1_layout(), f'the fixed pad1 layout ({exc})'
-        return pad1_layout(), f'the fixed pad1 layout (no {path})'
-    return pad1_layout(), 'the fixed pad1 layout (no --profile, no --serial profile)'
+                if legacy_pad1:
+                    return pad1_layout(), f'the fixed pad1 layout (--legacy-pad1; {path}: {exc})'
+                raise ValueError(f'{path}: not a usable unit profile ({exc}) — the fixed pad1 layout is never taken for '
+                                 'an unreadable or another unit\'s profile; --legacy-pad1 is only for the 512 GB '
+                                 'reference unit\'s own flows') from None
+        if legacy_pad1:
+            return pad1_layout(), f'the fixed pad1 layout (--legacy-pad1; no {path})'
+        raise ValueError(f'no unit profile at {path} for serial {serial}: detect the unit (detect-unit.py) or pass '
+                         '--profile; the fixed pad1 layout is never taken for an unknown unit (--legacy-pad1 is only for '
+                         'the 512 GB reference unit\'s own flows)')
+    return pad1_layout(), 'the fixed pad1 layout (no --profile, no --serial: the pad1 kind)'

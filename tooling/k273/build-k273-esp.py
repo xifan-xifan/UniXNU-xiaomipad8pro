@@ -394,6 +394,9 @@ def build(a, base_json, base, base_img, image):
         recorded_window = (base.get('k273') or {}).get('ram_window') or base.get('ram_window')
         if recorded_window and window != recorded_window:
             raise SystemExit(f'{a.entry}\'s ADT asks for {window} bytes of RAM window, its record {recorded_window}')
+        # The RAM SKU is read from the ADT's WHOLE geometry (build_esp.ram_profile_of: the window's row only once the DRAM run
+        # and /pram are that row's), never from the window alone: a 12g window over the 16 GB run must not draw 12g's GPU cap.
+        entry_ram = build_esp.ram_profile_of(adt)
         if common.adt_addon_slot(adt):
             raise SystemExit(f'{a.entry}\'s ADT has the GpuAddon slot of a RAM test image')
         seed = common.seed_info(seed_file)
@@ -449,6 +452,11 @@ def build(a, base_json, base, base_img, image):
                 a.drop_arg.append(name)
         a.drop_arg = sorted(set(a.drop_arg))
         edits = list(a.arg)
+        # A RAM SKU other than 16g (the entry ADT's whole geometry: tooling/adt/ram_profiles.py) gets its piano-gpu-mem-cap-mib unless the
+        # base's line or an edit names one; a 16g ESP is what it always was.
+        if entry_ram not in (None, common.ram_profiles().DEFAULT) and not any(
+                name_of(x) == common.GPU_CAP_ARG for x in line.split() + edits):
+            edits += common.ram_gpu_cap_args(entry_ram)
         requested_pool = common.pool_only_args(edits) or (common.pool_only_args(base_args) and
                          'native-ufs-pool-only' not in a.drop_arg and 'native-ufs-pool-only=0' not in edits)
         if a.seed and not requested_pool:
@@ -680,6 +688,7 @@ def build(a, base_json, base, base_img, image):
                 'args': prev_entry['args'],
             }
             boot_args.check_userland({'macos-rollback': rb_entry['args']}, rb_adt.read_bytes(), rb_kc, seed=None, live=True)
+            build_esp.ram_profile_of(rb_adt)   # the rollback ADT's whole geometry is checked like the entry's
             rb_meta = {
                 'from_esp': prev['image'],
                 'from_sha256': prev['sha256'],
@@ -907,7 +916,7 @@ def build(a, base_json, base, base_img, image):
                                'tooling/switch/pack-selector.py'} if a.switcher else None),
         'line_bytes': len(line.encode()), 'diag': diag_info,
         # XNU's RAM window the ADT asks for: maint-session.py writes the ESP only onto a boot_a whose DarwinBoot takes it
-        'ram_window': window,
+        'ram_window': window, **common.ram_record(window),
         'clock_floor': clock_floor,   # the ADT's /chosen piano-clock-floor (the RTC-invalid fallback, k27 0060)
         # the payload as it is on the base ESP (IMAGE:PATH; tooling/persist/base-seed.py and common.installed_trust read real files only)
         'inputs': {role: {'path': f'{a.name}.img:{path}', 'sha256': h(staged[role])} for role, path in payload.items()},

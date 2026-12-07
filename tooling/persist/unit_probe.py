@@ -214,8 +214,19 @@ def normalize_dram(spec):
     total = sum(b - a for a, b in banks)
     gib = total / GIB
     nominal = min(RAM_CLASSES_GIB, key=lambda r: abs(r - gib))
+    class_gib = nominal if abs(nominal - gib) <= RAM_TOLERANCE_GIB else None
+    # The RAM SKU of the unit (tooling/adt/ram_profiles.py): the end of the range that holds the hole-free run's base is the
+    # DDR top, and the table's row with that top is the profile every image of the unit is built for (make-piano-adt.py --ram,
+    # build-esp.py --ram). The banks' own class is a cross-check of it. None and an issue when no row describes the top.
+    ram = common.ram_profiles()
+    run_top = ram.run_top_of(banks)
+    ram_profile, ram_how, ram_problems = ram.detect(run_top, class_gib=class_gib)
+    # A cross-check that disagrees is no profile: the unit's two views are read again, never averaged.
+    usable = ram_profile if ram_profile is not None and not ram_problems else None
     return {'banks': banks, 'carved_out': carved, 'source': source, 'total_bytes': total,
-            'ram_gib': round(gib, 2), 'ram_class_gib': nominal if abs(nominal - gib) <= RAM_TOLERANCE_GIB else None}
+            'ram_gib': round(gib, 2), 'ram_class_gib': class_gib,
+            'run_top': run_top, 'ram_profile': usable.name if usable else None, 'ram_how': ram_how,
+            'ram_problems': ram_problems}
 
 
 def normalize_panel(spec, vendor=None, panel_id=None):
@@ -263,7 +274,7 @@ def classify(parts, blocks, lp):
         raise Refused(f'macos_data beside {", ".join(roots)}: the A/B roots belong to the phase-a layout '
                       'whose pool is macos_store — mix the pool layouts nowhere')
     if 'macos_store' in pools:
-        if blocks in lp.CAPACITIES:
+        if lp.capacity_of(blocks) is not None:      # any block count of a capacity class, not an exact allowlist
             table = lp.table(blocks)
             got = {name: (row[1] // 8, (row[1] + row[2]) // 8 - 1) for name, row in parts.items()
                    if name in POOL_NAMES and name != 'userdata'}
@@ -348,7 +359,7 @@ def overrides_of(kind, parts, blocks, seed_gib, lp, lun0):
         node, first, last = spans(pool)
         ov.update(pool_partition=pool, pool_first=first, pool_last=last)
         seed = seed_gib
-        if 'macos_store' in parts and blocks in lp.CAPACITIES:
+        if 'macos_store' in parts and lp.capacity_of(blocks) is not None:
             table = lp.table(blocks)
             seed, ov['data_store_lba'] = table['seed_gib'], table['data_store_lba']
             ov['window_blocks'], ov['seed_gib'] = table['window_blocks'], table['seed_gib']
@@ -396,6 +407,11 @@ def build_profile(source, probe, lp, serial=None, panel=None, seed_gib=None):
     if not dram:
         issues.append('no dram section: the RAM size and the carved-out map stay unknown (add iomem_text, '
                       'dt_reg or banks)')
+    elif dram['run_top'] is not None and dram['ram_profile'] is None:
+        # A top that was read and no row describes (or disagrees with the banks' class): recorded, never guessed.
+        issues.append(f'DDR run top {dram["run_top"]:#x}: no RAM profile for it '
+                      f'({dram["ram_problems"][0] if dram["ram_problems"] else "tooling/adt/ram_profiles.py"}): '
+                      'no image is known to fit this unit')
     # getvar cross-checks: the fastboot view of a partition's size against the maintenance image's view.
     for name, row in sorted(m['parts'].items()):
         declared = getvar.get(f'partition-size:{name}')
@@ -410,8 +426,11 @@ def build_profile(source, probe, lp, serial=None, panel=None, seed_gib=None):
         raise Refused(f'getvar logical-block-size {gbs} != the map\'s {m["block_size"]}')
     overrides = overrides_of(kind, m['parts'], blocks, seed_gib or probe.get('seed_gib'), lp, m['lun0'])
     if kind == 'phase-a' and overrides['capacity_class'] is None:
-        issues.append('phase-a at an unmeasured capacity: the size rule cannot re-verify this table '
+        issues.append('phase-a outside every capacity class: the size rule cannot re-verify this table '
                       '(generic invariants only)')
+    if overrides['capacity_class'] is not None and not lp.capacity_measured(blocks):
+        issues.append(f'LUN 0 with {blocks} blocks is not a measured count: the {overrides["capacity_class"]} class is a band '
+                      'estimate (recorded, never a refusal)')
     partitions = {}
     for name, row in sorted(m['parts'].items()):
         if name not in POOL_NAMES and name != 'userdata':
@@ -450,6 +469,10 @@ def build_profile(source, probe, lp, serial=None, panel=None, seed_gib=None):
         'source': source,
         'serial': serial or None,
         'ram_class_gib': dram['ram_class_gib'] if dram else None,
+        # The RAM SKU (tooling/adt/ram_profiles.py): the two fields every consumer reads (build-esp.py --unit-profile, the
+        # installer's unit gate). None: the top was not read, or no row describes it (see issues).
+        'ram_profile': dram['ram_profile'] if dram else None,
+        'ram_run_top': dram['run_top'] if dram else None,
         'panel': prof_panel,
         'dram': None if not dram else {k: dram[k] for k in ('banks', 'carved_out', 'source', 'total_bytes')},
         'lun0': {'node': m['lun0'], 'block_size': m['block_size'], 'bytes': m['bytes'], 'blocks': blocks,
