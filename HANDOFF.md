@@ -1,3 +1,14 @@
+## 2026-12-07 13:0x where the touch gate actually lives, so nobody rebuilds it
+
+- The touch axis regression is already a gate, in two places: `board-window-suite.ps1` runs legs `touch-flip`
+  (`touch-flip-check.ps1`), `touch-axis` (`-Axis ud`) and `touch-axis-lr` (`-Axis lr`) at lines 185-187, and
+  `acceptance-summary.ps1` turns `logs/touch-axis-<tag>-live.json` into the row with the driver's own decode
+  (lines 291-321, including the `the glass decodes Y reversed, as this unit is mounted` line and a `missing` row that
+  tells you to run the probe). `daily-checks.ps1` line 132 reads the same json set. Nothing new is needed for the
+  `add touch to the checklist` request; a flip regression fails the suite leg and lands as a row.
+- KC on the legacy route is running now: `exec bash tooling/k27/build-native-image.sh` after the `0089` kernel line
+  was chosen (`logs/ul153-kc-legacy.log`), with the Adreno830 host suite green this time (`region0_allow_check: ok
+  (7 allowed runs, 1288 MiB; 13 never spans)`, kit firmware staged).
 ## 2026-12-07 12:5x the standalone build breaks at `0058`: the exported series is internally inconsistent
 
 - Inputs all verified: vma2 base from `fetch-k27` (pin match), 49 baseline patches at `abcbc18f` (`k27-inputs.py
