@@ -1,3 +1,14 @@
+## 2026-12-07 19:2x the upstream read, ref by ref: nothing left to merge, and the one kernel take still open
+
+`upstream/main` `f51637c9` and `hlf1997/main` `56684681` are both ancestors of our HEAD, and `openarmboot` tip `64a50606` is
+exactly the pinned commit, so there is no upstream source left to bring in. PR 14 (the piano SPI IPI storm), PR 12, PR 11,
+issue 6 both halves, issue 7 and issue 9 are each already carried - the rows that decide it are in
+`docs/results-2026-12-07-the-upstream-issues-prs-and-assets-one-by-one-and-the-one-take-left.md`, together with the three
+release-asset CDHash digests and the note that `v0.2.2` itself leaves the overlapping-stream hardware decode falling back to
+software decode. One take is open: issue 8 (shared-cache AUTH remapped per exec on a fixed-user-PAC-key native build). It is a
+kernel patch, so it waits for the kernel lane, and the gate is two cheap facts: does our native kernel keep fixed user PAC
+keys, and what does one of our boots count for unnests.
+
 ## 2026-12-07 18:1x why ul155-158 produced no image, the words that had no owner, and the lanes read commit by commit
 
 - The KC has not been rebuilt since ul141 because `build-native-piano-dwc3.sh` died in its extra-vtable mini link and the
