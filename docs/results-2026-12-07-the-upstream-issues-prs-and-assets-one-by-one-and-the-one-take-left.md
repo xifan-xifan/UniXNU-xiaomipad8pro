@@ -52,6 +52,15 @@ back to software decode when two streams overlap (他们正在修). Our own bili
 and the stream goes silent while frames keep moving - lands on that same row, so we keep our repro rather than treat it as a
 regression we introduced.
 
+## 3b. A row for the record: the published tag does not build the audio kext
+
+The collection build reached `package/PianoAudio` for the first time tonight, and two things in `v0.2.2` as published cannot compile:
+`AudioLog.h:11` declares `piano_audio_dsp_link` with seven arguments while `PianoAudio.cpp:530` calls it with six, and
+`AudioDsp.cpp:337` plus three `tests/live_host.c` rows read `AudioLive::late_run`, which `AudioLive.h` never declared. Both are the
+same export gap issue 13 reports, so a build from the tag stops there as well; we carry the missing halves now (`5a648c2f`,
+`6089ad59`) and the audio kext builds and passes its host suites here. We have not posted this upstream - it belongs as a comment on
+issue 13, which is the maintainers' call to open.
+
 ## 4. The take still open, and the gate before we take it
 
 Issue 8 is a kernel-side change (`osfmk/vm/vm_shared_region.c`, `bsd/vm/vm_unix.c`) gated on

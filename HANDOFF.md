@@ -1,3 +1,19 @@
+## 2026-12-07 20:4x four latent breakages between the sync and the collection build, all of them now compiled and tested on the host
+
+Every one of these was hidden because each build died at an earlier kext: `f47ed48c` and `9f2d7ffc` together ate single-node
+touches (`a82976a4`: a lone node counts at four times the blob level), `PianoTouch.cpp` had a stats line with nine arguments more
+than format specifiers and a `readFrame` call missing its length (`6cfb455f`, `5c2e1f3a`), `PianoAudio` referenced
+`AudioLive::late_run` that nobody declared, the stop-completion path left `spk_state` alone so it re-ran every tick and counted
+every late period, which latched the speaker off for the boot inside a single stall (`5a648c2f` - the mechanism behind the
+owner's sound disappearing after a few fullscreen switches), and `piano_audio_dsp_link` was called with six arguments against a
+seven-argument prototype (`6089ad59`, new `piano-audio-guard-recover=N`, 0 is today's behaviour). Both audio halves are missing
+from `v0.2.2` as published, so a build from the tag stops there too. All five PianoTouch suites and the whole audio suite are green
+on the Mac; ul162 is rebuilding at `6089ad59`. The standalone loop that found these in about 25 s instead of 8 min:
+`K273_TREE=$PWD/out/k273/k27-tree PIANO_K27_TREE=$K273_TREE K273_ROOT=k27 PIANO_KC_ONLY=1 JOBS=8 DEVELOPER_DIR=$(xcode-select -p)
+LD_CLASSIC=$HOME/bin/ld-classic PIANO_TOUCH_FW_DIR=~/Downloads/XiaomiPad8Pro-Ubuntu/xiaomipad-8pro-mainline/firmware/novatek
+PIANO_TOUCH_INVERT_Y=1 PIANO_TOUCH_CALIBRATION= bash tooling/k27/build-native-<kext>.sh` - run it for one kext, check the exit
+status yourself, a pipe through grep hides it.
+
 ## 2026-12-07 19:3x why the collection would not link-then-pass: the coupling rule we took from a88c26d ate single-node touches
 
 ul162 came back red at `touch_mt_gesture_stress_host.cpp:323` with `out=0 live=0` while the matrix reported ten blobs, ten
