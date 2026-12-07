@@ -2,7 +2,7 @@
 
 **2026-12-04:** this file is the 2026-11-20 candidate study and is kept for the layout history. The persistent state the unit actually
 holds, the one command that writes the locked candidate set to the ESP, and its rollback are in
-[docs/write-plan-2026-12-04-esp-ul105-on-this-unit.md](write-plan-2026-12-04-esp-ul105-on-this-unit.md).
+[docs/write-plan-2026-12-04-esp-ul105-on-this-unit.md](docs/write-plan-2026-12-04-esp-ul105-on-this-unit.md).
 
 The owner authorized writes within the deployment scope and declined a new tablet backup. The candidate GPT was written and independently read back. HyperOS 3.0.309 completed boot on slot A and a synced Android marker survived a subsequent boot. See [the GPT result](docs/results-2026-11-21-candidate-gpt-tablet.md) and [the HyperOS result](docs/results-2026-11-21-candidate-hyperos.md).
 

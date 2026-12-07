@@ -12,6 +12,7 @@ Subject: [PATCH] k27: piano-restart-budget: a restart that outlives its own budg
 Kernel kernel-k273-0083-s0001-native.macho (docs/halt.md, docs/boot-guard.md)
 ---
 
+diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
 --- a/osfmk/arm64/machine_routines.c
 +++ b/osfmk/arm64/machine_routines.c
 @@ -1058,10 +1058,20 @@

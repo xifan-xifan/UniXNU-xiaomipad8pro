@@ -16,6 +16,7 @@ So the door gets one OID write that does the whole sequence in kernel order: cla
 write already in flight, and print whether it was written or refused - 0084's rule that a silent return owes an explanation. The
 kext's SPMI path stays as the fallback for kernels without this OID, and `machdep.piano_restart_started` now documents 2 next to 1.
 Edits `osfmk/arm64/machine_routines.c` (the writer) and `bsd/dev/arm64/sysctl.c` (value 2 and the description).
+diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
 --- a/osfmk/arm64/machine_routines.c
 +++ b/osfmk/arm64/machine_routines.c
 @@ -1522,6 +1522,22 @@
@@ -42,6 +43,7 @@ Edits `osfmk/arm64/machine_routines.c` (the writer) and `bsd/dev/arm64/sysctl.c`
  
  /*
 
+diff --git a/bsd/dev/arm64/sysctl.c b/bsd/dev/arm64/sysctl.c
 --- a/bsd/dev/arm64/sysctl.c
 +++ b/bsd/dev/arm64/sysctl.c
 @@ -221,6 +221,7 @@

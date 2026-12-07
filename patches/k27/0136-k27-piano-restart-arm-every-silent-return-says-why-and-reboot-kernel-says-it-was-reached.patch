@@ -11,6 +11,7 @@ The park of 2026-12-05 02:15 is the fourth one this week and the first whose cau
 
 Kernel kernel-k273-0084-s0001-native.macho (docs/halt.md, docs/results-2026-12-05-ul113-did-read-its-restart-budget-and-still-parked-without-an-arm-line-what-the-console-actually-says.md)
 ---
+diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
 --- a/osfmk/arm64/machine_routines.c
 +++ b/osfmk/arm64/machine_routines.c
 @@ -1256,12 +1256,28 @@
@@ -43,6 +44,7 @@ Kernel kernel-k273-0084-s0001-native.macho (docs/halt.md, docs/results-2026-12-0
  		return;
  	}
  	const uint64_t now = piano_guard_uptime_ns();
+diff --git a/bsd/kern/kern_shutdown.c b/bsd/kern/kern_shutdown.c
 --- a/bsd/kern/kern_shutdown.c
 +++ b/bsd/kern/kern_shutdown.c
 @@ -209,6 +209,10 @@

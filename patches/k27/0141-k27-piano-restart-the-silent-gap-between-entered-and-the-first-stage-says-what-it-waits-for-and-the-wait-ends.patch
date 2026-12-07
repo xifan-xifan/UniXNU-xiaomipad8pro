@@ -25,6 +25,7 @@ the wait, so the next stall says which side of it the board is on.
 
 Kernel kernel-k273-0089-s0001-native.macho (docs/halt.md, docs/results-2026-12-06-the-arm-finally-prints-and-the-restart-still-stops-before-its-halt-stage.md)
 ---
+diff --git a/bsd/kern/kern_shutdown.c b/bsd/kern/kern_shutdown.c
 --- a/bsd/kern/kern_shutdown.c
 +++ b/bsd/kern/kern_shutdown.c
 @@ -225,23 +225,48 @@
