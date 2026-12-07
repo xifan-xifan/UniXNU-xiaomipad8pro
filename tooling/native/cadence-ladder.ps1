@@ -45,15 +45,21 @@ foreach ($st in $stages) {
     $cf = '/Users/Shared/' + $Tag + '-' + $st.n.Substring(0, 2) + '-churn.txt'
     $dead = [int](($Toggles * $PeriodMs / 1000.0) + 15)
     [void](Board ("cd /tmp; pkill -f piano-fs-loop 2>/dev/null; sleep 4; rm -f $cf; " + $GUI + "sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o $cf -w ""file:///Users/Shared/video-overlay-repro.html?pause=2000"" -n $Toggles -p $PeriodMs -d $dead -P </dev/null > $cf 2>&1 &)' ; echo started"))
-    $churn = ((Board "cat $cf 2>/dev/null") -join ' ')
+    # Two things had to change here. The local shared its name with the [switch] -Churn parameter (PowerShell names
+# are case-insensitive), so the string assignment threw a conversion
+# error and left the read-back empty. And the loop runs detached, so the stage has to sit out its own
+# toggles before reading the log: the first version catted it a few seconds after launching and reported
+# "0 entered, 0 exited in 4.8 s" at every stage (ul149cad at 09:23), which measured a still desktop.
+Start-Sleep -Seconds ([int]($Toggles * $PeriodMs / 1000.0))
+$churnTxt = ((Board "cat $cf 2>/dev/null") -join ' ')
     $el = $sw.Elapsed.TotalSeconds
     $g1 = Shown (Board 'sysctl -n machdep.piano_dpu_snapshot')
     $ws1 = (Board 'ps -Ao pcpu,comm | awk ''/WindowServer/{print $1; exit}''')
-    $ent = ([regex]::Matches($churn, 'entered fullscreen')).Count
-    $exi = ([regex]::Matches($churn, 'exited fullscreen')).Count
-    $dls = @([regex]::Matches($churn, 'dl=([0-9.]+)') | ForEach-Object { [double]$_.Groups[1].Value } | Sort-Object)
+    $ent = ([regex]::Matches($churnTxt, 'entered fullscreen')).Count
+    $exi = ([regex]::Matches($churnTxt, 'exited fullscreen')).Count
+    $dls = @([regex]::Matches($churnTxt, 'dl=([0-9.]+)') | ForEach-Object { [double]$_.Groups[1].Value } | Sort-Object)
     $dlm = if ($dls.Count) { [math]::Round($dls[[int]($dls.Count / 2)], 1) } else { -1 }
-    $tms = @([regex]::Matches($churn, 'transition \w+ (\d+) ms') | ForEach-Object { [int]$_.Groups[1].Value } | Sort-Object)
+    $tms = @([regex]::Matches($churnTxt, 'transition \w+ (\d+) ms') | ForEach-Object { [int]$_.Groups[1].Value } | Sort-Object)
     $t50 = if ($tms.Count) { $tms[[int]($tms.Count / 2)] } else { -1 }
     $gline = if ($g0 -ge 0 -and $g1 -ge 0) { 'glass ' + ($g1 - $g0) + ' presentations = ' + [math]::Round((($g1 - $g0) / $el), 2) + ' Hz; ' } else { 'the counter is blind in this stage (a copy is not a presentation); ' }
     L ('   churn: ' + $ent + ' entered, ' + $exi + ' exited in ' + [math]::Round($el, 1) + ' s; ' + $gline + 'client display-link median ' + $dlm + ' over ' + $dls.Count + ' beats; transition p50 ' + $t50 + ' ms; WindowServer CPU ' + $ws0 + ' -> ' + $ws1 + ' %')
