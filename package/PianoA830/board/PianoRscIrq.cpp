@@ -147,11 +147,13 @@ struct Line {
 
 Line gLine;
 
+#if PIANO_ARMCPU_MASKED_ATTACH
 void handle(void *)
 {
   const uint32_t expected = pianorsc::live() ? __atomic_load_n(&gExpected, __ATOMIC_ACQUIRE) : 0;
   pianorsc::deliver(gLine, expected);
 }
+#endif
 
 // The masked attach's own readback, measured here: mask the line, then read group, enabled and the priority byte the
 // way ArmCpu's spiAttachUnlocked does. The expected value for this line is kPriority << 8 | 1: group 1, not enabled.
