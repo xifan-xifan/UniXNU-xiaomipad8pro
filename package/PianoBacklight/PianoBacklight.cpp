@@ -35,6 +35,7 @@
 //   piano-backlight-min=CODE    the floor of steps and levels (default 128 of 2047; 32..1024); off is BL_EN, never code 0
 //   piano-backlight-auto-min=CODE  floor of the untrimmed ALS curve (default: 30-nit reference code; 0 uses the lit floor)
 //   piano-backlight-lid=1       cover closed (PianoKeyboard's hall sensor, piano-keyboard>=1) -> backlight off, open -> on again
+//   piano-backlight-stay-lit=1  WindowServer's display off with the system awake leaves the panel lit (this unit's phantom 30 s idle //                               blank: pmset displaysleep 0 on both sources, every screensaver domain at 0, caffeinate assertions, //                               the sysadminctl screen lock, HID pointer and keyboard injection and pmset wakes all failed to turn //                               it back on; system sleep and the lid still darken; docs/results-2026-12-01-*.md)
 //   piano-backlight-keys=1      read by the producers (PianoDwc3's HID input from the Mac): brightness usages 0x6F/0x70 and Right
 //                               Ctrl + 1/2 step the backlight
 //   piano-backlight-flags=1     the survey also reads FLAG (0x0f), which clears its latched fault bits
@@ -95,7 +96,7 @@ volatile int32_t piano_backlight_stage = 0;
 namespace {
 
 struct Args {
-  uint32_t level, percent, percentGiven, floor, autoFloor, lid, keys, flags, halfUs, swap, autoAllowed;
+  uint32_t level, percent, percentGiven, floor, autoFloor, lid, keys, flags, halfUs, swap, autoAllowed, stayLit;
   bool floorArg, native, android, hbm, wakeFrameSync;
 };
 Args gArgs;
@@ -128,6 +129,7 @@ void readArgs()
   gArgs.halfUs = clampArg(bootArg("piano-backlight-halfbit", 5), 2, 50);
   gArgs.swap = bootArg("piano-backlight-swap", 0);
   gArgs.autoAllowed = bootArg("piano-backlight-auto", 0) == 1;
+  gArgs.stayLit = bootArg("piano-backlight-stay-lit", 0);
   gArgs.native = gArgs.level >= 2 && gArgs.keys == 0 && bootArg("piano-backlight-native", 0) == 1;
   gArgs.android = gArgs.native && bootArg("piano-backlight-android", 1) == 1;
   gArgs.wakeFrameSync = gArgs.level >= 2 && bootArg(pianowakeframe::kSwitch, 1) == 1;
@@ -482,6 +484,7 @@ bool AppleARMBacklight::start(IOService *provider)
   c.lidWatch = gArgs.lid == 1;
   c.readFlags = gArgs.flags == 1;
   c.autoAllowed = gArgs.level >= 2 && gArgs.autoAllowed;
+  c.stayLit = gArgs.stayLit == 1;
   c.android = gArgs.android;
   c.hbm = gArgs.level >= 2 && gArgs.hbm;
   fCtl.configure(c);
