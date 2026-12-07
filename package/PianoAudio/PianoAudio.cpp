@@ -33,7 +33,9 @@
 // the pins every S s, N times, default 3, one summary line each), piano-audio-smmu=0 (skip the SMMU reads; level 6 leaves the SMMU
 // alone), piano-audio-dsp=0 (skip the DSP link), piano-audio-dsp-wait=S (give it up after S seconds, default 300),
 // piano-audio-settle=S (the charger domain up this long before the first packet, default 20), piano-audio-device=0 (no macOS
-// devices), piano-audio-ports=N (the GPR port set: 0 Ubuntu's, 1 sheng's, 2 SunUEFI's; AudioDspLink.h), piano-audio-ports-try=1
+// devices), piano-audio-ports=N (the GPR port set: 0 Ubuntu's, 1 sheng's, 2 SunUEFI's; AudioDspLink.h), piano-audio-ports-try=1,
+// piano-audio-guard-recover=N (ride out N charger blips with the stream held instead of losing the link on the first,
+// AudioDspLink.h: adg_guard; 0 default)
 // (walk the other sets while nobody answers), piano-audio-lpass-read=0, piano-audio-preset-any=1, piano-audio-i2c-swap=0|1|2 (2),
 // piano-audio-i2c-half=US (5), piano-audio-mic=0, piano-audio-silence=MS (2000), piano-audio-tone-mask=M (0xf),
 // piano-audio-tone-ms=MS (600), piano-audio-tone-gap=MS (150), piano-audio-tone-gain=G (160, never more), piano-audio-idle=MS (absent 15000; =0 the compiled 3000),
@@ -70,7 +72,7 @@ namespace {
 
 struct Args {
   uint32_t level, smmu, delay, repeat, samples, dsp, dspWait, settle, device, power, volume;
-  uint32_t ports, portsTry, sleep;
+  uint32_t ports, portsTry, sleep, guardRecover;
   PianoAudioLevelArgs levels;
 };
 Args gArgs;
@@ -103,6 +105,9 @@ void readArgs()
   gArgs.ports = bootArg("piano-audio-ports", 0);
   if (gArgs.ports > 2) gArgs.ports = 0;
   gArgs.portsTry = bootArg("piano-audio-ports-try", 0);
+  // Charger blips this boot may ride out instead of dropping the DSP link (AudioDspLink.h: the guard's budget, and the
+  // live path inherits it). 0 is the behaviour the link had before: the first blip takes the path down.
+  gArgs.guardRecover = bootArg("piano-audio-guard-recover", 0);
   PianoAudioLevelArgs &l = gArgs.levels;
   l.level = gArgs.level > 10 ? 10 : gArgs.level;
   l.lpassRead = bootArg("piano-audio-lpass-read", 1);
@@ -527,7 +532,8 @@ void PianoAudio::run()
   } else {
     stage(5, "the DSP link: adsp_apps, PianoPower's health, the APM readiness query (nothing else is sent)");
     char summary[200];
-    const int r = piano_audio_dsp_link(gArgs.dspWait, gArgs.settle * 1000, int(gArgs.ports), int(gArgs.portsTry), summary, sizeof summary);
+    const int r = piano_audio_dsp_link(gArgs.dspWait, gArgs.settle * 1000, int(gArgs.ports), int(gArgs.portsTry), gArgs.guardRecover,
+                         summary, sizeof summary);
     setProperty("piano-audio-dsp", summary);
     stage(r ? -5 : 6, r ? "the DSP link did not reach APM ready" : "the DSP link: APM ready");
     ready = r == 0;
