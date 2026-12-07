@@ -133,3 +133,30 @@ out of our own build, and `build-kernel.py --check-kext-headers` is the check th
 27.2 KDK image expands to a different payload path and reports `no KDK payload in the verified DMG`. The staged subset is
 the same set of files (`System` and `usr`, `*.h`, `*.modulemap`, `*.plist`, Tightbeam pruned); only the search path
 differs, and the digest recorded by `--hash-tree` is computed here instead of copied from the author's tree.
+## The exported series does not rebuild from the public baseline
+
+The standalone route is the point of the sync, so it was run end to end rather than assumed. Every input came out
+right: the pinned vma2 base from `k27-inputs.py fetch-k27` (decoded fileset digest matches `tooling/repro/pins.json`),
+the 49 baseline patches at the pinned `abcbc18f` verified by `k27-inputs.py baseline` with exit 0, and the XNU content
+pin `ac9718fb1af618d5ce8678d0dc6e8a58f252216f` fetched as a shallow tree. `baseline 0001-0049`, the repository's
+`0050-0052`, and `patches/k27` `0053`-`0057` all apply with `git am`. `0058` does not:
+
+```
+error: patch failed: osfmk/console/serial_console.c:534
+k27 kernel: k27/0058-k27-pstore-console-header-stored-11-times-too-DBGR.patch: patch does not apply to pinned XNU
+```
+
+The reason is in the exported pair itself. `0058` carries context lines from the older wording of the k27-0055 comment
+(`default 2 MiB; piano runs use 7 MiB`, and a closing `No boot arg: nothing changes.`), while the exported `0055` says
+`the piano default 7 MiB` and closes with the 2026-12-01 args-governance sentence. Both files are byte-identical to
+`upstream/main`, so this is upstream's own inconsistency and not a local edit: the private tree already had `0055`
+applied in its old form when `0058` was written, and the re-export was never rebuilt from scratch. With `0058` skipped
+the remaining 66 patches fail as a cascade, so the true first break is one patch and the rest is unmeasured until it is
+refreshed.
+
+Two consequences for us. The device line keeps the legacy relink tree (`out/k273/k27-tree`, whose applied series tops
+at the old `0089`, i.e. the renumbered `0141`), which is how the running 27.3 kernel was built. The standalone refresh
+becomes its own branch: regenerate the context of `0058` from the state after `0055`-`0057`, keep the `DBGR` header
+change and the new `PSTORE_HDR_BYTES`, re-measure the rest of the series, and only then retire `PIANO_K27_TREE`.
+Reproduce with: shallow XNU from a local mirror at the pinned commit, the verified 49-patch baseline directory, the
+repository overlay, then `git am` in patch order.

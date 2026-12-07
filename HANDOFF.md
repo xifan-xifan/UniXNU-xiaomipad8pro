@@ -1,3 +1,15 @@
+## 2026-12-07 12:5x the standalone build breaks at `0058`: the exported series is internally inconsistent
+
+- Inputs all verified: vma2 base from `fetch-k27` (pin match), 49 baseline patches at `abcbc18f` (`k27-inputs.py
+  baseline` rc=0, fetched on the Windows host because `raw.githubusercontent.com` resets connections from the Mac),
+  XNU `ac9718fb` from a local shallow mirror. `0001`-`0057` apply with `git am`; `0058` fails at
+  `osfmk/console/serial_console.c:534` because its context still carries the pre-governance wording of `0055`.
+  Both patches are byte-identical to upstream, so the defect is upstream's. Detail and repro in
+  `docs/upstream-sync-2026-12-07.md`.
+- Device line therefore stays on the legacy relink tree: `K273_TREE=`pwd`/out/k273/k27-tree PIANO_KC_ONLY=1
+  K273_ROOT=k27 tooling/k273/build-k273-image.sh` (log `logs/ul153-kc-legacy.log`), expected `kc_natives` 29 to 30
+  with `com.unixnu.driver.AppleKeyStoreState`. Standalone becomes a separate branch whose first task is refreshing
+  `0058`'s context while keeping the `DBGR` header and `PSTORE_HDR_BYTES`.
 ## 2026-12-07 12:4x the standalone kernel build is running on the desk Mac, through a mirror
 
 - Apple OSS `xnu` at `ac9718fb` cannot be fetched on either host over HTTPS (GitHub bulk transfer stalls at tens of
