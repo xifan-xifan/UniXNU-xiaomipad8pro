@@ -4673,7 +4673,6 @@ extern "C" int piano_wifi_user_control(uint32_t operation)
     w = gUserControl.disconnect();
     gJoinRequest.cancel();
   } else {
-    const bool alreadyNative = gJoinRequest.nativeOwner;
     IOLockLock(gScanLock);
     const bool accepted = gBootPower.setPower(gUserControl, operation == PIANO_WIFI_USER_ON);
     IOLockUnlock(gScanLock);
@@ -4685,7 +4684,15 @@ extern "C" int piano_wifi_user_control(uint32_t operation)
     if (gArgs.availRetry && operation == PIANO_WIFI_USER_OFF) gAvailNeedsReady = true;
     if (operation == PIANO_WIFI_USER_OFF) invalidateRegulatory();
     w = gUserControl.read();
-    if (!alreadyNative || operation == PIANO_WIFI_USER_OFF) gJoinRequest.cancel();
+    // A handover needs a joiner. A user ON hands the join to Apple's supplicant, and on this unit that
+    // supplicant never gets to the radio: opening the controller's user client is refused for it
+    // (IOUC PianoWifi80211Uc failed MACF in process pid 190, airportd), so the boot that takes this handover
+    // ends with machdep.piano_wifi_tx_stats submitted=0, an ends line reading noassoc 1 and en0 inactive,
+    // while the ladder that had reached the peer's data set-up two dozen milliseconds earlier stands down
+    // (docs/drivers/wifi.md, 2026-12-08). The ladder's file join therefore survives ON. A user OFF and a
+    // leave still cancel, because there the radio really is going away, and a menu profile is not affected
+    // here at all: it arrives through SET20, which owns the request outright.
+    if (operation == PIANO_WIFI_USER_OFF) gJoinRequest.cancel();
   }
   IOLockUnlock(gProfileLock);
   gMsixWake.kick();
