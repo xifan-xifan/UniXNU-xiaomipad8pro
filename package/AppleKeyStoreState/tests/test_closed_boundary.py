@@ -234,6 +234,13 @@ int main() {
             assert(client->externalMethod(sel, &small) == kIOReturnNoSpace);
             IOExternalMethodArguments bad{in, 1, outScalar, 1, buffer, sizeof buffer};
             assert(client->externalMethod(sel, &bad) == kIOReturnBadArgument);
+            // UniXNU-piano (upstream a6f1434): the device handle (-3) answers with the device state, a per-user
+            // session handle (-501, i.e. uid 501) answers kIOReturnNotFound.
+            uint64_t devBag[1] = {(uint64_t)(int64_t)-3}, userBag[1] = {(uint64_t)(int64_t)-501};
+            IOExternalMethodArguments devReq{devBag, 1, nullptr, 0, buffer, sizeof buffer};
+            assert(client->externalMethod(sel, &devReq) == kIOReturnSuccess);
+            IOExternalMethodArguments userReq{userBag, 1, nullptr, 0, buffer, sizeof buffer};
+            assert(client->externalMethod(sel, &userReq) == (IOReturn)0xe00002f0);
         }
     }
     // Everything else (keys, bags, passcodes are not provided) gets the no-connection code; so does a missing argument block.

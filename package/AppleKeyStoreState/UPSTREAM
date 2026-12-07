@@ -20,6 +20,12 @@ Changed here (marked "UniXNU-piano"):
 - The fv multiplexer (84) answers only op 0x1a (aks_fv_sidp_status) with DER SEQUENCE{OCTET STRING(21 zero bytes)}, the
   unprovisioned SIDP status (Setup Assistant's init gate maps every other rc than 0/0xe00002e6 to its NO_OWNERS alert); every
   other fv op of 84 (0x11 owner-exists, 0x1c, the FileVault stash path 7/8/0xc/0xd) stays refused.
+- Device-state queries (17, 35) answer the device bag (-3) and the system bag (0) with the device state, and answer a
+  per-user macOS session handle (uid handles below -3, e.g. -501) with kIOReturnNotFound (0xe00002f0), which libaks
+  reports as MobileKeyBag -8 (NotFound). Without this the caller gets a device-state DER for a bag it never asked for,
+  and LocalAuthentication stays parked on a per-user keybag that does not exist: that is the authorization prompt that
+  accepts no password and the widget host that never leaves its placeholder. Taken as upstream's a6f1434 (the
+  prefix-rename commits of the same pull request are not taken; piano's switch stays piano-aks=1).
 - The test lives in tests/ and checks the above.
 
 Why piano needs it: macOS 27.3's widgets (WidgetRenderer through ChronoServices'

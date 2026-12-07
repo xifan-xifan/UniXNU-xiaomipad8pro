@@ -51,6 +51,7 @@ constexpr uint64_t kUnlockedSinceBoot = 4;
 constexpr uint32_t kStateFlags = 4;
 constexpr uint64_t kSystemHandle = 0;
 constexpr IOReturn kAksError = (IOReturn)0xe00002bc;   // what libaks reports itself when the connection is missing
+constexpr IOReturn kAksNotFound = (IOReturn)0xe00002f0;  // kIOReturnNotFound: MobileKeyBag turns it into -8 (NotFound)
 
 // Self-contained so wrapping does not depend on when the kernel's crypto provider registers.
 class Sha256 {
@@ -270,6 +271,16 @@ public:
         case kSelDeviceState:
         case kSelExtendedDeviceState: {
             if (args->scalarInputCount > 1 || args->scalarOutputCount != 0) { rc = kIOReturnBadArgument; break; }
+            // UniXNU-piano (upstream AppleKeyStoreState a6f1434): a per-user macOS session keybag asks with a negative
+            // uid handle (< -3; -3 is the device bag, 0 the system bag). There is no per-user keybag here, and answering
+            // it with the device state leaves MobileKeyBag waiting for a bag that never appears. kIOReturnNotFound makes
+            // libaks report -8 (NotFound), which is what LocalAuthentication takes as "verify this user through
+            // OpenDirectory instead" -- the path the widget host, the keychain first unlock and the authorization
+            // prompts are on.
+            if (args->scalarInputCount == 1 && args->scalarInput && (int32_t)args->scalarInput[0] < -3) {
+                rc = kAksNotFound;
+                break;
+            }
             uint8_t der[160];
             size_t n = native_aks_encode_state(der, sizeof der, native_aks_lock_state());
             if (!n) { rc = kIOReturnNoSpace; break; }
