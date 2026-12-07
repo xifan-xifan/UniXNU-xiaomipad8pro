@@ -1,3 +1,42 @@
+## 2026-12-07 10:5x upstream read, our codec proven equal to the published one, and the collection rebuilt byte for byte on the installed lineage
+
+- Upstream itself is quiet: `lenzhang/UniXNU-xiaomipad8pro` main is still `1bcbbfaa` (v0.2.1, merged as `5ce0cad2`) and PRs 10-12 are
+  accounted for. The unread pile was `lenzhang/openarmboot` (v1.0.0-rc1, `64a50606`), which the goal names for multi-OS boot; it is
+  now pinned as `[pin."openarmboot"]` and read-only (nothing vendored). Layer by layer, what it offers and what piano already runs:
+  `docs/upstream-openarmboot-2026-12-07.md`.
+- Adopted: `make -C firmware/selector parity` (`03a11f21`) compiles `firmware/selector/bootflag.h` next to upstream
+  `include/openarmboot/bootflag.h` and compares them over every byte, every writer request and 64 selector input combinations:
+  **9881 checks, 0 failures** on `mac-lan` (10:2x). And `tooling/openarmboot/spec-check.py RECORD.json` (`e91fcc77`) reads our ESP
+  manifest out of a build record, scores it against spec 01, and then runs upstream's own validator. On `ul141-gpuview.json` both
+  agree on exactly two hard errors: our `android-default` / `macos-default` entry actions are not in spec 02's five-action vocabulary
+  (a persistent default is a writer request, 4 and 5). Everything else it prints is a v1.0 key we do not write (`[control]`, `role`,
+  `guard`, `health_milestone`, `rollback_id`, the `/EFI/OpenArmBoot/armboot.toml` path).
+- The single idea worth taking next: spec 02 5.3's pre-OS guard FSM with a rollback payload. We arm and clear `0x4A` from macOS
+  (k27 0063) but the ESP has no last-known-good entry, so a bad build still needs a person. Upstream states the invariants we lack:
+  write `0x58` so the next manual power-on is not locked out, verify the rollback payload exists before choosing it, and shut down
+  instead of parking in fastboot below 3600 mV.
+- Reproducibility, measured: `PIANO_KC_ONLY=1 K273_ROOT=k27 tooling/k273/build-k273-image.sh` at `d4ffa252` reproduced the installed
+  collection **byte for byte** (`17cae9e2...`, `mac-lan:logs/ul150-kc-control.log`). Two inputs were missing on the build host and are
+  restored or recorded: `piano-boot.dtb` (pinned `50636eff...`) and the inputs directory itself (now a symlink into `~/Codex/dp2-main`);
+  the 27.3 root triple is gone from both machines, and the control proves the collection does not need it.
+- Blocker found, upstream's, not ours: `main` and `upstream/main` cannot build the collection at all - `NativeUfs.cpp:64` includes
+  `StoreWindow.h`, added by upstream `ed84c31f`, and that header exists in no revision of either repository. It is the Data-store write
+  gate, so we do not invent it. ul150 therefore builds on `codex/ul150-lineage` (= `d4ffa252` + `6a770218`, the keystore package,
+  descriptor and kext-list row taken from `0b329967`), which is pushed. Full write-up:
+  `docs/results-2026-12-07-upstream-nativeufs-includes-a-header-no-revision-has-and-ul150-builds-on-the-old-line.md`.
+- Two gates touched: `0b329967` repoints the stale `piano-thermal-adc-s` row in `tooling/k27/args-governed-defaults.txt` (it stopped
+  every build from main). Still red and needing a decision, not a rename: `test-repo-manifests.py::test_patches` against the six
+  duplicated `patches/k27/00NN` prefixes (0083/0085/0086/0087/0088/0089).
+- WIP preserved: the uncommitted `--carried-store` builder work conflicted with the merged `build-k273-esp.py`, so it is parked as
+  `~/Codex/backups/carried-store-2026-12-07.patch` and `logs/carried-store-2026-12-07.patch` (153 lines, unfinished, its own test in
+  `tooling/persist/test-k273-only.py`).
+- Running now: the keystore collection on `codex/ul150-lineage` (`mac-lan:logs/ul150-kc-aks.log`). Next once it is green: the ESP set
+  from `--base out/persistent/ul141-gpuview.json --entry macos --switcher --root-part linux_rootfs --kc out/k27/kc-ul150-aks.bin
+  --adt out/adt/piano-k27-ul113a.adt` (confirm `kc_natives` 29 to 30 and `com.unixnu.driver.AppleKeyStoreState` present), the
+  `maint-session.py` write round, then `tooling/native/widget-gate-check.ps1 -Minutes 10` for `KB1 true / KB2 inGracePeriod /
+  KB3 ClassA` and `BLOCKED 0`. Also still open from the previous round: the `-Fullscreen` white-control arm, the flip-drain plan 1,
+  `piano-boot-quiet` never installed, the touch-axis finger rerun, and the acceptance table recompute.
+
 ## 2026-12-07 05:1x a fixture arm that was never asked: Safari drops the query on a file:// URL, and what the first arm that ran said
 
 - The GitHub sign-in the owner saw (`http://127.0.0.1:3901/?code=...`) was Git Credential Manager's GitHub OAuth
