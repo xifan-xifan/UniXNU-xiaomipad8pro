@@ -18,7 +18,10 @@ $Stem = ($Prefixes | Sort-Object Length | Select-Object -First 1)
 # later rerun names them after its own prefix (ul144-*). Reading only the shortest stem pinned the record to one family and
 # every row the other family had already measured came up missing, so a stem is dropped only when a shorter prefix of the
 # same record already globs it, and the surviving stems are all read.
-$Stems = @($Prefixes | Where-Object { $me = $_; -not @($Prefixes | Where-Object { $_ -ne $me -and $_.Length -lt $me.Length -and $me.StartsWith($_) }).Count } | Select-Object -Unique)
+# A dropped stem has to be one the shorter stem's file names actually reach. Logs are named <tag>-<leg>, so the stem ul145
+# globs ul145-daily.log and nothing else: dropping ul145b because ul145 is a shorter string prefix hid every leg of the
+# ul145b pass (2026-12-07 08:0x, fourteen rows came up missing with their logs on disk). Keep both.
+$Stems = @($Prefixes | Where-Object { $me = $_; -not @($Prefixes | Where-Object { $_ -ne $me -and $_.Length -lt $me.Length -and $me.StartsWith($_ + '-') }).Count } | Select-Object -Unique)
 if (-not ($Stems -contains $Stem)) { $Stems = @($Stem) + $Stems }
 function Expand-Stems([string]$filter) {
   if ($Stems.Count -le 1 -or [string]::IsNullOrEmpty($filter) -or $filter.IndexOf($Stem) -lt 0) { return @($filter) }
@@ -407,6 +410,10 @@ Add 'a control shows the alpha the page asked for' $rs @($rc | Select-Object -La
 # A bar that lives over a plain file and dies over a stream is the video path taking the panel, not a control that asked for
 # alpha 0 and got it, so the two rows together say which of the two the owner is looking at.
 $sc = @(GrabFiles ('logs\' + $Stem + '*-daily.log') 'streamed clip arm: ')
+# A later pass that did not ask for the leg prints "not asked for" and lands last, which used to erase
+# the round that ran it (ul145 07:17 PASS erased by ul145c 07:59). Grade the rounds that ran, as the
+# cadence rows already do.
+$sc = @($sc | Where-Object { $_ -notmatch 'not asked for|SKIPPED' })
 $slast = $sc | Select-Object -Last 1
 $ss = 'missing'
 if ($slast -match 'streamed clip: PASS') { $ss = 'PASS' } elseif ($slast -match 'streamed clip: FAIL') { $ss = 'FAIL' }
@@ -417,6 +424,8 @@ Add 'a bar over a streamed clip reaches the panel too' $ss @($sc | Select-Object
 # a bar that never arrives at all are different bugs, and the two arms (a window, and element fullscreen) say which one this is.
 foreach ($arm in @('window', 'element fullscreen')) {
   $pb = @(GrabFiles ('logs\' + $Stem + '*-daily.log') ('page bar on the panel \(' + [regex]::Escape($arm) + '\): '))
+  # Same reason: a pass that never asked for -Controls must not erase the verdict of the pass that ran the arm.
+  $pb = @($pb | Where-Object { $_ -notmatch 'not asked for|SKIPPED' })
   $plast2 = $pb | Select-Object -Last 1
   $pstate2 = 'missing'
   if ($plast2 -match [regex]::Escape('page bar on the panel (' + $arm + '): PASS')) { $pstate2 = 'PASS' }
