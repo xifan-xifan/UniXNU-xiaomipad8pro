@@ -4,6 +4,7 @@
 # -> console-captured first boot -> marker read back -> the diagnostics the caller asked for. -Board is the Wi-Fi address,
 # because after `fastboot reboot` the link-local 169.254.80.2 stops answering for minutes (logs/../../docs/results-2026-11-29-the-install-set-is-ul25-quiet-*.md).
 param([Parameter(Mandatory=$true)][string]$ESP,[Parameter(Mandatory=$true)][string]$Expect,[string]$Tag='ul',
+      [string]$Session='',
       [string]$Board='192.168.31.98',[string[]]$Diag=@('dpu-snapshot','shot'),[switch]$FromAbl,[switch]$AllowTouchFlip,[switch]$AllowCarrier,[switch]$ViaFastboot)
 . (Join-Path $PSScriptRoot 'board-up.ps1')
 Set-Location (Join-Path $PSScriptRoot '..\..')
@@ -96,10 +97,15 @@ $R = (Get-Location).Path
 $env:PIANO_V110 = "$R\out\inputs\v110"
 $env:PIANO_UNIT_PROFILE = "$R\out\unit-profile\piano-7ccdd855-shim.json"
 $env:PIANO_BACKUP_DIR = "$R\retained\backups"
+# The permanent stock Android set that maint-session verifies before it touches the ESP lives beside the session sets on
+# this machine, not under the reference machine's ~/Downloads path that common.BACKUP defaults to.
+if (-not $env:PIANO_CRITICAL_BACKUP) { $env:PIANO_CRITICAL_BACKUP = "$R\retained\backups" }
 $env:PIANO_PERSIST_OUT = "$R\out\persistent"
 $env:PIANO_MAINT_HOST = '192.168.88.2'
 $env:PIANO_SERIAL = $ID
-& python tooling\persist\maint-session.py --new-backup maint-boot map backup esp-final check maint-exit --esp $ESP --esp-final $ESP *>> $LOG
+$MS = @("tooling\persist\maint-session.py", "--new-backup", "maint-boot", "map", "backup", "esp-final", "check", "maint-exit", "--esp", $ESP, "--esp-final", $ESP)
+if ($Session) { $MS = @("--session", $Session) + $MS }
+& python @MS *>> $LOG
 L ('maint-session exit=' + $LASTEXITCODE)
 if ($LASTEXITCODE -ne 0) { L 'FAIL-3 the write was refused or failed; nothing beyond the ESP was touched'; exit 3 }
 }
