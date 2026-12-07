@@ -17,6 +17,14 @@ case " $(/usr/sbin/sysctl -n kern.bootargs 2> /dev/null) " in
   *" piano-wifi-native-boot=1 "*) ;;
   *) exit 0 ;;
 esac
+# The owner can take Apple off the interface for good (tooling/native/piano-wifi-airportd.ps1 -Mode off): on piano
+# the daemon power handover cancels the ladder join, so the supplicant that joins is ours and there is nothing
+# to kick. A disabled service refuses kickstart, so waiting for adoption and only then asking for it would burn
+# 40 s and fail (docs/drivers/wifi.md, 2026-12-08).
+if /bin/launchctl print-disabled system 2> /dev/null | /usr/bin/grep airportd | /usr/bin/grep -q -e disabled -e true; then
+  say "PianoWifiAirportdKickV1 airportd disabled by the owner: the native supplicant owns the join"
+  exit 0
+fi
 boot=$(/usr/sbin/sysctl -n kern.bootsessionuuid) || exit 1
 [ -n "$boot" ] || exit 1
 marker=/var/run/piano-airportd-kick

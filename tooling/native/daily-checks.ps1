@@ -200,7 +200,12 @@ if ($vid -notmatch 'VIDEO_PRESENT') {
 $decode = Board "/Users/Shared/piano-play-probe -A -f /Users/Shared/piano-1080p30.mp4 2>&1 | grep -E 'track |frame0 pts'"
 L ('decode: ' + ($decode -join ' '))
 if (-not ($decode -join ' ').Trim()) { L 'decode: nothing from the probe - the two inputs above are what it reads, and a probe that is there but refused says so on the line above' }
-L ('wi-fi: ' + ((Board "ifconfig en0 | grep -E 'inet |netmask'; route -n get default 2>&1 | grep -E 'gateway|interface'") -join ' '))
+# The join on piano is ours, not Apple s: airportd stays disabled (tooling/native/piano-wifi-airportd.ps1) because its
+power handover cancels the ladder, so this names the owner, the association, the gateway and one real request.
+$wf = Board "ifconfig en0 | grep -E 'inet |status'; route -n get default 2>&1 | grep -m1 gateway; curl -s -o /dev/null -w 'https=%{http_code}' --max-time 12 https://www.apple.com/library/test/success.html; echo; launchctl print-disabled system 2>/dev/null | grep airportd | grep -c -e disabled -e true"
+L ('wi-fi: ' + $wf)
+if ($wf -notmatch 'status: active') { L 'wi-fi: FAIL - en0 is not associated: the ladder runs once at level 7, so grade it after a reboot with tooling/native/piano-wifi-airportd.ps1 -Mode check' }
+if ($wf -match 'status: active' -and $wf -notmatch 'https=200') { L 'wi-fi: associated but no https answer in 12 s - ask the gateway, not the driver' }
 
 # 7. The leg that makes sound.
 if ($Audio) {

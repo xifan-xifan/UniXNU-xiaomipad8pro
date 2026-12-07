@@ -11,6 +11,18 @@ Remaining checks cover clicking a network row in the Wi-Fi menu, automatic rejoi
 network with multiple access points. A longer off/on sequence stalled on v13.1y12l and remains under analysis.
 [Wi-Fi menu](wifi-menu.md) · [Long-off rejoin analysis](wifi-toggle-rejoin.md)
 
+## Apple is off the interface on piano (2026-12-08)
+
+piano joins with our own ladder and `/usr/local/libexec/piano-wifi-supplicant`, and airportd has to stay off for that to
+work: its power handover lands about 6 s into level 7, `PianoWifi.cpp:4676/4686` cancels the non-native join it
+sees, and the boot ends with `tx_stats submitted=0` and `en0 status: inactive`. With `com.apple.airportd` disabled the
+same image associates at level 7 and answers https in 0.35 s ([evidence and rollback](../results-2026-12-08-airportd-off-is-what-lets-our-own-supplicant-join.md)).
+
+Apply, grade and roll back with `tooling/native/piano-wifi-airportd.ps1 -Mode off|check|on`. The override lives in
+launchd `disabled.plist` on Data, so a rebuilt Data needs `-Mode off` again. Everything that would rather Apple owned
+the interface - `piano-airportd-kick`, and `piano-wifi-join` CoreWLAN fallback - is inert while it is disabled.
+
+
 ## The station's address is the unit's (2026-12-05)
 
 Until this change en0's address was one source constant, `02:50:49:41:4e:01`, on every tablet: PianoNullEthernet published

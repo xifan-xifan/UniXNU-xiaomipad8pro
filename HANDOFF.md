@@ -1,3 +1,19 @@
+## 2026-12-08 06:3x the network is ours: airportd disabled, en0 active, https answered
+
+- First association this unit has had: `ul169b-wifidelay.img` at the 06:13:40 boot, `en0 inet 192.168.31.98`
+  `status: active`, gateway 192.168.31.1 answering 3/3, `https=200` in 0.35 s, `tx_stats acked` climbing
+  (3156 -> 3264 over four minutes). The one change was `launchctl disable system/com.apple.airportd`:
+  with the daemon on, level 7 gets to `step 707` and our own power handover cancels the ladder
+  (`tx_stats submitted=0`, `noassoc 1`, `en0 inactive`). Full write-up:
+  `docs/results-2026-12-08-airportd-off-is-what-lets-our-own-supplicant-join.md`.
+- Codified: `tooling/native/piano-wifi-airportd.ps1 -Mode off|check|on` (PASS line `WIFI-AIRPORTD: PASS
+  airportd=disabled en0=active https=200`), a graded wi-fi leg in `tooling/native/daily-checks.ps1`, and
+  `piano-airportd-kick` now exits 0 instead of asking launchd for a service the owner disabled. Rollback is
+  `-Mode on`; the override is on Data, so a rebuilt Data needs `-Mode off` again.
+- Still owed, unchanged from the entry below: the cancel itself (`PianoWifi.cpp:4676/4686`), the recorded
+  acceptance rounds, the flip-rate question behind the animation lag, and the reason the board reset once
+  two minutes into the 05:5x boot. The ladder is one-shot per boot, so every join check needs a real reboot.
+
 ## 2026-12-08 06:2x ul169b installed; the network wall is one cancel, and the ADT tail is full
 
 - Detail: `docs/results-2026-12-08-ul169b-is-installed-the-adt-tail-is-full-and-the-cancel-still-arrives-six-seconds-in`.
