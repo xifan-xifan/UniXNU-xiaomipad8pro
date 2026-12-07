@@ -4,7 +4,7 @@
 // synthetic frames. ShengNovatekTouch's and piano-thp's trackers (UPSTREAM) are not used; the rules here are:
 //   - matching: each frame, the pairs (contact, point) within gatePx of where the contact was heading (its last position plus its
 //     last per-frame motion, so two fingers that pass each other keep their IDs), nearest first, each contact and point once;
-//   - hysteresis: only a point at the threshold (strong) starts a contact, which counts after `confirm` frames in a row (or at once
+//   - hysteresis: only a point at the threshold (strong) and at least `minOnsetNodes` nodes wide starts a contact, which counts after `confirm` frames in a row (or at once
 //     when its first peak reaches fastPeak: the first report one frame sooner); a contact it already follows continues on a weaker
 //     point (TouchMatrix.h lowPercent), and ends after `hold` frames in a row without one (a dropout shorter than that keeps it, ID
 //     and position), or at the first frame without one once it was last seen liftMs ago (frames that come slowly: the lift is not
@@ -29,6 +29,7 @@ struct TrackConfig {
   unsigned hold = 3;             // frames in a row without it before it ends
   uint32_t liftMs = 40;          // or one frame without it once it was last seen this long ago (slow frames: the lift seen at once)
   int32_t fastPeak = 400;        // a first frame this strong counts at once (0: always `confirm` frames)
+  uint32_t minOnsetNodes = 2;  // a new contact needs a blob this large (1: any peak starts one); an isolated node above the threshold is thermal drift or a channel spike, not a tap (upstream ShengNovatekTouch 988239b)
   int32_t gatePx = 400;          // the farthest a contact is followed from one frame to the next
   int32_t jitterPx = 2;          // its position changes only past this
   uint32_t palmNodes = 48;       // a blob this large is a palm (0: no palm by size)
@@ -248,7 +249,7 @@ inline void trackerUpdate(Tracker &tr, const MatrixPoint *pts, unsigned n, uint6
   }
   // Points without a contact: a strong one starts one, a palm never (it only marks its zone); inside a palm zone it is the palm's.
   for (unsigned j = 0; j < n; ++j) {
-    if (used[j] || !pts[j].strong || palm[j]) continue;
+    if (used[j] || !pts[j].strong || palm[j] || pts[j].area < tr.cfg.minOnsetNodes) continue;
     unsigned s = 0;
     while (s < kMaxTracks && tr.t[s].state != TrackState::free) ++s;
     if (s == kMaxTracks) {

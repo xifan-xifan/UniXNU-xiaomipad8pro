@@ -574,6 +574,7 @@ int32_t blob(uint32_t r, uint32_t c)
 }
 int32_t blobAndNoisyRow(uint32_t r, uint32_t c) { return blob(r, c) + (r == 30 ? 150 : 0); }
 int32_t drift(uint32_t, uint32_t) { return 40; }
+int32_t loneHotNode(uint32_t r, uint32_t c) { return r == 20 && c == 30 ? 320 : 0; }   // one electrode, nothing else moving
 
 void testMatrix()
 {
@@ -604,6 +605,15 @@ void testMatrix()
   CHECK(feed(2, blob) == Feed::otherType && m->touching);
   CHECK(feed(1, nullptr) == Feed::decoded && !m->touching);
   for (unsigned n = 0; n < 20; ++n) CHECK(feed(1, drift) == Feed::decoded && !m->touching);   // a uniform shift is no touch
+  // A single electrode above half the threshold is drift, not a finger, and it must not freeze the reference for the rest of
+  // the session (upstream ShengNovatekTouch a88c26d): the reference keeps following, so the bump disappears instead of growing
+  // into contacts nobody made.
+  const uint32_t hot = 20 * 60 + 30;
+  // The matrix still lists it (one peak, one point): what stops it becoming a tap is the tracker's width rule, below.
+  CHECK(feed(1, loneHotNode) == Feed::decoded && m->maxDelta > 200 && m->touching && m->pointCount == 1);
+  for (unsigned n = 0; n < 20; ++n) CHECK(feed(1, loneHotNode) == Feed::decoded);
+  CHECK(m->reference[hot] > 1150 && m->maxDelta < 60 && !m->touching);
+  CHECK(feed(1, nullptr) == Feed::decoded && !m->touching);
   // No flip (the default, BOE): Y along the rows as they come.
   MatrixConfig cfg;
   matrixReset(*m, cfg);
@@ -1280,7 +1290,7 @@ static void testTracker()
       points[i].x = int32_t(100 + 190 * i);
       points[i].y = 500;
       points[i].peak = 600;
-      points[i].area = 1;
+      points[i].area = 2;   // a fingertip is never one node wide (TrackConfig::minOnsetNodes); slot pressure is what this tests
       points[i].strong = true;
     }
     for (unsigned t = 0; t < cfg.confirm; ++t) trackerUpdate(tr, points, kMaxPoints, 8 * t);
@@ -1294,6 +1304,22 @@ static void testTracker()
     CHECK(trackerLive(tr) == 0 && tr.ups == kMaxTracks);
     trackerUpdate(tr, points, kMaxPoints, 40);
     CHECK(trackerLive(tr) == kMaxTracks && tr.t[0].id != ids[0]);
+  }
+  {   // a point one node wide is a channel spike: strong, confirmed, and never a contact (TrackConfig::minOnsetNodes)
+    Tracker tr;
+    TrackConfig cfg;
+    trackerReset(tr, cfg);
+    MatrixPoint pts[1] = {};
+    pts[0].x = 900;
+    pts[0].y = 900;
+    pts[0].peak = 600;
+    pts[0].area = 1;
+    pts[0].strong = true;
+    for (unsigned t = 0; t < cfg.confirm + 2; ++t) trackerUpdate(tr, pts, 1, 8 * t);
+    CHECK(trackerLive(tr) == 0);
+    pts[0].area = 2;
+    for (unsigned t = 0; t < cfg.confirm; ++t) trackerUpdate(tr, pts, 1, 8 * (cfg.confirm + 2 + t));
+    CHECK(trackerLive(tr) == 1);
   }
   {   // two fingers crossing in X on rows 200 px apart: each keeps its ID
     Pipeline p;

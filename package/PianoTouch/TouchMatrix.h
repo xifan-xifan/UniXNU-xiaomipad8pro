@@ -6,7 +6,8 @@
 //   - the reference is the per-node median of the next 32 frames of that type (or, when the controller goes quiet first, of the
 //     at least 4 sampled so far: matrixSettle);
 //   - each later frame: delta = raw - reference, then the per-column median and the per-row median removed (line noise);
-//     while no node is near the threshold the reference follows the raw values by 1/8 (drift);
+//     while nothing touches it the reference follows the raw values by 1/8 (drift): the gate is a node at half the
+//     threshold with a neighbour at the blob level, so a single drifting electrode cannot freeze it (TouchMatrix.h);
 //   - peaks: nodes >= threshold (200) that no 3 x 3 neighbour beats (ties to the first in scan order), each the weighted centroid
 //     of its positive 3 x 3 neighbourhood (1/1024 node), widened toward a stronger neighbour's side (centroidWindow, new here);
 //   - the contact nearest the last one (within 400 px) while touching, else the strongest peak;
@@ -318,9 +319,29 @@ inline Feed matrixFeed(Matrix &m, const uint8_t *p, uint32_t len)
     if (m.delta[n] > m.maxDelta) m.maxDelta = m.delta[n];
     if (m.delta[n] < m.minDelta) m.minDelta = m.delta[n];
   }
-  if (m.maxDelta < m.cfg.threshold / 2)
-    for (uint32_t n = 0; n < nodes; ++n) m.reference[n] += (int16_t(le16(p + 64 + n * 2)) - m.reference[n]) / 8;
   const int32_t R = int32_t(rows), C = int32_t(cols);
+  // UniXNU-piano, from upstream ShengNovatekTouch a88c26d: the reference stops following the panel for a finger, not for a
+  // warm electrode. A node at half the threshold with no 8-neighbour at the blob level is one channel that drifted (or one
+  // the controller never equalised); freezing on it leaves the reference frozen for the rest of the session while every other
+  // node keeps drifting under it, which is how a panel that worked at boot ends up reporting touches nobody made or none at
+  // all. A rise with a coupled neighbour is a finger, and while one is on the glass the reference stays put everywhere: a
+  // hand also moves nodes far from it, and a reference that follows them reads the change back as contacts when it lifts.
+  const int32_t halfLevel = m.cfg.threshold / 2, riseLevel = blobLevel(m.cfg);
+  bool fingerRise = false;
+  for (uint32_t n = 0; n < nodes && !fingerRise; ++n) {
+    if (m.delta[n] < halfLevel) continue;
+    const int32_t r = int32_t(n / cols), c = int32_t(n % cols);
+    for (int32_t dr = -1; dr <= 1 && !fingerRise; ++dr) {
+      for (int32_t dc = -1; dc <= 1 && !fingerRise; ++dc) {
+        if (!dr && !dc) continue;
+        const int32_t rr = r + dr, cc = c + dc;
+        if (rr < 0 || cc < 0 || rr >= R || cc >= C) continue;
+        if (m.delta[rr * C + cc] >= riseLevel) fingerRise = true;
+      }
+    }
+  }
+  if (!fingerRise)
+    for (uint32_t n = 0; n < nodes; ++n) m.reference[n] += (int16_t(le16(p + 64 + n * 2)) - m.reference[n]) / 8;
   auto at = [&](int32_t r, int32_t c) { return m.delta[r * C + c]; };
   auto inside = [&](int32_t r, int32_t c) { return r >= 0 && c >= 0 && r < R && c < C; };
   // Blobs: the 8-connected nodes at blobLevel, labelled in scan order (breadth first through m.queue).
