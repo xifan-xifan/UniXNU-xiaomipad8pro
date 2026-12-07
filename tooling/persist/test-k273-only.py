@@ -248,6 +248,20 @@ def test_builder(tmp):
     fb = next(e for e in menu['entry'] if e['id'] == 'fastboot')
     check(menu['boot']['default'] == 'macos-27.3' and ids == ['macos-27.3', 'fastboot', 'reset', 'shutdown', 'tools'],
           f'the menu: default macos-27.3, {ids} (no -diag: the line is {len(k["args"])} bytes)')
+    rc_s, log_s = build(out, 'esp-dual', '--expect-seed', seed273['identity_sha256'][:8], '--expect-store-lba', str(STORE_LBA),
+                        '--expect-store-part', 'linux_data', '--switcher', '--name', 'esp-k273-switcher')
+    check(rc_s == 0, f'--switcher builds ({log_s.strip().splitlines()[-1][:100] if log_s.strip() else ""})')
+    if rc_s == 0:
+        rec_s = json.loads((out / 'esp-k273-switcher.json').read_text())
+        menu_s = common.toml_loads(common.fat32_read(out / 'esp-k273-switcher.img')['files']['EFI/UniXNU/unixnu.toml'].decode())
+        acts = {e['id']: e.get('action') for e in menu_s['entry'] if e.get('type') == 'action'}
+        check(acts == {'reset': 'reset', 'shutdown': 'shutdown', 'tools': 'tools', 'android': 'android',
+                       'android-default': 'android-default', 'macos-default': 'macos-default'},
+              f'--switcher: the three boot-flag actions are in the menu beside the plain ones ({sorted(acts)})')
+        check((rec_s.get('switcher') or {}).get('entries') == ['android', 'android-default', 'macos-default'],
+              'the record names the switcher entries it put in the menu')
+    check(rec.get('switcher') is None and not any(e.get('action') == 'android-default' for e in menu['entry']),
+          'without --switcher: no boot-flag action in the menu and the record says so')
     check(k['args'] == base['k273']['cmdline'] and k['path'] == 'Payloads/k273/kernel.macho', 'the 27.3 entry\'s line and path byte for byte')
     fbargs = fb['args'].split()
     check(fb['path'] == k['path'] and fb['initrd'] == k['initrd'] and 'data-persist=0' in fbargs and 'piano-reset-after=1' in fbargs and

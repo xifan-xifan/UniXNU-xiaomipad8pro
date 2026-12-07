@@ -14,6 +14,7 @@ other payload file, no other OS entry. The new menu:
   macos-27.3-diag   only when the line + piano-reset-after/-to fits the loader-line budget
   fastboot          the same payload, reset into ABL fastboot after 1 s: no UFS root, no Data store (data-persist=0), no piano-* driver
                     and no pstore console (the last run's log stays)
+  android, android-default, macos-default   only with --switcher: the boot-flag actions of firmware/patches/unixnu/0003
   reset, shutdown, tools
 The base files are read twice, by the independent FAT reader (common.fat32_read) and by mtools, and must agree with each other and
 with the base's record. The Data store facts are read from the inputs, never fixed here: the partition and the window's first LBA
@@ -85,6 +86,13 @@ ACTIONS = ('[[entry]]\nid = "reset"\ntitle = "Restart"\ntype = "action"\naction 
            '[[entry]]\nid = "shutdown"\ntitle = "Power off"\ntype = "action"\naction = "shutdown"\n'
            '[[entry]]\nid = "tools"\ntitle = "Tools"\ntype = "action"\naction = "tools"\n')
 ANDROID_ACTION = '[[entry]]\nid = "android"\ntitle = "HyperOS"\ntype = "action"\naction = "android"\n'
+# --switcher (T-16, docs/uefi-switch-y12t-rebase.md): the three boot-flag actions of firmware/patches/unixnu/0003. They need an FD
+# with that patch (tooling/switch/check-fd-patch.py) and a boot_a whose kernel field carries the selector
+# (tooling/switch/pack-selector.py); with no request the selector still defaults to macOS, and the SDAM byte is only written
+# by the UEFI when the entry's line says piano-bootflag-write=1.
+SWITCH_ACTIONS = ('[[entry]]\nid = "android"\ntitle = "Boot Android once"\ntype = "action"\naction = "android"\n'
+                  '[[entry]]\nid = "android-default"\ntitle = "Boot Android by default"\ntype = "action"\naction = "android-default"\n'
+                  '[[entry]]\nid = "macos-default"\ntitle = "Boot macOS by default"\ntype = "action"\naction = "macos-default"\n')
 
 
 def h(data):
@@ -215,13 +223,13 @@ def split_line(line, *, force=False):
     return ' '.join(kept), tail or None
 
 
-def config_text(base_name, timeout, entries, store, seed, *, android_entry=False):
+def config_text(base_name, timeout, entries, store, seed, *, android_entry=False, switcher=False):
     text = ('# piano persistent boot (docs/persistent-boot.md): the ESP on UFS LUN 0, partition 37. boot_a holds only BootShim + FD; a\n'
             '# "fastboot boot" image with its own payload still wins (firmware/patches/unixnu/0001).\n'
             f'# Built by tooling/k273/build-k273-esp.py from {base_name}. The {entries[0]["id"]} Data store is\n'
             f'# on {store["partition"]} at LBA {store["first_lba"]} (bound), seed {seed["identity_sha256"][:16]}\n'
             'version = 1\n[boot]\ntimeout = ' + str(timeout) + '\ndefault = "' + entries[0]['id'] + '"\n[kits]\nautoload = false\n')
-    extra = ANDROID_ACTION if android_entry else ''
+    extra = SWITCH_ACTIONS if switcher else (ANDROID_ACTION if android_entry else '')
     return text + ''.join(entry_text(e) for e in entries) + extra + ACTIONS
 
 
@@ -267,6 +275,8 @@ def main():
                         'checked against the pin (a private pin\'s hash checked, never shown or recorded)')
     p.add_argument('--android-entry', action='store_true',
                    help='include the HyperOS/Android boot-flag switch action (id=android, action=android) in unixnu.toml')
+    p.add_argument('--switcher', action='store_true',
+                   help='add the android / android-default / macos-default menu actions (needs the 0003 FD and a selector boot_a)')
     p.add_argument('--timeout', type=int, metavar='SECS',
                    help='override [boot] timeout in unixnu.toml (default: keep base timeout)')
     p.add_argument('--rollback-from', type=Path, metavar='PREV_ESP.json',
@@ -765,7 +775,8 @@ def build(a, base_json, base, base_img, image):
         boot_args.check_userland({e['id']: e['args'] for e in entries if e['type'] == 'xnu' and e['id'] not in ('fastboot', 'macos-rollback')},
                                  adt.read_bytes(), kc, seed=a.seed, live=True)
         timeout = config['boot']['timeout'] if a.timeout is None else a.timeout
-        new_text = config_text(base['image'], timeout, entries, store, seed, android_entry=a.android_entry or ubuntu is not None)
+        new_text = config_text(base['image'], timeout, entries, store, seed, android_entry=a.android_entry or ubuntu is not None,
+                        switcher=a.switcher)
         parsed = common.toml_loads(new_text)
         if parsed['boot']['default'] != a.entry or parsed['entry'][0] != (k_entry if (overrides or edits or a.drop_arg or split) else entry):
             raise SystemExit('the 27.3 entry changed in the new unixnu.toml: refused')
@@ -866,6 +877,12 @@ def build(a, base_json, base, base_img, image):
         back_maint = next((e for e in back_config.get('entry', []) if e['id'] == 'maint-linux'), {})
         if back_maint != maint_entry:
             problems.append('the maint-linux entry read back differs from staged')
+    if a.switcher:
+        want_actions = {'android': 'android', 'android-default': 'android-default', 'macos-default': 'macos-default'}
+        got_actions = {e['id']: e.get('action') for e in back_config.get('entry', []) if e.get('type') == 'action'}
+        missing = {k: v for k, v in want_actions.items() if got_actions.get(k) != v}
+        if missing:
+            problems.append(f'--switcher: the menu read back lacks {missing} (its actions: {sorted(got_actions)})')
     allowed_payload_dirs = (payload_dir,) + ((MAINT_ESP_DIR,) if maint_entry is not None else ())
     if any(p.startswith(PAYLOADS) and p not in ubuntu_paths.values() and not any(p.startswith(d) for d in allowed_payload_dirs)
            for p in got):
@@ -883,6 +900,11 @@ def build(a, base_json, base, base_img, image):
         'boot_guard': base.get('boot_guard'), 'charging': base.get('charging'), 'fast_boot': base.get('fast_boot'),
         'kc_has_boot_guard': kc_guard, 'kc_has_rtc_calendar': kc_rtc, 'kc_natives': natives,
         'cmdlines': {e['id']: e['args'] for e in entries},
+        # --switcher: the three boot-flag actions are in the menu; they do their job only with the 0003 FD and a selector boot_a
+        'switcher': ({'entries': ['android', 'android-default', 'macos-default'],
+                      'bootflag_write': ('piano-bootflag-write=1' in (line + ' ' + (split['tail'] if split else ''))),
+                      'needs': 'an FD with firmware/patches/unixnu/0003 (tooling/switch/check-fd-patch.py) and a boot_a packed by '
+                               'tooling/switch/pack-selector.py'} if a.switcher else None),
         'line_bytes': len(line.encode()), 'diag': diag_info,
         # XNU's RAM window the ADT asks for: maint-session.py writes the ESP only onto a boot_a whose DarwinBoot takes it
         'ram_window': window,
