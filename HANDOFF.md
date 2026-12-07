@@ -1,3 +1,18 @@
+## 2026-12-07 13:1x the tablet's zone was US/Pacific, now Asia/Shanghai, and the widget row re-measured without luck
+
+- Clock was never wrong (UTC matched the PC to the second); `/etc/localtime` pointed at `US/Pacific`. Fixed on the
+  installed unit with `systemsetup -settimezone Asia/Shanghai` (reads `Mon Dec 7 13:04:06 CST 2026` now). Fresh sets
+  still inherit the seed zone: the place to fix it is the post-boot phase of `tooling/native/selector-install-round.ps1`,
+  not `piano-first-login.sh` (login items only). Evidence:
+  `docs/results-2026-12-07-the-installed-clock-was-right-and-the-timezone-was-us-pacific.md`.
+- Widget plate re-asked on the live board: `widget-host-check.ps1` says `calendar=0` before and after `-Fix` (same
+  `ink 2348 (5.44%)`), and chronod after a kickstart does only placeholders with `hasDefaultIntent: NO`. Recorded in
+  `docs/results-2026-12-07-the-supply-side-answers-chronod-still-resolves-no-default-intent-and-the-plate-stays-placeholder.md`.
+- Collection build: the Adreno830 kit fetch from GitHub failed a second time and left an empty
+  `out/native-kexts/PianoA830/host-tests/kits/AdrenoFirmware`; the board/macOS/upstream suites passed and
+  `git ls-remote` answers fine, so it is bulk-transfer flakiness on the Mac. Debris cleared, build restarted
+  (`logs/ul153-kc-legacy2.log`). If the kit fetch flakes again, seed the three kits from
+  `~/Codex/upstream-tip/unixnu-research` the way the XNU mirror was seeded.
 ## 2026-12-07 13:0x where the touch gate actually lives, so nobody rebuilds it
 
 - The touch axis regression is already a gate, in two places: `board-window-suite.ps1` runs legs `touch-flip`
