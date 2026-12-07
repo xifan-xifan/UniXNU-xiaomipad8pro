@@ -33,6 +33,48 @@ parser.add_argument('--c-recipe', default='bsd/DEVELOPMENT/bsd_init.o.json',
 parser.add_argument('--objects-extra', action='append', default=[], help='prebuilt .o files to add to the kext object list (a generated policy object, a C object built by a second run): the kernel collection links them with the rest')
 parser.add_argument('--probe-warnings', action='store_true', help="drop the appended warning switches the compiler does not know (two of them are Apple-fork spellings; an unknown switch is fatal under the kernel's -Werror)")
 
+KERNEL_CAPABILITIES = (('PIANO_HALT_TRACE_KERNEL', '_piano_halt_stage'),
+                       ('PIANO_ARMCPU_MASKED_ATTACH', '_armcpu_spi_attach_masked'))
+_kernel_exports = {}
+_capability_warned = set()
+
+
+def kernel_exports(kernel):
+    """The exported symbols of the kernel the collection links into, once per path (the kext build runs per file)."""
+    key = str(kernel)
+    if key not in _kernel_exports:
+        try:
+            listed = subprocess.run(['nm', '-gU', key], capture_output=True, text=True, check=False)
+            _kernel_exports[key] = {line.split()[-1] for line in listed.stdout.splitlines() if line.split()}
+        except OSError:
+            _kernel_exports[key] = set()
+    return _kernel_exports[key]
+
+
+def kernel_capability_defines():
+    """NAME=0 for every optional kernel export K27_KERNEL lacks, so a kext never imports what its own kernel cannot bind.
+
+    With no kernel named (a host build of a driver's sources) nothing is defined and the header keeps its externs.
+    """
+    kernel = os.environ.get('K27_KERNEL') or ''
+    if not kernel or not Path(kernel).is_file():
+        return []
+    exports = kernel_exports(kernel)
+    if not exports:
+        return []
+    defines = []
+    for name, symbol in KERNEL_CAPABILITIES:
+        if symbol in exports:
+            continue
+        defines.append(f'{name}=0')
+        if name not in _capability_warned:
+            _capability_warned.add(name)
+            print(f'build-native-kext: {Path(kernel).name} does not export {symbol}: compiling {name}=0 '
+                  f'(docs/results-2026-12-07-upstream-v0.2.2-came-in-clean-and-the-freeze-fix-it-pins-is-what-we-wanted-most.md)',
+                  file=sys.stderr)
+    return defines
+
+
 def accepted(compiler, flag, cwd):
     # One switch at a time: a compiler that lacks an Apple-fork spelling makes it a fatal error under -Werror.
     probe = subprocess.run([compiler, flag, '-Werror', '-x', 'c', '-', '-c', '-o', os.devnull],
@@ -88,6 +130,8 @@ for source in args.sources:
     command += [f'-DPIANO_KEXT_NAME="{args.name}"']
     for define in args.defines:
         command += ['-U', define[2:]] if define.startswith('U:') else ['-D', define]
+    for define in kernel_capability_defines():
+        command += ['-D', define]
     command += ['-Wall', '-Wextra', '-Werror', '-Wformat', '-Werror=format',
                 '-Wno-unused-parameter', '-Wno-c99-designator', '-Wno-reorder-init-list',
                 '-Wno-deprecated-enum-enum-conversion', '-Wno-unnecessary-virtual-specifier', '-Wno-missing-designated-field-initializers']

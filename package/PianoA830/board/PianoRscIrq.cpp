@@ -5,8 +5,16 @@
 #include <kern/thread_call.h>
 #include <sys/sysctl.h>
 
+// ArmCpu's masked entry point (patches/armcpu/0007). Without it the driver performs the same sequence itself below, so
+// the entry point is only referenced when the kernel it links into exports it (PIANO_ARMCPU_MASKED_ATTACH, from the
+// kernel's symbol table via tooling/k27/build-native-kext.py).
+#ifndef PIANO_ARMCPU_MASKED_ATTACH
+#define PIANO_ARMCPU_MASKED_ATTACH 1
+#endif
+#if PIANO_ARMCPU_MASKED_ATTACH
 extern "C" IOReturn armcpu_spi_attach_masked(uint32_t intid, bool edge, void (*handler)(void *), void *context,
                                              uint32_t *readback, uint64_t *router);
+#endif
 extern "C" volatile uint32_t sm8750_rpmh_drv2_owner;
 extern "C" volatile uint32_t armcpu_gic_boot[8];
 extern "C" {
@@ -145,6 +153,18 @@ void handle(void *)
   pianorsc::deliver(gLine, expected);
 }
 
+// The masked attach's own readback, measured here: mask the line, then read group, enabled and the priority byte the
+// way ArmCpu's spiAttachUnlocked does. The expected value for this line is kPriority << 8 | 1: group 1, not enabled.
+bool readMaskedState(uint32_t *readback)
+{
+  if (!gLine.mask()) return false;
+  const uint32_t group = pianoirq::rd32(gLine.gic + 0x80 + kWord) & kBit;
+  const uint32_t enabled = pianoirq::rd32(gLine.gic + kSetEnable) & kBit;
+  const uint32_t priority = *reinterpret_cast<volatile uint8_t *>(gLine.gic + 0x400 + kIntid);
+  *readback = (group ? 1U : 0U) | (enabled ? 2U : 0U) | (priority << 8);
+  return true;
+}
+
 IOReturn attach()
 {
   gLine.rsc = pianoirq::mapDevice(0x16520000, 0x10000);
@@ -158,7 +178,16 @@ IOReturn attach()
   for (unsigned i = 0; i < 200; ++i) {
     if (!registered) {
       uint32_t readback = 0;
+#if PIANO_ARMCPU_MASKED_ATTACH
       const IOReturn rc = armcpu_spi_attach_masked(kIntid, false, handle, nullptr, &readback, nullptr);
+#else
+      // armcpu_spi_attach configures the line and enables it, so mask it back off before anything can be armed: the RSC
+      // TCS is only activated after this, and a level source cannot have asserted, so the line cannot fire in between.
+      // The reference refuses a line that already reports enabled and reads the state from the distributor afterwards;
+      // the same words give the same value here (group, enabled, priority; the edge term is 0 for this level line).
+      const IOReturn rc = gLine.enabledMask() ? kIOReturnIOError
+                            : (readMaskedState(&readback) ? kIOReturnSuccess : kIOReturnTimeout);
+#endif
       if (rc == kIOReturnNotReady) { IOSleep(10); continue; }
       if (rc != kIOReturnSuccess) return rc;
       __atomic_store_n(&gMaskedReadback, readback, __ATOMIC_RELAXED);

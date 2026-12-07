@@ -25,11 +25,27 @@ static inline int piano_halt_try_claim(unsigned *word, unsigned owner)
     unsigned idle = PH_IDLE;
     return __atomic_compare_exchange_n(word, &idle, owner, false, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED);
 }
+// XNU carries the trail (k27 0097, osfmk/arm64/piano_halt_trace.h). A kernel built without that patch exports none of
+// it, and a kext must not import a symbol the kernel it is linked into cannot bind, so with
+// PIANO_HALT_TRACE_KERNEL=0 - which tooling/k27/build-native-kext.py passes when the kernel it compiles against has no
+// _piano_halt_stage in its symbol table - the same calls compile to what they were before 0097: nothing recorded, every
+// claim won, no shutdown callback registered. A boot that wants the trail takes the export, not a flag.
+#ifndef PIANO_HALT_TRACE_KERNEL
+#define PIANO_HALT_TRACE_KERNEL 1
+#endif
+#if PIANO_HALT_TRACE_KERNEL
 void piano_halt_stage(unsigned event);
 int piano_halt_claim(unsigned owner);
 void piano_halt_release(unsigned owner);
 void piano_halt_reset_site(unsigned site);
 void piano_halt_set_gpu_shutdown(void (*callback)(void));
+#else
+static inline void piano_halt_stage(unsigned event) { (void)event; }
+static inline int piano_halt_claim(unsigned owner) { (void)owner; return 1; }
+static inline void piano_halt_release(unsigned owner) { (void)owner; }
+static inline void piano_halt_reset_site(unsigned site) { (void)site; }
+static inline void piano_halt_set_gpu_shutdown(void (*callback)(void)) { (void)callback; }
+#endif
 #ifdef __cplusplus
 }
 #endif
