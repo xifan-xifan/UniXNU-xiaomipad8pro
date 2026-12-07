@@ -38,8 +38,13 @@ function Resolve-PauseYield {
   # opened" while the board was dying, nothing captured). A sender that does not advertise (piano-console,
   # piano-shell, abl-menu-probe) keeps the old rule, because holding COM5 for its menu walk is the point.
   param([bool]$MarkerPresent, [bool]$OwnerAlive, [double]$AgeSeconds, [bool]$AdvertisesPorts, [int]$OpenPorts,
-        [double]$GraceSeconds, [double]$StaleSeconds)
+        [double]$GraceSeconds, [double]$StaleSeconds, [int]$OwnerPid = 0, [int]$SelfPid = 0)
   if (-not $MarkerPresent) { return 'capture' }
+  # A capture cannot yield to the marker it wrote for somebody else. Three legs on 2026-12-08 (ul169bacc
+  # cold1, cold2 and cold3) silenced their own capture this way: the round advertised ports=3, the board USB
+  # gadget went away under it mid-reboot, the count in the file stayed at three, and the round spent the whole
+  # boot standing down to itself while the board restarted around it.
+  if ($OwnerPid -gt 0 -and $OwnerPid -eq $SelfPid) { return 'capture' }
   if (-not $OwnerAlive) { return 'capture' }
   if ($AgeSeconds -ge $StaleSeconds) { return 'capture' }
   if ($AgeSeconds -lt $GraceSeconds) { return 'yield' }
@@ -52,13 +57,15 @@ function Pause-Wanted {
   if (-not (Test-Path $pause)) { return $false }
   $fields = @((Get-Content $pause -TotalCount 1 -ErrorAction SilentlyContinue) -split ' ')
   $owner = $true
+  $ownerPid = 0
   if ($fields.Count -gt 0 -and $fields[0] -match '^[0-9]+$') {
+    $ownerPid = [int]$fields[0]
     if (-not (Get-Process -Id ([int]$fields[0]) -ErrorAction SilentlyContinue)) { return $false }
   }
   $open = -1
   foreach ($f in $fields) { if ($f -match '^ports=(\d+)$') { $open = [int]$Matches[1] } }
   $age = ((Get-Date) - (Get-Item $pause).LastWriteTime).TotalSeconds
-  $want = Resolve-PauseYield -MarkerPresent $true -OwnerAlive $owner -AgeSeconds $age -AdvertisesPorts ($open -ge 0) -OpenPorts ([Math]::Max($open, 0)) -GraceSeconds $YieldGraceSeconds -StaleSeconds 600
+  $want = Resolve-PauseYield -MarkerPresent $true -OwnerAlive $owner -AgeSeconds $age -AdvertisesPorts ($open -ge 0) -OpenPorts ([Math]::Max($open, 0)) -GraceSeconds $YieldGraceSeconds -StaleSeconds 600 -OwnerPid $ownerPid -SelfPid $PID
   return ($want -eq 'yield')
 }
 function Segment([string]$path, [int]$secs) {
