@@ -344,3 +344,20 @@ teardown ??? 71007 ms?5) ?? 09:00-22:00 ? daytime-audio-legs??????? chain-ul106?
 - Blocker now: board unreachable since 07:49:35 console reset (no USB/COM/net at all, 08:0x). Hypotheses: off-state, ABL pre-USB hang, or a queued console line (the 07:41:24 reset fastboot written 3 s after reset) executing on the next boot. Watcher logs\ul134-awake.log (4 h) + resident capture + flash-on-arrival NOT armed (arm only when the board is seen).
 - Facts learned today: reset fastboot from a healthy installed boot lands in macOS twice (boot-guard row 92 wrong); piano-bootflag-write=1 IS on the line; SDAM 0x7100 byte 0x48 restart-reason path exists in PianoDwc3 (line ~599/876) and says so on failure - capture the door output (fixed a5b3493c, -OutFile logs\<Tag>-door-com.log).
 - Next kernel/kext round after ul134: flush the console RX FIFO at command-thread start (queued lines must not run on the next boot); fix the 71 s userspace teardown stall; then the skinband clamp that pins the GPU to 222 MHz (owner lag).
+
+
+## 2026-12-07 evening: upstream read finished, one pull request taken
+
+- Upstream main is still `f51637c9` (v0.2.2) and already merged; openarmboot pin is their tip. The rest of upstream is the pull
+  queue plus the Metal lane. Triage and evidence:
+  `docs/results-2026-12-07-the-rest-of-upstream-is-the-pull-queue-and-the-metal-lane-and-only-one-item-was-takeable.md`.
+- Taken: pull/14 -> `patches/armcpu/0008-serialize-spi-ipi-configure.patch` + the 8-thread case in
+  `tooling/k27/test-armcpu-idle.py` (commit `0879316c`; test green on the desk Mac, 5/6 with the 6th needing K27_RECIPE_DIR).
+  It cannot reach this tablet yet: `patches/armcpu` enters the plan only with `standalone=True`.
+- Not taken: pull/12 (our 0090/0094 already; only their test is new), pull/11 (superseded by our AppleKeyStoreState work),
+  pull/10 (already in via `kext/PianoFairPlayStack.json`).
+- Metal lane is overdue per tracking rule 3: translator `624bab39` is 10,194 behind `steelbrain/metal2vulkan master`, adapter
+  `c68f9a1d` is 243 behind `UniXNU/AdrenoMetal main`. The bridge carries 76 patches over 82 files: a rebase project.
+- Correction: the GPU sits at 222 MHz because the demand table says level 2 (`cap_mhz=1050`, `skin_ok=1`), not because of the
+  skin band. Next round: the R3b demand ladder, then the rebase plan, then the kernel route (blocked at k27 0058 /
+  `serial_console.c:534`, which needs the private-tree pstore block).

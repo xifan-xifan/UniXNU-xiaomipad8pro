@@ -570,3 +570,14 @@
 
 
 
+
+
+## 2026-12-07 evening upstream sweep (see the dated results file for detail)
+
+- pull/14 ArmCpu SPI-IPI serialization adopted (`0879316c`): the patch pre-image matches our 0001-0007 chain exactly
+  (28b1f548 -> f1f49b20), and the extended `test-armcpu-idle.py` passes on the desk Mac. Queued for the device: the relink
+  kernel carries no armcpu series, so `machdep.armcpu_timer_stats` does not exist on the tablet and a storm cannot be read there.
+- pull/10/11/12 are already covered by our tree; only their grant-list host test is new and it must be rewritten for our 0090.
+- Translator 10,194 behind, adapter 243 behind: the Metal rebase is the biggest unclaimed upstream value, and it is the lane the
+  composition/alpha and first-draw stutter live in.
+- Board telemetry correction: `lvl=2 mhz=222 ... cap_mhz=1050 why=demand want=2 skin_ok=1` - demand ladder, not skin band.
