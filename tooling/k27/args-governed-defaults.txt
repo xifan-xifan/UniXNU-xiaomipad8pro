@@ -98,8 +98,8 @@ piano-policy-profile|A|2|package/PianoPolicy/PianoPolicy.cpp:138|gArgs\.profile 
 piano-policy-lid-arm|E|1|package/PianoPolicy/PianoPolicy.cpp:439|bootArg\("piano-policy-lid-arm",\s?(1)\)
 native-gop-display-builtin|A|1|package/NativeGopDisplay/NativeGopDisplay.cpp:1459|uint32_t builtin = (1);
 native-gop-display-night-shift|A|1|package/NativeGopDisplay/NativeGopDisplay.cpp:1610|unsigned nightShift = (1);
-native-gop-display-shot|A|1|package/NativeGopDisplay/NativeGopDisplay.cpp:1787|unsigned shot = (1);
-native-gop-display-flip-lossless|A|1|package/NativeGopDisplay/NativeGopDisplay.cpp:1673|unsigned lossless = (1);
+native-gop-display-shot|A|1|package/NativeGopDisplay/NativeGopDisplay.cpp:1796|unsigned shot = ([01]);
+native-gop-display-flip-lossless|A|1|package/NativeGopDisplay/NativeGopDisplay.cpp:1682|unsigned lossless = ([01]);
 piano-gop-swapinfo-hold|A|1|package/NativeGopDisplay/NativeGopDisplay.cpp:1560|uint32_t swapInfoHold = (1);|ABI 1 and 2 panel power edges hold and flush swap info. Explicit 0 is the rollback.
 piano-dark-idle|A|15|package/NativeGopDisplay/NativeGopDisplay.cpp:1569|uint32_t darkIdle = (15);|Pad1 live 2026-12-03: dark scan-out 10 Hz, 2.7 to 2.0 W, 38 ms wake to 120 Hz, zero timeouts. Boot and live overrides remain available.
 piano-dpu-flip|A|4|package/PianoDpu/DpuFlip.cpp:1427|cfg\.level = bootArg\("piano-dpu-flip", (4)\)
@@ -172,7 +172,7 @@ native-ufs-shared-part|V|-|package/NativeUfs/NativeUfs.cpp:4683|(gWantShared = g
 # The release kernel predates the ADT clock-floor reader. Keep the legacy settime.sh fallback.
 droidvm-utc|C|1794497308|-|-|legacy userspace RTC-invalid clock fallback
 droidvm-tz|V|-|-|-|no repo reader: the seed settime.sh's tz repoint (kern.bootargs reader) never fires; /etc/localtime is the OS image's own setting
-native-gop-display-vblank-irq|E|1|package/NativeGopDisplay/NativeGopDisplay.cpp:2122|uint32_t vblankArg = (1);|the DPU's vsync as the display tick (K11 #6); 0 keeps the software timers (the leash/miss fallbacks unchanged)
+native-gop-display-vblank-irq|E|1|package/NativeGopDisplay/NativeGopDisplay.cpp:2131|uint32_t vblankArg = ([01]);|the DPU's vsync as the display tick (K11 #6); 0 keeps the software timers (the leash/miss fallbacks unchanged)
 piano-adsp-icc|A|1|package/PianoPower/PianoAdsp.cpp:854|uint32_t enabled = (1);|apply ADSP DDR interconnect proxy votes before Q6 reset release
 piano-rsc-irq|E|1|package/PianoPower/PianoAdsp.cpp:680|uint32_t gRscIrqArg = (1);|the RSC TCS-done wake between the polls (K11 #7, PianoRscIrq.h; PianoKeyboard/PianoCamera/PianoVideo read the same default); 0 keeps the 1 ms sleeps, and the no-sleep readers (Wifi/Bt/A830) stay polled either way
 # wifi6-he (20261202): HE (802.11ax) joins, default-on since the Round-2 enable (2026-12-06) — piano-wifi-he=0 keeps
