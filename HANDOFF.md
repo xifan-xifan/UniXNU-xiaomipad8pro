@@ -1,3 +1,23 @@
+## 2026-12-09 04:3x ul190 is installed, and the display server's compression survives every switch that was tried
+
+- ul190-pointercadence (KC 165690926801bd24) was written 04:12 with `-FromAbl -ViaFastboot` (the board was waiting in fastboot, and
+  ABL was two retries from refusing the slot: `fastboot --set-active=a` refilled it to 7 first). Its first boot says `live args: MATCH`,
+  the new `machdep.piano_keyboard_pointer` answers, and `machdep.native_gop_cursor` carries the flip counters (flips=1260 lossless=1260
+  copies=2). The report gaps still need a finger: two probe windows came back `reports=0 ... nothing moved during the probe`.
+- The copy thread's workload is now measured rather than estimated: with piano-frametime driving the frames, the display presents about
+  61 frames/s and every one of them is refused on the layout test (`format` grows with `fallbacks`, comp stays 2, hits stays 0).
+- Three rounds tried to make the display server stop compressing. The preference name in the first round was wrong
+  (CAEnableIOSurfaceCompression; the plugin's own ask is CAEnableFramebufferCompression plus CA_DISABLE_FRAMEBUFFER_COMPRESSION), the
+  second round's variable only reached the gui/501 domain, and the third reached both domains and the display server still submits
+  comp=2. Write-up with the numbers: `docs/results-2026-12-09-the-display-server-compression-switch-does-not-reach-the-frames-three-rounds-the-same-comp-2.md`,
+  reverted afterwards. The switch is not a preference: it belongs to the allocation, so the next probe is the 03:18 note's - what a surface the
+  display server did not pick looks like.
+- Tooling fixed on the way: `compression-off-round.ps1` had an unbalanced quote in its remote read, read `Groups[3]` of a two-group pattern
+  (so every counter it graded was 0), and graded a desktop that was too idle to present. It now carries the right keys, prints which launchd
+  domains hold the variable (`ps eww` cannot read env on this macOS), and runs a `-Load` stage.
+- ABL's door and the suite's stale habits, both cost time tonight: `fastboot reboot` with no device on the wire waits forever, which is where
+  `slot-rearm.ps1` sat for ten minutes after the maintenance shell failed; and `slot-rearm`'s maintenance step needs the host on
+  192.168.88.0/24, which this machine's USB link no longer has (it self-assigns 10.80.x/169.254.x), so `maint-session` exits 3.
 ## 2026-12-09 03:4x the pointer's lane: the MCU says open, gpio80 says closed, and a report with no edge waits 500 ms
 
 - Full write-up: `docs/results-2026-12-09-the-cover-mcu-says-open-gpio80-says-closed-and-a-report-without-an-edge-waits-500-ms.md`. Three things
