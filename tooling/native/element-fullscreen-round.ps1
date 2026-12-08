@@ -105,6 +105,9 @@ Remove-Item "logs\$Tag-efsround.log" -ErrorAction SilentlyContinue
 $live = Resolve-LiveBoard $Board $SshPort
 if ($live -ne $Board) { L ('board: now at ' + $live + ' (the leg was handed ' + $Board + ')') }
 $Board = $live
+. (Join-Path $PSScriptRoot 'session-gate.ps1')
+$gateRun = if (Get-Command Board -ErrorAction SilentlyContinue) { { param($c) Board $c } } else { { param($c) SH $c } }
+if (-not (Test-AquaSession $gateRun { param($m) L $m })) { L 'session: nothing to grade, so the round stops here (exit 6)'; exit 6 }
 $ping = (Board 'echo PING_OK')
 if ($ping -notmatch 'PING_OK') { Write-Output ('no ssh on ' + $Board); exit 4 }
 $oid = (Board 'sysctl -w machdep.piano_touch_inject= 2>&1 | head -1')

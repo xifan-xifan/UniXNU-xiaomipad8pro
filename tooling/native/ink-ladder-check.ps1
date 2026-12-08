@@ -26,6 +26,9 @@ $live = Resolve-LiveBoard $Board $SshPort
 if ($live -ne $Board) { L ('board: now at ' + $live + ' (the leg was handed ' + $Board + ')') }
 $Board = $live
 if ((SH 'echo LAD_UP') -notmatch 'LAD_UP') { L 'FAIL: the board does not answer ssh'; exit 2 }
+. (Join-Path $PSScriptRoot 'session-gate.ps1')
+$gateRun = if (Get-Command Board -ErrorAction SilentlyContinue) { { param($c) Board $c } } else { { param($c) SH $c } }
+if (-not (Test-AquaSession $gateRun { param($m) L $m })) { L 'session: nothing to grade, so the round stops here (exit 6)'; exit 6 }
 if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory -Path $OutDir | Out-Null }
 $stamp = Get-Date -Format 'MMdd-HHmmss'
 $leaf = "ink-ladder-$stamp.html"

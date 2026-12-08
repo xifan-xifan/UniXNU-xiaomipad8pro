@@ -232,6 +232,9 @@ $deadline = [int](($Toggles * $PeriodMs / 1000.0) + 30)
 $live = Resolve-LiveBoard $Board $SshPort
 if ($live -ne $Board) { L ('board: now at ' + $live + ' (the leg was handed ' + $Board + ')') }
 $Board = $live
+. (Join-Path $PSScriptRoot 'session-gate.ps1')
+$gateRun = if (Get-Command Board -ErrorAction SilentlyContinue) { { param($c) Board $c } } else { { param($c) SH $c } }
+if (-not (Test-AquaSession $gateRun { param($m) L $m })) { L 'session: nothing to grade, so the round stops here (exit 6)'; exit 6 }
 L "=== fullscreen leg $Tag on ${Board}: $Toggles toggles every $PeriodMs ms, deadline ${deadline}s, glass off: $GlassOff ==="
 $haveNow = ((Board '/usr/bin/shasum -a 256 /Users/Shared/piano-fs-loop 2>/dev/null || echo missing') -split ' ')[0]
 if ($haveNow -ne $HarnessSha) { L ('deploying the harness (the unit has ' + $haveNow + '): ' + (BoardFile 'out\fs-loop\piano-fs-loop' '/Users/Shared/piano-fs-loop') + '; ' + (Board 'chmod 755 /Users/Shared/piano-fs-loop')) }

@@ -58,6 +58,9 @@ L "=== overlay controls check on $Board (pause ${PauseMs} ms, fullscreen: $Fulls
 $live = Resolve-LiveBoard $Board $SshPort
 if ($live -ne $Board) { L ('board: now at ' + $live + ' (the leg was handed ' + $Board + ')') }
 $Board = $live
+. (Join-Path $PSScriptRoot 'session-gate.ps1')
+$gateRun = if (Get-Command Board -ErrorAction SilentlyContinue) { { param($c) Board $c } } else { { param($c) SH $c } }
+if (-not (Test-AquaSession $gateRun { param($m) L $m })) { L 'session: nothing to grade, so the round stops here (exit 6)'; exit 6 }
 L ('staged page: ' + (BoardFile 'tooling\native\assets\video-overlay-repro.html' '/Users/Shared/video-overlay-repro.html') + '; ' + (Board 'ls -l /Users/Shared/piano-1080p30.mp4 2>&1 | tail -1'))
 if ($Mse) {
   # A browser will not take a whole progressive MP4 in one append, so the streamed arm needs the same clip cut into
