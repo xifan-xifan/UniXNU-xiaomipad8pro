@@ -1,3 +1,26 @@
+## 2026-12-08 17:0x `ul182-cursor-flip` is the installed set; the shadow refusals are gone and Safari crashed under the ladder probe
+
+- Installed: `out/persistent/ul182-cursor-flip.img` (`6be20d2dfd522ab844f874075e7e8ba1706c0ca51f54bdf54758947027fefd22`), built on the
+  Mac from the `ul181-gpu-perf.json` base with the same store (seed `b2583ea517732505`, `linux_data` LBA 117735999) and a byte-for-byte
+  identical 744-byte `macos` boot line. `logs/ul182-flash.log`: sha matches, `daily-args PASS`, first boot 16:52:24, pre-marker read
+  back, `live args: MATCH`, `done`.
+- The cursor fix did what it claimed. Same round, same bench: ul180 read `plane_swaps=22 refusals=shadow=237`, ul181 read
+  `plane_swaps=222 plane_moves=168 refusals=direct=1`, ul182 reads `778 swaps flipped (no copy), 2 copied; plane_swaps=258
+  plane_moves=168 plane_surface_changes=90 refusals=route-bonded=2` - no `shadow` term left in the refusals at all.
+  The round itself printed INCONCLUSIVE because a round run inside the log window of its own boot has no earlier stats line to
+  subtract; `f6715040` counts a boot younger than four minutes from zero instead of stopping.
+- New, and it outranks the ladder: a panel shot taken 10 s after the ladder page was opened shows Safari's own crash sheet
+  (Safari ???? / ????) over the desktop, and `ink-ladder.py` reported `unreadable - marker found red=... blue=None`.
+  The boot is four minutes old, so the crash belongs to this boot. Next step is to read
+  `/Users/piano/Library/Logs/DiagnosticReports/Safari-*` rather than to re-run the probe, because a crash in the same
+  layer-host path as the lost group alpha would explain the invisible controls and the empty probe at once.
+  The same shot also shows the desktop widgets (calendar, weather, the photos plate) drawn with content.
+- The ladder page still cannot be graded as it opens: `ink-ladder-check.ps1` needs the view pinned before its detector runs
+  (the far corner mark leaves the frame), which is the unfinished half of docs/results-2026-12-06-group-alpha-....
+- Host quirk, recorded so nobody re-derives it: `Get-FileHash` returns nothing from a hidden child `powershell.exe` on this
+  Windows host (three chain attempts, six tries, every one empty, while the same call from an interactive shell returns the
+  digest). Chains no longer hash the staged image themselves; `esp-write-round.ps1` phase 0 hashes it against `-Expect` anyway.
+
 ## 2026-12-08 17:0x where the invisible controls point: a group alpha drawn without its own layer reaches the panel as nothing
 
 - Re-read `docs/results-2026-12-06-group-alpha-...` with the owner's two live complaints in mind (bilibili's white buttons invisible
