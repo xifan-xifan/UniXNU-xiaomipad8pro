@@ -79,8 +79,8 @@ $b0 = ConsoleBytes
 L ("resident console at " + $b0 + " bytes across the port-open window")
 if ($NoTrigger) { L 'NoTrigger: watching only' } else {
   $label = 'com.unixnu.restart.' + (($Name -replace '[^A-Za-z0-9._-]', '-') -replace '^-+', '')
-  $d = SshRemote ('launchctl submit -l ' + $label + ' -- /sbin/shutdown -r +1 timeline-' + $Name)
-  L ('trigger: submitted ' + $label + ' -> ' + (($d.text -replace '\s+', ' ').Trim()))
+  $sub = SshRemote ('launchctl submit -l ' + $label + ' -- /sbin/shutdown -r +1 timeline-' + $Name)
+  L ('trigger: submitted ' + $label + ' -> ' + (($sub.text -replace '\s+', ' ').Trim()))
 }
 $trigEpoch = [DateTimeOffset]::Now.ToUnixTimeSeconds()
 $stages = [ordered]@{ console_silent = $null; ping_lost = $null; ssh_closed = $null; fastboot_seen = $null; rearm = $null; ssh_back = $null; healthy = $null }
@@ -133,7 +133,12 @@ while ((Get-Date) -lt $deadline) {
 }
 $slice = Join-Path $D ('logs\' + $Name + '-console.log')
 $sl = ''
-foreach ($f in @(Get-ChildItem (Join-Path $comdir 'com-*.log') -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt $lastByteAt.AddMinutes(-90) } | Sort-Object CreationTime)) { $sl += (([IO.File]::ReadAllText($f.FullName) -split "`n") -join "`n") }
+foreach ($f in @(Get-ChildItem (Join-Path $comdir 'com-*.log') -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt $lastByteAt.AddMinutes(-90) } | Sort-Object CreationTime)) {
+  # A capture still owns its own file, so read what is there rather than throw: an exception here used to cost the slice and the timeline JSON.
+  $txt = ''
+  try { $txt = [IO.File]::ReadAllText($f.FullName) } catch { try { $txt = [IO.File]::ReadAllText($f.FullName, [Text.Encoding]::ASCII) } catch { L ('slice: ' + $f.Name + ' refused the read') } }
+  if ($txt) { $sl += (($txt -split "`n") -join "`n") }
+}
 if ($sl) { Set-Content -Path $slice -Value $sl -Encoding ascii }
 $hits = @(Select-String -Path $slice -Pattern 'piano-restart-failover|panic|halt_all_cpus|PSCI|watchdog' -ErrorAction SilentlyContinue | ForEach-Object { $_.Line.Trim() })
 L ('console slice ' + (Get-Item $slice -ErrorAction SilentlyContinue).Length + ' bytes, ' + $hits.Count + ' lines matching the restart needles')
