@@ -3082,7 +3082,21 @@ def check_step(s):
     s.need(got in (s.state.get('boot_a_sha256'), s.state.get('boot_a_written')) if s.execute else None, f'boot_a as expected ({got})')
     boot_now = got if s.execute else s.tablet_boot_a()
     head, tail = s.region_sha(lun0, 0, 6), s.region_sha(lun0, s.layout.tail_lba, 5)
-    s.need((head, tail) == (s.gpt['gpt-head.bin']['sha256'], s.gpt['gpt-tail.bin']['sha256']) if s.execute else None, 'GPT = the new tables')
+    # The map step is what decides which tables this unit runs - the profile's stock pair or gpt.json's new pair - and it
+    # saves both the verdict and the digests. Demanding gpt.json here refused a unit that legitimately runs the stock tables,
+    # and refused it with a traceback rather than a verdict: an ESP-only round on 2026-12-08 booted the maintenance image, ran
+    # seven minutes and died in TypeError at the old line (logs/ul185-flash.log). Either pair is a fact about this unit; having
+    # neither is not a pass, it is a refusal to grade.
+    new = (s.gpt or {}).get('gpt-head.bin', {}).get('sha256'), (s.gpt or {}).get('gpt-tail.bin', {}).get('sha256')
+    mapped = (s.state.get('gpt_head'), s.state.get('gpt_tail'))
+    pairs = [pair for pair in (new, mapped) if None not in pair]
+    if pairs:
+        s.need((head, tail) in pairs if s.execute else None,
+               f"GPT = gpt.json's new tables or unchanged since the map step "
+               f"({s.state.get('gpt_state', 'unmapped')}, {str(head)[:16]})")
+    else:
+        s.need(False if s.execute else None,
+               'GPT: no pair to compare against - run map with gpt.json or profile stock_gpt pins')
     v = s.shell(f'sgdisk -v /dev/{lun0}')
     s.need('No problems found' in v if v is not None else None, 'sgdisk -v clean')
     esp_now = s.tablet_esp() if not s.execute else None
