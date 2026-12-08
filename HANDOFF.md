@@ -1,3 +1,19 @@
+## 2026-12-08 17:0x where the invisible controls point: a group alpha drawn without its own layer reaches the panel as nothing
+
+- Re-read `docs/results-2026-12-06-group-alpha-...` with the owner's two live complaints in mind (bilibili's white buttons invisible
+  until hovered, the desktop calendar's translucent plate empty). The ladder's own numbers separate the cases:
+  `opacity: .6` on a leaf and on a parent are `max 0, ink 0`; the *same* rect with `translateZ(0)` (its own layer) is `max 153`,
+  correct; `-webkit-mask-image` is also nothing; `backdrop-filter: blur(8px)` is fine. So it is not glass, not colour alpha
+  (`rgba(255,255,255,.6)` = 153), and not the panel: it is the pass that draws a transparency layer when the element does **not**
+  get its own surface, and bilibili's buttons and the calendar plate both live in that pass.
+- Hypothesis, not yet a measured claim: the intermediate offscreen target that a transparency layer needs comes back empty from
+  our GPU/surface path. It is the same allocation the display side already complains about - direct scanout misses on term 2,
+  `!ioSurfaceLinear`, 1063 times this boot - so both symptoms sit on the allocator and the render-target path, not on the DPU.
+- First cheap probe, no board risk: `tooling/native/ink-ladder-check.ps1 -Tag <set>` re-runs the ladder on the installed set and
+  regrades 2/3/5/10/11 from a `gop-shot`, so a GPU change can be judged by the ladder instead of by eye. If probes 2, 3 and 10 stay
+  at ink 0 while probe 5 is 153, the empty-intermediate theory holds and the next step is to find who allocates that intermediate
+  (`IOSurface` attributes for CA's offscreen buffers) rather than to touch composition.
+
 ## 2026-12-08 16:3x the copy path is gone on `ul181-gpu-perf`; the cold triple's failure was a column of spaces
 
 - Installed and proved: `out/persistent/ul181-gpu-perf.img` (`200f1aebfa595218ebb91e4f54bcb2c90fe932dd98481f016c01730f5693d0ac`),
