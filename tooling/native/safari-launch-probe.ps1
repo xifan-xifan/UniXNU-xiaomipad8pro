@@ -34,15 +34,24 @@ L ('=== safari launch probe ' + $Tag + ' on ' + $Board + ': ' + $Launches + ' st
 L ('boot: ' + ((Board 'sysctl -n kern.boottime') -join ' '))
 # The CGL publication is what puts Apple's renderer in the process at all: with no IOGLBundleName libGFXShared enumerates
 # zero renderers and gldCreateDevice is never called, so the line below is the arm this probe is reading.
-L ('registry: ' + ((Board 'ioreg -l -c AGXAccelerator 2>/dev/null | grep -E "IOGLBundleName|IOGLESBundleName|MetalPluginName" | head -3') -replace '\s+', ' '))
-Board ('printf "<html><body style=margin:0;background:#123456></body></html>" > /tmp/' + $leaf) | Out-Null
+L ('registry: ' + ((Board ('ioreg -l -c AGXAccelerator 2>/dev/null | grep -E ''IOGLBundleName|IOGLESBundleName|MetalPluginName'' | head -3')) -replace '\s+', ' '))
+# The page goes over as a file, not as a quoted printf: the same quoting that broke the registry read broke this, and the
+# leg then opened a page that had never been written. It now refuses to run rather than grade a launch that never happened.
+$asset = Join-Path $PSScriptRoot 'assets\safari-launch-probe.html'
+Board ('rm -f /tmp/' + $leaf) | Out-Null
+(& scp -P $SshPort -i $Key -o StrictHostKeyChecking=no $UKH -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=15 $asset ('root@' + $Board + ':/tmp/' + $leaf) 2>&1) | Out-Null
+$staged = ((Board ('ls -l /tmp/' + $leaf + ' 2>/dev/null')) -join ' ')
+if ($staged -notmatch ([regex]::Escape($leaf))) { L ('FAIL: the probe page did not reach the unit: ' + $staged); exit 4 }
+L ('staged: ' + $staged)
 $crashed = 0
+$seen = 0            # a probe that never saw a Safari process cannot say anything about the renderer
 for ($i = 1; $i -le $Launches; $i++) {
   $before = @(Reports)
   if ($i -gt 1) { Board 'pkill -x Safari 2>/dev/null; sleep 5; echo quit' | Out-Null }
   L ('launch ' + $i + ': ' + ((Board ("launchctl asuser 501 open -a Safari '" + $Url + "'")) -join ' '))
   Start-Sleep -Seconds $WaitSeconds
   $alive = (Board 'pgrep -x Safari 2>/dev/null | head -1')
+  if ($alive) { $seen++ }
   $after = @(Reports)
   $new = @($after | Where-Object { $before -notcontains $_ })
   $sig = ''
@@ -55,9 +64,10 @@ for ($i = 1; $i -le $Launches; $i++) {
 }
 if (-not $LeaveUp) { Board 'pkill -x Safari 2>/dev/null; echo cleared' | Out-Null }
 $total = @(Reports).Count
-$verdict = if ($crashed -eq 0) { 'VERDICT: PASS - ' + $Launches + ' starts, no Safari or WebContent report appeared (' + $total + ' in total on the unit)'; }
-           else { 'VERDICT: FAIL - ' + $crashed + ' of ' + $Launches + ' starts left a crash report (' + $total + ' in total on the unit)' }
+$verdict = if ($crashed) { 'VERDICT: FAIL - ' + $crashed + ' of ' + $Launches + ' starts left a crash report (' + $total + ' in total on the unit)' }
+           elseif ($seen -eq 0) { 'VERDICT: FAIL - Safari was not running in any of the ' + $Launches + ' launches, so this round measured nothing: the absence of a crash report is not a pass' }
+           else { 'VERDICT: PASS - ' + $seen + ' of ' + $Launches + ' starts left a running Safari, and no Safari or WebContent report appeared (' + $total + ' in total on the unit)' }
 L $verdict
 L ('log -> ' + $Log)
 Write-Output ('safari launch probe ' + $Tag + ': ' + $verdict + ' - log ' + $Log)
-if ($crashed) { exit 4 } else { exit 0 }
+if ($crashed) { exit 4 } elseif ($seen -eq 0) { exit 5 } else { exit 0 }

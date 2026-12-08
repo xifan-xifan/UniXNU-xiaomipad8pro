@@ -1,0 +1,15 @@
+<!doctype html>
+<!-- The page safari-launch-probe.ps1 opens (tooling/native/assets/safari-launch-probe.html).
+     Plain chrome on a flat field: the probe asks whether Safari runs and stays up, not whether it draws anything subtle, so
+     the page deliberately has no alpha, no filter and no script. A cyan square in the top-left corner lets a panel shot
+     confirm the page - and not the desktop - was frontmost. -->
+<meta charset="utf-8">
+<title>piano safari probe</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #123456; color: #fff;
+               font: 28px -apple-system, sans-serif; }
+  #mark { position: absolute; left: 0; top: 0; width: 120px; height: 120px; background: #00e5ff; }
+  p { padding: 26px; }
+</style>
+<div id="mark"></div>
+<p>piano safari probe</p>
