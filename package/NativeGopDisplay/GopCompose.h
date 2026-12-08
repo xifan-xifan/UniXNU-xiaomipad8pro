@@ -583,6 +583,9 @@ struct PanelState {   // the copy thread's
   bool current = false;   // the boot framebuffer holds the composition (false before the first and while a surface is flipped)
   Rect cursor;            // where the overlay is drawn in the boot framebuffer (empty: nowhere)
   Rect sinceFull;         // the bounding box of the frames' damage composed since the last whole composition (a refresh's area)
+  // The flip that would lift the base onto the DPU (the only thing that erases a cursor the CPU painted into the splash) was
+  // refused while that cursor was on the panel. It is asked once per episode instead of on every move; reset with the cursor.
+  bool shadowFlipRefused = false;
 };
 struct Plan {
   static constexpr unsigned kMaxRects = 3;
@@ -604,7 +607,11 @@ inline CursorWork cursorWork(bool enabled, const PanelState &panel, const Job &j
   // A software cursor already in the splash needs a new frame to replace
   // its pixels. A cursor-only swap also cannot establish a missing base.
   if (job.kind == Job::kFull) return job.base ? CursorWork::frame : CursorWork::shadow;
-  if (!panel.cursor.empty() || (!panel.flipped && !panel.current && job.base))
+  // A cursor the CPU painted into the splash only leaves when the base goes to the DPU, and only a frame job does that: asked as
+  // shadow it was refused on every move (237 refusals=shadow on one ul180 boot), which kept the plane off for the rest of the
+  // boot with a cursor on screen. Ask for the flip once per episode and take the shadow answer after a refusal.
+  if (!panel.cursor.empty()) return (job.base && !panel.shadowFlipRefused) ? CursorWork::frame : CursorWork::shadow;
+  if (!panel.flipped && !panel.current && job.base)
     return CursorWork::shadow;
   return CursorWork::update;
 }
@@ -693,6 +700,7 @@ inline void commitJob(PanelState &panel, const Plan &plan, bool flipped, const R
     panel.current = false;
     panel.cursor = Rect();
     panel.sinceFull = Rect();
+    panel.shadowFlipRefused = false;
     return;
   }
   if (!plan.count) return;
@@ -702,6 +710,7 @@ inline void commitJob(PanelState &panel, const Plan &plan, bool flipped, const R
   }
   if (plan.damage) panel.sinceFull = unite(panel.sinceFull, plan.frameRect);
   panel.cursor = cursor;
+  if (cursor.empty()) panel.shadowFlipRefused = false;   // nothing to erase: the next software cursor gets its own attempt
   if (plan.bootBack) panel.flipped = false;
 }
 // The copy thread's damage verdict for one job (planJob's damageOk). enabled: native-gop-display-damage and no failed audit;

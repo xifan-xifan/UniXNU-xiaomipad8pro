@@ -4373,6 +4373,8 @@ bool NativeGopDisplay::runCursorJob(const Job &job, IOSurface *base, IOSurface *
         if (enabled) cursorRefusal(cursor.result);
         if (cursor.usingBoot && fPanel.flipped)
             fPanel = {}; // a hardware revert can expose an older splash even on a cursor-only hide
+        if (cursor.flipFrame && !fPanel.cursor.empty())
+            fPanel.shadowFlipRefused = true;   // this episode asked for the flip that erases the splash's cursor: once is enough
         return false;
     }
     if (cursor.flushed) __atomic_add_fetch(&fPlaneSwaps, 1u, __ATOMIC_RELAXED);

@@ -8,8 +8,8 @@
 # so its subclass matches the target layout and vtable diversities. The header is cached in out/k27/iomfb-abi/, keyed by the KC's SHA-256.
 set -euo pipefail
 D=$(cd "$(dirname "$0")/../.." && pwd)
-. "$D/tooling/k27/kext-inputs.sh"; K=$K27_KEXT_TREE
-KC_BASE=${KC_BASE:-$K/out/kc/kc27.bin}
+if [ "${HOST_TESTS_ONLY:-0}" != 1 ]; then . "$D/tooling/k27/kext-inputs.sh"; K=$K27_KEXT_TREE; fi
+KC_BASE=${KC_BASE:-${K:-}/out/kc/kc27.bin}
 export PATH="${LLVM_BIN:-/opt/homebrew/opt/llvm/bin}:$PATH"
 P=$D/package/NativeGopDisplay; O=$D/out/native-kexts/NativeGopDisplay
 G=$D/out/native-kexts/PianoDpu/gen
@@ -28,6 +28,9 @@ done
 "${CC:-cc}" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all \
   -I "$P" "$P/tests/gop_shot_host.c" -o "$O/host-tests/gop_shot_host"
 "$O/host-tests/gop_shot_host"
+# The host tests need only this repository (the compiler, the panel tables, package/). With HOST_TESTS_ONLY=1 they run on their own,
+# so a composition change is graded before the kext inputs are asked for: the kext stage wants $PIANO_K27_TREE/out/kc/kc27.bin.
+if [ "${HOST_TESTS_ONLY:-0}" = 1 ]; then echo "HOST_TESTS_ONLY: NativeGopDisplay host tests passed"; exit 0; fi
 CACHE=$D/out/k27/iomfb-abi/$(shasum -a 256 "$KC_BASE" | cut -c1-16)
 # The family layout the driver's offsets are for (NativeGopDisplay.cpp NATIVE_GOP_IOMFB_ABI): 1, the 27.0.1 vma2 collection's;
 # 2, the 27.3 mac17j collection's (IOMobileFramebufferLegacy 9120 bytes, IOMFBSwapIORequest 4056; tooling/k273/diff-field-offsets.py).

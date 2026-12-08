@@ -2355,9 +2355,22 @@ static void testHardwareCursorFallback()
     panel.flipped = false;
     panel.current = true;
     panel.cursor = glyph;
-    CHECK(cursorWork(true, panel, job, change.overlay) == CursorWork::shadow);
+    // A cursor the CPU painted into the splash only leaves when the base goes to the DPU, so a cursor-only job asks for that
+    // flip (2026-12-08: grading it shadow was a refusal on every move, 237 of them on one boot with the plane otherwise proven).
+    CHECK(cursorWork(true, panel, job, change.overlay) == CursorWork::frame);
+    panel.shadowFlipRefused = true;
+    CHECK(cursorWork(true, panel, job, change.overlay) == CursorWork::shadow);   // one attempt per episode, then the shadow answer
     CHECK(cursorWork(false, panel, job, change.overlay) == CursorWork::legacy);
+    Job withoutBase = job;
+    withoutBase.base = nullptr;
+    CHECK(cursorWork(true, panel, withoutBase, change.overlay) == CursorWork::shadow);   // nothing to lift onto the DPU
     CHECK(planJob(panel, job, {}, bounds).rect[0] == glyph);
+    Plan erased;
+    erased.count = 1;
+    erased.rect[0] = glyph;
+    commitJob(panel, erased, false, {});   // the overlay is hidden: the splash has no cursor of ours to erase any more
+    CHECK(panel.cursor.empty() && !panel.shadowFlipRefused);
+    CHECK(cursorWork(true, panel, job, change.overlay) == CursorWork::update);
 }
 
 int main()
