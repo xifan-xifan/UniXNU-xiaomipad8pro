@@ -6,14 +6,18 @@
 # Every pushed file is proved by sha256 on the tablet before anything moves, the live plugin's CDHash is proved after the
 # swap, and the board is rebooted and waited for. A boot that reaches no healthy desktop returns to ABL by itself (ESP boot guard).
 param([Parameter(Mandatory=$true)][string]$StageDir,[Parameter(Mandatory=$true)][string[]]$Expect,
-      [Parameter(Mandatory=$true)][string]$ExpectCDHash,[string]$Tag='bundle',[string]$Board='192.168.31.98',
+      [Parameter(Mandatory=$true)][string]$ExpectCDHash,[string]$Bundle='/private/var/ngpu/addons/NativeAdrenoMetal.bundle/Contents/MacOS',[string]$Tag='bundle',[string]$Board='192.168.31.98',
       [int]$SshPort=2222,[int]$WaitSecs=900,[string]$Id='7ccdd855',[switch]$NoReboot)
 $ErrorActionPreference='Continue'
 $D=Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $KEY=Join-Path $D 'retained\backups\usb-dev-key\dev2'
 $LOG=Join-Path $D "logs\$Tag-bundle.log"
 $KH=Join-Path $env:TEMP 'piano-known-hosts'
-$BUNDLE='/Library/GPUBundles/NativeAdrenoMetal.bundle/Contents/MacOS'
+. (Join-Path $PSScriptRoot 'board-follow.ps1')   # every boot picks a new link-local address, so the wait loop must re-resolve it
+# The addons bind: the bundle the GPU driver loads is /private/var/ngpu/addons/NativeAdrenoMetal.bundle, shown read-only
+# at /System/Library/Extensions (mount: bindfs /private/var/ngpu/addons), so the write and the read-back go to the bind
+# source. /Library/GPUBundles is the seed's hidden copy (GPUBundles-seed-hidden) and is not what runs.
+$BUNDLE=$Bundle
 function L([string]$m){Add-Content -Path $LOG -Value ((Get-Date -Format 'HH:mm:ss')+' | '+$m)}
 function Sha([string]$p){$h=[Security.Cryptography.SHA256]::Create();$fs=[IO.File]::OpenRead($p);try{([BitConverter]::ToString($h.ComputeHash($fs))-replace '-','').ToLower()}finally{$fs.Dispose()}}
 function SH([string]$script){
@@ -70,6 +74,7 @@ $FB=Join-Path $D 'out\pt33\platform-tools\fastboot.exe'
 $end=(Get-Date).AddSeconds($WaitSecs); $n=0; $rearms=0
 while((Get-Date) -lt $end){
   Start-Sleep -Seconds 20; $n++
+  $Board = Resolve-LiveBoard $Board $SshPort
   if(-not $answered -and $rearms -lt 3 -and (((& $FB devices 2>&1)|Out-String) -match $Id)){
     $rearms++; L ('the board sits in ABL fastboot ' + $rearms + '/3 after the swap reboot; rebooting it from the host')
     (& $FB -s $Id reboot 2>&1 | Out-Null); Start-Sleep -Seconds 15
