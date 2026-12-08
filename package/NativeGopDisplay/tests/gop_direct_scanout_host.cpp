@@ -466,6 +466,10 @@ static void allocationLayout()
   assert(!readableLinear(true, true, 0, 0));
   assert(!readableLinear(true, false, 7, 0));   // tiled, even for zero planes / BGRA
   assert(!readableLinear(true, false, 0, 1));   // compressed &BGA
+  assert(!readableLinear(true, false, 0, 2));   // compressed, and nothing armed
+  assert(readableLinear(true, false, 0, 2, 2)); // the armed type passes
+  assert(!readableLinear(true, false, 0, 2, 1)); // a different type stays refused
+  assert(!readableLinear(true, true, 0, 2, 2));  // arming compression does not arm tiling
   auto desktop = fullscreen();
   desktop.surface.planes = 0;
   desktop.surface.layout = readableLinear(true, false, 7, 0) ? Layout::linear : Layout::unknown;

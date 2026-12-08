@@ -159,9 +159,13 @@ constexpr Reason validate(const Layer &l, bool base)
 
 // A zero-plane allocation has no plane compression record. IOSurface
 // still tracks the allocation's tiling flag and tile format independently.
-constexpr bool readableLinear(bool queried, bool tiled, uint32_t tileFormat, uint32_t compression)
+// The last term is an arm, not a second rule: the compression type the direct path may read besides 0, from
+// native-gop-direct-compression=N (0 keeps the measured-good behaviour: only a linear base). It is the direct path's own gate -
+// PianoDpu's flip refused nothing on format across 5547 flips on 2026-12-09 - so the arm answers whether hits leave zero or the
+// refusal only changes term.
+constexpr bool readableLinear(bool queried, bool tiled, uint32_t tileFormat, uint32_t compression, uint32_t allowCompression = 0)
 {
-  return queried && !tiled && tileFormat == 0 && compression == 0;
+  return queried && !tiled && tileFormat == 0 && (compression == 0 || compression == allowCompression);
 }
 
 constexpr bool supportedShadow(uint32_t active, bool hasCursor)

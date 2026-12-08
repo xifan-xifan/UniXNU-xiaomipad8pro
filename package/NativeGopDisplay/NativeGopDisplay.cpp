@@ -292,13 +292,16 @@ bool ioSurfaceIsTiled(IOSurface *) __asm("__ZN9IOSurface7isTiledEv");
 uint32_t ioSurfaceTileFormat(IOSurface *) __asm("__ZN9IOSurface13getTileFormatEv");
 uint32_t ioSurfaceCompressionType(const IOSurface *, uint32_t) __asm("__ZNK9IOSurface25getCompressionTypeOfPlaneEj");
 #endif
-static bool ioSurfaceLinear(IOSurface *surface, uint32_t planes)
+// native-gop-direct-compression=N: the one compression type a base may carry into the direct path besides 0 (GopDirectScanout.h,
+// readableLinear). 0, the default, is what has always been measured good. See the base's layout terms at the two sites below.
+static uint32_t gDirectCompression = 0;
+static bool ioSurfaceLinear(IOSurface *surface, uint32_t planes, uint32_t allowCompression = 0)
 {
 #if PIANO_GOP_IOSURFACE_LAYOUT
     return gopdirect::readableLinear(true, ioSurfaceIsTiled(surface), ioSurfaceTileFormat(surface),
-                                     planes ? ioSurfaceCompressionType(surface, 0) : 0);
+                                     planes ? ioSurfaceCompressionType(surface, 0) : 0, allowCompression);
 #else
-    return gopdirect::readableLinear(false, false, 0, 0);
+    return gopdirect::readableLinear(false, false, 0, 0, 0);
 #endif
 }
 uint64_t ioSurfacePlaneOffset(const IOSurface *, uint32_t) __asm("__ZNK9IOSurface14getPlaneOffsetEj");
@@ -1611,6 +1614,7 @@ bool NativeGopDisplay::startOnce(IOService *provider)
         PE_parse_boot_argn("native-gop-display-timed-present", &timedPresent, sizeof(timedPresent));
     fTimedEstimate = timedPresent == 2;
     fTimedPresent = timedPresent == 1 || fTimedEstimate;
+    PE_parse_boot_argn("native-gop-direct-compression", &gDirectCompression, sizeof(gDirectCompression));
     fGpuFenceSymbol = OSSymbol::withCStringNoCopy("native-adreno-fences");
     fGpuDeadlineSymbol = OSSymbol::withCStringNoCopy("piano-gpu-fence-deadline");
     // gpu-gap A (20261130-ui-perf/ANALYSIS.md): machdep.piano_gpu_fence_event=1 lets the fence wait block on PianoA830's
@@ -4773,7 +4777,7 @@ bool NativeGopDisplay::runDirectJob(const Job &job, bool retired, bool covered, 
                 const bool topMatches = s.rowBytes == ioSurfaceBytesPerRow(base) && s.offset == ioSurfaceBaseOffset(base);
                 const bool planeIsFull = ioSurfacePlaneWidth(base, 0) == width && ioSurfacePlaneHeight(base, 0) == height;
                 const bool formatOk = s.fourcc == gopcompose::kFormatBGRALossless || topMatches;
-                if (planeIsFull && formatOk && ioSurfaceLinear(base, 1))
+                if (planeIsFull && formatOk && ioSurfaceLinear(base, 1, gDirectCompression))
                     s.layout = Layout::linear;
                 else
                     noteDirectLayout(planeIsFull ? (formatOk ? 2u : 1u) : 0u, base, s.planes);
@@ -4781,7 +4785,7 @@ bool NativeGopDisplay::runDirectJob(const Job &job, bool retired, bool covered, 
                 s.rowBytes = ioSurfaceBytesPerRow(base);
                 s.offset = ioSurfaceBaseOffset(base);
                 s.bytesPerElement = ioSurfaceBytesPerElement(base) == 4 ? 4 : 0;
-                if (ioSurfaceLinear(base, 0))
+                if (ioSurfaceLinear(base, 0, gDirectCompression))
                     s.layout = Layout::linear;
                 else
                     noteDirectLayout(2u, base, s.planes);
