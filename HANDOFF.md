@@ -113,3 +113,14 @@
   digest in `logs/markers/<name>.md5` and checks later reads against it when `-ExpectMd5` was not passed.
 - Still owed on this set: the ul177 quiet-term counters (kc build still running on the Mac at 12:15), then the full acceptance
   set (sw/dv legs, three cold boots, hard reset, daily, fullscreen, carriers), and the group-alpha plus content-host work.
+
+## 2026-12-08 12:5x ul177 answers the cursor question, and the next refusal is named
+- Full write-up: docs/results-2026-12-08-the-pointer-glyph-never-reaches-the-dpus-cursor-stage-and-the-refusal-would-not-name-its-term.md.
+  ul177-quietmiss (63e7fb9f, booted 12:21:47, live args: MATCH): all 434 cursor refusals are quiet-glyph-off-stage, the driver reads
+  cursor_plane=on plane_swaps=0 refusals=route=420, and MaxNumLayers=2 is published - the glyph never reaches the DPU's cursor stage,
+  which is the lag and the drag-flicker in one line.
+- ba70f9cf names the six route terms and the three layout terms and keeps the rejected base's fourcc/planes/tiling; host tests green
+  (PianoDpu B1b host tests: all passed, gop_direct_scanout_host exit=0). ul178 has been building on the Mac since 12:5x.
+- Wi-Fi joins unattended on both boots: 192.168.31.98, HTTPS 200 in 0.135 s, tx_stats submitted=1241 completed=1241 acked=1218.
+- The synthetic fullscreen-audio-round PASSes on this set, so the owner's audio drop is the Safari fullscreen gesture path, which
+  needs the touch-inject diagnostic set or a real HID click to reproduce unattended.
