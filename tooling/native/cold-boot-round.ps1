@@ -1,4 +1,4 @@
-# One unattended cold-boot round on the installed daily set: marker, reboot, own console capture, read-back.
+﻿# One unattended cold-boot round on the installed daily set: marker, reboot, own console capture, read-back.
 #   tooling/native/cold-boot-round.ps1 -Marker ul14-cold2 -Mode shutdown -Name ul14-cold2
 # Modes: shutdown (ssh /sbin/shutdown -r +1), shell (the same line typed at the USB console's root shell, so sshd is not the one
 # being torn down while it asks), detached (the same request handed to launchd with launchctl submit, so the requester
@@ -9,7 +9,7 @@
 # the Wi-Fi one keeps working. -SshPort is the root SSH port (2222 on the daily set, 22 on a plain macOS install).
 param([Parameter(Mandatory=$true)][string]$Marker,[Parameter(Mandatory=$true)][string]$Name,
       [ValidateSet('shutdown','detached','shell','console','abl','door')][string]$Mode='shutdown',[int]$CaptureSeconds=900,[int]$DoorWait=1500,
-      [string]$Port='COM5',[string]$Serial='7ccdd855',[string]$Board='',[int]$SshPort=2222,[int]$HealthySeconds=900,[switch]$Quiet)
+      [string]$Port='COM5',[string]$Serial='7ccdd855',[int]$ParkWait=960,[string]$Board='',[int]$SshPort=2222,[int]$HealthySeconds=900,[switch]$Quiet)
 $ErrorActionPreference='Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent   # tooling/native -> repo root
 . (Join-Path $D 'tooling\native\restart-evidence.ps1')
@@ -189,8 +189,28 @@ if($Mode -notin @('abl','door')){
     else{ "park: confirmed - 90 s after the opt-0 line the console has gained nothing and still reads PARK" }
   }
   if($rv.State -eq 'PARK'){
-    "### round $Name PARK - $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss'); the board is alive without userspace and only a power cycle ends it"
-    exit 3
+    # "only a power cycle ends it" describes a set with nothing behind the park. This one carries its own failover
+    # (the boot's line says it: piano-restart-failover armed for the reboot_kernel restart, "the tablet resets on its own
+    # if it is still here at 902 s"), and ul182's two opts-0 parks on 2026-12-08 did end by themselves 142 s and about
+    # 150 s after the ask, each coming back healthy with its marker. So the unattended move is to wait for that reset and
+    # grade the boot it delivered - the restart's own provenance stays in this log (restart:, park:, restart budget:) and
+    # the table reads the budget line as its own row.
+    $from = (Get-Date)
+    $seen0 = [Math]::Max($parkLines, $(if ($parkLines2) { $parkLines2 } else { 0 }))
+    "park: waiting up to $ParkWait s for the board's own failover to end it, with nothing asked of the owner"
+    $back = $false; $seen = $seen0
+    while ((Get-Date) -lt $from.AddSeconds($ParkWait)) {
+      Start-Sleep -Seconds 20
+      if (Test-Path $log) {
+        $seen = @((Get-Content $log -Tail 3000 -ErrorAction SilentlyContinue) | Where-Object { $_ -notmatch '^### ' }).Count
+        if ($seen -gt $seen0) { $back = $true; break }
+      }
+    }
+    if (-not $back) {
+      "### round $Name PARK - $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss'); the board is alive without userspace and its failover has not ended it in $ParkWait s"
+      exit 3
+    }
+    "park: the board ended it by itself - $($seen - $seen0) console lines $([int]((Get-Date) - $from).TotalSeconds) s after the opt-0 line, and no button was asked for; grading the boot that follows"
   }
   $inbox0 = (((& $fastboot devices 2>&1) | Out-String) -match $Serial)
   if($inbox0 -and $silence){
