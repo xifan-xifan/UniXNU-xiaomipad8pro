@@ -161,6 +161,7 @@ if (-not $SkipAcceptance) {
 # Daily items, in the order that costs the least when one of them needs the owner in front of the glass.
 Leg 'gpu' 'gpu-load-probe.ps1' @('-Seconds', '60', '-Board', $board, '-SshPort', "$SshPort", '-Run', '/System/Library/CoreServices/ScreenSaverEngine.app', '-OutJson', (Join-Path $D ('logs\' + $Prefix + '-gpu.json')))
 Leg 'gpu-devices' 'gpu-device-probe.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', $Prefix, '-OutJson', (Join-Path $D ('logs\' + $Prefix + '-gpudev.json')))
+  Leg 'cursor-plane' 'cursor-plane-round.ps1' @('-Tag', ($Prefix + 'cp1'), '-Board', $board)   # the glyph on the DPU's own plane, not copied with the desktop
 Leg 'widget-host' 'widget-host-check.ps1' @('-Tag', ($Prefix + 'wh'), '-Board', $board, '-SshPort', "$SshPort")
 Leg 'overlay' 'overlay-controls-check.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Tag', ($Prefix + 'ovl'), '-Fullscreen', '-GlassOff')
 # The pair below asks for two restarts of its own, so the slot budget is refilled first for the same reason the restart legs

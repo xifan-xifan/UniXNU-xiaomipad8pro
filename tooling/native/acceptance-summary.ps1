@@ -261,6 +261,21 @@ foreach ($dvPair in @(@('android', 'HyperOS'), @('macos', 'macOS'))) {
   Add $dvRow $dvstate $dvev
 }
 
+# The pointer's own lane: a glyph that never reaches the DPU cursor stage is answered with a whole-panel copy on every move
+# (docs/results-2026-12-08-the-pointer-glyph-never-reaches-the-dpus-cursor-stage-*), so this row grades plane_moves and not a boot.
+$cps = @(Get-ChildItem 'logs\cursor-plane-*.log' -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $Alt } | Sort-Object LastWriteTime -Descending)
+if (-not $cps) { Add 'pointer on its own cursor plane' 'missing' @('run tooling/native/cursor-plane-round.ps1 -Tag ' + $Prefixes[0] + 'cp1 (board-window-suite runs it as the cursor-plane leg)') }
+else {
+  $cpt = Read-Safe $cps[0].FullName
+  $cpstate = if ($cpt -match 'VERDICT: PASS') { 'PASS' } elseif ($cpt -match 'VERDICT: PARTIAL') { 'evidence' } else { 'FAIL' }
+  $cpev = @($cps[0].Name)
+  foreach ($pat in @('pointer moved', 'refusals now')) {
+    $hit = @([regex]::Matches($cpt, ('(?m)^.*' + $pat + '.*$')) | ForEach-Object { $_.Value.Trim() -replace '^.*? \| ', '' })
+    if ($hit) { $cpev += $hit[-1] }
+  }
+  Add 'pointer on its own cursor plane' $cpstate $cpev
+}
+
 $and = GrabFiles ('logs\android-rounds\' + $Stem + '*.md') 'boot_completed|OS3\.0\.309\.0\.WPYCNXM|slot_suffix'
 if ($and) { Add 'HyperOS still boots and is the same build' 'evidence' $and } else { Add 'HyperOS still boots and is the same build' 'missing' $null }
 
