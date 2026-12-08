@@ -15,6 +15,7 @@ Each shot says which phase the panel was in (the anchor) and what the three boxe
 held up in every on-phase shot but the panel never showed is the reported bug, stated in pixels.
 """
 import argparse
+import hashlib
 import math
 import sys
 
@@ -233,12 +234,14 @@ def main():
     ap.add_argument('--ramp', action='store_true', help='grade the ?ramp=1 alpha ramp instead of the pulsing controls')
     args = ap.parse_args()
     shots = []
+    frames = []                       # one digest per shot, so a burst that saw a frozen panel says so
     for path in args.shots:
         try:
             im = Image.open(path).convert('RGB')
         except Exception as exc:                     # noqa: BLE001 - an unreadable shot is a reading, not a crash
             print('%-42s unreadable: %s' % (path, exc))
             continue
+        frames.append(hashlib.sha256(im.resize((160, 100)).tobytes()).hexdigest())
         shot = grade_ramp_shot(im) if args.ramp else grade_shot(im)
         shots.append(shot)
         if args.ramp:
@@ -249,12 +252,17 @@ def main():
                                        '!' if shot['boxes'].get(p[0], {}) and not shot['boxes'][p[0]]['present'] else '')
                           for p in PAGE)
         print('%-42s phase %-3s anchor %s  %s' % (path, shot['phase'], shot['anchor'], detail))
+    uniq = len(set(frames))
+    frames_line = 'frames: %d read, %d distinct%s' % (
+        len(frames), uniq,
+        ' - the panel held one frame across the burst, so no shot of it could show a page that pulses'
+        if len(frames) > 1 and uniq == 1 else '')
     if args.ramp:
         code, lines = grade_ramp(shots)
-        print('\n'.join(lines))
+        print('\n'.join([frames_line] + lines))
         return code
     code, lines, _results = grade(shots, args.min_on)
-    print('\n'.join(lines))
+    print('\n'.join([frames_line] + lines))
     return code
 
 

@@ -18,6 +18,7 @@ param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'pu
        [string]$OutDir = 'out\shots')
 $ErrorActionPreference = 'Continue'
 . (Join-Path $PSScriptRoot 'glass-arm.ps1')   # one arm, one shared verdict line
+. (Join-Path $PSScriptRoot 'harness-crash.ps1')   # a page host that aborted already wrote the reason (harness-crash.ps1)
 Set-Location (Join-Path $PSScriptRoot '..\..')
 # Which build of the harness this leg expects, from the file the build step writes.
 if (-not $HarnessSha) { $HarnessSha = (Get-Content 'out\fs-loop\piano-fs-loop.sha256' -EA SilentlyContinue).Trim() }
@@ -87,7 +88,11 @@ L ('pulled: ' + (PullDir ("root@${Board}:$dir/*.png") $OutDir))
 $local = @(Get-ChildItem (Join-Path $OutDir "$Tag-*.png") -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { $_.FullName })
 L ("shots on disk: $local.Count of $Shots asked for")
 if ($local.Count -eq 0) { L 'verdict: FAIL - gop-shot took nothing, so the panel could not be read this round'; if ($GlassOff) { GlassPrefRestore { param($c) Board $c } $glassBefore | ForEach-Object { L $_ } }; exit 1 }
-L (Str (& python 'tooling\native\pulse-controls.py' $(if ($Ramp) { '--ramp' }) $local 2>&1))
+$folded = Str (& python 'tooling\native\pulse-controls.py' $(if ($Ramp) { '--ramp' }) $local 2>&1)
+L $folded
+# No anchor in any shot has two causes the panel cannot separate: the page never pulsed, and the page was never there
+# because its host aborted. The crash directory can, and naming it is one line rather than six legs of guessing.
+if ($folded -notmatch 'verdict: PASS') { L ('page host: ' + (HarnessCrashLine { param($c) Board $c } 'piano-fs-loop' $started)) }
 L ('dpu at the end: ' + ((Board 'sysctl -n machdep.piano_dpu_snapshot 2>&1 | head -3') -join ' '))
 
 if ($GlassOff) {

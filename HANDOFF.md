@@ -313,3 +313,21 @@
   anisotropy clamp but not its GLD caller half - `AppleMetalOpenGLRenderer.bundle` and `gldRendererImage` are absent from the
   downloaded asset, so swapping the upstream bundle cannot pass Apple's `supportsFamily:` gate. The frontend trees on the build
   host hash `1c25c426...`, the pin wants `8a4ba451...`; that gap, not the patches, is the work.
+
+## 2026-12-08 19:4x the six blind legs had one cause, and it is the same gate as Safari's
+- Full write-up: `docs/results-2026-12-08-our-own-page-host-is-a-cgl-client-too-so-the-safari-gate-blinded-six-legs.md`. Three things
+  it settles: `piano-fs-loop` is itself a CGL client (WKWebView asks CGL for the screen as soon as a web process pool starts), so the
+  fullscreen cadence, the pulse burst, the alpha ramp, the control boxes, the backdrop A/B and MSE all sit downstream of the Metal
+  pin; the frozen bursts were real (`12` shots, `1` digest), so `UNKNOWN` was never a verdict about alpha; and the report that named
+  it had been on the unit since 19:21 while four more legs ran.
+- Instruments, host-tested and run against the ul182 shots: `pulse-controls.py` now folds `frames: N read, M distinct` into every
+  burst, and `tooling/native/harness-crash.ps1` names a page host that aborted (called by `fullscreen-leg.ps1` on INCONCLUSIVE and
+  `pulse-controls-check.ps1` on any burst that did not PASS). Its three branches were exercised against a fabricated report; the
+  tablet branch runs with ul185.
+- `ul185-nogl.img` (`c74b0c8b62b469d0...`) is `ul182-cursor-flip` plus `piano-gpu-gl=0`, which unpublishes the GL renderer so the
+  assert path is gone for every CGL client at once. Credential: the accelerator's own start line `CGL publication off
+  (piano-gpu-gl=0)`; cost is legacy GL only. Queued as `logs/ul185-run.log` behind ul183, grading that line, the carriers, three
+  Safari launches and then the page legs that have been dark all day.
+- Also open from ul182's table (`logs/ul182acc-acceptance.md`, `run4 done` at 19:33:44): the ink ladder now reads
+  `verdict: unreadable - marker found red=(1934, 2049, ...)`, which is the inset markers (efa912a8) meeting the grid solver, and the
+  flip A/B row read `UNKNOWN flips=? cursor-copies=?` on a boot whose page host was dead.

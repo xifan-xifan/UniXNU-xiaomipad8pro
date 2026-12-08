@@ -17,6 +17,7 @@ Set-Location (Join-Path $PSScriptRoot '..\..')
 # The recorded build of the harness, so a leg that reports a number always says which instrument made it.
 if (-not $HarnessSha) { $HarnessSha = (Get-Content 'out\fs-loop\piano-fs-loop.sha256' -EA SilentlyContinue).Trim() }
 . (Join-Path $PSScriptRoot 'glass-arm.ps1')   # an arm that never landed is the same measurement twice (glass-arm.ps1)
+. (Join-Path $PSScriptRoot 'harness-crash.ps1')   # a page host that aborted already wrote the reason (harness-crash.ps1)
 if ($GlassAB) {
   # The owner's guess of 2026-12-04 was the glass effect. Two arms, one variable: the same churn with Reduce Transparency
   # off and on, and the two profiles compared bucket by bucket. A glass pass that costs frames shows up here and nowhere else.
@@ -356,6 +357,8 @@ if ($h -match 'fs: done') { $verdict = 'PASS'; break }
   if ($h -match 'fullscreen refused|display link refused') { L ("the harness could not do its job: " + ($h -replace '\s+',' ')) }
 }
 if ($verdict -eq 'PENDING') { $verdict = 'INCONCLUSIVE (no fs: done within the window)' }
+# The panel cannot separate a busy scanout from a host that died at launch, so ask the unit's own crash reports which it was.
+if ($verdict -like 'INCONCLUSIVE*') { L ('page host: ' + (HarnessCrashLine { param($c) Board $c } 'piano-fs-loop' $started)) }
 # Which side went quiet, in the driver's own counters rather than in the ear: read before the churn started and after it ended,
 # so the round that loses the sound also says whether our worker was still filling it.
 $feed = FeedGrade $feed0 (AudioFeed (LiveText))
