@@ -22,7 +22,20 @@ param([string]$Port = 'COM6', [switch]$Quiet, [switch]$Address)
 $ErrorActionPreference = 'Continue'
 $root = Split-Path $PSScriptRoot | Split-Path
 $cmd = 'ifconfig en1 | grep inet'
-$out = (& python (Join-Path $PSScriptRoot 'win-user-pipe.py') --port $Port --timeout 40 $cmd 2>&1) -join [char]10
+# The handshake piano-console.ps1 and piano-shell.ps1 already make: a resident console capture (capture-com.ps1 -Resident)
+# holds the CDC-ACM ports and stands down only while logs\\usb-console\\.busy is there. On 2026-12-08 the ul175 round left one
+# running, so this tool got "Access to the path 'COM6' is denied" and returned nothing, and six legs of the acceptance suite
+# failed for want of an address while the board was answering that very pipe.
+$pause = Join-Path (Join-Path $root 'logs\usb-console') '.busy'
+New-Item -ItemType File -Force -Path $pause | Out-Null
+$out = ''
+try {
+  for ($pass = 1; $pass -le 3; $pass++) {
+    if ($pass -gt 1) { Start-Sleep -Milliseconds 2500 }   # the resident capture needs a beat to notice the marker
+    $out = (& python (Join-Path $PSScriptRoot 'win-user-pipe.py') --port $Port --timeout 40 $cmd 2>&1) -join [char]10
+    if ($out -notmatch 'denied|PermissionError') { break }
+  }
+} finally { Remove-Item $pause -Force -ErrorAction SilentlyContinue }
 $m = [regex]::Match($out, 'inet ([0-9]{1,3}(?:\.[0-9]{1,3}){3})')
 $addr = $m.Groups[1].Value
 if (-not $addr) { if (-not $Quiet -and -not $Address) { 'no address on en1: ' + ($out -replace '\s+', ' ') }; exit 3 }
