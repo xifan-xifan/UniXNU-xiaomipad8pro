@@ -18,7 +18,7 @@
 - ABL's door and the suite's stale habits, both cost time tonight: `fastboot reboot` with no device on the wire waits forever, which is where
   `slot-rearm.ps1` sat for ten minutes after the maintenance shell failed; and `slot-rearm`'s maintenance step needs the host on
   192.168.88.0/24, which this machine's USB link no longer has (it self-assigns 10.80.x/169.254.x), so `maint-session` exits 3.
-- The lag has a number and it is not the copy path: the real fullscreen animation moves the glass at **12.6 / 14.3 presentations per second**
+- The lag has a number and a cause: the fullscreen animation holds the panel at **60 flips/s on a 120 Hz panel** (285 flips over the 4.7 s of transitions in a 22.6 s stage), because every frame is handed to the driver ~10.75 ms after the previous latch - past the 8.33 ms deadline - and one swap is taken at a time, so it lands two frames late. Driver time per flip is ~7 ms; nothing is saturated (WindowServer 22 % CPU averaged, GPU 6 %). Corrected read, with the two runs that never animated (`piano-fs-loop` must run as the GUI user) marked:
   (cadence-ladder -Churn, `logs/ul190cad-cadence-1209-043800.log`) with the client display link at 121 Hz and the transition taking 785 ms; a
   presenter that asks for 120 gets 2004 flips in 60 s. The installed set performs **0 copies** (`copies avoided 14899`, a copy would cost 39.5 ms,
   and forcing them with flip_lossless=0 stops the panel at 0/s). WindowServer's `display.primary` thread sat in `mach_msg` in 5118 of 5119 samples,

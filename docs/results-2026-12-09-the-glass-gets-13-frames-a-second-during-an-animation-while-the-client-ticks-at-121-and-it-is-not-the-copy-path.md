@@ -79,3 +79,36 @@ One correction to this note's own open question. The counter `vsync interrupts N
 an idle desktop (one flip per minute) and 88/s under a 38-flip/s load. The VBL tick and the refresh contract are not in
 question by that number, and the panel's own 120 Hz is separately held by the DPU snapshot (`mode: live 120 Hz`,
 `intf1 frame 14389` advancing at the panel rate).
+
+## Correction the same hour: the animation runs at 60, not 13, and the two-frame pipeline is the whole story
+
+Two of this note's measurements were taken while nothing was animating, and the 12.6/s was averaged over a stage in which the
+animation only occupies part of the time. Both are corrected here, and the corrected reading is simpler.
+
+The runs that reported a quiet WindowServer (the 04:43 `sample` and the first GPU-read attempt) never animated: `piano-fs-loop`
+has to run inside the GUI session, and started as root it dies at `nohup: can't detach from console`, which its own log showed.
+Started the way the ladder starts it (`launchctl asuser 501 sudo -u piano sh -c ...`), the loop reports 10 fullscreen toggles, and
+over the following 25 s WindowServer held 5.48 s of CPU (49.6 to 94.4 % as read by `ps`, 22 % averaged) while
+`machdep.piano_gpu_busy` moved 1.50 s across 277 submits. Nothing is saturated; the machine is about 78 % idle during the animation.
+
+With that run going, the driver's own cadence lines say what the animation costs (`logs/usb-console/resident/com-1209-0444.log`):
+
+    cadence 87 cpu: latch p50 5250 p95 8000; arrive p50 18500 p95 45500 p99 75470 us
+    cadence 88 cpu: latch p50 6750 p95 14000; arrive p50 17250 p95 50514 p99 50514 us
+
+and the same window's `NativeGopDisplay: 226 swaps from submit to programmed mean 1024 us max 26160 us`. So one frame from submit to
+latched is about 7 ms of driver time; the producer's next frame arrives 17-18 ms after the previous latch (p50), 45 ms at p95.
+
+The arithmetic the ladder's 285 presentations really carries: the stage ran 22.6 s with six transitions of 785 ms, so the animation
+itself held the panel for 4.7 s. 285 flips over 4.7 s is **60.6 flips/s**, and the idle desktop outside the transitions supplies the
+rest of the window. The animation is not running at 13 Hz, it is running at **60**, on a panel latched at 120 - the same ceiling the
+synthetic presenter hit (55.8/s, latched-flip interval p50 16.75 ms = exactly two frames, the <=9.5 ms band empty in every period).
+
+So one thing explains the pointer, the animations and the transition: **every flip lands two frames after the one before it**, because
+the next frame is handed over ~10.75 ms after the previous latch - past the 8.33 ms deadline - and `clean_queue_gated()` takes one swap
+at a time (`if (kCurrentSwap ...) return false`), so a late arrival waits a whole extra frame. What to change is that handshake, in
+descending order of cheapness: tell the producer its frame is done at the vsync rather than after the 5-7 ms latch wait finishes; let a
+queued swap be programmed for the next vsync while the current one is still on screen; and only then look at the timed-present estimate
+(`native-gop-display-timed-present`, default 2) that paces the present stamp.
+
+`vsync interrupts` stays as corrected above: it counts the interrupts that woke a latch wait, not the panel's frames.
