@@ -151,7 +151,7 @@ if (-not $SkipAcceptance) {
   # The owner's acceptance names the switch taken on the tablet itself, so the chain runs that round trip too
   # (the selector's SDAM boot flag, applied and read back by the kext; the macos entry carries piano-bootflag-write=1).
   Leg 'switch-device' 'device-switch-round.ps1' @('-Direction', 'android', '-Tag', ($Prefix + 'dv1'), '-WriteMarker', ($Prefix + '-dv1-android'), '-Board', $board)
-  Leg 'switch-device-back' 'device-switch-round.ps1' @('-Direction', 'macos', '-Tag', ($Prefix + 'dv1'), '-ReadMarker', ($Prefix + '-dv1-android'), '-Board', $board)
+  Leg 'switch-device-back' 'device-switch-round.ps1' @('-Direction', 'macos', '-Tag', ($Prefix + 'dv1'), '-WriteMarker', ($Prefix + '-dv2-macos'), '-MacReadMarker', ($Prefix + '-dv1-android'), '-Board', $board)
   $b3 = Board; if (-not $b3) { $b3 = Rescue 'after the device switch round trip' }; if ($b3) { $board = $b3 } else { L 'the board did not answer after the device switch round trip; the remaining legs are skipped'; exit 3 }
   # A rewritten boot_a comes back slot-successful:a no with five retries, and the legs after this one still need that budget.
   Leg 'slot-rearm' 'slot-rearm.ps1' @('-Board', $board, '-SshPort', "$SshPort")

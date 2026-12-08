@@ -52,6 +52,12 @@ function AdbUp([int]$lim) { $e = (Get-Date).AddSeconds($lim); while ((Get-Date) 
 function Ash($c) { Str (& $A -s $ID shell $c 2>&1) }
 function MacMd5([string]$name) { Board ("md5 -q /Users/piano/Desktop/" + $name + ".txt 2>&1") }
 function AndMd5([string]$name) { (Ash ("md5sum /data/local/tmp/" + $name + ".txt")) -replace ' .*','' }
+# The round trip is only worth what the carried file is worth: keep the digest of every marker written here and expect that
+# digest back on the way home when the caller did not thread -ExpectMd5 through (an explicit digest still wins).
+function Hex32([string]$s) { $m = [regex]::Match($s, '[0-9a-f]{32}'); if ($m.Success) { $m.Value } else { '' } }
+function Note-Digest([string]$name, [string]$got) { $h = Hex32 $got; if (-not $h) { return }; if (-not (Test-Path 'logs\markers')) { New-Item -ItemType Directory -Path 'logs\markers' | Out-Null }; Set-Content -Path ('logs\markers\' + $name + '.md5') -Value $h }
+function Want-Digest([string]$name) { if ($ExpectMd5) { return $ExpectMd5.Trim() }; $f = 'logs\markers\' + $name + '.md5'; if (Test-Path $f) { return ((Get-Content $f -First 1).Trim()) }; return '' }
+function Check-Digest([string]$name, [string]$got, [int]$code, [string]$msg) { $want = Want-Digest $name; if (-not $want) { L ($msg + ': no recorded digest to compare against'); return }; $h = Hex32 $got; if ($h -ne $want) { L ('FAIL: ' + $msg + ' (written ' + $want + ', now ' + $h + ')'); exit $code }; L ($msg + ': digest matches the recorded ' + $want.Substring(0, 8)) }
 # The boot guard holds the PMIC restart reason at bootloader from early boot until its health decision at 180 s, and ABL
 # boots the installed OS after a reset only when that reason says nothing else: a restart that begins inside the window parks
 # the tablet in ABL fastboot and the selector never runs, so a pending one-shot flag is never consumed. Ask the guard first.
@@ -66,8 +72,8 @@ Resolve-Addr   # which address to use before anything is asked of the board
 if ($Direction -eq 'android') {
   if (-not (MacUp 240)) { L 'FAIL: no macOS shell to ask'; exit 1 }
   L ('from macOS boottime: ' + (Board 'sysctl -n kern.boottime'))
-  if ($ReadMarker) { $got = MacMd5 $ReadMarker; L ('read back ' + $ReadMarker + ': ' + $got); if ($ExpectMd5 -and $got -notmatch [regex]::Escape($ExpectMd5)) { L 'FAIL: macOS marker changed'; exit 2 } }
-  if ($WriteMarker) { L ('marker written: ' + (Board ('printf "PIANO-' + $Tag + '-' + $WriteMarker + ' " > /Users/piano/Desktop/' + $WriteMarker + '.txt; date -u +"%Y-%m-%d_%H:%M:%S" >> /Users/piano/Desktop/' + $WriteMarker + '.txt; sync; md5 -q /Users/piano/Desktop/' + $WriteMarker + '.txt'))) }
+  if ($ReadMarker) { $got = MacMd5 $ReadMarker; L ('read back ' + $ReadMarker + ': ' + $got); Check-Digest $ReadMarker $got 2 'macOS marker changed' }
+  if ($WriteMarker) { $wrote = Board ('printf "PIANO-' + $Tag + '-' + $WriteMarker + ' " > /Users/piano/Desktop/' + $WriteMarker + '.txt; date -u +"%Y-%m-%d_%H:%M:%S" >> /Users/piano/Desktop/' + $WriteMarker + '.txt; sync; md5 -q /Users/piano/Desktop/' + $WriteMarker + '.txt'); Note-Digest $WriteMarker $wrote; L ('marker written: ' + $wrote) }
   L 'staging bootflag.sh on the unit'
   & scp -P 2222 -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR tooling\switch\bootflag.sh ("root@" + $Board + ":/Users/Shared/bootflag.sh") 2>&1 | Out-Null
   L ('flag before: ' + (Board 'PIANO_BOOTFLAG_BACKEND=sysctl sh /Users/Shared/bootflag.sh show 2>&1'))
@@ -101,22 +107,22 @@ if ($Direction -eq 'android') {
     exit 3
   }
   Start-Sleep 15
-  if ($AndReadMarker) { $got = AndMd5 $AndReadMarker; L ('read back ' + $AndReadMarker + ' on HyperOS: ' + $got); if ($ExpectMd5 -and $got -notmatch [regex]::Escape($ExpectMd5)) { L 'FAIL: the HyperOS marker changed'; exit 6 } }
+  if ($AndReadMarker) { $got = AndMd5 $AndReadMarker; L ('read back ' + $AndReadMarker + ' on HyperOS: ' + $got); Check-Digest $AndReadMarker $got 6 'the HyperOS marker changed' }
   L ('boot_completed=' + (Ash 'getprop sys.boot_completed'))
   L ('prop ro.build.version.incremental = ' + (Ash 'getprop ro.build.version.incremental'))
   L ('prop ro.boot.slot_suffix = ' + (Ash 'getprop ro.boot.slot_suffix'))
 } else {
   if (-not (AdbUp 240)) { L 'FAIL: no adb to ask HyperOS'; exit 1 }
   L ('from HyperOS: ' + (Ash 'getprop ro.build.version.incremental'))
-  if ($ReadMarker) { $got = AndMd5 $ReadMarker; L ('read back ' + $ReadMarker + ': ' + $got); if ($ExpectMd5 -and $got -notmatch [regex]::Escape($ExpectMd5)) { L 'FAIL: HyperOS marker changed'; exit 2 } }
+  if ($ReadMarker) { $got = AndMd5 $ReadMarker; L ('read back ' + $ReadMarker + ': ' + $got); Check-Digest $ReadMarker $got 2 'HyperOS marker changed' }
   $stamp = Get-Date -Format 'yyyy-MM-dd_HH:mm:ss'
-  if ($WriteMarker) { Ash ('printf "PIANO-' + $Tag + '-' + $WriteMarker + ' ' + $stamp + '\n" > /data/local/tmp/' + $WriteMarker + '.txt'); L ('marker written: ' + (AndMd5 $WriteMarker)) }
+  if ($WriteMarker) { Ash ('printf "PIANO-' + $Tag + '-' + $WriteMarker + ' ' + $stamp + '\n" > /data/local/tmp/' + $WriteMarker + '.txt'); $wrote = AndMd5 $WriteMarker; Note-Digest $WriteMarker $wrote; L ('marker written: ' + $wrote) }
   L 'rebooting HyperOS; the one-shot is spent, the selector defaults to macOS'
   Ash 'reboot' | Out-Null
   if (-not (MacUp $WaitMacos)) { L 'FAIL: macOS did not come back'; exit 4 }
   L ('macOS back at: ' + (Board 'sysctl -n kern.boottime'))
   L ('flag now: ' + (Board 'sysctl -n machdep.piano_bootflag 2>&1'))
-  if ($MacReadMarker) { $got = MacMd5 $MacReadMarker; L ('read back ' + $MacReadMarker + ' on macOS: ' + $got); if ($ExpectMd5 -and $got -notmatch [regex]::Escape($ExpectMd5)) { L 'FAIL: the macOS marker changed across the switch'; exit 7 } }
+  if ($MacReadMarker) { $got = MacMd5 $MacReadMarker; L ('read back ' + $MacReadMarker + ' on macOS: ' + $got); Check-Digest $MacReadMarker $got 7 'the macOS marker changed across the switch' }
 }
 if ($Direction -eq 'android' -and $WriteMarker) { L ('markers on HyperOS: ' + ((Ash ('ls /data/local/tmp | grep ' + $Tag)) -replace '\s+',' ')) }
 L 'done'

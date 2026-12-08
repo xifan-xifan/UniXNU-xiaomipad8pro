@@ -85,7 +85,7 @@ if ($Legs -in @('all','switches')) {
   # macOS through HyperOS, read the same file. It makes no sound, so the quiet hours do not hold it.
   $dvt = $Prefix + 'dv1'
   $dvargv = @('-Direction', 'android', '-Tag', $dvt, '-WriteMarker', ($Prefix + '-dv1-android'))
-  $dvmarv = @('-Direction', 'macos', '-Tag', $dvt, '-ReadMarker', ($Prefix + '-dv1-android'))
+  $dvmarv = @('-Direction', 'macos', '-Tag', $dvt, '-WriteMarker', ($Prefix + '-dv2-macos'), '-MacReadMarker', ($Prefix + '-dv1-android'))
   if ($Board) { $dvargv += @('-Board', $Board); $dvmarv += @('-Board', $Board) }
   L 'dv1 -> android start (the tablet menu, not the PC)'
   $rc = OneLeg (Join-Path $D "tooling\native\device-switch-round.ps1") $dvargv
