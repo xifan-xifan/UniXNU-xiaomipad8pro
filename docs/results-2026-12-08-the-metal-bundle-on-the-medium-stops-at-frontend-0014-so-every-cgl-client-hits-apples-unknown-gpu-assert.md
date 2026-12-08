@@ -37,14 +37,30 @@ This is the whole explanation for `docs/results-2026-12-08-safari-aborts-in-the-
 WebKit's ordinary screen-property collection creates a GL device in every new web process, and on this bundle that device init
 cannot pass the gate.
 
-## Moving the bundle is blocked on inputs, not on the patch
+## What a rebuild needs, measured on the host rather than assumed
 
-`tooling/k273/recipes/metal-bundle-update.sh` (rebuild, extend the trust cache, then `tooling/native/metal-bundle-swap.ps1`) is
-the documented path, but `tooling/metal/build-turnip-a830.sh --check-inputs` on the mac-lan host refuses every pin with the
-trees that are present (bridge `83c29eaf...` vs the pinned `81d46fae...` at `/Users/zhangqi/Codex/k27-tree/out/metal/bridge/
-libnative_metal_bridge.a`, Mesa `9af87599...` vs `72651a5e...`, and no Rust toolchain on that host), so the bundle cannot be
-rebuilt until the pinned inputs are put back per
-`docs/results-2026-11-27-metal-bridge-inputs-pinned-to-one-line.md` and `tooling/metal/build-metal-bridge-macos-host.py`.
+`tooling/metal/build-turnip-a830.sh --check-inputs` plus `build-kernel.py --hash-tree` on the mac-lan host, 2026-12-08:
+
+- Bridge: every copy on the host (the one under `k27-tree/out/metal/bridge/`, its `target/` copy, and the two under
+  `dp2-main`) is `83c29eaf...`, which is the locally built staticlib; the script's pin is the historical `81d46fae...`.
+  The override the flow expects is `PIANO_METAL_BRIDGE_SHA256`, with `check-bundle-paths.py` as the gate that refuses a
+  build which leaks host paths. The Rust toolchain the bridge wants is present
+  (`/Users/zhangqi/rust-nightly/bin/cargo`, the path `tooling/metal/build-metal-bridge-macos-host.py` defaults to); a
+  non-login ssh just does not have it on `PATH`.
+- Mesa: the default `TURNIP_MESA_DIR` (`UniXNU-turnip/.cache/mesa-work`) hashes `9af87599...` against the pin
+  `72651a5e...`. `out/turnip-inputs/mesa-cecc0e9.tar.gz` is a partial tree - the darwin patches report
+  `No file to patch` for `src/freedreno/vulkan/tu_knl_darwin.cc` against it - so it hashes `8a6a494a...` clean and
+  `d913035b...` with this series forced onto it, and neither can be the pin. The pin is the full Mesa at base
+  `3effa3d53bbee7898091761fc21714a50dc5f467` with MR !31388 head `a60a98b0438f8c27a269c50705d1ab3d8ecacae2`
+  (`tooling/metal/UPSTREAM:66-71`).
+- Frontend: `UniXNU-turnip/drivers/AdrenoMetal` hashes `1c25c426...` against the pin `8a4ba451...`; that tree is
+  `UniXNU/AdrenoMetal` (NativeMetal `fb063de` in the VM's recipe, `tooling/metal/UPSTREAM:105`).
+
+So this is a fetch-to-the-pin job, not a patch job: Mesa at the revision above, `AdrenoMetal` at the pinned tree, then
+`tooling/k273/recipes/metal-bundle-update.sh` (rebuild the bundle, put its CDHashes in front of the installed trust
+cache, ship it with `tooling/native/metal-bundle-swap.ps1`, which keeps `NativeAdrenoMetal.bundle.prev` as the way back),
+and the host gate `tooling/metal/turnip-a830/test-family-host.sh` - its `as-gld` run is precisely the case the installed
+bundle fails.
 
 ## The cheap A/B that is not applied
 
