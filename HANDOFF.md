@@ -1,3 +1,21 @@
+## 2026-12-08 08:4x acm_fastsim is on the installed line (isFastSim=YES); the join now dies at level 4 for want of a 64 MiB contiguous window
+
+- On the tablet: `ul171-nowifidelay.img` (`3d10f975980eaeb9dfc9065bc9504753d2f38ac26ce831ee080082c16430076b`), built on the Mac, written
+  through `tooling/native/esp-write-round.ps1 -ViaFastboot` at 08:28 in one unattended round. `acm_fastsim=1` is on DarwinBoot's line
+  (744 bytes) and the kernel says `ACMTRM: isFastSimTarget: isFastSim = YES`; the payload is unchanged (kernel.macho `717cac1b`).
+  Full write-up: `docs/results-2026-12-08-acm-fastsim-is-on-the-installed-line-and-the-64-mib-window-is-what-kills-the-join.md`.
+- Wi-Fi is the wall now, and it is not the delay: `PianoWifi: dma: no 64 MiB contiguous below 2^36` at level 4 with `piano-wifi-delay=90`
+  (ul170) and without it (ul171). Six ladder restarts, all ending at level 4, `en0` never associates, `tx_stats` all zero. The fix is a
+  halving retry ladder in `dmaWindow()` (`package/PianoWifi/PianoWifi.cpp:1651`), which needs a rebuilt kernel collection on the Mac.
+- The cursor plane is cleared of the lag: 56.27 Hz (on) against 58.67 Hz (off) on the same boot, same probe. The 58 Hz ceiling stays where
+  the 2026-12-02 file put it, and the console's `refusals=` field (truncated by the line limit) is the next read on the 655 copies.
+- Tooling gaps this round hit: the board's USB address changes every boot, so a pinned `-Board` fails phase 4 while Wi-Fi is down
+  (`find-tablet.py` only answers when the round's own capture is not holding COM6); and `daily-checks.ps1:204` was prose without a `#`
+  (fixed in `8b322430`). Windows can no longer build ESPs (no mtools, no WSL): build with `ssh mac-lan`, `scp` the img back, flash here.
+- Owed, unchanged: the acceptance rows behind a session (`device-switch-round.ps1` both directions, the glass/controls/fullscreen family,
+  `hard reset during a live write`, `daily instruments`), a graded authorization prompt now that ACM is in software mode, and the touch axis
+  verdict (the newest `logs/touch-axis-*.json` is still "inconclusive"). `slot-retry-count:a` is down to 3; the round repairs it itself at 0.
+
 ## 2026-12-08 06:3x the network is ours: airportd disabled, en0 active, https answered
 
 - First association this unit has had: `ul169b-wifidelay.img` at the 06:13:40 boot, `en0 inet 192.168.31.98`
