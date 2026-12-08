@@ -35,6 +35,9 @@ function Board($c) { (((& ssh -n -p $SshPort -i $KEY -o StrictHostKeyChecking=no
 # arrives as a syntax error (it did, on the first run of this round). Keep the remote side quote-free and filter here.
 function Counters { Board 'sysctl -n machdep.piano_dpu_direct_scanout 2>&1' }
 function Terms([string]$text) { ((($text -split ' ') | Where-Object { $_ -match '^(hits|fallbacks|cursor|quiet-|layout-miss|layout-last)' }) -join ' ') }
+# The snapshot carries the route proof's own verdict, so the round records the reason and not only the counters: it says
+# proved, or names the term with the want/got pair behind it. Grep stays quote-free because PowerShell 5.1 drops quotes.
+function RouteLine { Board 'sysctl -n machdep.piano_dpu_snapshot 2>&1 | grep cursor.route' }
 function FlipLine { $t = Board 'log show --last 4m --style compact 2>/dev/null | grep flip | grep mode: | tail -1'
                     $i = $t.IndexOf('flip mode: '); if ($i -ge 0) { $t.Substring($i + 11) } else { $t } }
 function Pick([string]$text, [string]$name) { $m = [regex]::Match($text, [regex]::Escape($name) + '=([0-9]+)'); if ($m.Success) { [int64]$m.Groups[1].Value } else { -1 } }
@@ -50,6 +53,7 @@ if (-not $script:Addr) {
 L ('board: ' + $script:Addr + ', ' + $Moves + ' pointer round trips of ' + $Steps + ' steps on ' + $Port)
 $before = Counters
 $flipBefore = FlipLine
+L ('route before: ' + (RouteLine))
 L ('before: ' + (Terms $before))
 L ('flip before: ' + $flipBefore)
 New-Item -ItemType File -Force -Path $pause | Out-Null
@@ -67,6 +71,7 @@ try {
 }
 $after = Counters
 $flipAfter = FlipLine
+L ('route after: ' + (RouteLine))
 L ('after: ' + (Terms $after))
 L ('flip after: ' + $flipAfter)
 $planeBefore = Pick $flipBefore 'plane_moves'; $planeAfter = Pick $flipAfter 'plane_moves'
