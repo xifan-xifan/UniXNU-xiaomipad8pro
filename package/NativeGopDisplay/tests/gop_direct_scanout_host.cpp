@@ -419,6 +419,17 @@ static void leaseHandoffFallback()
   assert(uncertain.refusal == Reason::none && uncertain.needsShadow() && direct == 1);
   const auto shown = leasedHandoff(1, 1, layer, [] { return true; }, [] { return kPianoDpuFlipShown; });
   assert(shown.result == kPianoDpuFlipShown && shown.needsShadow());
+  // A pointer whose glyph is latched on the DPU's cursor stage is not pixels inside the desktop's surface, so slot 1 staying
+  // active through a slot 0 swap is the desktop's ordinary state: on ul175 refusing it was 619 of 639 refusals, each one costing
+  // a whole-panel copy at mean-us=20577 against an 8.3 ms budget at 120 Hz.
+  assert(compositorHandoff(true, 3, 1, layer) == Reason::cursor);            // nobody said the glyph is latched: as before
+  assert(compositorHandoff(true, 3, 1, layer, true) == Reason::none);        // latched and untouched by this job
+  assert(compositorHandoff(true, 3, 3, layer, true) == Reason::cursor);      // this job moves the pointer
+  assert(compositorHandoff(true, 1, 1, layer, true) == Reason::none);        // no cursor layer at all
+  const auto quiet = leasedHandoff(3, 1, layer, [] { return true; }, [] { return kPianoDpuFlipShown; }, true);
+  assert(quiet.refusal == Reason::none && quiet.result == kPianoDpuFlipShown && direct == 1);
+  const auto moved = leasedHandoff(3, 3, layer, [] { return true; }, present, true);
+  assert(moved.refusal == Reason::cursor && !moved.needsShadow() && direct == 1);
 }
 
 static void resetDuringShadowCopy()

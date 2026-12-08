@@ -226,9 +226,16 @@ constexpr Transition transition(const Plan &shown, const Plan &next)
 }
 
 // The live compositor can reconstruct only slot 0 and a cursor. A new
-// fullscreen surface in any other slot is not a base-plane handoff.
-constexpr bool singleBaseSwap(uint32_t active, uint32_t changed)
+// fullscreen surface in any other slot is not a base-plane handoff. The
+// cursor argument covers the desktop's normal state: slot 1 may stay active
+// through a slot 0 swap (the glyph is this driver's own stage, not pixels
+// inside the surface) only when it is asked for explicitly and this swap
+// leaves it alone - a change in bit 1 is the pointer moving, and that job
+// belongs to the composed path, which latches the glyph and the frame under
+// one CTL transaction.
+constexpr bool singleBaseSwap(uint32_t active, uint32_t changed, bool cursorQuiet = false)
 {
+  if (cursorQuiet && active == 3) return (changed & 1u) && !(changed & 2u) && !(changed >> 4);
   return active == 1 && (changed & 1u) && !(changed >> 4);
 }
 

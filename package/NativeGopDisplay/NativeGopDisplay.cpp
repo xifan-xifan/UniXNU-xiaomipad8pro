@@ -765,6 +765,7 @@ private:
     bool runCursorJob(const Job &, IOSurface *, IOSurface *, const gopcompose::Overlay &, const Rect &, bool, bool &);
     bool findFlipService();
     bool fDirectEnabled = false;
+    bool fDirectCursor = true;   // piano-dpu-direct-cursor=0 puts a live pointer's layer back to a copy of the whole panel
     bool fScalerEnabled = false, fScalerGeometryLogged = false; // work loop
     bool fScalerRefusalLogged = false, fScaledPixels = false;  // worker, capture reads pixels flag atomically
     bool fScaleWatching = false, fScaleOfflineAnnounced = false;  // work loop
@@ -1662,6 +1663,9 @@ bool NativeGopDisplay::startOnce(IOService *provider)
     PE_parse_boot_argn("native-gop-display-flip", &flip, sizeof(flip));
     unsigned directScanout = kPianoDpuDirectDefault, dpStream = 0;
     PE_parse_boot_argn("piano-dpu-direct-scanout", &directScanout, sizeof(directScanout));
+    unsigned directCursor = 1;
+    PE_parse_boot_argn("piano-dpu-direct-cursor", &directCursor, sizeof(directCursor));
+    fDirectCursor = directCursor != 0;
     PE_parse_boot_argn("piano-dp-stream", &dpStream, sizeof(dpStream));
     fDirectEnabled = flip && !fExternal && pianoDpuDirectEnabled(directScanout, fDpuSwaps, !fBuiltin && dynamicRefresh == 1, dpStream);
     fPairRequested = gopmodes::wantsPair(dynamicRefresh, NATIVE_GOP_IOMFB_ABI, fExternal, fDpuModeHz, fBuiltin, fDirectEnabled);
@@ -4624,8 +4628,17 @@ bool NativeGopDisplay::runDirectJob(const Job &job, bool retired, bool covered, 
 
     if (job.serial != fDirectLastAttempt) {
         fDirectLastAttempt = job.serial;
-        Reason refusal = unsupported ? Reason::slotMove : job.scanoutActive & 2u ? Reason::cursor : Reason::roles;
-        if (!fScaledPixels && base && job.scanoutActive == 1 && (job.scanoutChanged & 1u) && job.scanoutFullscreen) {
+        // A pointer whose glyph is latched on the DPU's cursor stage, unmoved and undrawn by this job, is not a reason to copy the
+        // panel: the flip names only the base bits, so the glyph stays put. This is the desktop's ordinary state, so refusing it
+        // costs a whole-panel copy on every frame - ul175 counted cursor=619 of 639 refusals with the copy at mean-us=20577 against
+        // an 8.3 ms budget at 120 Hz. The position is compared with where the glyph was last put down (fCursorX/Y), because a move
+        // has to reach the cursor stage and only the composed path writes it.
+        const bool cursorQuiet = fDirectCursor && cursor && fCursorPlaneShown && !job.overlayChanged &&
+                                 !(job.scanoutChanged & 2u) && job.x1 == fCursorX && job.y1 == fCursorY;
+        Reason refusal = unsupported ? Reason::slotMove
+                         : (job.scanoutActive & 2u) && !cursorQuiet ? Reason::cursor : Reason::roles;
+        const bool baseSwap = job.scanoutActive == 1 || (cursorQuiet && job.scanoutActive == 3);
+        if (!fScaledPixels && base && baseSwap && (job.scanoutChanged & 1u) && job.scanoutFullscreen) {
             Layer layer;
             Surface &s = layer.surface;
             const auto width = ioSurfaceWidth(base), height = ioSurfaceHeight(base);
@@ -4690,7 +4703,7 @@ bool NativeGopDisplay::runDirectJob(const Job &job, bool retired, bool covered, 
                     }, [&] {
                         __atomic_store_n(&fDirectMayFetch, true, __ATOMIC_RELEASE);
                         return callDirect(request);
-                    });
+                    }, cursorQuiet);
                 refusal = outcome.refusal;
                 const auto result = outcome.result;
                 if (request.lease) {

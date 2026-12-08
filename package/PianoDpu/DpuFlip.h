@@ -1507,13 +1507,18 @@ class Flipper {
     if (quarantined()) return r.result = kPianoDpuFlipIndeterminate;
     if (needsNativeCopy()) return r.result = kPianoDpuFlipPaused;
     if (!cfg.directScanout) return r.result = kPianoDpuFlipOff;
-    if (!clearCursor()) return r.result = kPianoDpuFlipIndeterminate;
+    // The glyph only has to come down with the surface when no cursor layer is up. With one up, what is latched on the cursor
+    // stage belongs there, and erasing it to flip the base is what makes the pointer disappear for a frame.
+    if (!(request.activeSlots & 2u) && !clearCursor()) return r.result = kPianoDpuFlipIndeterminate;
     if (!r.surface) return retireDirect(r);
     if (directUncertain) return r.result = kPianoDpuFlipIndeterminate;
     if (state != State::ready || !smmuOn || directFailed)
       return r.result = kPianoDpuFlipOff;
     if (!request.lease || !hw.surfaceDirectProducer(request)) return r.result = kPianoDpuFlipFence;
-    if (!overlay::singleBaseSwap(request.activeSlots, request.changedSlots)) return r.result = kPianoDpuFlipPlan;
+    // Quiet here is this driver's own state, not the caller's word: the glyph has to be latched on the cursor stage for a base
+    // swap to be allowed with slot 1 active, and a cursor layer with nothing staged and nothing visible has nothing to keep.
+    const bool cursorQuiet = (request.activeSlots & 2u) && cursorShown.visible() && !cursorStaged;
+    if (!overlay::singleBaseSwap(request.activeSlots, request.changedSlots, cursorQuiet)) return r.result = kPianoDpuFlipPlan;
     const Need need = checkSurface(r, kPianoDpuDirectVersion);
     if (need.result != kPianoDpuFlipShown) return r.result = need.result;
     if (r.width != kPanelWidth || r.height != kPanelHeight) return r.result = kPianoDpuFlipSize;

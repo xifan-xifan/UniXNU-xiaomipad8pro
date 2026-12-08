@@ -157,11 +157,30 @@ static void scaledBase()
   assert(scaledStride({2700, 1800}) == 12800 && scaledStride({3600, 2400}) == 14464);
 }
 
+// Which swaps are a base-plane handoff. The cursor argument is the desktop's ordinary state: slot 1 holds the pointer, which this
+// driver latches in its own stage, so it can stay active through a slot 0 swap - but only when the swap leaves it alone and the
+// caller says the glyph really is latched (DpuFlip.h's cursorShown), which is why it is an argument and not an inference.
+static void baseSwapRule()
+{
+  assert(singleBaseSwap(1, 1));                       // the plain desktop frame swap
+  assert(!singleBaseSwap(3, 1));                      // slot 1 active, nobody asked for the cursor case
+  assert(!singleBaseSwap(3, 1, false));
+  assert(singleBaseSwap(3, 1, true));                 // the pointer stays put: still a base-plane handoff
+  assert(!singleBaseSwap(3, 3, true));                // the pointer moved: the composed path latches glyph and frame together
+  assert(!singleBaseSwap(3, 0, true));                // nothing swapped in
+  assert(!singleBaseSwap(2, 2, true));                // only the pointer's slot moved
+  assert(!singleBaseSwap(0, 1, true));                // slot 0 is not active
+  assert(!singleBaseSwap(7, 1, true));                // a third layer joined
+  assert(!singleBaseSwap(3, 1u << 4, true));          // a slot the compositor cannot reconstruct
+  std::puts("DPU overlay plan: the base-swap rule with the cursor stage left alone");
+}
+
 int main()
 {
   registers();
   allHorizontalIntervals();
   invalidGeometry();
   scaledBase();
+  baseSwapRule();
   std::puts("DPU overlay plan OK");
 }

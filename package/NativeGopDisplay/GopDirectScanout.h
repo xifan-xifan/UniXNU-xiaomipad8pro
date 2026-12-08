@@ -200,12 +200,19 @@ bool settleShadow(Compose compose, Restore restore, Commit commit)
 
 // The live single-layer compositor can prove this handoff independently of
 // the CA detach contract. DPU proves backing and cache visibility after wiring.
-constexpr Reason compositorHandoff(bool enabled, uint32_t active, uint32_t changed, const Layer &base)
+// Slot 1 is the pointer, and the DPU owns it: the glyph is latched in its own stage (package/PianoDpu/DpuFlip.h's cursorShown),
+// not inside the desktop's surface. A base-plane handoff is therefore still a base-plane handoff with a pointer on the panel, as
+// long as this job does not move or redraw it - the flip's flush names only the base bits, so the glyph stays where it is. The
+// pointer's own update stays with the composed path, which does not copy the frame either (DpuFlip.h: a cursor update on the
+// window already shown is a present() with no frame). cursorQuiet is the caller saying "nothing about the pointer changed", since
+// only the display worker knows the glyph is really latched on the hardware stage; false is every answer this function gave
+// before 2026-12-08.
+constexpr Reason compositorHandoff(bool enabled, uint32_t active, uint32_t changed, const Layer &base, bool cursorQuiet = false)
 {
   if (!enabled) return Reason::disabled;
   if ((active & ~3u) || (active && !(active & 1u))) return Reason::slotMove;
-  if (active & 2u) return Reason::cursor;
-  if (!dpu::singleBaseSwap(active, changed)) return Reason::roles;
+  if ((active & 2u) && (!cursorQuiet || (changed & 2u))) return Reason::cursor;
+  if (!dpu::singleBaseSwap(active, changed, cursorQuiet)) return Reason::roles;
   return validatePixels(base, true);
 }
 
@@ -216,10 +223,11 @@ struct LeaseOutcome {
 };
 
 template <class Acquire, class Present>
-LeaseOutcome leasedHandoff(uint32_t active, uint32_t changed, const Layer &layer, Acquire acquire, Present present)
+LeaseOutcome leasedHandoff(uint32_t active, uint32_t changed, const Layer &layer, Acquire acquire, Present present,
+                          bool cursorQuiet = false)
 {
   if (!acquire()) return {Reason::lease};
-  const auto reason = compositorHandoff(true, active, changed, layer);
+  const auto reason = compositorHandoff(true, active, changed, layer, cursorQuiet);
   if (reason != Reason::none) return {reason};
   return {reason, present()};
 }
