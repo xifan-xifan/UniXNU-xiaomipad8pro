@@ -55,9 +55,15 @@ constexpr uint32_t kT0sz = 32;                                   // 32-bit IOVA:
 constexpr uint32_t kTcrS1 = kT0sz | 1u << 23;                    // non-cacheable non-shareable walks, 4 KiB, no TTBR1
 constexpr uint32_t tcrS2(unsigned ps) { return kT0sz | 1u << 6 /* SL0: level 1 */ | uint32_t(ps) << 16; }
 constexpr uint32_t tcr2S1(unsigned pasize) { return uint32_t(pasize) | 7u << 15; }
+// What tcr2S1 owns: PASize 2:0 and SEP 17:15. The SM8750's apps SMMU holds bits 5:6 of a stage-1 TCR2 whatever it is
+// written: ul179's route pairs on the tablet said want 00038001 got 00038061 against the boot loader's 00000060, and the
+// bank translates exactly as built with those bits set (identity, both windows, fsr clear for the whole boot). Comparing
+// the whole word refused the DMA4 cursor plane from the first cursor request onwards, which is what kept every pointer
+// move on the software path. Retain what the bank keeps for us, like the ASID in TTBR0 and MAIR1 above.
 // tcr2S1 leaves AS clear. The upper byte of the retained TTBR ASID is
 // ignored on lookup and reserved in a TLBIVAL operand.
 constexpr uint8_t installedAsid(uint32_t ttbr0hi) { return uint8_t(ttbr0hi >> 16); }
+constexpr uint32_t kTcr2Owned = 0x00038007u;                         // PASize and SEP: the bits of a stage-1 TCR2 we set
 constexpr uint32_t kMair0Nc = 0x44;                              // attribute 0: Normal, inner and outer non-cacheable
 
 // ------------------------------------------------------------------------------------------------------- the descriptors
@@ -270,7 +276,7 @@ inline BankRegs wantRegs(const BankPlan &p, const BankRegs &found, uint64_t tabl
   w.ttbr0hi = uint32_t(tablePa >> 32) | (p.stage == Stage::s1 ? found.ttbr0hi & 0xffff0000u : 0);   // stage 1 keeps its ASID
   if (p.stage == Stage::s1) {
     w.tcr = kTcrS1;
-    w.tcr2 = tcr2S1(p.pasize);
+    w.tcr2 = tcr2S1(p.pasize) | (found.tcr2 & ~kTcr2Owned);
     w.mair0 = kMair0Nc;   // attributes 1-3 (unused by our descriptors) and MAIR1 as found: not written
   } else {
     w.tcr = tcrS2(p.pasize);
@@ -375,8 +381,9 @@ EnableResult enableBank(const BankPlan &p, const BankRegs &found, uint64_t table
     io.wr(cb + kMair0, want.mair0);
   }
   io.wr(cb + kTcr, want.tcr);
-  if (io.rd(cb + kTtbr0Lo) != want.ttbr0lo || io.rd(cb + kTtbr0Hi) != want.ttbr0hi || io.rd(cb + kTcr) != want.tcr)
-    return fail("the bank ignores our writes (TTBR0/TCR readback)");
+  if (io.rd(cb + kTtbr0Lo) != want.ttbr0lo || io.rd(cb + kTtbr0Hi) != want.ttbr0hi || io.rd(cb + kTcr) != want.tcr ||
+      (p.stage == Stage::s1 && (io.rd(cb + kTcr2) & kTcr2Owned) != (want.tcr2 & kTcr2Owned)))
+    return fail("the bank ignores our writes (TTBR0/TCR/TCR2 readback)");
   clearFault(io, cb);
   if (!tlbSync(io, cb)) return fail("TLB sync timeout");
   io.wr(cb + kSctlr, want.sctlr);

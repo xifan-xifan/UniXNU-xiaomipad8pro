@@ -1219,7 +1219,7 @@ class Flipper {
     if (!(got[0] & smmu::kSctlrM)) q.term = 0;
     else if (got[1] != want[1] || got[2] != want[2]) q.term = 1;
     else if (got[3] != want[3]) q.term = 3;
-    else if (plan.stage == smmu::Stage::s1 && got[4] != want[4]) q.term = 4;
+    else if (plan.stage == smmu::Stage::s1 && (got[4] & smmu::kTcr2Owned) != (want[4] & smmu::kTcr2Owned)) q.term = 4;
     else if (plan.stage == smmu::Stage::s1 && got[5] != want[5]) q.term = 5;
     else if (got[6] != want[6]) q.term = 6;
     else if (!smrCovers(got[7], kStreamDpu)) q.term = 7;

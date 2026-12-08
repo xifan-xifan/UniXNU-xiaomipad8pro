@@ -1,3 +1,25 @@
+## 2026-12-08 13:5x the cursor route's term is TCR2 bits the SMMU holds for itself; ul180 carries the fix
+
+- On the tablet: `out/persistent/ul179-routeproof.img` (`5ebc310d100053ded54372106415548a3f2ea97b8c9dcb2f9e68d100d03f0c9e`),
+  booted 13:49:32 with `live args: MATCH`, board `169.254.186.221`. It is the image that pairs each register the cursor route
+  proof reads with the value the bank was set to, and it settled the question in one round:
+  `cursor route: want ... 00038001 ... (refused at tcr2)` against `got ... 00038061 ...`. Seven of eight pairs agree.
+- Why: `enableBank` writes `tcr2S1(pasize)` and the apps SMMU reads back with the boot loader's bits 5:6 kept (found
+  `00000060`), and it never read TCR2 back. The route proof compared the whole word, so `cursorRoute()` has refused the DMA4
+  cursor plane on every request since the plane existed: `plane_swaps=0`, 674 refusals all named `route-smmu`. WindowServer
+  composes the pointer instead, which is the 842 `quiet-glyph-off-stage` fallbacks and the ~20.6 ms whole-panel copy per move.
+  Write-up with the three console moments: docs/results-2026-12-08-the-cursor-route-refused-a-branch-of-tcr2-the-smmu-holds-for-itself.md.
+- Fixed (host green, **not yet on the panel**): `wantRegs` retains `found.tcr2 & ~kTcr2Owned` (`kTcr2Owned = 0x00038007`),
+  `enableBank` reads TCR2 back over the owned bits, `smmuProof` compares the same bits. `tooling/k27/build-native-piano-dpu.sh`
+  is green, including the new retention case and a proof test that a held unowned bit no longer refuses the plane.
+- In flight: ul180 (`--name ul180-tcr2held`, base `ul179-routeproof.json`) - `out/build-ul180-kc.log` then
+  `out/build-ul180-esp.log`, and `logs/_wait_ul180.ps1` pulls `out\persistent\ul180-tcr2held.img` + writes
+  `logs/ul180-pulled.txt` when the ESP build exits 0.
+- Next after the write: `cursor route ... (proved)` in `machdep.piano_dpu_snapshot`, then
+  `tooling/native/cursor-plane-round.ps1 -Tag ul180cp1 -Moves 4` for `plane_moves` growth, then the full set
+  (`overnight-suite.ps1 -Legs switches|colds|hard`, `daily-checks.ps1 -Controls -Backdrop`,
+  `element-fullscreen-round.ps1 -FlipAB`, `set-carriers.ps1`) through `acceptance-summary.ps1`.
+
 ## 2026-12-08 10:2x Wi-Fi is on the air: ul175 joins, gets 192.168.31.98, and carries https on en0
 
 - On the tablet: `ul175-dma64.img` (`707dc8edd1c9f470613df477c4a0cc1e7bb498a665d38dd12451001ea4b5bc8e`), the same collection and

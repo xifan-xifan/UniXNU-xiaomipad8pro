@@ -784,6 +784,11 @@ static void testPlan()
     const sm::BankRegs w = sm::wantRegs(p, found, 0x8c1000000ull);
     CHECK(w.ttbr0lo == 0xc1000000u && w.ttbr0hi == 0x00030008u && w.tcr == 0x00800020u && w.tcr2 == 0x00038005u && w.mair0 == 0x44);
     CHECK(w.sctlr == 0x61);   // 0xe0 without CFCFG, with M, CFRE, CFIE: sheng's 0x61
+    // The SM8750's apps SMMU holds bits 5:6 of a stage-1 TCR2 whatever is written (ul179: want 00038001 got 00038061
+    // against the boot loader's 00000060). Retaining them is what makes the install's write the value that reads back.
+    const sm::BankRegs held{0xe0, 0x60, 0x12345000, 0x00030000, 0x80000000, 0xff44, 0};
+    const sm::BankRegs keep = sm::wantRegs(p, held, 0x8c1000000ull);
+    CHECK(keep.tcr2 == (sm::tcr2S1(p.pasize) | 0x60u) && (keep.tcr2 & sm::kTcr2Owned) == sm::tcr2S1(p.pasize));
   }
   {   // translation on: only with the boot loader's tables verified
     SmmuModel smmu(0x1e5);
@@ -2476,6 +2481,9 @@ static void testCursorSmmuProof()
   r.smmu.regs[cb + sm::kTcr] = tcr;
   r.smmu.regs[cb + sm::kTcr2] = tcr2 ^ 1;
   CHECK(!r.f.cursorRouteProof(p) && p.term == 4);
+  r.smmu.regs[cb + sm::kTcr2] = tcr2;
+  r.smmu.regs[cb + sm::kTcr2] = tcr2 | 0x60;   // bits the bank holds for us are not ours to compare
+  CHECK(r.f.cursorRouteProof(p) && p.term == -1);
   r.smmu.regs[cb + sm::kTcr2] = tcr2;
   r.smmu.regs[cb + sm::kMair0] = mair ^ 0x44;
   CHECK(!r.f.cursorRouteProof(p) && p.term == 5 && p.got[5] == ((mair ^ 0x44) & 0xffu));
