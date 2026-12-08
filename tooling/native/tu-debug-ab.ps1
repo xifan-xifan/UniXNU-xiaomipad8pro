@@ -25,7 +25,10 @@ $FILE = '/private/var/ngpu/debug/tu-debug'
 $log = "logs\$Tag-tu-ab.log"
 function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $log -Value $line; $line }
 function SH([string]$c) { (ssh -i $KEY -p $SshPort -o StrictHostKeyChecking=no -o UserKnownHostsFile=$UKH -o ConnectTimeout=8 "root@$Board" $c 2>&1) }
-function Alive { return [bool](SH 'echo up' | Select-String -Quiet -Pattern 'up') }
+# The shared ask from board-up.ps1: an unanchored search for the word 'up' also matches the echoed source of a failing
+# command, which is the drift tests/test-board-up.ps1 exists to catch.
+. (Join-Path $PSScriptRoot 'board-up.ps1')
+function Alive { return (Test-UpRead (((SH $script:UpMarkerAsk) | Out-String))) }
 # The value to put back belongs to the leg that first read it, not to this leg's own tag, so the pair names the state file
 # explicitly: panel-content writes logs/<Prefix>tufb-tudebug.value, panel-content-back reads it under -StateTag.
 $state = "logs\$(if ($StateTag) { $StateTag } else { $Tag })-tudebug.value"
