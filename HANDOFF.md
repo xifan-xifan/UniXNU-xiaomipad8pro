@@ -1,3 +1,26 @@
+## 2026-12-09 03:4x the pointer's lane: the MCU says open, gpio80 says closed, and a report with no edge waits 500 ms
+
+- Full write-up: `docs/results-2026-12-09-the-cover-mcu-says-open-gpio80-says-closed-and-a-report-without-an-edge-waits-500-ms.md`. Three things
+  it settles: the cover MCU says `attached, link ok, SW_TABLET_MODE 0` (laptop) on a boot where gpio80 says `cover closed at start` and
+  `0 accepted level changes`, so the poll plan has been sitting in `slow` (200 ms) with `idle` (30 ms) never entered; `irq high in 893 of 893
+  polls` says the TLMM is not handed a rising edge per report, which breaks the model behind `waitMs` returning the 500 ms cap in every mode;
+  and that 500 ms cap, not the panel (measured 2026-12-08), is where a pointer report can be made to sit.
+- New, and the biggest daily-performance lead on the board: direct scanout is at `hits=0` because the frames WindowServer submits carry   compression type 2 (`layout-last=&BGA planes=1 tiled=0 tile=0 comp=2`), so every frame is a whole-panel copy. Full write-up:   `docs/results-2026-12-09-direct-scanout-has-no-hits-because-the-frames-are-compressed-and-the-term-is-comp-2.md`. 
+ - Pushed: `db223f48` (the flip mode counts now on `machdep.native_gop_cursor`), `67617089` (the 4 ms wait while reports flow, plus
+  `machdep.piano_keyboard_pointer`: min/median/max of the last 64 MCU report gaps), `94874f6b` (`tooling`: the flip A/B legs read the sysctl
+  and fall back to the clipped note). `keyboard_host` green on the mac (`all passed (20124 I2C waits)`).
+- On the tablet: unchanged `ul189-cursorstats` (ESP `6c956b09`, boot_a `a3dd49b0`). The acceptance suite `ul189acc` is running with
+  `-ColdModes detached,shell,abl -ImageLeaf ul189-cursorstats`: cold1 (detached) exit=0 at 03:22, cold2 (shell) since 03:22:47. A first
+  attempt at 03:10 died in six seconds per cold leg because `Start-Process` did not quote a `-Note` with spaces and the bare words landed on
+  `-Board`; the legs after it were still worth running (`sw1 -> android` exit=0), and no `-Note` with spaces goes through `Start-Process` again.
+- In flight on `mac-lan`: `~/Codex/ul190-build.sh` (head `67617089`) for `ul190-pointercadence`, staged from `ul188-contract120` with
+  `stage-ul189.sh ul190-pointercadence`. Two compile errors of mine on the way (`)))` and `%llu`), fixed in the tree, to be committed once green.
+- The pointer still needs one 20 s drag by a hand: `sysctl machdep.native_gop_cursor` (its counters stay frozen at `moves=1 swaps=173` when
+  nobody touches it, proved 03:02-03:06), plus the new `machdep.piano_keyboard_pointer`. Ask the owner, once, whether the folio is folded
+  behind the pad in daily use - that decides whether "closed" is a wrong reading or a correct one with a laggy consequence.
+- Not the cause and not to re-litigate: the cursor plane, the refresh contract, the backdrop filter, the streaming decode (all closed on
+  2026-12-08). Do not run cold2/cold3 in `door` mode on this self-feeding set.
+
 ## 2026-12-09 00:5x a stalled launchd looked like a dead board; the monitor, the password, and the wallpaper
 
 - Full write-up: `docs/results-2026-12-09-the-kernel-monitor-is-the-channel-that-survives-a-stalled-launchd-and-the-aerials-cost-half-the-frame-rate.md`. Three things it settles: the COM5 kernel monitor answers when the user pipe and the network are both
