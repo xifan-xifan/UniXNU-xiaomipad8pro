@@ -273,9 +273,25 @@ $wf = SshRemote "ifconfig en0 | grep -E 'inet |status'; route -n get default 2>&
 # The panel can be dark with a healthy kernel. A logout writes lastUser=loggedOut into loginwindow plist and the
 #next boot stops short of a desktop: the cold-boot triple on 2026-12-08 passed three boots in exactly that state,
 #with WindowServer up, no console user, no Dock and the scanout still showing the boot framebuffer.
-Start-Sleep -Seconds 5
-$ss = SshRemote "who; pgrep -x Dock | head -1; launchctl print gui/501 2>&1 | head -1" 4 20
-"session: $(if($ss.ok){($ss.text -replace '\s+',' ').Trim()}else{'MISSING - ' + $ss.text.Trim()})"
+# A cold boot reaches ssh well before loginwindow puts a user on the console, and the desktop - not the kernel - is what the
+# daily-use rows are graded on, so the session gets a window of its own instead of one shot five seconds after the network leg.
+# who pads its columns, so a literal "piano console" never matches anything: all three legs of the cold triple on
+# 2026-12-08 were condemned by that check while the board had a desktop (who read "piano" plus twelve spaces plus
+# "console", Dock at pid 1225). Read the fields instead of the joined line, and let the desktop - Dock - say whether
+# the session is really up.
+$ss = $null
+$consoleUser = ''
+$dockPid = ''
+for ($try = 0; $try -lt 10; $try++) {
+  Start-Sleep -Seconds 15
+  $ss = SshRemote "who; pgrep -x Dock | head -1; launchctl print gui/501 2>&1 | head -1" 4 20
+  if (-not $ss.ok) { continue }
+  $ssLines = @(($ss.text -split "`r?`n") | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+  $consoleUser = ($ssLines | Where-Object { $_ -match 'piano\s+console' } | Select-Object -First 1)
+  $dockPid = ($ssLines | Where-Object { $_ -match '^\d+$' } | Select-Object -First 1)
+  if ($consoleUser -and $dockPid) { break }
+}
+"session: $(if(-not $ss.ok){'MISSING - ' + $ss.text.Trim()}elseif($consoleUser){'console user piano, Dock ' + $(if($dockPid){'pid ' + $dockPid}else{'not running'})}else{'no console user; who read: ' + (($ss.text -replace '\s+',' ').Trim())})"
 $rbBoot = [regex]::Match($r.text,'sec = (\d+)').Groups[1].Value
 $reasons = @()
 if(-not $want){ $reasons += 'the written marker md5 was never parsed' }
@@ -283,7 +299,8 @@ elseif($r.text -notmatch [regex]::Escape($want)){ $reasons += "the marker $Marke
 if(-not $rbBoot -or [int64]$rbBoot -le $preEpoch){ $reasons += "kern.boottime $(if($rbBoot){$rbBoot}else{'unreadable'}) is not after the trigger $preEpoch" }
 if(-not $healthy -and -not $inferred){ $reasons += 'no healthy line and no ssh inference' }
 if(-not $ss.ok){ $reasons += "the session leg did not answer over ssh: " + $ss.text.Trim() }
-elseif($ss.text -notmatch 'piano console'){ $reasons += "no Aqua console session this boot (who reads nobody): loginwindow stopped short of the desktop, so the panel keeps the boot framebuffer - check lastUser in /Library/Preferences/com.apple.loginwindow.plist (loggedOut stops the auto-login that the desktop needs)" }
+elseif(-not $consoleUser){ $reasons += "no Aqua console session this boot (who reads no piano on console): loginwindow stopped short of the desktop, so the panel keeps the boot framebuffer - check lastUser in /Library/Preferences/com.apple.loginwindow.plist (loggedOut stops the auto-login that the desktop needs); who read " + (($ss.text -replace '\s+',' ').Trim()) }
+elseif(-not $dockPid){ $reasons += 'a console user is on the panel but Dock is not running, so the desktop never finished coming up' }
 if(-not $wf.ok){ $reasons += "the network leg did not answer over ssh: " + $wf.text.Trim() }
 elseif($wf.text -notmatch 'status: active'){ $reasons += "en0 is not associated on this boot (the ladder is one-shot per boot, so grade it after a reboot with tooling/native/piano-wifi-airportd.ps1 -Mode check)" }
 if($reasons){ $why = $reasons -join '; '; "### round $Name FAIL $why $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"; Stop-Transcript | Out-Null; exit 1 }

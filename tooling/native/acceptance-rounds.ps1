@@ -7,10 +7,13 @@ param([Parameter(Mandatory=$true)][string]$Prefix,
       [string]$Note = "",
       [int]$ColdBoots = 3,
       [int]$SwitchRounds = 2,
-      # A restart asked from inside the ssh session it tears down has stalled twice, and a stalled teardown is what
-      # leaves the board alive with no userspace (docs/results-2026-12-04-a-shutdown-restart-left-the-kernel-alive-...).
-      # launchd asks for the shutdown itself, so the requester is not a process the teardown kills.
-      [ValidateSet('shutdown','detached','shell','console','abl','door')][string]$ColdMode = 'detached',
+      # The restart trigger has to be one that actually resets this set. Two launchd-owned asks parked instead: the console
+      # shows reboot(2) with opts 0 returning 0 - a sync, not a restart - and no shutdown line at all (ul180acc2-cold1,
+      # ul180acc3-cold1), and this set boots with piano-restart-failover off, so a parked board waits for a power button.
+      # The console shell resets on its own and is the only trigger proven here (ul180acc3-cold2/cold3 both booted), so it
+      # is the default; -ColdModes grades the software triggers one leg at a time without touching the other legs.
+      [ValidateSet('shutdown','detached','shell','console','abl','door')][string]$ColdMode = 'console',
+      [string[]]$ColdModes = @(),
       [string]$LogName = "",
       [string]$Board = "",
       [int]$SshPort = 2222)
@@ -31,8 +34,9 @@ function OneLeg([string]$file, [string[]]$argv_) {
 L ("=== acceptance on " + $Prefix + " :: " + $Note)
 $fail = 0
 for ($n = 1; $n -le $ColdBoots; $n++) {
-  L "cold$n start"
-  $argv_ = @("-Marker", "$Prefix-cold$n", "-Name", "$Prefix-cold$n", "-Mode", $ColdMode)
+  $mode = if ($ColdModes.Count -ge $n) { $ColdModes[$n - 1] } else { $ColdMode }
+  L "cold$n ($mode) start"
+  $argv_ = @("-Marker", "$Prefix-cold$n", "-Name", "$Prefix-cold$n", "-Mode", $mode)
   if ($Board)   { $argv_ += @("-Board", $Board) }
   if ($SshPort) { $argv_ += @("-SshPort", "$SshPort") }
   $rc = OneLeg (Join-Path $D "tooling\native\cold-boot-round.ps1") $argv_
