@@ -372,6 +372,10 @@ public:
     IOReturn callPlatformFunction(const OSSymbol *, bool, void *, void *, void *, void *) override;   // piano-dark-idle's block
     IOReturn get_timing_attributes_gated(IOMFB::RefreshTimingAttributes *, bool) const override;
 
+    // machdep.native_gop_cursor reads these through cursorStatsSysctl, so the reader itself is the class public;
+    // every counter it prints stays private.
+    int readCursorStats(struct sysctl_req *req);
+
 private:
     // The presentation rate exposed to macOS. fDpuModeHz tracks the verified boot scanout profile.
     uint32_t fRefreshHz;
@@ -1035,6 +1039,40 @@ static void registerFlipLosslessSysctl()
     sysctl_register_oid(&o);
 }
 
+// machdep.native_gop_cursor: the cursor plane's own counters on one short line. The periodic note carries the same numbers inside a
+// 1.8 kB line that the console clips to its first 304 bytes, which is how a boot read plane_swaps=6 and never said what held the plane.
+NativeGopDisplay *gCursorStatsService = nullptr;
+bool gCursorStatsRegistered = false;
+struct sysctl_oid gCursorStatsOid;
+
+static int cursorStatsSysctl(struct sysctl_oid *, void *, int, struct sysctl_req *req)
+{
+    if (req->newptr)
+        return EPERM;   // read only
+    NativeGopDisplay *self = __atomic_load_n(&gCursorStatsService, __ATOMIC_ACQUIRE);
+    return self ? self->readCursorStats(req) : ENODEV;
+}
+
+static void registerCursorStatsSysctl()
+{
+    if (gCursorStatsRegistered)
+        return;
+    gCursorStatsRegistered = true;
+    struct sysctl_oid &o = gCursorStatsOid;
+    o.oid_parent = &sysctl__machdep_children;
+    o.oid_number = OID_AUTO;
+    o.oid_kind = static_cast<int>(CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_OID2);
+    o.oid_arg1 = nullptr;
+    o.oid_arg2 = 0;
+    o.oid_name = "native_gop_cursor";
+    o.oid_handler = cursorStatsSysctl;
+    o.oid_fmt = "A";
+    o.oid_descr = "NativeGopDisplay: the DMA4 cursor plane's swaps, moves, cache mode and every refusal name (read only)";
+    o.oid_version = SYSCTL_OID_VERSION;
+    o.oid_refcnt = 0;
+    sysctl_register_oid(&o);
+}
+
 static int gpuFenceDeadlineSysctl(struct sysctl_oid *oid, void *arg, int, struct sysctl_req *req)
 {
     auto *mode = static_cast<uint32_t *>(arg);
@@ -1348,6 +1386,39 @@ void registerDarkIdleSysctls()
     sysctl_register_oid(&s);
 }
 }  // namespace
+
+int NativeGopDisplay::readCursorStats(struct sysctl_req *req)
+{
+    constexpr size_t kCap = 1024, kNames = 768;
+    char *text = static_cast<char *>(IOMallocData(kCap));
+    char *names = static_cast<char *>(IOMallocData(kNames));
+    if (!text || !names) {
+        if (text) IOFreeData(text, kCap);
+        if (names) IOFreeData(names, kNames);
+        return ENOMEM;
+    }
+    uint64_t refused[unsigned(PianoDpuCursorResult::count)] = {};
+    uint64_t total = 0;
+    for (unsigned i = 1; i < unsigned(PianoDpuCursorResult::count); ++i) {
+        refused[i] = __atomic_load_n(&fPlaneRefusals[i], __ATOMIC_RELAXED);
+        total += refused[i];
+    }
+    const size_t omitted = cursorRefusalLine(refused, unsigned(PianoDpuCursorResult::count), names, kNames);
+    const size_t n = size_t(snprintf(text, kCap,
+                                     "plane=%s shown=%u swaps=%llu moves=%llu surface_changes=%llu seed_changes=%llu cache_mode=%#x "
+                                     "refused=%llu %s%s",
+                                     cursorPlaneEnabled() ? "on" : "off", unsigned(fCursorPlaneShown ? 1u : 0u),
+                                     static_cast<unsigned long long>(__atomic_load_n(&fPlaneSwaps, __ATOMIC_RELAXED)),
+                                     static_cast<unsigned long long>(__atomic_load_n(&fPlaneMoves, __ATOMIC_RELAXED)),
+                                     static_cast<unsigned long long>(__atomic_load_n(&fPlaneSurfaceChanges, __ATOMIC_RELAXED)),
+                                     static_cast<unsigned long long>(__atomic_load_n(&fPlaneSeedChanges, __ATOMIC_RELAXED)),
+                                     __atomic_load_n(&fPlaneCacheMode, __ATOMIC_RELAXED), static_cast<unsigned long long>(total),
+                                     names[0] ? names : "none", omitted ? "(names truncated)" : ""));
+    const int err = SYSCTL_OUT(req, text, n + 1);
+    IOFreeData(names, kNames);
+    IOFreeData(text, kCap);
+    return err;
+}
 
 IOReturn NativeGopDisplay::callPlatformFunction(const OSSymbol *name, bool wait, void *p1, void *p2, void *p3, void *p4)
 {
@@ -1708,6 +1779,8 @@ bool NativeGopDisplay::startOnce(IOService *provider)
         if (fFlipMode) {
             registerCursorPlaneSysctl();
             registerFlipLosslessSysctl();
+            __atomic_store_n(&gCursorStatsService, this, __ATOMIC_RELEASE);
+            registerCursorStatsSysctl();
             GOPLOG("flip mode: machdep.native_gop_flip_lossless=%u (root writes 0/1: copied or flipped '&BGA' frames)\n", lossless ? 1u : 0u);
         }
     }
@@ -1978,6 +2051,7 @@ void NativeGopDisplay::releaseStartupOwners()
         fDarkIdleOwner = false;
         gDarkIdleService = nullptr;
     }
+    __atomic_store_n(&gCursorStatsService, nullptr, __ATOMIC_RELEASE);   // the OID answers ENODEV after the instance is gone
     if (fCopyThreadsSysctl) {
         unregisterNativeGopCopyThreadsSysctl();
         fCopyThreadsSysctl = false;
@@ -2895,23 +2969,20 @@ IOReturn NativeGopDisplay::swap_begin_gated()
                                     uint64_t(cursorPlane), totalRefused};
         const bool flipChanged = memcmp(flipNow, fFlipLogged, sizeof flipNow) != 0;
         if (fFlipMode && (flipChanged || reportNow >= fFlipLogNext)) {
-            char refusals[512];
-            size_t used = 0;
-            refusals[0] = 0;
-            for (unsigned i = 1; i < unsigned(PianoDpuCursorResult::count) && used < sizeof refusals; ++i) {
-                if (!refused[i]) continue;
-                used += size_t(snprintf(refusals + used, sizeof refusals - used, "%s%s=%llu", used ? "," : "",
-                                        kPianoDpuCursorResults[i], static_cast<unsigned long long>(refused[i])));
-            }
+            char refusals[768];
+            const size_t refusalsOmitted = cursorRefusalLine(refused, unsigned(PianoDpuCursorResult::count), refusals, sizeof refusals);
+            char omission[24];
+            omission[0] = 0;
+            if (refusalsOmitted) snprintf(omission, sizeof omission, ",+%zu-more", refusalsOmitted);
             GOPLOG("flip mode: %llu swaps flipped (no copy, no refresh copies; %llu '&BGA' plane 0), %llu copied (PianoDpu refused "
                   "them, is not serving, or a cursor was on the panel: %llu); surface maps: %llu prepared read-only, %llu failed; "
                   "cursor_plane=%s plane_swaps=%llu plane_moves=%llu plane_surface_changes=%llu plane_seed_changes=%llu "
-                  "plane_cache_mode=%#x refusals=%s\n",
+                  "plane_cache_mode=%#x refusals=%s%s\n",
                   fFlips, fLosslessFlips, fFlipCopies, fCursorForced, fReadOnlyPrepares, fMapFailures, cursorPlane ? "on" : "off",
                   static_cast<unsigned long long>(planeSwaps), static_cast<unsigned long long>(planeMoves),
                   static_cast<unsigned long long>(__atomic_load_n(&fPlaneSurfaceChanges, __ATOMIC_RELAXED)),
                   static_cast<unsigned long long>(__atomic_load_n(&fPlaneSeedChanges, __ATOMIC_RELAXED)),
-                  __atomic_load_n(&fPlaneCacheMode, __ATOMIC_RELAXED), used ? refusals : "none");
+                  __atomic_load_n(&fPlaneCacheMode, __ATOMIC_RELAXED), refusals[0] ? refusals : "none", omission);
             memcpy(fFlipLogged, flipNow, sizeof flipNow);
             fFlipLogNext = reportNow + 6 * tenSeconds;
         }

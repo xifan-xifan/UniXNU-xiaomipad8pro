@@ -2594,6 +2594,30 @@ static void testCursorUnconfirmedRetirement()
   CHECK(!glyph.refs && !r.hw.liveCookies);
 }
 
+static void testCursorRefusalLine()
+{
+  // The names the plane actually refuses with, in the order the enum lists them, and a cap that cannot hold all of them: the old
+  // inline loop reported a total with no names at all, which is the failure this guards.
+  std::array<uint64_t, unsigned(PianoDpuCursorResult::count)> refused{};
+  refused[unsigned(PianoDpuCursorResult::routeSmmu)] = 420;
+  refused[unsigned(PianoDpuCursorResult::shadow)] = 237;
+  char line[128];
+  CHECK(cursorRefusalLine(refused.data(), refused.size(), line, sizeof line) == 0);
+  CHECK(std::strstr(line, "shadow=237") != nullptr);
+  CHECK(std::strstr(line, "route-smmu=420") != nullptr);
+  CHECK(std::strlen(line) < sizeof line);
+  for (unsigned i = 1; i < unsigned(PianoDpuCursorResult::count); ++i) refused[i] = 1000000 + i;
+  char tight[64];
+  const size_t omitted = cursorRefusalLine(refused.data(), refused.size(), tight, sizeof tight);
+  CHECK(omitted > 0);
+  CHECK(std::strlen(tight) < sizeof tight);   // never written past the cap the caller owns
+  char empty[16];
+  std::array<uint64_t, unsigned(PianoDpuCursorResult::count)> quiet{};
+  CHECK(cursorRefusalLine(quiet.data(), quiet.size(), empty, sizeof empty) == 0);
+  CHECK(empty[0] == 0);
+  CHECK(cursorRefusalLine(refused.data(), refused.size(), nullptr, 0) == refused.size());
+}
+
 int main(int argc, char **argv)
 {
   if (argc > 1) {   // dpu_flip_host N: step N against the model, its log lines as the kernel prints them (docs/drivers/dpu.md §8)
@@ -2647,6 +2671,7 @@ int main(int argc, char **argv)
   testCursorDpLease();
   testCursorLifecycle();
   testCursorUnconfirmedRetirement();
+  testCursorRefusalLine();
   if (failures) {
     std::printf("%d failures\n", failures);
     return 1;

@@ -1,4 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#if __has_include(<cstdio>)
+// The host tests include this header before their own <cstdio>. A kext TU has no C++ standard library headers at all:
+// snprintf and size_t come from the kernel headers it includes first (package/common/PianoIrq.h is the precedent).
+#include <cstdio>
+#include <cstdint>
+#include <cstddef>
+#endif
 // The PianoDpu service's flip interface (B1b, docs/drivers/dpu.md section 4.1), header only: no link dependency. The caller finds the
 // service by its class name (IOService::serviceMatching("PianoDpu"), registered only with piano-dpu=2; flips served with piano-dpu=2) and calls
 //   service->callPlatformFunction("PianoDpuFlip", false, request, handoff, nullptr, nullptr)
@@ -168,6 +175,31 @@ constexpr const char *kPianoDpuCursorResults[] = {
   "route-base", "route-counter", "route-bonded", "route-smmu", "route-pipe", "route-overlay"
 };
 static_assert(sizeof kPianoDpuCursorResults / sizeof *kPianoDpuCursorResults == unsigned(PianoDpuCursorResult::count));
+
+// Every cursor refusal of this boot as `name=count` pairs, oldest kind first, so a reader learns which term held the DMA4 plane
+// without another build cycle. The loop this replaces grew its offset from snprintf's would-be length, so once 512 bytes were full it
+// stopped naming refusals while still reporting a nonzero total: a line could read route=420 and never name route-smmu. Here the cap
+// belongs to the caller, names that do not fit are left out and counted, and the return value is that count (0: every name is there).
+inline size_t cursorRefusalLine(const uint64_t *refused, size_t kinds, char *out, size_t cap)
+{
+  if (!out || !cap)
+    return kinds;
+  const size_t named = sizeof kPianoDpuCursorResults / sizeof *kPianoDpuCursorResults;
+  size_t used = 0, omitted = 0;
+  out[0] = 0;
+  for (size_t i = 1; i < kinds && i < named; ++i) {
+    if (!refused[i])
+      continue;
+    const int written = snprintf(out + used, cap - used, "%s%s=%llu", used ? "," : "", kPianoDpuCursorResults[i],
+                                 static_cast<unsigned long long>(refused[i]));
+    if (written < 0 || size_t(written) >= cap - used) {
+      ++omitted;   // no room left for this name: say so rather than print half of it
+      continue;
+    }
+    used += size_t(written);
+  }
+  return omitted;
+}
 
 // The optional frame and the cursor are latched under one CTL transaction.
 // A null glyph surface hides it. The frame field starts with the shared ABI
