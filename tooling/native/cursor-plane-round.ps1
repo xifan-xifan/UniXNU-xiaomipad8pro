@@ -19,7 +19,7 @@ tooling/native/board-address.ps1 does; without that marker the round fails on "A
 #>
 [CmdletBinding()]
 param([string]$Board = '', [int]$SshPort = 2222, [string]$Tag = 'cp', [int]$Moves = 6, [int]$Steps = 16,
-      [string]$Port = 'COM7', [int]$SettleS = 3)
+      [string]$Port = 'COM7', [int]$SettleS = 65)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $LOG = "logs\cursor-plane-$Tag-$(Get-Date -Format 'HHmmss').log"
@@ -38,7 +38,8 @@ function Terms([string]$text) { ((($text -split ' ') | Where-Object { $_ -match 
 # The snapshot carries the route proof's own verdict, so the round records the reason and not only the counters: it says
 # proved, or names the term with the want/got pair behind it. Grep stays quote-free because PowerShell 5.1 drops quotes.
 function RouteLine { Board 'sysctl -n machdep.piano_dpu_snapshot 2>&1 | grep cursor.route' }
-function FlipLine { $t = Board 'log show --last 4m --style compact 2>/dev/null | grep flip | grep mode: | tail -1'
+# The flip stats line is the reporter's periodic one, and it only reprints when a counter changed or 60 s passed, so the settle after the last move has to outlast that period or the round compares a stale line.
+function FlipLine { $t = Board 'log show --last 4m --style compact 2>/dev/null | grep flip | grep plane_moves | tail -1'
                     $i = $t.IndexOf('flip mode: '); if ($i -ge 0) { $t.Substring($i + 11) } else { $t } }
 function Pick([string]$text, [string]$name) { $m = [regex]::Match($text, [regex]::Escape($name) + '=([0-9]+)'); if ($m.Success) { [int64]$m.Groups[1].Value } else { -1 } }
 function Hid([string[]]$args_) {
@@ -75,6 +76,7 @@ L ('route after: ' + (RouteLine))
 L ('after: ' + (Terms $after))
 L ('flip after: ' + $flipAfter)
 $planeBefore = Pick $flipBefore 'plane_moves'; $planeAfter = Pick $flipAfter 'plane_moves'
+if ($planeBefore -lt 0 -or $planeAfter -lt 0) { L 'VERDICT: INCONCLUSIVE - no flip stats line with plane_moves= yet, widen the log window'; exit 4 }
 $hits = (Pick $after 'hits') - (Pick $before 'hits')
 $quiet = (Pick $after 'quiet-glyph-off-stage') - (Pick $before 'quiet-glyph-off-stage')
 $step = [regex]::Match($flipAfter, 'refusals=([^\n]*)').Groups[1].Value
