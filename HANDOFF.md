@@ -1,3 +1,30 @@
+## 2026-12-08 15:4x the acceptance chain grades green on both switch paths and the hard reset; the cold triple is the part that does not run
+
+- Record `logs/ul180acc-acceptance.md` (12 of 61 rows green, prefix `ul180acc`, set `ul180-tcr2held`): PC-driven
+  macOS to HyperOS and back twice (`sw1`, `sw2`, marker written and read back each side), and the same trip driven from
+  the tablet's own menu (`dv1`, marker `1a044315df5c76d706004ff56cb217d0`, `boot_completed=1`), all PASS.
+- Hard reset with a writer mid-write is green on its own: `logs/ul180hard3-hard.log` ends `writer after reset: 1629`
+  (1559 before the reset) and `DONE-HARDRESET`, so the Data store resumed rather than restarted.
+- The cold triple is what does not run. The `detached` trigger never reaches the board: the round submits
+  `com.unixnu.restart.<tag>`, launchd answers with a plist fragment, and `restart-evidence.ps1` reads the boot as PARK
+  because `reboot(2)` with opts 0 returns 0 - a sync, not a reset. The console for that boot carries no shutdown line at
+  all (`logs/usb-console/ul180acc2-cold1-com.log` is A830 idle chatter), so this is the same fault as ul127acc-cold1, not a slow boot.
+  Then cold2 and cold3 die in five seconds against COM5 because cold1's resident capture (`capture pid=174124`) still owns the port.
+- The bench could not see the board at all over Wi-Fi on this host: 192.168.31.98 answers the Mac (192.168.31.183) but this
+  host (192.168.31.57) gets no ARP answer and the board's own ping of this host is lost, both directions, while the router and
+  the Mac answer fine. Every leg that trusted the literal default therefore waited on a dead address, which is what the record
+  above reads as `missing`. Fixed by `Get-LiveBoard` in `tooling/native/board-up.ps1` (`202a2447`), wired into `slot-rearm.ps1`
+  and into `hard-reset-round.ps1`'s `Alive` (`b16b1e09`), which also stops `Alive` matching the word PONG inside ssh's own error text.
+  `cold-boot-round.ps1` now prints its reasons instead of a silent `FAIL ;` and no longer executes its own comment (`7e32774d`).
+- GPU, from `hlf1997` (their branches sit on our `db63836a`): three cherry-picks with authorship kept - `a9575e18` A830 VSYNC
+  fence deadline boost, `81e6e9f2` swap_wait timeline retirement, `ebb085ef` PianoThermal SCMI fast channel. Compared and not
+  taken: their TCR2 sticky-bit mask (we retain the bits instead, so installed and read-back agree everywhere including
+  `dpBankOwned`) and their `swap_wait` condition, which does not cover the waits measured here (`swap_wait(981, 0x80000001) =
+  0xe00002d5` busy with `last 980`, the ID one ahead).
+- Building them: the A830 kext failed `-Werror,-Wunused-function` on `PianoRscIrq.cpp`'s readback once the kernel offered the
+  masked attach, and six governed GPU default rows had lost their reader to a twenty-one line shift; both fixed in `1bf28027`,
+  `check-args-defaults.py` back to 0 failed. `ul181-gpu-perf` is building on the Mac from the `ul180-tcr2held.json` base
+  (`out/ul181-kc.sh` then `out/ul181-esp.sh`), same store, seed `b2583ea517732505`.
 ## 2026-12-08 14:4x the route is proved on the panel; the cursor plane now refuses a software cursor already on the panel
 
 - On the tablet: `out/persistent/ul180-tcr2held.img` (`5d86fb42db97de65b07ae2d1b2aed3d6c9a56108ee714ab6cc8dce5f207987fd`),
