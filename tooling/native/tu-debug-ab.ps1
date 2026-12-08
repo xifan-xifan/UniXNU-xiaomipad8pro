@@ -1,4 +1,4 @@
-# Does the Turnip framebuffer-fetch flush have anything to do with the content a translucent panel loses?
+﻿# Does the Turnip framebuffer-fetch flush have anything to do with the content a translucent panel loses?
 #
 # The owner's report of 2026-12-06: the desktop's translucent calendar shows its plate and its day grid but no day numbers
 # (out/shots/glass-1206-1415.png, measured by tooling/native/widget-ink.py), and bilibili's control bar stays invisible until
@@ -33,6 +33,10 @@ function Alive { return (Test-UpRead (((SH $script:UpMarkerAsk) | Out-String))) 
 # explicitly: panel-content writes logs/<Prefix>tufb-tudebug.value, panel-content-back reads it under -StateTag.
 $state = "logs\$(if ($StateTag) { $StateTag } else { $Tag })-tudebug.value"
 if (-not (Alive)) { L 'FAIL: no macOS shell before the arm'; exit 1 }
+. (Join-Path $PSScriptRoot 'board-follow.ps1')
+$live = Resolve-LiveBoard $Board $SshPort
+if ($live -ne $Board) { L ('board: now at ' + $live + ' (the leg was handed ' + $Board + ')') }
+$Board = $live
 $before = ((SH ("cat " + $FILE + " 2>/dev/null | tr -d '\r\n'")) -join '').Trim()
 if ($Restore) {
   if (-not (Test-Path $state)) { L "FAIL: no saved value to restore ($state; the arm leg saves it under its own tag, pass -StateTag)"; exit 1 }
@@ -52,6 +56,11 @@ $deadline = (Get-Date).AddSeconds($RestartLimit)
 $back = $false
 while ((Get-Date) -lt $deadline) {
   Start-Sleep 20
+  # The restart this leg asks for moves the tablet to a new link-local address, so the wait has to follow it the way
+  # overnight-suite does: the recorded address dies with the boot that made it, and a leg that keeps ringing it reports
+  # FAIL: no shell inside 900 s on a board that came back in two minutes.
+  $live = Resolve-LiveBoard $Board $SshPort
+  if ($live -ne $Board) { L ('board: now at ' + $live + ' after the restart (was ' + $Board + ')'); $Board = $live }
   if (-not (Alive)) { continue }
   $nowUptime = ((SH 'uptime') -join ' ')
   $back = $true
