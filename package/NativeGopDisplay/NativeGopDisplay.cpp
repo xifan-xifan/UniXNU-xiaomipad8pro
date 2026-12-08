@@ -1067,7 +1067,7 @@ static void registerCursorStatsSysctl()
     o.oid_name = "native_gop_cursor";
     o.oid_handler = cursorStatsSysctl;
     o.oid_fmt = "A";
-    o.oid_descr = "NativeGopDisplay: the DMA4 cursor plane's swaps, moves, cache mode and every refusal name (read only)";
+    o.oid_descr = "NativeGopDisplay: the DMA4 cursor plane's swaps, moves, cache mode, the flip mode's flips and copies, and every refusal name (read only)";
     o.oid_version = SYSCTL_OID_VERSION;
     o.oid_refcnt = 0;
     sysctl_register_oid(&o);
@@ -1406,14 +1406,15 @@ int NativeGopDisplay::readCursorStats(struct sysctl_req *req)
     const size_t omitted = cursorRefusalLine(refused, unsigned(PianoDpuCursorResult::count), names, kNames);
     const size_t n = size_t(snprintf(text, kCap,
                                      "plane=%s shown=%u swaps=%llu moves=%llu surface_changes=%llu seed_changes=%llu cache_mode=%#x "
-                                     "refused=%llu %s%s",
+                                     "refused=%llu %s%s flips=%llu lossless=%llu copies=%llu cursor_forced=%llu",
                                      cursorPlaneEnabled() ? "on" : "off", unsigned(fCursorPlaneShown ? 1u : 0u),
                                      static_cast<unsigned long long>(__atomic_load_n(&fPlaneSwaps, __ATOMIC_RELAXED)),
                                      static_cast<unsigned long long>(__atomic_load_n(&fPlaneMoves, __ATOMIC_RELAXED)),
                                      static_cast<unsigned long long>(__atomic_load_n(&fPlaneSurfaceChanges, __ATOMIC_RELAXED)),
                                      static_cast<unsigned long long>(__atomic_load_n(&fPlaneSeedChanges, __ATOMIC_RELAXED)),
                                      __atomic_load_n(&fPlaneCacheMode, __ATOMIC_RELAXED), static_cast<unsigned long long>(total),
-                                     names[0] ? names : "none", omitted ? "(names truncated)" : ""));
+                                     names[0] ? names : "none", omitted ? "(names truncated)" : "",
+                                     fFlips, fLosslessFlips, fFlipCopies, fCursorForced);
     const int err = SYSCTL_OUT(req, text, n + 1);
     IOFreeData(names, kNames);
     IOFreeData(text, kCap);
