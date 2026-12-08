@@ -271,8 +271,8 @@ Start-Sleep -Seconds 20
 $wf = SshRemote "ifconfig en0 | grep -E 'inet |status'; route -n get default 2>&1 | grep -m1 gateway; curl -s -o /dev/null -w 'https=%{http_code}' --max-time 12 https://www.apple.com/library/test/success.html; launchctl print-disabled system 2>/dev/null | grep airportd | head -1" 4 25
 "wifi:    $(if($wf.ok){($wf.text -replace '\s+',' ').Trim()}else{'MISSING - ' + $wf.text.Trim()})"
 # The panel can be dark with a healthy kernel. A logout writes lastUser=loggedOut into loginwindow plist and the
-next boot stops short of a desktop: the cold-boot triple on 2026-12-08 passed three boots in exactly that state,
-with WindowServer up, no console user, no Dock and the scanout still showing the boot framebuffer.
+#next boot stops short of a desktop: the cold-boot triple on 2026-12-08 passed three boots in exactly that state,
+#with WindowServer up, no console user, no Dock and the scanout still showing the boot framebuffer.
 Start-Sleep -Seconds 5
 $ss = SshRemote "who; pgrep -x Dock | head -1; launchctl print gui/501 2>&1 | head -1" 4 20
 "session: $(if($ss.ok){($ss.text -replace '\s+',' ').Trim()}else{'MISSING - ' + $ss.text.Trim()})"
@@ -286,7 +286,7 @@ if(-not $ss.ok){ $reasons += "the session leg did not answer over ssh: " + $ss.t
 elseif($ss.text -notmatch 'piano console'){ $reasons += "no Aqua console session this boot (who reads nobody): loginwindow stopped short of the desktop, so the panel keeps the boot framebuffer - check lastUser in /Library/Preferences/com.apple.loginwindow.plist (loggedOut stops the auto-login that the desktop needs)" }
 if(-not $wf.ok){ $reasons += "the network leg did not answer over ssh: " + $wf.text.Trim() }
 elseif($wf.text -notmatch 'status: active'){ $reasons += "en0 is not associated on this boot (the ladder is one-shot per boot, so grade it after a reboot with tooling/native/piano-wifi-airportd.ps1 -Mode check)" }
-if($reasons){ "### round $Name FAIL $('; ' -join $reasons) $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"; Stop-Transcript | Out-Null; exit 1 }
+if($reasons){ $why = $reasons -join '; '; "### round $Name FAIL $why $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"; Stop-Transcript | Out-Null; exit 1 }
 "### round $Name PASS marker $want read back, boot $rbBoot after $preEpoch, healthy $(if($healthy){'console'}else{'inferred'}) $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
 Stop-Transcript | Out-Null
 exit 0
