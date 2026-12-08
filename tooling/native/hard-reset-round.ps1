@@ -28,6 +28,18 @@ $SER = '7ccdd855'
 function SlotGet([string]$v) { ((((& $F -s $SER getvar $v 2>&1) | Out-String) -split "`r?`n") | Where-Object { $_ -match ':' } | Select-Object -First 1).Trim() }
 function Alive(){ if(-not (Test-NetConnection -ComputerName $Board -Port $SshPort -InformationLevel Quiet -WarningAction SilentlyContinue)){ return $false }; return ((SH 'echo PONG') -match 'PONG') }
 L ("round $Marker dirty=$Dirty board=$Board")
+# The Wi-Fi address is the round's starting guess, not a fact: this unit answers on the USB link-local address whenever the
+# access point gives its client no route the bench can reach (192.168.31.98 answered from the Mac and not from this host on
+# 2026-12-08), and that address moves on every boot, so a dead guess is asked for a live one rather than failed on.
+function Ask-Addr { ((& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'board-address.ps1') -Address 2>&1 | ForEach-Object { "$_" }) | Where-Object { $_ -match '^\s*\d+\.\d+\.\d+\.\d+\s*$' } | Select-Object -First 1).Trim() }
+if (-not (Alive)) {
+  $live = Ask-Addr
+  if ($live -and $live -ne $Board) {
+    L ("board: " + $Board + " does not answer, the live address is " + $live)
+    $Board = $live
+    $SSH = @('-i',$K,'-p',"$SshPort",'-o','StrictHostKeyChecking=no',"-o","UserKnownHostsFile=$KH",'-o','BatchMode=yes','-o','ConnectTimeout=8',"root@$Board")
+  }
+}
 if(-not (Alive)){ L 'FAIL-0 no macOS shell before the reset'
   # Whether the shell is away because macOS is slow or because the bench lost the cable and the serial port changes what
   # the next leg should do, so record it instead of leaving the round at one word.

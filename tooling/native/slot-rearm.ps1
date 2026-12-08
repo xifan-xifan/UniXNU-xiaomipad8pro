@@ -29,6 +29,7 @@ function Board($cmd) {
 function Wait-Board([int]$Limit) {
   $end = (Get-Date).AddSeconds($Limit)
   while ((Get-Date) -lt $end) {
+    $live = Get-LiveBoard $Board $SshPort; if ($live -ne $Board) { Log ("board: now at " + $live); $Board = $live }
     if ((Board $script:UpMarkerAsk) -match $script:UpPattern) { return (Board 'sysctl -n kern.boottime; uptime') }   # uptime is a program here, not a sysctl oid
     Start-Sleep -Seconds 10
   }
