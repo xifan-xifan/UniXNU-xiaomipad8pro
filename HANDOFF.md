@@ -277,3 +277,39 @@
   (line 405) unless `supportsFamily:` says YES to Apple7 or Apple5, and the bundle on the medium stops before frontend 0015,
   the patch that answers for that caller. Written up with the disassembly, the CDHash trail and what a rebuild needs in
   docs/results-2026-12-08-the-metal-bundle-on-the-medium-stops-at-frontend-0014-so-every-cgl-client-hits-apples-unknown-gpu-assert.md.
+
+## 2026-12-08 19:0x what a cold boot on this set really costs, and the table is being filled again
+- Root cause of the empty 18:06-18:22 pass: every leg was handed the link-local address of the boot that started at 16:52, and a
+  connect to a dead link-local costs the 21 s default here. `tooling/native/board-follow.ps1` (472b1d82) resolves hint, then
+  `logs\.board-address`, then the root pipe, and `board-address.ps1` now caches what it found; set-carriers, daily-checks,
+  fullscreen-leg, pulse/overlay-controls-check, element-fullscreen-round, ink-ladder-check, safari-launch-probe and tu-debug-ab
+  all take their address through it. Proved on the unit: handed 169.254.217.102, set-carriers graded four carriers on
+  169.254.164.157 (`logs/ul182acc-car2-carriers.log`) after printing `board: now at ...`.
+- The same mis-aim explains the 17:59:50 skip of the hard leg. With the follow in place the PMIC hard reset during a live write
+  ran at 18:53:55 and exited 0 (`hard exit=0`, `logs/ul182acc-suite.log`).
+- thermal-feed-round searched only `logs\usb-console`, so it read a four-hour-old round capture and called the temperature feed
+  missing on a boot whose feed was moving (944c918a): the same boot now grades `verdict: PASS`.
+- Three cold boots need three doors that this build can actually carry. The console reset and `reset fastboot` are out (k27 0081
+  claims the SDAM reason as normal before its own byte lands), and the guard's own door is closed on a healthy boot because the
+  guard pets its own watchdog. `shell` mode typed `/sbin/shutdown` into COM5, which is the ABL console: while macOS runs, nothing
+  there takes a command, and ul182acc-cold2 read NOT-STARTED. The kernel's user pipe is the third real door - piano-console.ps1
+  -Port COM6 answered an echo in 3 s - so the suite now hands its cold rounds `-Port COM6` (088b4216).
+- Both launchd paths sometimes end in `reboot(2)` with opts 0. That state is not the end of the boot: this set carries
+  piano-restart-failover ("the tablet resets on its own if it is still here at 902 s"), and ul182's parks ended by themselves
+  about 140 s and 150 s after the ask, each coming back healthy with its marker. cold-boot-round used to exit 3 after 90 s of
+  silence and ask the owner for a power cycle; it now waits up to -ParkWait for the board to finish it (b6625894, host tests
+  test-cold-park-confirm / test-acceptance-verdict / test-restart-evidence green). cold1 with the detached door took the clean
+  path and PASSed at 18:41:34; cold3 with an ssh-issued shutdown parked and was recorded as PARK by the tool that was running
+  then, so it is re-queued behind this pass rather than counted twice.
+- Carriers on the boot that is installed now (18:25, `logs/ul182acc-car2-carriers.log`): `audio-guard-verdict` PRESENT,
+  `audio-charger-hold` and `late-stop-run` NOT CARRIED (the reads are behaviour-gated: no charger blip and no back-to-back late
+  stops this boot), and `damage-copies-off` NOT ARMED - the installed boot line has no `native-gop-display-damage=0`, so the arm
+  that the white-control report points at is not in what is running. `-FlipAB` decides which path loses the control before any
+  new leaf is built for it.
+- Queued behind this pass (`logs/ul182-run4.log`): cold2 through the user pipe, the ink ladder with its corner marks inset away
+  from the Dock (efa912a8), and the Turnip fbflush A/B against the desktop widgets (b235292e lets that leg see the board come
+  back after the restart it asks for).
+- Safari is still the one item that needs a rebuild: the v0.2.1 release asset of `NativeAdrenoMetal` carries patch 0015's
+  anisotropy clamp but not its GLD caller half - `AppleMetalOpenGLRenderer.bundle` and `gldRendererImage` are absent from the
+  downloaded asset, so swapping the upstream bundle cannot pass Apple's `supportsFamily:` gate. The frontend trees on the build
+  host hash `1c25c426...`, the pin wants `8a4ba451...`; that gap, not the patches, is the work.
