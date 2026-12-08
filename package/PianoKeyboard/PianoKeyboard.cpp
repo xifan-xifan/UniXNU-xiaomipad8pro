@@ -334,7 +334,7 @@ int sysctlPointerCadence(struct sysctl_oid *, void *, int, struct sysctl_req *re
   const uint64_t now = nowMs(), last = __atomic_load_n(&gPtrLastMs, __ATOMIC_RELAXED);
   char text[256];
   const int len = snprintf(text, sizeof text,
-                           "reports=%llu sent=%llu gaps=%u ms min=%u med=%u max=%u stalls=%u (%u ms or more) last_gap=%llu",
+                           "reports=%llu sent=%llu gaps=%u ms min=%u med=%u max=%u stalls=%llu (%u ms or more) last_gap=%llu",
                            static_cast<unsigned long long>(__atomic_load_n(&gPtrReports, __ATOMIC_RELAXED)),
                            static_cast<unsigned long long>(__atomic_load_n(&gPtrSent, __ATOMIC_RELAXED)), n,
                            n ? sorted[0] : 0u, n ? sorted[n / 2] : 0u, n ? sorted[n - 1] : 0u,

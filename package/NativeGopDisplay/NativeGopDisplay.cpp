@@ -1414,7 +1414,7 @@ int NativeGopDisplay::readCursorStats(struct sysctl_req *req)
                                      static_cast<unsigned long long>(__atomic_load_n(&fPlaneSeedChanges, __ATOMIC_RELAXED)),
                                      __atomic_load_n(&fPlaneCacheMode, __ATOMIC_RELAXED), static_cast<unsigned long long>(total),
                                      names[0] ? names : "none", omitted ? "(names truncated)" : "",
-                                     fFlips, fLosslessFlips, fFlipCopies, fCursorForced);
+                                     fFlips, fLosslessFlips, fFlipCopies, fCursorForced));
     const int err = SYSCTL_OUT(req, text, n + 1);
     IOFreeData(names, kNames);
     IOFreeData(text, kCap);
