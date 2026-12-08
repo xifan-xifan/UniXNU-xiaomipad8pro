@@ -36,6 +36,15 @@ function FindBoard {
   }
   return ''
 }
+function FindLive {
+  # The link-local address the round started with is stale after a restart, and a round that cannot follow it
+  # burns its whole budget waiting on an address that no longer exists (2026-12-09 ul195acc: the board was back
+  # in macOS at 169.254.97.214 while this loop kept sampling 169.254.101.190).
+  $seen = ((& D:\python3\python.exe 'tooling/native/find-tablet.py' 2>$null) | Out-String).Trim()
+  if ($seen) { return (($seen -split "`r`n")[0]).Trim() }
+  return ''
+}
+
 function Ping([string]$addr) { try { $p = New-Object System.Net.NetworkInformation.Ping; return $p.Send($addr, 1000).Status -eq [System.Net.NetworkInformation.IPStatus]::Success } catch { return $false } }
 function TcpOpen([string]$addr, [int]$port) {
   $c = New-Object Net.Sockets.TcpClient
@@ -81,13 +90,17 @@ function Mark([string]$k, [string]$extra) {
   L ((('+' + [int]($stages[$k] - $trigEpoch) + ' s ') + $k) + $(if ($extra) { ': ' + $extra } else { '' }))
 }
 $deadline = (Get-Date).AddSeconds($ParkSeconds + $ReturnSeconds)
-$lastByte = $b0; $lastByteAt = Get-Date; $lastFb = $false; $rearmed = 0; $upStreak = 0
+$lastByte = $b0; $lastByteAt = Get-Date; $lastFb = $false; $rearmed = 0; $upStreak = 0; $follows = 0
 while ((Get-Date) -lt $deadline) {
   $b = ConsoleBytes
   if ($b -gt $lastByte) { $lastByte = $b; $lastByteAt = Get-Date }
   if (-not $stages.console_silent -and ((Get-Date) - $lastByteAt).TotalSeconds -gt 45) { Mark 'console_silent' ('last byte ' + $lastByteAt.ToString('HH:mm:ss') + ', ' + $b + ' bytes total') }
   if (Ping $dev) { if ($stages.ping_lost -and -not $stages.ssh_closed) { } } elseif (-not $stages.ping_lost) { Mark 'ping_lost' $dev }
   $up = TcpOpen $dev $SshPort
+  if (-not $up -and $follows -lt 2 -and ((Get-Date) - $lastByteAt).TotalSeconds -gt 20) {
+    $fresh = FindLive
+    if ($fresh -and $fresh -ne $dev) { L ('board: following it to ' + $fresh + ' (the address moved across the restart)'); $dev = $fresh; $follows++; $up = TcpOpen $dev $SshPort }
+  }
   # ssh goes first and ping goes last: a restarting board answers ICMP from the kernel long after launchd has taken sshd,
   # so a ping requirement here would hide the first stage of a teardown (and hide a park, which is exactly what pings).
   if (-not $up -and -not $stages.ssh_closed -and -not $upStreak) { $upStreak = 1 } elseif ($up) { $upStreak = 0 } elseif ($upStreak) { $upStreak++ }
