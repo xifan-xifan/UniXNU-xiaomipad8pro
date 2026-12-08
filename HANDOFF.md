@@ -1,3 +1,35 @@
+## 2026-12-08 09:5x the DMA window becomes pages (ul174 in flight), and the lag has a counter that names the cursor
+
+- On the tablet still `ul173-dma16.img`: no join (`machdep.piano_wifi_tx_stats` all zero, `piano_wifi_join: not set`, `en0` with no
+  inet), and the way in is the USB gadget - `tooling/native/board-address.ps1` said 169.254.235.194 with ssh answering on 2222. The
+  address is per boot, so a round takes it from that tool and never from a lease.
+- Level 4's cause is settled and it is not a size: XNU cannot produce a contiguous run there at all (`vm_page_find_contiguous
+  num=4096` scanned 3294013 free pages, yielded 3205 times, refused; PianoCamera won a 16 MiB run earlier in the same boot). So with
+  `piano-wifi-iova=1` the window is now mapped from scattered pages through a level-3 table (`8b41e1fe`, written up in
+  docs/results-2026-12-08-xnus-allocator-has-no-contiguous-run-left-for-the-radio-so-the-window-is-pages-now.md). Host:
+  `dma_window_host: PASS`, `iova_pages_host: PASS`, `PianoWifi.o` through the stack and import checks. **Not on the unit yet.**
+- ul174 in flight on `mac-lan`: the collection (`out/build-ul174-kc3.log`, `K273_TREE=$PWD/out/k273/k27-tree PIANO_KC_ONLY=1
+  K273_ROOT=k27 LD_CLASSIC=$HOME/bin/ld-classic`), then `out/ul174-esp.sh` builds `ul174-pages.img` from `ul173-dma16.json` with
+  `--kc out/k27/kc-k27-native.bin --adt out/k27/from-ul173.adt --carried-store --expect-seed b2583ea517732505
+  --expect-store-lba 117735999 --expect-store-part linux_data` (`out/build-ul174-esp.log`). Then `scp` the img+json to
+  `out\persistent\` and `tooling/native/esp-write-round.ps1 -ESP ul174-pages.img -Expect <sha> -Tag ul174 -Board <the address>
+  -ViaFastboot`. Grade one thing: whether level 4 prints `dma: 16 MiB in 4096 pages of 4 KiB`, whether `tx_stats` leaves zero, and
+  whether `en0` comes up active - not whether the build was clean.
+- Tooling: `9462468f` keeps COM6 and COM7 out of the first boot's capture. The phase-4 re-ask of the address goes through the root
+  pipe on COM6, which that capture used to hold for its whole 420 s - that is why ul173's round reported FAIL-4 while a working
+  desktop was behind it.
+- The lag is now a number, not an impression (`2b0210c7`): `sysctl -n machdep.piano_dpu_direct_scanout` reads
+  `hits=0 fallbacks=16123 cursor=15777 format=334` with every `dpu-*` counter zero (the DPU was never asked), and a copy costs
+  `mean-us=20577 max-us=35796` (`R3b DISPLAY`). Two places refuse a frame while IOMFB's slot 1 (the cursor) is in the layer mask:
+  `NativeGopDisplay.cpp:4627` (`job.scanoutActive & 2u`) and, one level down, `dpu::singleBaseSwap` (`DpuOverlayPlan.h:230`) with
+  `DpuFlip.h:1516` behind it - both want `active == 1`. ul175's job is to make the cursor's route to the hardware plane explicit in
+  both and let `gop_direct_scanout_host` and `dpu_flip_host` grade it; ul174's first-boot capture should also carry the boot's
+  `composition: layer 0 the frame, layer 1 the cursor ...` line and up to eight `flip refused (name)` lines, which the ring had
+  already lost by the time this was read.
+- Upstream re-fetched from `mac-lan`: `origin/main` is 0 commits ahead of `8b41e1fe`, so nothing to merge this round.
+- Owed, unchanged: the switch in both directions, the controls/backdrop/fullscreen family, `hard reset during a live write`, the
+  graded authorization password, `AppleKeyStore`, and the touch axis verdict (a finger).
+
 ## 2026-12-08 08:4x acm_fastsim is on the installed line (isFastSim=YES); the join now dies at level 4 for want of a 64 MiB contiguous window
 
 - On the tablet: `ul171-nowifidelay.img` (`3d10f975980eaeb9dfc9065bc9504753d2f38ac26ce831ee080082c16430076b`), built on the Mac, written
