@@ -1,3 +1,22 @@
+## 2026-12-08 10:2x Wi-Fi is on the air: ul175 joins, gets 192.168.31.98, and carries https on en0
+
+- On the tablet: `ul175-dma64.img` (`707dc8edd1c9f470613df477c4a0cc1e7bb498a665d38dd12451001ea4b5bc8e`), the same collection and
+  kernel as ul174 with **one** argument changed - `piano-wifi-dma=64`. Written at 10:15 by
+  `tooling/native/esp-write-round.ps1 -ESP ul175-dma64.img -Expect 707dc8ed... -Tag ul175 -Board 169.254.177.42 -ViaFastboot`
+  (`logs/ul175-flash.log`, `logs/usb-console/ul175-first-com.log`). Grades: `en0 inet 192.168.31.98/24` via 192.168.31.1, ping
+  1.1.1.1 0 % loss, `https://captive.apple.com` HTTP 200 in 0.121 s with `en0` +6186 in / +2005 out,
+  `tx_stats submitted=1143 completed=1143 acked=1120 not_acked=0`, `piano_wifi_join: set (generation 1)`. Full write-up:
+  docs/results-2026-12-08-the-64-mib-window-as-pages-opens-the-port-and-the-radio-carries-traffic.md.
+- Why 64 MiB is affordable now and 16 MiB was not: the pages mode (8b41e1fe) asks for no contiguous run, so the only contiguous
+  ask left is the page table, `pagesTablePages(64<<20)` = 34 pages = 136 KiB. At 16 MiB the window simply ran out under the
+  firmware's six regions (`3584 KiB asked for, 3072 KiB given`). Do not go back to shrinking `piano-wifi-dma`.
+- Unattributed: level 3 (`FAILED at stage 300: level 3 stopped here`) failed on passes 1-3 and reached L0 Gen2 x2 on pass 4; the
+  restart ladder is doing the recovering. `slot-retry-count:a` was already at 6 before this round, so the boot before it had not
+  stuck either - that is the same PCIe/link question, not the window.
+- Next (the lag, not the radio): `machdep.piano_dpu_direct_scanout` on this boot reads `hits=0 fallbacks=639 cursor=619` -
+  97 % of refusals are the cursor layer, and a fallback frame costs `mean-us~20577`. The design is in the section below and in
+  docs/drivers/dpu-direct-scanout-design.md; ul176's job is a direct flip that leaves the hardware cursor stage alone.
+
 ## 2026-12-08 09:5x the DMA window becomes pages (ul174 in flight), and the lag has a counter that names the cursor
 
 - On the tablet still `ul173-dma16.img`: no join (`machdep.piano_wifi_tx_stats` all zero, `piano_wifi_join: not set`, `en0` with no

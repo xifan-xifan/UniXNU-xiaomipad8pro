@@ -1,5 +1,18 @@
 # Wi-Fi: Qualcomm WCN7860 ("peach", PCI 17cb:110e) on PCIe0: PianoWifi
 
+## The radio is on the air with the window as pages (2026-12-08)
+
+`ul175-dma64.img` (`707dc8edd1c9f470...`) joins and carries traffic: `en0` takes 192.168.31.98/24 through the ladder's own
+supplicant, `ping 1.1.1.1` answers with 0 % loss, one https request moves 6186 bytes in and 2005 out on `en0`, and
+`machdep.piano_wifi_tx_stats` ends `submitted=1143 completed=1143 acked=1120 not_acked=0`. What got it there is the pages mode
+(`piano-wifi-iova=1`) plus the level 5 default size back at 64 MiB: at 16 MiB the window filled up under the firmware's regions
+(`3584 KiB asked for, 3072 KiB given`) and level 5 refused with `the window has no room for what the firmware asked for`.
+Pages cost the allocator nothing but the page table (`2 + 32` pages = 136 KiB contiguous for a 64 MiB window), which this kernel
+can still produce. [Full round](../results-2026-12-08-the-64-mib-window-as-pages-opens-the-port-and-the-radio-carries-traffic.md).
+Levels 1-3 still fail on the first passes of a cold boot (`FAILED at stage 300: level 3 stopped here`, three passes here, L0 on
+the fourth); the restart ladder is what gets the link up.
+
+
 ## Daily status (2026-11-27)
 
 Installed **v13.1y12q** carries built-in **`en0`** through airportd/IO80211. The installed checks on **v13.1y12l**
