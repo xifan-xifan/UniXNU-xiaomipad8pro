@@ -1288,6 +1288,8 @@ bool flipStatsSnapshot(flip::Stats &stats, flip::CleanQualification &clean, flip
     cursor->ttbrLo = gHw.smmuRd(cb + smmu::kTtbr0Lo);
     cursor->ttbrHi = gHw.smmuRd(cb + smmu::kTtbr0Hi);
     cursor->fsr = gHw.smmuRd(cb + smmu::kFsr);
+    cursor->haveRoute = true;
+    gFlipper.cursorRouteProof(cursor->route);
     if (!gPanelPaused && !flipPresentationQuarantined() && gFlipper.path.ok && gFlipper.path.ctl == 0) {
       cursor->haveMixers = true;
       const uint64_t ctl = kMdp + kCtlBase;

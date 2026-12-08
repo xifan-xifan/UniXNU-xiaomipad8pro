@@ -2447,6 +2447,51 @@ static void testCursorRefusals()
   std::puts("PianoDpu DMA4: 15 refusals leave no cursor staged");
 }
 
+// The bank's terms, named one by one: ul178 refused every cursor request with route-smmu, and the boot snapshot printed
+// sctlr, ttbr0 and fsr only, so the proof now pairs each register it reads with the value the bank was set to and says
+// which comparison refused. This pins both the term and the pair, and the order the terms are tested in.
+static void testCursorSmmuProof()
+{
+  Rig r;
+  CHECK(readyCursor(r));
+  SmmuProof p;
+  CHECK(r.f.cursorRouteProof(p) && p.term == -1);
+  const unsigned cb = r.f.plan.cb, group = r.f.plan.group;
+  const uint32_t ctlr = r.smmu.regs[cb + sm::kSctlr], ttbr = r.smmu.regs[cb + sm::kTtbr0Lo];
+  const uint32_t tcr = r.smmu.regs[cb + sm::kTcr], tcr2 = r.smmu.regs[cb + sm::kTcr2];
+  const uint32_t mair = r.smmu.regs[cb + sm::kMair0], s2cr = r.smmu.regs[sm::s2crOffset(group)];
+  const uint32_t smr = r.smmu.regs[sm::smrOffset(group)];
+  CHECK(r.f.plan.stage == sm::Stage::s1 && (ctlr & sm::kSctlrM) && smrCovers(smr, kStreamDpu));
+
+  r.smmu.regs[cb + sm::kSctlr] = ctlr & ~sm::kSctlrM;   // translation off: the first term asked
+  r.smmu.regs[cb + sm::kTtbr0Lo] = ttbr ^ 0x10;   // and behind it, so the order is what names the term
+  CHECK(!r.f.cursorRouteProof(p) && p.term == 0);
+  r.smmu.regs[cb + sm::kSctlr] = ctlr;
+  CHECK(!r.f.cursorRouteProof(p) && p.term == 1 && p.got[1] == (ttbr ^ 0x10) && p.want[1] != p.got[1]);
+  r.smmu.regs[cb + sm::kTtbr0Lo] = ttbr;
+  CHECK(r.f.cursorRouteProof(p) && p.term == -1);
+
+  r.smmu.regs[cb + sm::kTcr] = tcr ^ 0x20;
+  CHECK(!r.f.cursorRouteProof(p) && p.term == 3 && p.want[3] == tcr);
+  r.smmu.regs[cb + sm::kTcr] = tcr;
+  r.smmu.regs[cb + sm::kTcr2] = tcr2 ^ 1;
+  CHECK(!r.f.cursorRouteProof(p) && p.term == 4);
+  r.smmu.regs[cb + sm::kTcr2] = tcr2;
+  r.smmu.regs[cb + sm::kMair0] = mair ^ 0x44;
+  CHECK(!r.f.cursorRouteProof(p) && p.term == 5 && p.got[5] == ((mair ^ 0x44) & 0xffu));
+  r.smmu.regs[cb + sm::kMair0] = mair;
+
+  r.smmu.regs[sm::s2crOffset(group)] = s2cr | (1u << 16);   // Type bypass: masked out of the term, so it says s2cr
+  CHECK(!r.f.cursorRouteProof(p) && p.term == 6 && p.got[6] == ((s2cr | (1u << 16)) & 0x300ffu) && p.want[6] == r.f.plan.bank);
+  r.smmu.regs[sm::s2crOffset(group)] = s2cr;
+  r.smmu.regs[sm::smrOffset(group)] = 0;          // the stream no longer reaches the bank
+  CHECK(!r.f.cursorRouteProof(p) && p.term == 7 && p.got[7] == 0 && p.want[7] == kStreamDpu);
+  r.smmu.regs[sm::smrOffset(group)] = smr;
+  CHECK(r.f.cursorRouteProof(p) && p.term == -1);
+  CHECK(!r.f.quarantined());
+  std::puts("PianoDpu DMA4: the bank's seven terms name themselves");
+}
+
 // A DP lease that routes the cursor plane's pipe is the plane's other owner: the cursor request is refused like one beside a direct
 // scanout (the cursor is composed), and the plane comes back as soon as the lease no longer holds the pipe.
 static void testCursorDpLease()
@@ -2590,6 +2635,7 @@ int main(int argc, char **argv)
   testCursorGeometry();
   testCursorFrameOrder();
   testCursorRefusals();
+  testCursorSmmuProof();
   testCursorDpLease();
   testCursorLifecycle();
   testCursorUnconfirmedRetirement();

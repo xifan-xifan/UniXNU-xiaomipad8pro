@@ -228,6 +228,17 @@ void refresh()
     if (cursor.haveBank)
       out.line("cursor SMMU bank %u: sctlr %08x ttbr0 %08x%08x fsr %08x",
                cursor.bank, cursor.sctlr, cursor.ttbrHi, cursor.ttbrLo, cursor.fsr);
+    // The route proof names its own term and pairs each register with what the bank was set to, so one snapshot says
+    // which comparison refused instead of costing a build cycle per guess.
+    if (cursor.haveRoute) {
+      static const char *const kField[] = {"sctlr", "ttbr0lo", "ttbr0hi", "tcr", "tcr2", "mair0", "s2cr", "smr"};
+      const flip::SmmuProof &pr = cursor.route;
+      out.line("cursor route: want %08x %08x %08x %08x %08x %08x %08x %08x (%s%s)",
+               pr.want[0], pr.want[1], pr.want[2], pr.want[3], pr.want[4], pr.want[5], pr.want[6], pr.want[7],
+               pr.term < 0 ? "proved" : "refused at ", pr.term < 0 ? "" : kField[pr.term]);
+      out.line("cursor route:  got %08x %08x %08x %08x %08x %08x %08x %08x (sctlr ttbr0lo ttbr0hi tcr tcr2 mair0 s2cr smr)",
+               pr.got[0], pr.got[1], pr.got[2], pr.got[3], pr.got[4], pr.got[5], pr.got[6], pr.got[7]);
+    }
     if (cursor.haveMixers) {
       out.line("cursor CTL0: pipe-active %08x fetch-active %08x", cursor.pipeActive, cursor.fetchActive);
       for (unsigned side = 0; side < 2; ++side) {

@@ -294,11 +294,23 @@ struct CleanQualification {
   uint32_t pendingUnderruns = 0;   // acknowledged by the IRQ, not yet consumed by the flip/watch path
 };
 
+// Every register the route proof reads, next to the value the bank was set to. ul178 refused 674 cursor requests with
+// route-smmu while the boot snapshot printed only sctlr, ttbr0 and fsr, so none of the registers that could disagree with
+// what smmu::wantRegs asks for had ever reached the host. The proof collects its own comparisons rather than being
+// described afterwards, so the verdict and the explanation cannot drift apart.
+struct SmmuProof {
+  static constexpr unsigned fields = 8;  // sctlr, ttbr0lo, ttbr0hi, tcr, tcr2, mair0, s2cr masked, smr
+  int term = -1;                         // the first field that refused, -1 when every term matches
+  uint32_t want[fields] = {}, got[fields] = {};
+};
+
 struct CursorSnapshot {
   bool haveBank = false, haveMixers = false;
   unsigned bank = 0;
   uint32_t sctlr = 0, ttbrLo = 0, ttbrHi = 0, fsr = 0;
   uint32_t pipeActive = 0, fetchActive = 0;
+  bool haveRoute = false;
+  SmmuProof route;
   overlay::BlendStage base[2], cursor[2];
 };
 
@@ -1163,15 +1175,7 @@ class Flipper {
     if (!directCounterVerified) return miss(CursorResult::routeCounter);
     if (!bondedDirect()) return miss(CursorResult::routeBonded);
     SmmuIo io{hw};
-    const auto installed = smmu::wantRegs(plan, found, tables.pa);
-    if (!(io.rd(plan.cb + smmu::kSctlr) & smmu::kSctlrM) ||
-        io.rd(plan.cb + smmu::kTtbr0Lo) != installed.ttbr0lo || io.rd(plan.cb + smmu::kTtbr0Hi) != installed.ttbr0hi ||
-        io.rd(plan.cb + smmu::kTcr) != installed.tcr ||
-        (plan.stage == smmu::Stage::s1 && (io.rd(plan.cb + smmu::kTcr2) != installed.tcr2 ||
-                                         (io.rd(plan.cb + smmu::kMair0) & 0xffu) != installed.mair0)) ||
-        (io.rd(smmu::s2crOffset(plan.group)) & 0x300ffu) != plan.bank ||
-        !smrCovers(io.rd(smmu::smrOffset(plan.group)), kStreamDpu))
-      return miss(CursorResult::routeSmmu);
+    if (!smmuProof(io)) return miss(CursorResult::routeSmmu);
     auto base = cursorBase;
     if (cursorShown.visible()) {
       base.fetchActive |= overlay::kCursorFetch;
@@ -1192,6 +1196,38 @@ class Flipper {
       return miss(CursorResult::routeOverlay);
     return true;
   }
+
+  // The bank's terms in the proof's own order, each register read once and recorded beside what the bank was set to.
+  // The verdict is the one cursorRoute already made; only the explanation is new. want[7] is the stream id the SMR has
+  // to cover, and got[6] is masked the way the proof masks it, so a pair reads exactly like the comparison it came from.
+  template <class Io>
+  bool smmuProof(Io &io, SmmuProof *p = nullptr)
+  {
+    SmmuProof local;
+    SmmuProof &q = p ? *p : local;
+    q.term = -1;   // a proof that collects nothing new still has to forget the term the last one named
+    const auto installed = smmu::wantRegs(plan, found, tables.pa);
+    uint32_t *want = q.want, *got = q.got;
+    want[0] = installed.sctlr;   got[0] = io.rd(plan.cb + smmu::kSctlr);
+    want[1] = installed.ttbr0lo; got[1] = io.rd(plan.cb + smmu::kTtbr0Lo);
+    want[2] = installed.ttbr0hi; got[2] = io.rd(plan.cb + smmu::kTtbr0Hi);
+    want[3] = installed.tcr;     got[3] = io.rd(plan.cb + smmu::kTcr);
+    want[4] = installed.tcr2;    got[4] = io.rd(plan.cb + smmu::kTcr2);
+    want[5] = installed.mair0;   got[5] = io.rd(plan.cb + smmu::kMair0) & 0xffu;
+    want[6] = uint32_t(plan.bank); got[6] = io.rd(smmu::s2crOffset(plan.group)) & 0x300ffu;
+    want[7] = kStreamDpu;        got[7] = io.rd(smmu::smrOffset(plan.group));
+    if (!(got[0] & smmu::kSctlrM)) q.term = 0;
+    else if (got[1] != want[1] || got[2] != want[2]) q.term = 1;
+    else if (got[3] != want[3]) q.term = 3;
+    else if (plan.stage == smmu::Stage::s1 && got[4] != want[4]) q.term = 4;
+    else if (plan.stage == smmu::Stage::s1 && got[5] != want[5]) q.term = 5;
+    else if (got[6] != want[6]) q.term = 6;
+    else if (!smrCovers(got[7], kStreamDpu)) q.term = 7;
+    return q.term < 0;
+  }
+
+  // What the snapshot asks: the bank's terms on their own, with the pairs to print.
+  bool cursorRouteProof(SmmuProof &p) { SmmuIo io{hw}; return smmuProof(io, &p); }
 
   CursorResult mapCursor(PianoDpuCursorRequest &r, overlay::CursorTarget &next)
   {
