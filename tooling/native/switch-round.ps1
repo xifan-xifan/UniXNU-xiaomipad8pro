@@ -22,11 +22,15 @@ $SERIAL = if ($env:PIANO_SERIAL) { $env:PIANO_SERIAL } else { "7ccdd855" }
 # PIANO_MACOS_BOOT_A names the macOS-side boot image when the installed set is the combined selector one:
 # that image boots macOS by default and HyperOS on a one-shot flag, so the PC-side path keeps its meaning
 # instead of trading the selector away.
-$MACOS_IMG = if ($env:PIANO_MACOS_BOOT_A) { if ([IO.Path]::IsPathRooted($env:PIANO_MACOS_BOOT_A)) { $env:PIANO_MACOS_BOOT_A } else { Join-Path $D $env:PIANO_MACOS_BOOT_A } } else { Join-Path $D "out\persistent\boot-piano-macos-persistent-v6-sealed.img" }
+$LOADER_IMG = Join-Path $D "out\persistent\boot-piano-macos-persistent-v6-sealed.img"
+$LOADER_SHA = "df6d5a18f27054e69a394810e2b4d3452818d428cbed8795ea0b11641c5b1f30"
+$SELECTOR_IMG = Join-Path $D "out\persistent\ul145-selector-sealed.img"
+$SELECTOR_SHA = "a3dd49b06cefa8e9b78c478735baf7a459ddfec7f44d5171b38925b930102d3d"
+$MACOS_IMG = if ($env:PIANO_MACOS_BOOT_A) { if ([IO.Path]::IsPathRooted($env:PIANO_MACOS_BOOT_A)) { $env:PIANO_MACOS_BOOT_A } else { Join-Path $D $env:PIANO_MACOS_BOOT_A } } elseif (Test-Path $SELECTOR_IMG) { $SELECTOR_IMG } else { $LOADER_IMG }
 $ANDROID_IMG = Join-Path $D "retained\backups\persistent-boot-20261128-092655-v3k3hmv5\boot_a.img"
 # The pin belongs to the image, not to the direction. An install set whose boot_a is the combined selector image needs its
 # own, so PIANO_MACOS_BOOT_A_SHA256 travels with PIANO_MACOS_BOOT_A.
-$MACOS_SHA = if ($env:PIANO_MACOS_BOOT_A_SHA256) { $env:PIANO_MACOS_BOOT_A_SHA256.Trim().ToLower() } else { "df6d5a18f27054e69a394810e2b4d3452818d428cbed8795ea0b11641c5b1f30" }
+$MACOS_SHA = if ($env:PIANO_MACOS_BOOT_A_SHA256) { $env:PIANO_MACOS_BOOT_A_SHA256.Trim().ToLower() } elseif ($MACOS_IMG -eq $SELECTOR_IMG) { $SELECTOR_SHA } else { $LOADER_SHA }
 $ANDROID_SHA = "7c444a2d6aa930cd79e2d48c569f6c891fbaff054c63fc85c3a57fb61c660ac2"
 $dir = Join-Path $D "logs\switch-rounds"
 if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
@@ -158,6 +162,18 @@ $pin = if ($To -eq "macos") { $MACOS_SHA } else { $ANDROID_SHA }
 $got = Sha256File $img
 Say ("image " + (Split-Path $img -Leaf) + " sha256=" + $got)
 if ($got -ne $pin) { Say ("ABORT: sha256 does not match the pin " + $pin); exit 1 }
+if ($To -eq "macos") {
+  # The pre-UEFI boot-flag reader lives in boot_a's kernel payload, and it is what turns a one-shot flag written
+  # inside macOS into a HyperOS boot. A PC-side leg that flashes the loader without it takes the tablet-side menu
+  # away quietly, which is how every dv leg of the 2026-12-08 ul175acc2 round came to fail after the 11:03 macos leg.
+  $payload = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($img))
+  $reader = $payload.IndexOf("PIANO-UEFI-SEL1")
+  if ($reader -lt 0 -and -not $env:PIANO_ALLOW_SELECTORLESS_BOOT_A) {
+    Say ("ABORT: " + (Split-Path $img -Leaf) + " carries no boot-flag reader (PIANO-UEFI-SEL1 absent), so a one-shot flag written in macOS would be ignored: flash it only with PIANO_ALLOW_SELECTORLESS_BOOT_A=1")
+    exit 8
+  }
+  Say ("boot-flag reader at byte " + $reader + " of " + (Split-Path $img -Leaf))
+}
 Say ("flash boot_a: " + (Flat ((& $F -s $SERIAL flash boot_a $img 2>&1) | Out-String)))
 Say ("reboot: " + (Flat ((& $F -s $SERIAL reboot 2>&1) | Out-String)))
 
