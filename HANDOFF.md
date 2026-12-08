@@ -333,3 +333,36 @@
   is Safari's (`ink-ladder-check.ps1:35` runs `open -a Safari`): no browser, no page, no blue corner. The inset markers of
   efa912a8 are therefore still untested, and the leg now names the dead browser on the next unreadable round. The flip A/B row
   read `UNKNOWN flips=? cursor-copies=?` on that same boot.
+
+## 2026-12-08 20:0x the CGL arm is on the tablet, and the ESP path that was supposed to write it was broken
+- Full write-up: `docs/results-2026-12-08-the-esp-round-died-demanding-gpt-json-on-a-unit-that-runs-the-stock-tables.md`. The first
+  ul185 round spent seven minutes inside the maintenance image and then died in `maint-session.py:3085` with a `TypeError`, because
+  `check_step` demanded `gpt.json`'s tables on a unit the map step had already graded as running the stock pair. Fixed and pushed
+  (`77c2672f`): the step accepts either known pair, names which, and refuses rather than passes when it has neither;
+  `test-persist.py` and `test-pad2-session.py` pass on the build Mac.
+- The board came back with no hand on it, which is worth recording as a recipe: the maintenance image runs telnetd on the address in
+  `out/persistent/maint/prepared.json` (this unit: `10.80.216.86`), `tooling/native/maint-shell.py` gets a root shell there, and
+  `sync; piano-maint fastboot` returns the unit to fastboot (19:50:28) for a `-ViaFastboot` write. ul185-nogl was on the panel by
+  19:53:34, exit 0, `slot-retry-count:a: 5`.
+- `piano-gpu-gl=0` reached the driver: `ioreg -c AGXAccelerator -l` shows `MetalPluginName = NativeAdrenoMetal` and no
+  `IOGLBundleName`/`IOGLESBundleName`, so no CGL client can reach the Unknown GPU assert. The 1034-byte ADT tail is not clipped
+  (`piano-boot-args: ... 1034 bytes appended, boot-args 1779 bytes`); what was wrong was the round's own credential grep, aimed at a
+  resident capture that had not been attached during early boot.
+- Three instruments were reporting a tablet they had not measured, all from the same cause: PowerShell drops double quotes when it
+  builds the ssh command line, so remote commands arrive as bare words. `safari-launch-probe.ps1` never wrote its page, every open
+  failed, and it still printed `VERDICT: PASS` (logs/ul182acc-saf1, ul185b-saf); its registry read produced
+  `sh: IOGLESBundleName: command not found`; `HarnessCrashLine` produced `sh: -c: line 0: syntax error`. Fixed in `987a102b`: the page
+  is a staged asset that is verified before the first launch, a launch that never produced a Safari process exits 5, and the crash
+  reader carries no quoting of its own. Verified against a real report on the unit:
+  `piano-fs-loop-2026-12-08-192422.ips | EXC_CRASH SIGABRT 6 SIGNAL | ... <- MTLReleaseAssertionFailure <- GLDDeviceRec::initWithDisplayMask(unsigned int) <- gldCreateDevice`.
+- The Metal gap may be smaller than the 19:0x note claimed. On the build Mac, `piano-frontend-patch.py` over
+  `~/Codex/UniXNU-turnip/drivers/AdrenoMetal/NativeBridgeMetalFrontend.mm` followed by the whole
+  `tooling/metal/turnip-a830/frontend/*.patch` series (including `0015-frontend-gld-apple7` and `0020-frontend-gld-command-queue`)
+  applies with no rejects and yields a 6742-line `frontend.mm` carrying `FamilyCallerGLD` three times, `gldRendererImage` twice and the
+  `family Apple7 answered` line. The installed bundle's source is the 6406-line `out/turnip-a830/plugin/frontend.mm` with none of them.
+  So the caller half is a build, not a fetch; `8a4ba451` is what the digest gate wants, not what the code needs. Next: build the bundle
+  with `PIANO_METAL_BRIDGE_SHA256=83c29eaf...` and run `test-family-host.sh`'s `as-gld` case.
+- Chain on the tablet now: run8 (`logs/ul185b-run.log`, ul185 daily legs) -> run9 (`logs/ul185c-run.log`: the repaired Safari probe, then
+  the ladder and the fullscreen leg, which can now name a dead host) -> run10 (`logs/ul183-run9.log`: ul183-contract120 through
+  fastboot, the `refresh contract` credential, carriers, the cold triple and its table). ul182's table (`logs/ul182acc-acceptance.md`,
+  19:33:44) is still the reference for what ul185 has to beat.
