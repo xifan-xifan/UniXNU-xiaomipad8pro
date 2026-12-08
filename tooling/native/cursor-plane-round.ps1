@@ -76,6 +76,19 @@ L ('route after: ' + (RouteLine))
 L ('after: ' + (Terms $after))
 L ('flip after: ' + $flipAfter)
 $planeBefore = Pick $flipBefore 'plane_moves'; $planeAfter = Pick $flipAfter 'plane_moves'
+if ($planeBefore -lt 0) {
+  # A round run straight after a flash sits inside the log window of its own boot, so there is no earlier stats line to subtract -
+  # and those counters are cumulative from boot, which makes the after line the whole difference. Say that instead of stopping:
+  # ul182 at 16:54 read plane_moves=168 and refusals=route-bonded=2 with no shadow refusal at all, and the round called it
+  # INCONCLUSIVE on a missing baseline.
+  $bt = Board 'sysctl -n kern.boottime; date +%s'
+  $mSec = [regex]::Match($bt, 'sec = (\d+)')
+  $mNow = [regex]::Match($bt, '(\d{9,})\s*$')
+  if ($mSec.Success -and $mNow.Success) {
+    $age = [int64]$mNow.Groups[1].Value - [int64]$mSec.Groups[1].Value
+    if ($age -ge 0 -and $age -lt 240) { $planeBefore = 0; L ('baseline: no earlier stats line, but the boot is ' + $age + ' s old and the counters are cumulative, so they started at zero') }
+  }
+}
 if ($planeBefore -lt 0 -or $planeAfter -lt 0) { L 'VERDICT: INCONCLUSIVE - no flip stats line with plane_moves= yet, widen the log window'; exit 4 }
 $hits = (Pick $after 'hits') - (Pick $before 'hits')
 $quiet = (Pick $after 'quiet-glyph-off-stage') - (Pick $before 'quiet-glyph-off-stage')
