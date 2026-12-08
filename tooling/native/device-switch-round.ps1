@@ -6,12 +6,13 @@
 # entry to carry piano-bootflag-write=1 (the ul41/ul42 ADT tail does); the kext applies the request and reads it back.
 param([Parameter(Mandatory=$true)][ValidateSet('android','macos')][string]$Direction,
       [string]$WriteMarker='', [string]$ReadMarker='', [string]$ExpectMd5='', [string]$AndReadMarker='', [string]$MacReadMarker='',
-      [string]$Tag='dv', [string]$Board='192.168.31.98', [string]$ConsolePort='COM5', [switch]$RestartConsole, [int]$WaitAndroid=420, [int]$WaitMacos=700, [int]$WaitGuard=300)
+      [string]$Tag='dv', [string]$Board='', [string]$ConsolePort='COM5', [switch]$RestartConsole, [int]$WaitAndroid=420, [int]$WaitMacos=700, [int]$WaitGuard=300)
 . (Join-Path $PSScriptRoot 'board-up.ps1')
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $LOG = "logs\device-switch-$Tag-$Direction-$(Get-Date -Format 'HHmmss').log"
 function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $LOG -Value $line; $line }
-$script:Addr = $Board
+# Empty means "ask": Resolve-Addr below takes the address from the root pipe before the first probe.
+$script:Addr = $Board.Trim()
 $ID = '7ccdd855'; $KEY = 'retained\backups\usb-dev-key\dev2'
 $A = "out\pt33\platform-tools\adb.exe"; $F = "out\pt33\platform-tools\fastboot.exe"
 function Str($b) { ($b | ForEach-Object { "$_" }) -join ' ' }
@@ -38,7 +39,12 @@ function Try-Addr {
     Start-Sleep 3
   }
 }
-function MacUp([int]$lim) { $e = (Get-Date).AddSeconds($lim); while ((Get-Date) -lt $e) { if ((Board $script:UpMarkerAsk) -match $script:UpPattern) { return $true }; Try-Addr; Start-Sleep 5 } ; return $false }
+# Ask where the board is rather than trusting the address this round was started with: the gadget's link-local changes every
+# boot, and 192.168.31.98 - the lease the ladder has been taking since Wi-Fi joined - only answers when this host can route
+# to it. At 10:28 that address timed out from a host whose WLAN was down, and the leg spent its whole 700 s on it while
+# ssh on the gadget's current address answered at once.
+function Resolve-Addr { if (-not $script:Addr) { $a = (Usb-Addr (Usb-Ask)); if ($a) { $script:Addr = $a.Trim(); L ('address from the root pipe: ' + $script:Addr) } } }
+function MacUp([int]$lim) { $e = (Get-Date).AddSeconds($lim); while ((Get-Date) -lt $e) { Resolve-Addr; if ((Board $script:UpMarkerAsk) -match $script:UpPattern) { return $true }; Try-Addr; Start-Sleep 5 } ; return $false }
 # Out-String, not Str: Str joins the lines with spaces, which erases the line starts that the (?m)^ anchor below needs,
 # and the wait then never notices HyperOS coming up. Every other round in this tree pipes the listing through Out-String.
 function AdbText { ((& $A devices 2>&1) | Out-String) }
@@ -56,6 +62,7 @@ function GuardState { Board 'sysctl -n machdep.piano_boot_guard 2>&1 | tr -s "\n
 function GuardClear([int]$lim) { $e = (Get-Date).AddSeconds($lim); while ($true) { $g = GuardState; if ($g -match 'restart reason normal' -or $g -match 'deferred: piano-reset-after') { return $g }; if ((Get-Date) -ge $e) { return '' }; Start-Sleep 5 } }
 function InAbl { (((& $F devices 2>&1) | Out-String) -match $ID) }
 
+Resolve-Addr   # which address to use before anything is asked of the board
 if ($Direction -eq 'android') {
   if (-not (MacUp 240)) { L 'FAIL: no macOS shell to ask'; exit 1 }
   L ('from macOS boottime: ' + (Board 'sysctl -n kern.boottime'))
