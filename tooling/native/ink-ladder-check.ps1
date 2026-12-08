@@ -20,6 +20,10 @@ $SSH = @('-n','-p',"$SshPort",'-i',$Key,'-o','StrictHostKeyChecking=no',$UKH,'-o
 if (-not $Log) { $Log = 'logs\' + $Tag + '-ink-ladder.log' }
 function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $Log -Value $line; $line }
 function SH([string]$c) { ((& ssh @SSH ('root@' + $Board) $c 2>&1) | ForEach-Object { "$_" }) }
+. (Join-Path $PSScriptRoot 'board-follow.ps1')
+$live = Resolve-LiveBoard $Board $SshPort
+if ($live -ne $Board) { L ('board: now at ' + $live + ' (the leg was handed ' + $Board + ')') }
+$Board = $live
 if ((SH 'echo LAD_UP') -notmatch 'LAD_UP') { L 'FAIL: the board does not answer ssh'; exit 2 }
 if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory -Path $OutDir | Out-Null }
 $stamp = Get-Date -Format 'MMdd-HHmmss'

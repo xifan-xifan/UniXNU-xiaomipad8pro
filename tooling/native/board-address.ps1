@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Print the tablet's current USB-network address, so a leg can be aimed at it without Wi-Fi.
 
@@ -39,6 +39,7 @@ try {
 $m = [regex]::Match($out, 'inet ([0-9]{1,3}(?:\.[0-9]{1,3}){3})')
 $addr = $m.Groups[1].Value
 if (-not $addr) { if (-not $Quiet -and -not $Address) { 'no address on en1: ' + ($out -replace '\s+', ' ') }; exit 3 }
+Set-Content -Path (Join-Path (Split-Path $PSScriptRoot | Split-Path) 'logs\.board-address') -Value $addr -Encoding ascii -ErrorAction SilentlyContinue
 $tcp = Test-NetConnection -ComputerName $addr -RemotePort 2222 -InformationLevel Quiet -WarningAction SilentlyContinue
 if ($Address) { $addr; exit 0 }
 if (-not $Quiet) { $addr + ' ssh2222=' + [int]$tcp }

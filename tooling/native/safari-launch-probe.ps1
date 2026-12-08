@@ -1,4 +1,4 @@
-# Does Safari survive its own start on this set, and when it dies, is it Apple's GL-on-Metal device init?
+﻿# Does Safari survive its own start on this set, and when it dies, is it Apple's GL-on-Metal device init?
 #
 # The crash report of 2026-12-08 16:55 aborted in GLDDeviceRec::initWithDisplayMask through MTLReleaseAssertionFailure
 # ("Unknown GPU!!", line 405): Apple's CGL renderer refuses a Metal device that answers NO to MTLGPUFamilyApple7/Apple5, and
@@ -25,6 +25,10 @@ function Board([string]$c) { ((& ssh @SSH ('root@' + $Board) $c 2>&1) | ForEach-
 # Crash reports live in two places: the system one and the console user's own (the Safari report of 16:55 was the latter).
 $DIRS = '/Library/Logs/DiagnosticReports /Users/piano/Library/Logs/DiagnosticReports'
 function Reports { @((Board ('for d in ' + $DIRS + '; do ls -t $d 2>/dev/null | grep -E "^(Safari|WebContent)" | sed "s|^|$d/|"; done'))) }
+. (Join-Path $PSScriptRoot 'board-follow.ps1')
+$live = Resolve-LiveBoard $Board $SshPort
+if ($live -ne $Board) { L ('board: now at ' + $live + ' (the leg was handed ' + $Board + ')') }
+$Board = $live
 if ((Board 'echo SL_UP') -notmatch 'SL_UP') { L 'FAIL: the board does not answer ssh'; exit 2 }
 L ('=== safari launch probe ' + $Tag + ' on ' + $Board + ': ' + $Launches + ' starts of ' + $Url + ', ' + $WaitSeconds + ' s each ===')
 L ('boot: ' + ((Board 'sysctl -n kern.boottime') -join ' '))

@@ -1,4 +1,4 @@
-# Is the fix a leg is grading even on the board? A leg that measures a driver which never got the code reads as a failed fix,
+﻿# Is the fix a leg is grading even on the board? A leg that measures a driver which never got the code reads as a failed fix,
 # which is how a mute that was never carried came back as "the sound bug is again": no set on the unit had the hold in it.
 # So this asks the unit, never the build log. Three kinds of read, each of something the driver says about itself:
 #   the boot's own console (log show --last boot) for a line printed while the kext loaded,
@@ -219,6 +219,10 @@ if ($ConsoleLog) {
 # comes back with ssh's own error lines - $up was an array and every carrier row died inside the [bool] binding instead
 # of reading UNREACHABLE (the ul182acc pass of 2026-12-08 18:01, handed the dead address the suite had recorded at
 # 16:55). Ask for a count, so an offline boot stays a verdict rather than becoming an exception.
+. (Join-Path $PSScriptRoot 'board-follow.ps1')
+$live = Resolve-LiveBoard $Board $SshPort
+if ($live -ne $Board) { L ('board: now at ' + $live + ' (the leg was handed ' + $Board + ')') }
+$Board = $live
 $upRaw = @(Board $script:UpMarkerAsk)
 $up = @($upRaw | Where-Object { "$_" -match $script:UpPattern }).Count -gt 0
 $argsLine = ''

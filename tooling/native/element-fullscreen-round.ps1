@@ -1,4 +1,4 @@
-# The owner's bilibili report, on the page and in the browser where it happened. A page taking the Space for itself is out of
+﻿# The owner's bilibili report, on the page and in the browser where it happened. A page taking the Space for itself is out of
 # reach from a window we own (this WebKit hands out no requestFullscreen for a div,
 # docs/results-2026-12-04-a-wkwebview-hands-out-no-requestfullscreen-for-a-div-so-element-fullscreen-needs-the-glass.md), so
 # the transitions are made by pressing the panel the way a finger would (tooling/native/hid-tap.ps1's script, written to
@@ -101,6 +101,10 @@ if ($FlipAB) {
 }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Remove-Item "logs\$Tag-efsround.log" -ErrorAction SilentlyContinue
+. (Join-Path $PSScriptRoot 'board-follow.ps1')
+$live = Resolve-LiveBoard $Board $SshPort
+if ($live -ne $Board) { L ('board: now at ' + $live + ' (the leg was handed ' + $Board + ')') }
+$Board = $live
 $ping = (Board 'echo PING_OK')
 if ($ping -notmatch 'PING_OK') { Write-Output ('no ssh on ' + $Board); exit 4 }
 $oid = (Board 'sysctl -w machdep.piano_touch_inject= 2>&1 | head -1')

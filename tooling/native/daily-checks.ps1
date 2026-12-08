@@ -1,4 +1,4 @@
-# The daily instruments, in one unattended pass on the installed set (the by-hand version is in
+﻿# The daily instruments, in one unattended pass on the installed set (the by-hand version is in
 # docs/results-2026-11-29-the-battery-appears-and-the-daily-instruments-run.md). Read-only except one screenshot in /Users/Shared.
 # Audio is the one leg that makes noise: it runs only with -Audio, and only between 09:00 and 22:00, the window the owner asked for.
 #   tooling/native/daily-checks.ps1 -Tag ul36 [-Audio] [-Board 192.168.31.98]
@@ -16,6 +16,10 @@ function Board([string]$c) {
   (Str (& ssh -n -p $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR `
         -o ConnectTimeout=15 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "root@$Board" $c 2>&1))
 }
+. (Join-Path $PSScriptRoot 'board-follow.ps1')
+$live = Resolve-LiveBoard $Board $SshPort
+if ($live -ne $Board) { L ('board: now at ' + $live + ' (the leg was handed ' + $Board + ')') }
+$Board = $live
 L "=== daily checks on $Board ==="
 
 # 1. The panel awake and the bytes the DPU is scanning: a shot of a dark panel is the same ~90 kB black boot frame every time,

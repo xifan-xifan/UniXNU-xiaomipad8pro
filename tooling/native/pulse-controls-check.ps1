@@ -1,4 +1,4 @@
-# Do the page's controls reach the panel while the page is holding them up? The owner's report of 2026-12-04: bilibili's
+﻿# Do the page's controls reach the panel while the page is holding them up? The owner's report of 2026-12-04: bilibili's
 # white controls (play, volume, fullscreen, wide) are invisible until the pointer is moved onto them, and the glass effect
 # was the suggested suspect. A single screenshot cannot settle it, so the repro page pulses three controls over a playing
 # clip and lights a cyan anchor for exactly as long as they are shown; tooling/native/pulse-controls.py then folds a burst
@@ -34,6 +34,10 @@ Remove-Item $log -ErrorAction SilentlyContinue
 $dir = "/Users/Shared/$Tag-pulse"
 L "=== pulse leg $Tag on ${Board}: period ${PulseMs} ms, $Shots shots every ${ShotGapMs} ms ($Tries tries each), clip pause: ${PauseMs} ms, fullscreen: $Fullscreen, glass off: $GlassOff ==="
 
+. (Join-Path $PSScriptRoot 'board-follow.ps1')
+$live = Resolve-LiveBoard $Board $SshPort
+if ($live -ne $Board) { L ('board: now at ' + $live + ' (the leg was handed ' + $Board + ')') }
+$Board = $live
 $haveNow = ((Board '/usr/bin/shasum -a 256 /Users/Shared/piano-fs-loop 2>/dev/null || echo missing') -split ' ')[0]
 if ($haveNow -ne $HarnessSha) { L ('deploying the harness (the unit has ' + $haveNow + '): ' + (BoardFile 'out\fs-loop\piano-fs-loop' '/Users/Shared/piano-fs-loop') + '; ' + (Board 'chmod 755 /Users/Shared/piano-fs-loop')) }
 L ('staged page: ' + (BoardFile 'tooling\native\assets\video-overlay-repro.html' '/Users/Shared/video-overlay-repro.html') + '; ' + (Board 'ls -l /Users/Shared/piano-1080p30.mp4 2>&1 | tail -1'))

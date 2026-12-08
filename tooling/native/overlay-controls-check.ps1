@@ -1,4 +1,4 @@
-# Does a page's own chrome survive a playing clip? The owner's bilibili report of 2026-12-04: the white controls
+﻿# Does a page's own chrome survive a playing clip? The owner's bilibili report of 2026-12-04: the white controls
 # (play, volume, fullscreen, wide) stay invisible until the pointer is moved onto them, which is what a control bar looks
 # like when the layer it belongs to never reaches the panel. This round needs nobody at the glass: it stages the repro
 # page, lets it pause itself so the scanout settles (gop-shot refuses a moving one), captures the panel and grades the two
@@ -54,6 +54,10 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Remove-Item $log -ErrorAction SilentlyContinue
 L "=== overlay controls check on $Board (pause ${PauseMs} ms, fullscreen: $Fullscreen, glass off: $GlassOff) ==="
 
+. (Join-Path $PSScriptRoot 'board-follow.ps1')
+$live = Resolve-LiveBoard $Board $SshPort
+if ($live -ne $Board) { L ('board: now at ' + $live + ' (the leg was handed ' + $Board + ')') }
+$Board = $live
 L ('staged page: ' + (BoardFile 'tooling\native\assets\video-overlay-repro.html' '/Users/Shared/video-overlay-repro.html') + '; ' + (Board 'ls -l /Users/Shared/piano-1080p30.mp4 2>&1 | tail -1'))
 if ($Mse) {
   # A browser will not take a whole progressive MP4 in one append, so the streamed arm needs the same clip cut into

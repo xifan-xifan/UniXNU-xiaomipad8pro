@@ -1,4 +1,4 @@
-# The fullscreen leg, on its own terms. The owner's report of 2026-12-04: bilibili's fullscreen animation is choppy, the page's
+﻿# The fullscreen leg, on its own terms. The owner's report of 2026-12-04: bilibili's fullscreen animation is choppy, the page's
 # white controls stay invisible until the pointer is over them, and after a few toggles the sound is gone - a thing this machine
 # has been asked to keep before. Safari cannot be driven into fullscreen without a finger, so /Users/Shared/piano-fs-loop owns the
 # window (tooling/native/piano-fs-loop.m) and the repro page brings the clip, the page chrome and a looping audio element:
@@ -227,6 +227,10 @@ function HopRule([string[]]$lines) {
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Remove-Item $log -ErrorAction SilentlyContinue
 $deadline = [int](($Toggles * $PeriodMs / 1000.0) + 30)
+. (Join-Path $PSScriptRoot 'board-follow.ps1')
+$live = Resolve-LiveBoard $Board $SshPort
+if ($live -ne $Board) { L ('board: now at ' + $live + ' (the leg was handed ' + $Board + ')') }
+$Board = $live
 L "=== fullscreen leg $Tag on ${Board}: $Toggles toggles every $PeriodMs ms, deadline ${deadline}s, glass off: $GlassOff ==="
 $haveNow = ((Board '/usr/bin/shasum -a 256 /Users/Shared/piano-fs-loop 2>/dev/null || echo missing') -split ' ')[0]
 if ($haveNow -ne $HarnessSha) { L ('deploying the harness (the unit has ' + $haveNow + '): ' + (BoardFile 'out\fs-loop\piano-fs-loop' '/Users/Shared/piano-fs-loop') + '; ' + (Board 'chmod 755 /Users/Shared/piano-fs-loop')) }
