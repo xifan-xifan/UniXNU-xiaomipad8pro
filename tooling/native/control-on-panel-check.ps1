@@ -61,6 +61,15 @@ function FlipLine {
   if ($c) { return ($c + ' (source: resident console)') }
   (((Board 'log show --style compact --last boot --predicate ''eventMessage CONTAINS "swaps flipped"'' 2>&1 | grep NativeGopDisplay | tail -1') -replace '\s+', ' ').Trim() + ' (source: unified log, counters undecodable)')
 }
+# The same two numbers the flip line carries, read from the driver: machdep.native_gop_cursor answers in one short line, while
+# the periodic note reaches the capture clipped to its first 304 bytes - which is how the leg printed flips=? twice. A boot whose
+# collection predates the counters answers nothing, and the caller falls back to the note.
+function FlipCounters {
+  $s = ((Board 'sysctl -n machdep.native_gop_cursor 2>&1 | tail -1') -replace '\s+', ' ').Trim()
+  $m = [regex]::Match($s, 'flips=(\d+).*copies=(\d+)')
+  if (-not $m.Success) { return '' }
+  return ('flips=' + $m.Groups[1].Value + ' cursor-copies=' + $m.Groups[2].Value)
+}
 function Restore-Flip {
   if ($FlipLossless -ge 0 -and $flipBefore -match '^[0-9]+$' -and $flipBefore -ne [string]$FlipLossless) {
     L ('flip arm: put back to ' + ((Board ('sysctl -w machdep.native_gop_flip_lossless=' + $flipBefore + ' 2>&1 | tail -1')) -replace '\s+', ' '))
@@ -205,6 +214,8 @@ if ($grade -match 'verdict: PASS') { $state = 'PASS' } elseif ($grade -match 've
 $where = 'a windowed page'
 if ($Fullscreen) { $where = 'element fullscreen' }
 if ($FlipLossless -ge 0) { L ('flip counters at the end: ' + (FlipLine)) }
+$flipSysctl = FlipCounters
+if ($flipSysctl) { L ('flip sysctl at the end: ' + $flipSysctl) }
 Restore-Flip
 L ('bar on the panel: ' + $state + ' - ' + $name + ' graded over ' + $where)
 L '=== control-on-panel done ==='

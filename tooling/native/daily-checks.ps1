@@ -1,4 +1,4 @@
-﻿# The daily instruments, in one unattended pass on the installed set (the by-hand version is in
+# The daily instruments, in one unattended pass on the installed set (the by-hand version is in
 # docs/results-2026-11-29-the-battery-appears-and-the-daily-instruments-run.md). Read-only except one screenshot in /Users/Shared.
 # Audio is the one leg that makes noise: it runs only with -Audio, and only between 09:00 and 22:00, the window the owner asked for.
 #   tooling/native/daily-checks.ps1 -Tag ul36 [-Audio] [-Board 192.168.31.98]
@@ -554,8 +554,11 @@ if ($FlipAB) {
     & tooling\native\control-on-panel-check.ps1 -Board $Board -SshPort $SshPort -Tag $fTag -Fullscreen -FlipLossless $arm[1] | Out-Null
     $bs = ((Get-Content $fLog -ErrorAction SilentlyContinue | Select-String -Pattern 'bar on the panel: ' | Select-Object -Last 1) -join '')
     $fl = ((Get-Content $fLog -ErrorAction SilentlyContinue | Select-String -Pattern 'flip counters at the end: ' | Select-Object -Last 1) -join '')
+    $fx = ((Get-Content $fLog -ErrorAction SilentlyContinue | Select-String -Pattern 'flip sysctl at the end: ' | Select-Object -Last 1) -join '')
     $fs = 'UNKNOWN'; if ($bs -match 'bar on the panel: PASS') { $fs = 'PASS' } elseif ($bs -match 'bar on the panel: FAIL') { $fs = 'FAIL' }
-    $fc = [regex]::Match($fl, '(\d+) swaps flipped.*cursor was on the panel: (\d+)', 'Singleline')
+    # $fx counts what the driver itself answers, so it wins over the note the console clipped.
+    $fc = [regex]::Match($fx, 'flips=(\d+) cursor-copies=(\d+)', 'Singleline')
+    if (-not $fc.Success) { $fc = [regex]::Match($fl, '(\d+) swaps flipped.*cursor was on the panel: (\d+)', 'Singleline') }
     $fn = 'flips=? cursor-copies=?'
     if ($fc.Success) { $fn = 'flips=' + $fc.Groups[1].Value + ' cursor-copies=' + $fc.Groups[2].Value }
     L ('flip A/B (' + $arm[0] + '): ' + $fs + ' ' + $fn + ' | ' + (($fl -replace '^.*flip counters at the end: ', '') -replace '^\s*', ''))
