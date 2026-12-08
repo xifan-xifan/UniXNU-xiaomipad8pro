@@ -21,6 +21,7 @@ if (-not $Log) { $Log = 'logs\' + $Tag + '-ink-ladder.log' }
 function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $Log -Value $line; $line }
 function SH([string]$c) { ((& ssh @SSH ('root@' + $Board) $c 2>&1) | ForEach-Object { "$_" }) }
 . (Join-Path $PSScriptRoot 'board-follow.ps1')
+. (Join-Path $PSScriptRoot 'harness-crash.ps1')   # the page here is Safari's; a Safari that aborted says so (harness-crash.ps1)
 $live = Resolve-LiveBoard $Board $SshPort
 if ($live -ne $Board) { L ('board: now at ' + $live + ' (the leg was handed ' + $Board + ')') }
 $Board = $live
@@ -32,6 +33,7 @@ $remotePage = '/Users/Shared/' + $leaf
 $asset = if ($Page) { $Page } else { 'tooling\native\assets\ink-ladder.html' }
 & scp -i $Key -P $SshPort -o StrictHostKeyChecking=no -oUserKnownHostsFile=$KH -o BatchMode=yes -o LogLevel=ERROR $asset ('root@' + $Board + ':' + $remotePage) 2>&1 | Out-Null
 L ('page: ' + ((SH ('ls -l ' + $remotePage)) -join ' '))
+$opened = Get-Date
 L ('open: ' + ((SH ("launchctl asuser 501 open -a Safari 'file:///Users/Shared/$leaf'")) -join ' '))
 Start-Sleep -Seconds $WaitSeconds
 $shot = Join-Path $OutDir ($Tag + '-' + $stamp + '.png')
@@ -45,6 +47,9 @@ if ($Spec) { $pyArgs += @('--spec', $Spec, '--cols', "$Cols", '--rows', "$Rows")
 if ($InkFloor -gt 0) { $pyArgs += @('--ink-floor', "$InkFloor") }
 $grade = (& python @pyArgs 2>&1) | ForEach-Object { "$_" }
 $grade | ForEach-Object { L $_ }
+# An unreadable grid has two shapes the panel cannot separate: a page whose marks the solver cannot lay out, and no page at
+# all because Safari aborted on the CGL gate a second after the open. The unit's own report is the tie-breaker.
+if ($grade -match '^verdict: unreadable') { L ('page host: ' + (HarnessCrashLine { param($c) SH $c } 'Safari' $opened)) }
 Copy-Item $shot ($shot -replace '\.png$', '-graded.png') -ErrorAction SilentlyContinue
 if ($grade -match '^verdict: all') { exit 0 } elseif ($grade -match '^verdict: unreadable') { exit 3 } else { exit 1 }
 

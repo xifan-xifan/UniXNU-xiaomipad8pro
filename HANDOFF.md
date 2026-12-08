@@ -328,6 +328,8 @@
   assert path is gone for every CGL client at once. Credential: the accelerator's own start line `CGL publication off
   (piano-gpu-gl=0)`; cost is legacy GL only. Queued as `logs/ul185-run.log` behind ul183, grading that line, the carriers, three
   Safari launches and then the page legs that have been dark all day.
-- Also open from ul182's table (`logs/ul182acc-acceptance.md`, `run4 done` at 19:33:44): the ink ladder now reads
-  `verdict: unreadable - marker found red=(1934, 2049, ...)`, which is the inset markers (efa912a8) meeting the grid solver, and the
-  flip A/B row read `UNKNOWN flips=? cursor-copies=?` on a boot whose page host was dead.
+- Also open from ul182's table (`logs/ul182acc-acceptance.md`, `run4 done` at 19:33:44): the ink ladder read
+  `verdict: unreadable - marker found red=(1934, 2049, ...) blue=None` for the same cause and not a layout fault, because its page
+  is Safari's (`ink-ladder-check.ps1:35` runs `open -a Safari`): no browser, no page, no blue corner. The inset markers of
+  efa912a8 are therefore still untested, and the leg now names the dead browser on the next unreadable round. The flip A/B row
+  read `UNKNOWN flips=? cursor-copies=?` on that same boot.
