@@ -68,3 +68,23 @@ bundle fails.
 enumerates no renderer, `gldCreateDevice` is never called, and the assert path disappears for every CGL client. The cost is
 legacy GL only (VLC's `caopengllayer`, mpv `vo=gpu`, `cgltest`); Metal and ANGLE-backed WebGL are untouched. Kept as the
 fallback if the pinned inputs cannot be restored.
+
+## Measured on the build host at 19:0x, after the fetch attempt
+
+- The released asset is not the way out. `NativeAdrenoMetal` from release v0.2.1 (23,506,512 B, downloaded on the Windows host) carries
+  patch 0015's sampler clamp (`sampler maxAnisotropy`, `clamped to 16`) but neither half of its GLD gate: `AppleMetalOpenGLRenderer.bundle`,
+  `gldRendererImage` and `metal: family Apple7 answered` are all absent. Swapping the upstream bundle cannot pass Apple's gate.
+- The Mesa pin is a different source than the tree we can build. Every prepared work tree on mac-lan hashes
+  `9af85799...`-class `9af87599d18e27c677ef249706f9e687fbf8b6b773a7d86fcce68d4227f5a9e2` - `UniXNU-turnip/.cache/mesa-work`,
+  `mesa-pinned`, `turnip-native`, `turnip-rebuilt`, `turnip-mesa-check`, and a fresh `build-mesa-work.sh` run from
+  `out/turnip-inputs/mesa-cecc0e9.tar.gz` plus `patches-mesa` (22 of 23 applied, `turnip-gmem-mutable-swap.patch` left over, which
+  `--expect-left` does not suppress) plus `k27-tree/patches/mesa-macos`. The pin is
+  `72651a5e...`, and `tooling/metal/UPSTREAM` ties that digest to Mesa MR !31388 head `a60a98b0` on base `3effa3d5`, not to the
+  Droid-VM `cecc0e96` snapshot the local tarball is. So this is not a patch-selection problem: the base has to change.
+- The frontend pin is an unlabelled intermediate. `drivers/AdrenoMetal`, the `fb063de` tarball, and the `main` HEAD tarball
+  (671,625 B, fetched on the Windows host and scp-ed over) hash `1c25c426...`, `1c25c426...` and `d45af347...`; the pin is
+  `8a4ba451...`. Walking `AdrenoMetal`'s history for the tree that hashes to the pin is the only honest way to close it.
+- What that leaves, in order: (1) Mesa at the MR revision plus the same patch set, and the `AdrenoMetal` commit that hashes
+  `8a4ba451`; (2) if the fetches cannot be made, the declared-override route that `tooling/metal/UPSTREAM` already documents
+  (`TURNIP_MESA_DIR_SHA256`, `TURNIP_FRONTEND_DIR_SHA256`) - a named alternate snapshot, recorded in `artifacts/ARTIFACTS.md`
+  with both digests, and a full re-acceptance of the machine because the GPU userspace changed under it.
