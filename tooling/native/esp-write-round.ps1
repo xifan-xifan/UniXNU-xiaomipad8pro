@@ -152,7 +152,7 @@ Start-Sleep 2
 # root pipe on COM6 free for the whole first boot, because that is what board-address.ps1 asks to learn where en1 is now. A
 # capture holding it is how ul173's round sat in phase 4 on 192.168.31.98 for 700 s with a working desktop behind it, and the
 # kernel console the round is captured for is on COM5.
-Start-Process 'C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','tooling\native\capture-com.ps1','-OutFile',"logs\usb-console\$Tag-first-com.log",'-Seconds','420','-ExcludePorts','COM6','COM7' -WindowStyle Hidden | Out-Null
+Start-Process 'C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','tooling\native\capture-com.ps1','-OutFile',"logs\usb-console\$Tag-first-com.log",'-Seconds','420','-ExcludePorts','COM6,COM7' -WindowStyle Hidden | Out-Null
 Start-Sleep 3
 & $F -s $ID reboot 2>&1 | Out-Null
 if (-not (Wait-Board 700)) { L 'FAIL-4 board did not come back'; exit 4 }
@@ -187,7 +187,7 @@ $shot = (Board 'cd /Users/Shared && rm -f q.png && caffeinate -u -t 8 >/dev/null
     if ($shot -match 'q.png') { L ('shot: ' + $shot) } else { L ('shot SHOT-SKIPPED (the scanout kept changing): ' + $shot) }
 }
 # the telemetry the chain expects between rounds: put the resident capture back
-$null = Start-Process 'C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','tooling\native\capture-com.ps1','-Resident','-Supervised','-ExcludePorts','COM6','COM7' -WindowStyle Hidden
+$null = Start-Process 'C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','tooling\native\capture-com.ps1','-Resident','-Supervised','-ExcludePorts','COM6,COM7' -WindowStyle Hidden
 L 'done'
 
 exit 0
