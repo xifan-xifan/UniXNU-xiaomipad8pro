@@ -101,6 +101,7 @@
 #include "WifiCal.h"
 #include "WifiChannels.h"
 #include "WifiConnMonitor.h"
+#include "WifiDmaWindow.h"
 #include "WifiDp.h"
 #include "WifiFirmware.h"
 #include "WifiLink.h"
@@ -1648,15 +1649,17 @@ void cleanToPoc(const void *start, size_t length)
   dsb();
 }
 
-bool dmaWindow()
+uint32_t gDmaMib;   // the window actually won, which is not always the one that was asked for
+
+bool dmaWindowTry(uint32_t mib)
 {
   if (gArena.va) return true;
-  const uint64_t bytes = uint64_t(gArgs.dmaMib) << 20;
+  const uint64_t bytes = uint64_t(mib) << 20;
   IOBufferMemoryDescriptor *buffer = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
       kernel_task, IOOptionBits(kIODirectionInOut) | IOOptionBits(kIOMemoryPhysicallyContiguous), bytes,
       0x0000000fffe00000ull);   // 36 bits, 2 MiB aligned
   if (!buffer) {
-    note("dma: no %llu MiB contiguous below 2^36", (unsigned long long)gArgs.dmaMib);
+    note("dma: no %llu MiB contiguous below 2^36", (unsigned long long)mib);
     return false;
   }
   if (buffer->prepare() != kIOReturnSuccess) {
@@ -1690,13 +1693,34 @@ bool dmaWindow()
   }
   gDmaBuffer = buffer;
   gDmaPa = pa;
+  gDmaMib = mib;
   // piano-wifi-iova=1: the chip's addresses are the 32-bit window's, which the SMMU translates to this range (iovaWindow()
   // below, called once stream 0x1401 has its bank); otherwise they are physical, which only works while the stream bypasses.
   arenaInit(gArena, va, gArgs.iova ? uint64_t(kIovaWindowBase) : pa, uint32_t(bytes));
   note("dma: %llu MiB at %#llx (write-combined mapping %p), the endpoint's addresses are %s",
-       (unsigned long long)gArgs.dmaMib, (unsigned long long)pa, va,
+       (unsigned long long)mib, (unsigned long long)pa, va,
        gArgs.iova ? "this window's 32-bit addresses (stream 0x1401 translates)" : "physical (stream 0x1401 bypasses)");
   return true;
+}
+
+// Ask for the window the arguments name, and then for less: this unit cannot always produce 64 MiB of contiguous memory below
+// 2^36 once the desktop has wired its own arenas, and a level that ends here takes the radio with it (six ladder restarts, all at
+// level 4, on the unit on 2026-12-08: docs/results-2026-12-08-acm-fastsim-is-on-the-installed-line-and-the-64-mib-window-is-what-
+// kills-the-join.md). The first ask is the configured one, so a boot that can have what it asked for never sees the rest of the
+// ladder, and a boot that cannot joins on a smaller window instead of not joining at all.
+bool dmaWindow()
+{
+  if (gArena.va) return true;
+  uint32_t ladder[kDmaTriesMax] = {};
+  const unsigned tries = dmaWindowLadder(gArgs.dmaMib, ladder, kDmaTriesMax);
+  for (unsigned i = 0; i < tries; ++i) {
+    if (dmaWindowTry(ladder[i])) {
+      if (i) note("dma: the window is %u MiB, not the %u MiB the arguments asked for", ladder[i], gArgs.dmaMib);
+      return true;
+    }
+    if (i + 1 < tries) note("dma: %u MiB did not come up; asking for %u MiB", ladder[i], ladder[i + 1]);
+  }
+  return false;
 }
 
 // ---- the 32-bit window for the endpoint's stream (WifiSmmuWindow.h), with piano-wifi-iova=1 ----
@@ -1727,11 +1751,11 @@ bool iovaWindow()
     note("iova: the page table is not usable (pa %#llx)", (unsigned long long)tablePa);
     return false;
   }
-  if (!iova::buildWindow(gIovaWindow, words, words + 512, tablePa, gDmaPa, uint32_t(uint64_t(gArgs.dmaMib) << 20),
+  if (!iova::buildWindow(gIovaWindow, words, words + 512, tablePa, gDmaPa, uint32_t(uint64_t(gDmaMib) << 20),
                          kIovaWindowBase)) {
     table->complete();
     table->release();
-    note("iova: the window (%#x + %u MiB over %#llx) does not fit the rule", kIovaWindowBase, gArgs.dmaMib,
+    note("iova: the window (%#x + %u MiB over %#llx) does not fit the rule", kIovaWindowBase, gDmaMib,
          (unsigned long long)gDmaPa);
     return false;
   }
