@@ -15,7 +15,10 @@
 //     stream-match group (or the stream's own exact entry, redirected in place), a free context bank found from one below the top,
 //     the whole bank programmed before the one store that switches the stream to it.
 // Ours: the 32-bit input space (T0SZ 32, the walk starts at level 1, 4 entries of 1 GiB), the two-page table, the window's 2 MiB
-// blocks over one contiguous physical range, and the read-write leaf attributes the firmware's regions need.
+// blocks over one contiguous physical range, and the read-write leaf attributes the firmware's regions need, in blocks of 2 MiB over one contiguous range or (buildPages) as
+//   4 KiB leaves over the pages the allocator actually gave us - piano's desktop wires its arenas out of single pages, after
+//   which no contiguous run of 16 MiB is left anywhere in the kernel's free memory (docs/results-2026-12-08-acm-fastsim-is-on-
+//   the-installed-line-and-the-64-mib-window-is-what-kills-the-join.md).
 //
 // Portable: Read(offset from the SMMU base), Write(offset, value), Expired() bounds every wait; the owner cleans the table out of
 // the caches before the SMMU may walk it. Host tests: tests/qmi_host.cpp (the plan's choices, the table's descriptors, the walk of
@@ -97,11 +100,24 @@ constexpr uint64_t tableDesc(uint64_t pa) { return (pa & kOutMask) | kDescTable;
 constexpr unsigned kTablePages = 2, kL1Entries = 4, kL2Entries = 512;
 constexpr uint64_t kTableBytes = uint64_t(kTablePages) * 4096;
 
+// The same window over pages that are anywhere at all, for a unit whose allocator cannot produce a contiguous run: one level-3
+// page of 4 KiB leaves per 2 MiB block, the three-level table PianoVideo's V3 UC region is built with (package/PianoVideo/
+// VideoSmmu.h: one contiguous run of table pages over a scattered buffer). The bank has to support 4 KiB pages, which plan()
+// already requires of it (kIdr2Ptfs4k).
+constexpr unsigned kL3Entries = 512;                  // one level-3 page maps 2 MiB, 512 pages of 4 KiB
+constexpr uint64_t kPaLimit = 1ull << 36;             // the widest output address the bank is told about
+constexpr uint64_t kDescPage = 3;                     // a level-3 leaf: the same 0b11 a table entry is, one level lower
+constexpr uint64_t pageDesc(uint64_t pa) { return (pa & kOutMask) | kLeafRw | kDescPage; }
+
 struct Window {
   uint64_t tablePa = 0;        // the level-1 page (the level-2 page follows it)
   uint64_t *l1 = nullptr, *l2 = nullptr;
   uint32_t base = kIovaWindowBase, bytes = 0, blocks = 0;
-  uint64_t arenaPa = 0;
+  uint64_t arenaPa = 0;        // the blocks mode's one contiguous physical range; 0 in the pages mode
+  // The pages mode's table: one contiguous run of tablePages 4 KiB pages at tablePa (level 1, level 2, then one level-3 page per
+  // 2 MiB block), which is what translate follows one level deeper to reach a leaf. Null in the blocks mode.
+  uint64_t *table = nullptr;
+  unsigned tablePages = 0;
 };
 
 // The window's blocks over one contiguous physical range. False when the range or the window does not fit the rule: both 2 MiB
@@ -129,11 +145,68 @@ inline bool buildWindow(Window &w, uint64_t *l1, uint64_t *l2, uint64_t tablePa,
   return true;
 }
 
+// Pages of table a window of ARENA_BYTES needs at BASE: level 1, level 2, then one level-3 page per 2 MiB block. 0 for a size that
+// is not whole blocks, a base that is not one, or a window that would run past the level-2 page's 512 entries.
+constexpr unsigned pagesTablePages(uint32_t arenaBytes, uint32_t base = kIovaWindowBase)
+{
+  if (!arenaBytes || arenaBytes % kIovaBlockBytes) return 0;
+  if ((base >> 30) != 0 || (base & (kIovaBlockBytes - 1))) return 0;
+  const uint32_t blocks = arenaBytes / kIovaBlockBytes;
+  const uint32_t first = base >> 21;
+  return first + blocks > kL2Entries ? 0u : 2u + blocks;
+}
+
+// The table for a window whose pages the allocator scattered: PAGE_PA(i) is the physical address of the window's i-th 4 KiB page
+// (0 refuses the window whole), TABLE a physically contiguous run of pagesTablePages(ARENA_BYTES) pages at TABLE_PA. The walk is
+// still the one the context bank is told about (T0SZ 32 with a 4 KiB granule starts at level 1); only the last step differs, and
+// every address the chip is given is still an address of the window, so nothing above this level notices which mode it is.
+template <class PagePa>
+inline bool buildPages(Window &w, uint64_t *table, uint64_t tablePa, const PagePa &pagePaAt, uint32_t arenaBytes, uint32_t base)
+{
+  const unsigned pages = pagesTablePages(arenaBytes, base);
+  if (!table || (tablePa & 0xfffu) || !pages) return false;
+  const unsigned count = arenaBytes / 4096u;
+  for (unsigned i = 0; i < count; ++i) {
+    const uint64_t pa = pagePaAt(i);
+    if (!pa || (pa & 0xfffu) || pa >= kPaLimit) return false;
+  }
+  const uint32_t blocks = arenaBytes / kIovaBlockBytes;
+  const uint32_t first = base >> 21;
+  for (unsigned i = 0; i < pages * kL2Entries; ++i) table[i] = 0;
+  uint64_t *l2 = table + kL2Entries, *l3 = table + 2 * kL2Entries;
+  table[0] = tableDesc(tablePa + 4096);   // the window is in the first gigabyte of the input space, so level 1 has one entry
+  for (uint32_t b = 0; b < blocks; ++b) {
+    l2[first + b] = tableDesc(tablePa + uint64_t(2 + b) * 4096);
+    for (unsigned i = 0; i < kL3Entries; ++i) l3[b * kL3Entries + i] = pageDesc(pagePaAt(b * kL3Entries + i));
+  }
+  w.tablePa = tablePa;
+  w.l1 = table;
+  w.l2 = l2;
+  w.base = base;
+  w.bytes = uint32_t(uint64_t(blocks) * kIovaBlockBytes);
+  w.blocks = blocks;
+  w.arenaPa = 0;
+  w.table = table;
+  w.tablePages = pages;
+  return true;
+}
+
 // What the table translates an address of the window to (0 when it is not mapped): the self-check before the chip is given any
 // address of it.
 inline uint64_t translate(const Window &w, uint64_t iova)
 {
   if (!w.l1 || !w.l2 || (iova >> 32)) return 0;
+  if (w.table) {   // the pages mode: the walk goes one level further, to a leaf of 4 KiB
+    const uint64_t one = w.table[(iova >> 30) & 3];
+    if ((one & 3) != kDescTable) return 0;
+    const uint64_t two = w.table[kL2Entries + ((iova >> 21) & 511)];
+    if ((two & 3) != kDescTable) return 0;
+    const uint64_t l3 = two & kOutMask;
+    if (l3 < w.tablePa || l3 + 8 * uint64_t(kL3Entries) > w.tablePa + uint64_t(w.tablePages) * 4096) return 0;
+    const uint64_t leaf = w.table[(l3 - w.tablePa) / 8 + ((iova >> 12) & 511)];
+    if ((leaf & 3) != kDescPage || !(leaf & kAf)) return 0;
+    return (leaf & kOutMask) | (iova & 0xfffu);
+  }
   const uint64_t l1 = w.l1[(iova >> 30) & 3];
   if ((l1 & 3) != kDescTable) return 0;
   const uint64_t l2 = w.l2[(iova >> 21) & 511];

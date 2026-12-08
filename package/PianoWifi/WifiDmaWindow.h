@@ -11,7 +11,7 @@
 // kDmaWindowBytesL5 comment says what shares the arena).
 #pragma once
 
-#include <cstdint>
+#include <stdint.h>
 
 namespace pianowifi {
 

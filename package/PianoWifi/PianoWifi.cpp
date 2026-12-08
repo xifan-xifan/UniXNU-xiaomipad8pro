@@ -1650,6 +1650,7 @@ void cleanToPoc(const void *start, size_t length)
 }
 
 uint32_t gDmaMib;   // the window actually won, which is not always the one that was asked for
+bool gDmaPages;     // the window is a set of 4 KiB pages rather than one contiguous run (dmaWindowPages, the translating mode)
 
 bool dmaWindowTry(uint32_t mib)
 {
@@ -1703,6 +1704,54 @@ bool dmaWindowTry(uint32_t mib)
   return true;
 }
 
+// The window as pages that are anywhere at all, for the translating mode: piano-wifi-iova=1 gives the chip addresses of the 32-bit
+// window and stream 0x1401 translates them (iovaWindow below), so a bus address is not a physical address and no level of this
+// driver cares where the pages are. XNU's allocator on this unit cannot produce a contiguous run once the desktop has wired its
+// arenas (no 16 MiB run anywhere in its 3.29M free pages, while the same allocator hands out 4096 pages of window without a
+// thought), which is what ended six ladder restarts at level 4 on 2026-12-08. The CPU's view is one write-combined range either
+// way, because IOMemoryMap lays the segments of a descriptor next to each other; only the table built by iovaWindow differs.
+bool dmaWindowPages(uint32_t mib)
+{
+  if (gArena.va) return true;
+  const uint64_t bytes = uint64_t(mib) << 20;
+  IOBufferMemoryDescriptor *buffer = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+      kernel_task, IOOptionBits(kIODirectionInOut), bytes, 0x0000000ffffff000ull);   // 36 bits, page aligned
+  if (!buffer) {
+    note("dma: no %llu MiB of pages below 2^36", (unsigned long long)mib);
+    return false;
+  }
+  if (buffer->prepare() != kIOReturnSuccess) {
+    buffer->release();
+    note("dma: the window of pages could not be prepared");
+    return false;
+  }
+  uint8_t *cached = static_cast<uint8_t *>(buffer->getBytesNoCopy());
+  if (!cached) {
+    buffer->complete();
+    buffer->release();
+    note("dma: no cached view of the window's pages");
+    return false;
+  }
+  bzero(cached, size_t(bytes));
+  cleanToPoc(cached, size_t(bytes));
+  gDmaMap = buffer->createMappingInTask(kernel_task, 0, kIOMapAnywhere | kIOMapWriteCombineCache);
+  uint8_t *va = gDmaMap ? reinterpret_cast<uint8_t *>(gDmaMap->getVirtualAddress()) : nullptr;
+  if (!va) {
+    buffer->complete();
+    buffer->release();
+    note("dma: no write-combined mapping of the window's pages");
+    return false;
+  }
+  gDmaBuffer = buffer;
+  gDmaPa = 0;
+  gDmaPages = true;
+  gDmaMib = mib;
+  arenaInit(gArena, va, uint64_t(kIovaWindowBase), uint32_t(bytes));
+  note("dma: %llu MiB in %llu pages of 4 KiB (write-combined mapping %p), the endpoint's addresses are this window's 32-bit ones",
+       (unsigned long long)mib, (unsigned long long)(bytes >> 12), va);
+  return true;
+}
+
 // Ask for the window the arguments name, and then for less: this unit cannot always produce 64 MiB of contiguous memory below
 // 2^36 once the desktop has wired its own arenas, and a level that ends here takes the radio with it (six ladder restarts, all at
 // level 4, on the unit on 2026-12-08: docs/results-2026-12-08-acm-fastsim-is-on-the-installed-line-and-the-64-mib-window-is-what-
@@ -1711,6 +1760,10 @@ bool dmaWindowTry(uint32_t mib)
 bool dmaWindow()
 {
   if (gArena.va) return true;
+  // The translating mode gives the chip no physical address, so it does not ask XNU for a contiguous run at all: the run is the one
+  // thing this unit cannot produce, and the pages are what it can. The ladder below stays for piano-wifi-iova=0, where a bus address
+  // is a physical address and the window has to be one run (which, as WifiSmmuWindow.h's header says, could not reach 32 bits here).
+  if (gArgs.iova) return dmaWindowPages(gArgs.dmaMib);
   uint32_t ladder[kDmaTriesMax] = {};
   const unsigned tries = dmaWindowLadder(gArgs.dmaMib, ladder, kDmaTriesMax);
   for (unsigned i = 0; i < tries; ++i) {
@@ -1734,37 +1787,54 @@ iova::Plan gIovaPlan;
 bool iovaWindow()
 {
   if (!mapSmmu()) return false;
+  const uint32_t arenaBytes = uint32_t(uint64_t(gDmaMib) << 20);
+  const unsigned tablePages = gDmaPages ? iova::pagesTablePages(arenaBytes) : iova::kTablePages;
+  const uint64_t tableBytes = uint64_t(tablePages) * 4096;
+  if (!tablePages) {
+    note("iova: a window of %u MiB does not fit the table's rule", gDmaMib);
+    return false;
+  }
   IOBufferMemoryDescriptor *table = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-      kernel_task, IOOptionBits(kIODirectionInOut) | IOOptionBits(kIOMemoryPhysicallyContiguous), iova::kTableBytes,
+      kernel_task, IOOptionBits(kIODirectionInOut) | IOOptionBits(kIOMemoryPhysicallyContiguous), tableBytes,
       0x0000000ffffff000ull);   // 36 bits, 4 KiB aligned
   if (!table || table->prepare() != kIOReturnSuccess) {
     if (table) table->release();
-    note("iova: no page table of %llu bytes", (unsigned long long)iova::kTableBytes);
+    note("iova: no page table of %llu bytes", (unsigned long long)tableBytes);
     return false;
   }
   IOByteCount contiguous = 0;
   const uint64_t tablePa = table->getPhysicalSegment(0, &contiguous, kIOMemoryMapperNone);
   uint64_t *words = static_cast<uint64_t *>(table->getBytesNoCopy());
-  if (!tablePa || !words || contiguous < iova::kTableBytes) {
+  if (!tablePa || !words || contiguous < tableBytes) {
     table->complete();
     table->release();
     note("iova: the page table is not usable (pa %#llx)", (unsigned long long)tablePa);
     return false;
   }
-  if (!iova::buildWindow(gIovaWindow, words, words + 512, tablePa, gDmaPa, uint32_t(uint64_t(gDmaMib) << 20),
-                         kIovaWindowBase)) {
+  // The window's pages in the order XNU laid them out, which is what the pages mode turns into leaves; the blocks mode walks
+  // none of this and maps its one contiguous range in blocks of 2 MiB.
+  auto pagePaAt = [&](unsigned page) -> uint64_t {
+    IOByteCount run = 0;
+    const uint64_t pa = gDmaBuffer->getPhysicalSegment(4096ull * page, &run, kIOMemoryMapperNone);
+    return run >= 4096 ? pa : 0;
+  };
+  const uint64_t arenaPa = gDmaPages ? pagePaAt(0) : gDmaPa;
+  const bool built = gDmaPages
+      ? iova::buildPages(gIovaWindow, words, tablePa, pagePaAt, arenaBytes, kIovaWindowBase)
+      : iova::buildWindow(gIovaWindow, words, words + 512, tablePa, gDmaPa, arenaBytes, kIovaWindowBase);
+  if (!built) {
     table->complete();
     table->release();
-    note("iova: the window (%#x + %u MiB over %#llx) does not fit the rule", kIovaWindowBase, gDmaMib,
-         (unsigned long long)gDmaPa);
+    note("iova: the window (%#x + %u MiB over %#llx) does not fit the rule", kIovaWindowBase, gDmaMib, (unsigned long long)arenaPa);
     return false;
   }
-  cleanToPoc(words, size_t(iova::kTableBytes));
+  cleanToPoc(words, size_t(tableBytes));
   gIovaTable = table;
   gIovaPlan = iova::plan(kStreamEndpoint, kSmmuBytes, [](uint32_t off) { return smmuRead(off); });
-  note("iova: window %#x + %u MiB -> %#llx in %u blocks of 2 MiB, table at %#llx; SMMU groups %u banks %u pages %u: %s slot %u "
+  note("iova: window %#x + %u MiB -> %#llx in %u blocks of 2 MiB (%s), table at %#llx; SMMU groups %u banks %u pages %u: %s slot %u "
        "bank %u (output %u bits)",
-       gIovaWindow.base, gIovaWindow.bytes >> 20, (unsigned long long)gDmaPa, gIovaWindow.blocks,
+       gIovaWindow.base, gIovaWindow.bytes >> 20, (unsigned long long)arenaPa, gIovaWindow.blocks,
+       gDmaPages ? "as leaves of 4 KiB" : "one contiguous range",
        (unsigned long long)tablePa, gIovaPlan.groups, gIovaPlan.banks, gIovaPlan.pages,
        gIovaPlan.reuse ? "the stream's own" : "free", gIovaPlan.slot, gIovaPlan.bank, iova::kPaBits[gIovaPlan.pasize]);
   if (gIovaPlan.error) {
@@ -1774,7 +1844,8 @@ bool iovaWindow()
   // The self-check before the chip is given any of these addresses: every block translates to where the window really is.
   for (uint32_t block = 0; block < gIovaWindow.blocks; ++block) {
     const uint64_t at = uint64_t(gIovaWindow.base) + uint64_t(block) * kIovaBlockBytes;
-    if (iova::translate(gIovaWindow, at) == gDmaPa + uint64_t(block) * kIovaBlockBytes) continue;
+    const uint64_t want = gDmaPages ? pagePaAt(block * iova::kL3Entries) : gDmaPa + uint64_t(block) * kIovaBlockBytes;
+    if (iova::translate(gIovaWindow, at) == want) continue;
     note("iova: the table does not translate %#llx: the window is not usable", (unsigned long long)at);
     return false;
   }
