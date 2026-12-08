@@ -1,3 +1,17 @@
+## 2026-12-08 14:4x the route is proved on the panel; the cursor plane now refuses a software cursor already on the panel
+
+- On the tablet: `out/persistent/ul180-tcr2held.img` (`5d86fb42db97de65b07ae2d1b2aed3d6c9a56108ee714ab6cc8dce5f207987fd`),
+  ESP written through fastboot 14:23:10, booted 14:23:49, `live args: MATCH`, marker read back, board `169.254.48.117`.
+- `cursor route: ... 00038061 ... (proved)`, and `plane_swaps` 2 -> 22 with `plane_moves` 14: the TCR2 refusal is gone.
+- What refuses it next is `shadow` (237 refusals, `plane_moves` unchanged through a pointer round): `cursorWork` calls a
+  job shadow while `panel.cursor` is not empty, and `commitJob` clears that rect only when a base flip latches, so the
+  glyph reaches the plane across flips rather than per move. Read-before-write: docs/results-2026-12-08-the-route-proof-passed-and-the-cursor-plane-then-refused-a-software-cursor-already-on-the-panel.md
+- Tooling: the cursor plane round had been grepping any `flip ... mode:` line, which is also the one-time software-cursor
+  fallback line, so it graded a moved plane as never moved (`6af537be`). Compare-and-reject on two `hlf1997` branches
+  (their TCR2 mask, their `swap_wait` retirement) is in the same result file.
+- Next: the acceptance legs on this set, prefix `ul180acc` (`overnight-suite.ps1`, `daily-checks.ps1 -Controls -Backdrop
+  -FlipAB`, `element-fullscreen-round.ps1`, `set-carriers.ps1`), then the bilibili fullscreen stutter and the invisible
+  white controls, which the 60-line record has never covered.
 ## 2026-12-08 13:5x the cursor route's term is TCR2 bits the SMMU holds for itself; ul180 carries the fix
 
 - On the tablet: `out/persistent/ul179-routeproof.img` (`5ebc310d100053ded54372106415548a3f2ea97b8c9dcb2f9e68d100d03f0c9e`),
