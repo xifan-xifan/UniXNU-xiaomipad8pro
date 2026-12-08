@@ -1,4 +1,4 @@
-# One unattended acceptance pass on the installed set, with the three reset paths deliberately different:
+﻿# One unattended acceptance pass on the installed set, with the three reset paths deliberately different:
 #   cold1 = `shutdown -r +1` (what a user does), cold2 = the console's `reset`, cold3 = through ABL fastboot;
 #   then two macOS <-> HyperOS round trips, each writing and reading a marker, then one PMIC-level hard reset
 #   with a writer still busy on the Data volume (the case that loses data if the store is not resumable).
@@ -11,7 +11,7 @@ param([string]$ConsoleLog = '',[Parameter(Mandatory=$true)][string]$Prefix,[stri
 # teardown parks the board with the kernel alive, port 2222 closed and fastboot empty - ul127acc-cold1 on 2026-12-05 19:43),
 # and the guard's own bite. The console `reset` and `reset fastboot` legs cannot be used at all on such a set, because k27
 # 0081's mark clears the SDAM reason and claims it as normal before its own byte lands.
-[string]$ColdModes = 'detached,door,door', [int]$DoorWait = 1500,
+[string]$ColdModes = 'detached,door,door', [int]$DoorWait = 1500, [string]$ConsolePort = 'COM6',   # 'shell' asks through the kernel's user pipe, which is COM6 on this host: COM5 is the ABL console, and while macOS runs nothing there takes a command (ul182acc-cold2 18:41:44 read NOT-STARTED, and piano-console.ps1 -Port COM6 answered an echo in 3 s)
       [string]$ImageLeaf = '')   # the staged ESP leaf (out\persistent\NAME.img): park-exit proves the console-reset door from its bytes
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -81,7 +81,7 @@ $modes = @(($ColdModes -split ',' | ForEach-Object { $_.Trim() } | Where-Object 
 $bad = @($modes | Where-Object { $_.Trim() -notin @('shutdown','detached','shell','console','abl','door') })
 if ($bad.Count -or $modes.Count -ne 3) { L ('ColdModes must be three of shutdown,detached,shell,console,abl,door and got: ' + $ColdModes); exit 2 }
 for ($n = 1; $n -le 3 -and $Legs -in @('all','colds'); $n++) {
-  $argv_ = @("-Marker", "$Prefix-cold$n", "-Name", "$Prefix-cold$n", "-Mode", $modes[$n - 1], "-SshPort", "$SshPort", "-HealthySeconds", "900")
+  $argv_ = @("-Marker", "$Prefix-cold$n", "-Name", "$Prefix-cold$n", "-Mode", $modes[$n - 1], "-SshPort", "$SshPort", "-HealthySeconds", "900", "-Port", $ConsolePort)
   if ($Board) { $argv_ += @("-Board", $Board) }
   if ($QuietColds) { $argv_ += @("-Quiet") }
   L "cold$n ($($modes[$n - 1])) start" + $(if ($QuietColds) { " with the user session closed first" } else { "" })
