@@ -168,6 +168,21 @@ if($Mode -notin @('abl','door')){
   if(Test-Path $trigger){ $rtext += "`n" + ((Get-Content $trigger -Tail 300 -ErrorAction SilentlyContinue) -join "`n") }
   $rv = Grade-Restart $rtext
   "restart: $($rv.State) - $($rv.Why)" + $(if($rv.TeardownMs){ "; userspace teardown took $($rv.TeardownMs) ms" } else { "" })
+  # A PARK ends the round, so it gets one confirmation first: the opt-0 line alone has already condemned a board that did
+  # restart. ul175acc-cold1 (2026-12-08 10:50:45) read "opt 0" with no handler line, exited 3, and the board was back in
+  # macOS eleven seconds later with its marker intact. Re-read after a window a reset cannot fit in: a parked board stays
+  # silent, a restarting one has printed its ABL or boot lines by then.
+  if($rv.State -eq 'PARK' -and (Test-Path $log)){
+    $parkLines = @((Get-Content $log -Tail 3000 -ErrorAction SilentlyContinue) | Where-Object { $_ -notmatch '^### ' }).Count
+    Start-Sleep -Seconds 90
+    $rtext2 = ((Get-Content $log -Tail 3000 -ErrorAction SilentlyContinue) -join "`n")
+    if(Test-Path $trigger){ $rtext2 += "`n" + ((Get-Content $trigger -Tail 300 -ErrorAction SilentlyContinue) -join "`n") }
+    $rv2 = Grade-Restart $rtext2
+    $parkLines2 = @((Get-Content $log -Tail 3000 -ErrorAction SilentlyContinue) | Where-Object { $_ -notmatch '^### ' }).Count
+    if($rv2.State -ne 'PARK'){ "park: not confirmed - the console now reads $($rv2.State) ($($rv2.Why)), so the round keeps its own wait"; $rv = $rv2 }
+    elseif($parkLines2 -gt $parkLines){ "park: not confirmed - $($parkLines2 - $parkLines) console lines arrived after the opt-0 line, so the board is not sitting silent" }
+    else{ "park: confirmed - 90 s after the opt-0 line the console has gained nothing and still reads PARK" }
+  }
   if($rv.State -eq 'PARK'){
     "### round $Name PARK - $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss'); the board is alive without userspace and only a power cycle ends it"
     exit 3
