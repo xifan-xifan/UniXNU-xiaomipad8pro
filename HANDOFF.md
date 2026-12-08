@@ -366,3 +366,17 @@
   the ladder and the fullscreen leg, which can now name a dead host) -> run10 (`logs/ul183-run9.log`: ul183-contract120 through
   fastboot, the `refresh contract` credential, carriers, the cold triple and its table). ul182's table (`logs/ul182acc-acceptance.md`,
   19:33:44) is still the reference for what ul185 has to beat.
+
+## 2026-12-08 20:1x the CGL abort is gone on ul185, and the page host now stalls somewhere else
+- No crash report exists for the ul185 boot (`/Users/piano/Library/Logs/DiagnosticReports`, newest 19:33, this boot started 19:51:42),
+  and `piano-fs-loop` ran 19:58:37 to 20:07 without dying. That is the first time this harness has outlived its own launch on a
+  WKWebView page: `piano-gpu-gl=0` does remove the Unknown GPU path for it, exactly as `docs/results-2026-12-08-our-own-page-host-is-a-cgl-client-too-so-the-safari-gate-blinded-six-legs.md`
+  predicted.
+- What replaces the abort is the harness's own first line: `fs: display link refused (-6661), the beat reports only the GPU and the
+  clip`, then `fs: beat 1 ... gpu=? pos=-1.00` and nothing more for ten minutes. -6661 is the CVDisplayLink slot already being taken, so
+  the cadence question and this stall are probably the same owner. It also explains the round's
+  `presented cadence: none reported by the probe` and `ft-ul185b-daily.json could not be pulled`, and it is the same lane as the refresh
+  contract that ul183 exists to answer.
+- A harness that outlives its launch also outlives the ssh that launched it: the leg's launch call hung from 19:58:36 until the
+  harness was killed at 20:07, holding the whole daily round with it. Worth its own instrument fix (launch with a detach that cannot
+  hold the channel, and a leg-level watchdog on the launch call).
