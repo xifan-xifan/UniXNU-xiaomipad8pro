@@ -53,3 +53,29 @@ p50 16750 us with 20 of 44 intervals in the <=9.5 ms band and 7 over 35 ms).
 3. `piano-frametime` keeps reporting `link duration 0.000 Hz ... 26 advertised mode(s) at 90 Hz` and
    `presented cadence unavailable` (capture invalid) on this panel, so the client-side cadence has to come from the
    display link the ladder reads, not from the probe.
+
+## Settled the same night: the driver path latches 56 flips/s on a two-frame interval, and the animation starves upstream
+
+`piano-dpu-cadence=10` was on all along, and a 90 s piano-frametime run at 04:49 put its lines on the console
+(`logs/usb-console/resident/com-1209-0444.log`):
+
+    cadence 77: 10000 ms: 559 flips (55.8/s), 0 again, 0 gaps; iv n 559 p50 16750 p95 25250 p99 25250 max 33338 mean 17889 us; bands 0/0/481/74/4/0; thr 4
+    cadence 81: 10025 ms: 560 flips (55.8/s), ... p50 16750 p95 25250 ... bands 0/0/483/71/6/0; thr 4
+
+The interval percentiles are whole multiples of the 8.33 ms period (p50 16.75 ms = two frames, p95 25.25 ms = three) and the
+<=9.5 ms band is empty at every period: **no flip ever lands on the frame after the previous one**. With a 55.8/s rate that is
+the two-frame pipeline working as well as it can, so the DPU side holds 60 fps, not 120, and what it needs to do better is
+take a swap that arrives after the last latch and still make the next deadline - the idle line's `arrive p50 10750 p95 46750`
+is the frame being handed over 10.75 ms after the previous latch, one deadline late, every time.
+
+The animation is a different limit again: 55.8/s is what the driver does when a presenter keeps frames ready, and the
+fullscreen animation only got 12.6/s. Between them sits the producer: `piano-frametime` never waits on anything but the
+display link, while the transition makes WindowServer hand over a frame every 78 ms with the CPU at ~97 % of a core and no
+hot user-space leaf - the shape of waiting on the GPU rather than computing. That is the next thing to measure, not the flip
+path: the fence waits, not the latch.
+
+One correction to this note's own open question. The counter `vsync interrupts N (live)` is not the panel's frame rate:
+`DpuFlipRing.h:27` says it counts "vsync interrupts that woke the latch wait", which is why it moves about once a second on
+an idle desktop (one flip per minute) and 88/s under a 38-flip/s load. The VBL tick and the refresh contract are not in
+question by that number, and the panel's own 120 Hz is separately held by the DPU snapshot (`mode: live 120 Hz`,
+`intf1 frame 14389` advancing at the panel rate).
