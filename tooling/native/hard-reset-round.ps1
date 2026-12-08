@@ -20,26 +20,19 @@ $K = Join-Path $D 'retained\backups\usb-dev-key\dev2'
 $KH = Join-Path $env:TEMP 'piano-known-hosts'   # every other round uses this file; the repo-root one carried an old host key, so ssh refused the board from inside this leg only (ul48i-hard1: 03:15:52 WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED)
 $SSH = @('-i',$K,'-p',"$SshPort",'-o','StrictHostKeyChecking=no',"-o","UserKnownHostsFile=$KH",'-o','BatchMode=yes','-o','ConnectTimeout=8',"root@$Board")
 function SH([string]$c){ return ((& ssh @SSH $c 2>&1 | Out-String).Trim()) }
+. (Join-Path $PSScriptRoot 'board-up.ps1')   # the up ask whose marker the board assembles, and the resolver that replaces a dead address guess
 # The A/B trap: ABL spends one slot-retry-count:a per boot attempt and nothing on the macOS side ever marks the slot
 # successful, so a hard reset that lands badly can leave the slot unbootable and the board sitting in fastboot (this is what
 # stopped ul29-hard2). A round that cannot find macOS again checks for that and refreshes the slot instead of failing.
 $F = Join-Path $D 'out\pt33\platform-tools\fastboot.exe'
 $SER = '7ccdd855'
 function SlotGet([string]$v) { ((((& $F -s $SER getvar $v 2>&1) | Out-String) -split "`r?`n") | Where-Object { $_ -match ':' } | Select-Object -First 1).Trim() }
-function Alive(){ if(-not (Test-NetConnection -ComputerName $Board -Port $SshPort -InformationLevel Quiet -WarningAction SilentlyContinue)){ return $false }; return ((SH 'echo PONG') -match 'PONG') }
+function Alive(){ $live = Get-LiveBoard $Board $SshPort
+  if ($live -ne $Board) { $script:Board = $live
+    $script:SSH = @('-i',$K,'-p',"$SshPort",'-o','StrictHostKeyChecking=no',"-o","UserKnownHostsFile=$KH",'-o','BatchMode=yes','-o','ConnectTimeout=8',('root@' + $live))
+    L ("board: now at " + $live) }
+  return (Test-UpRead ((& ssh @SSH $script:UpMarkerAsk 2>&1 | Out-String))) }
 L ("round $Marker dirty=$Dirty board=$Board")
-# The Wi-Fi address is the round's starting guess, not a fact: this unit answers on the USB link-local address whenever the
-# access point gives its client no route the bench can reach (192.168.31.98 answered from the Mac and not from this host on
-# 2026-12-08), and that address moves on every boot, so a dead guess is asked for a live one rather than failed on.
-function Ask-Addr { ((& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'board-address.ps1') -Address 2>&1 | ForEach-Object { "$_" }) | Where-Object { $_ -match '^\s*\d+\.\d+\.\d+\.\d+\s*$' } | Select-Object -First 1).Trim() }
-if (-not (Alive)) {
-  $live = Ask-Addr
-  if ($live -and $live -ne $Board) {
-    L ("board: " + $Board + " does not answer, the live address is " + $live)
-    $Board = $live
-    $SSH = @('-i',$K,'-p',"$SshPort",'-o','StrictHostKeyChecking=no',"-o","UserKnownHostsFile=$KH",'-o','BatchMode=yes','-o','ConnectTimeout=8',"root@$Board")
-  }
-}
 if(-not (Alive)){ L 'FAIL-0 no macOS shell before the reset'
   # Whether the shell is away because macOS is slow or because the bench lost the cable and the serial port changes what
   # the next leg should do, so record it instead of leaving the round at one word.
