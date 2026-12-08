@@ -157,6 +157,7 @@ void handle(void *)
 
 // The masked attach's own readback, measured here: mask the line, then read group, enabled and the priority byte the
 // way ArmCpu's spiAttachUnlocked does. The expected value for this line is kPriority << 8 | 1: group 1, not enabled.
+#if !PIANO_ARMCPU_MASKED_ATTACH
 bool readMaskedState(uint32_t *readback)
 {
   if (!gLine.mask()) return false;
@@ -166,6 +167,7 @@ bool readMaskedState(uint32_t *readback)
   *readback = (group ? 1U : 0U) | (enabled ? 2U : 0U) | (priority << 8);
   return true;
 }
+#endif
 
 IOReturn attach()
 {
