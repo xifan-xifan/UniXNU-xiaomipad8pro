@@ -132,7 +132,7 @@ if ($Set -and (Test-Path ('out\persistent\' + $Set + '.img'))) {
   }
   [IO.File]::WriteAllText((Join-Path $D ('logs\' + $Prefix + '-flash.log')), ($ic + "`r`n" + $dj + "`r`n"))
   $icmiss = @(($ic -split "`r`n") | Where-Object { $_ -match ': MISSING ' })
-  L ('image carriers: ' + $(if ($icmiss) { ($icmiss.Count + ' MISSING: ' + (($icmiss | Select-Object -First 2) -join ' ;; ')) } else { 'all entries carried in ' + $Set + '.img' }) + ' ;; ' + $dj)
+  L ('image carriers: ' + $(if ($icmiss) { (("" + $icmiss.Count) + ' MISSING: ' + (($icmiss | Select-Object -First 2) -join ' ;; ')) } else { 'all entries carried in ' + $Set + '.img' }) + ' ;; ' + $dj)
 } else { L 'image carriers: no out\persistent\<Set>.img to grade' }
 # Every macOS boot spends one ABL slot retry, and this chain asks for a dozen of them: the budget is refreshed before the
 # restart legs and again after four of them, the way resume-and-accept does it (docs/results-2026-12-03-the-a-b-retry-budget-
