@@ -1,4 +1,4 @@
-# 2026-12-08 - the Metal bundle on the medium stops at frontend 0014, so Apple's GL-on-Metal renderer takes its "Unknown GPU!!" assert in every CGL client
+﻿# 2026-12-08 - the Metal bundle on the medium stops at frontend 0014, so Apple's GL-on-Metal renderer takes its "Unknown GPU!!" assert in every CGL client
 
 ## The assert, read off the same function
 
@@ -75,7 +75,7 @@ fallback if the pinned inputs cannot be restored.
   patch 0015's sampler clamp (`sampler maxAnisotropy`, `clamped to 16`) but neither half of its GLD gate: `AppleMetalOpenGLRenderer.bundle`,
   `gldRendererImage` and `metal: family Apple7 answered` are all absent. Swapping the upstream bundle cannot pass Apple's gate.
 - The Mesa pin is a different source than the tree we can build. Every prepared work tree on mac-lan hashes
-  `9af85799...`-class `9af87599d18e27c677ef249706f9e687fbf8b6b773a7d86fcce68d4227f5a9e2` - `UniXNU-turnip/.cache/mesa-work`,
+  `9af87599d18e27c677ef249706f9e687fbf8b6b773a7d86fcce68d4227f5a9e2` - `UniXNU-turnip/.cache/mesa-work`,
   `mesa-pinned`, `turnip-native`, `turnip-rebuilt`, `turnip-mesa-check`, and a fresh `build-mesa-work.sh` run from
   `out/turnip-inputs/mesa-cecc0e9.tar.gz` plus `patches-mesa` (22 of 23 applied, `turnip-gmem-mutable-swap.patch` left over, which
   `--expect-left` does not suppress) plus `k27-tree/patches/mesa-macos`. The pin is
