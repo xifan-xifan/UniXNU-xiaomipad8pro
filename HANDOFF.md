@@ -1,3 +1,16 @@
+## 2026-12-09 06:1x the drag is measurable now: 33 HID reports a second arrive as 60-82 swaps and 50-84 % of WindowServer
+
+- The pointer moves from `win-hid-input.py` on COM7 (12 drags, 336 reports, all `ok`), sampled by `pointer-lag-probe.ps1`
+  (`logs/ul193-drag.out`): cursor plane `d_mv` 51-70/s against swaps `d_sw` 59-82/s, one to one, WindowServer 50-84 %. So each pointer
+  update costs a swap of its own, and the panel can present it only at the two-frame interval (about 60/s).
+- The path that would remove it is the quiet cursor update, and it is blocked by direct scanout taking no base
+  (`hits=0 fallbacks=5063 format=4632 cursor=431`), the `comp=2` layout term of the morning note. PianoDpu itself refuses nothing on
+  format (`refused: format 0 planes 0 ... size 0 stride 0 align 0 memory 0 slots 0` in 5547 flips), so the strict `compression == 0` gate
+  in `GopDirectScanout.h:162` is stricter than the flip path it sits in front of. That is the next experiment: one boot argument that lets
+  the direct path accept the configured compression type, host-tested first, graded on whether `hits` leaves zero or the refusal simply
+  changes term.
+- Write-up: `docs/results-2026-12-09-one-scripted-drag-costs-60-to-82-swaps-and-half-a-windowserver-because-the-cursor-never-runs-quiet.md`.
+
 ## 2026-12-09 05:5x ul193-inject is installed, the pointer moves without a hand, and ul191/ul192 measured the same thing twice
 
 - Written 05:48 and proved by its first boot (`logs/ul193-flash.log`, `shot: source=flip`): `ul193-inject.img`
