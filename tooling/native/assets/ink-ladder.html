@@ -1,8 +1,12 @@
-<!doctype html>
+﻿<!doctype html>
 <html><head><meta charset="utf-8"><title>ink-ladder</title>
 <style>
 html,body{margin:0;padding:0;background:#000;overflow:hidden}
-#frame{position:fixed;left:0;top:0;right:0;bottom:0;background:#000;display:grid;
+/* The two markers are what the grader measures from (tooling/native/ink-ladder.py finds the red and blue solid
+   boxes to locate the grid), and at the very corner the blue one sat under the Dock in the panel shot of
+   2026-12-08 16:55 - "marker found red=... blue=None". The frame is inset by 40 px on every side, so the
+   corner marks stay inside the visible web view while the grid keeps its aspect. */
+#frame{position:fixed;left:40px;top:40px;right:40px;bottom:40px;background:#000;display:grid;
        grid-template-columns:repeat(5,1fr);grid-template-rows:repeat(3,1fr)}
 .m{position:absolute;width:24px;height:24px;z-index:9}
 #mR{left:0;top:0;background:#f00}
