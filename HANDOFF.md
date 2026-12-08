@@ -1,3 +1,14 @@
+## 2026-12-08 17:2x the Safari crash has a stack: WebKit asks for the screen, OpenGL-on-Metal fails to make a device and aborts
+
+- `docs/results-2026-12-08-safari-aborts-in-the-opengl-on-metal-device-init-while-webkit-asks-for-the-screen.md`: the report is on
+  disk (`out/crashes/Safari-165500.ips`), `SIGABRT` from `MTLReleaseAssertionFailure` inside `GLDDeviceRec::initWithDisplayMask`'s
+  failure path, reached from `WebKit::WebProcessPool::initializeNewWebProcess` through `CGLQueryRendererInfo`. Nothing of ours is in
+  the stack; the abort is how Apple's GL renderer unwinds a failed init.
+- Two moves, in order. First the cheap measurement: launch Safari once after a fresh boot and see whether a crash report appears
+  every time, because the browsing legs of the checklist may have been grading a relaunched browser all along. Then the documented
+  arm: `piano-gpu-gl=0` removes `IOGLBundleName = AppleMetalOpenGLRenderer` (the `publishGl` A/B in `PianoA830.cpp`), which is
+  exactly the gate this stack trips - at the cost of VLC/mpv GL contexts, so it is an experiment and an argument, not a setting.
+
 ## 2026-12-08 17:0x `ul182-cursor-flip` is the installed set; the shadow refusals are gone and Safari crashed under the ladder probe
 
 - Installed: `out/persistent/ul182-cursor-flip.img` (`6be20d2dfd522ab844f874075e7e8ba1706c0ca51f54bdf54758947027fefd22`), built on the
