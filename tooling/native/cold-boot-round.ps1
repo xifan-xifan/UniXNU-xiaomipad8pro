@@ -23,6 +23,7 @@ function FindBoard {
     if ($seen) { return (($seen -split "`r?`n")[0]).Trim() }
     Start-Sleep -Seconds 10
   }
+  Write-Host ('find: nothing answered the root pipe or the subnet in 6 tries')
   return ''
 }
 $key = 'E:\project\UniXNU-xiaomipad8pro\retained\backups\usb-dev-key\dev2'
@@ -52,7 +53,7 @@ function SshRemote([string]$cmd,[int]$tries=1,[int]$waitS=12){
     $out = & ssh -n -p $SshPort -i $key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=$waitS -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "root@$dev" $cmd 2>&1 | Out-String
     if($out -notmatch 'refused|timed out|No route|closed|Could not resolve'){ return @{ok=$true;text=$out} }
     $fresh = FindBoard                      # the address moves across a reboot: re-ask instead of hammering the old one
-    if ($fresh -and $fresh -ne $dev -and $swaps -lt 2) { $script:dev = $fresh; $script:swaps = $swaps + 1; $i = $i - 1 }
+    if ($fresh -and $fresh -ne $dev -and $swaps -lt 2) { $script:dev = $fresh; $script:swaps = $swaps + 1; $i = $i - 1; Write-Host ("board: following it to $dev") }
     if($i -lt $tries){ Start-Sleep -Seconds 25 }
   }
   return @{ok=$false;text=$out}
@@ -60,8 +61,12 @@ function SshRemote([string]$cmd,[int]$tries=1,[int]$waitS=12){
 function StartCapture([int]$seconds){
   New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null
   if(Test-Path $log){ Remove-Item $log -Force }
+  # COM5 is what this round grades; COM6 is the root pipe that tooling/native/find-tablet.py reads the new link-local address
+  # from after the reset. A capture that opens all three holds the pipe for its own -Seconds window, and the round then cannot
+  # find the board it just rebooted: ul182acc-cold1 (2026-12-08 16:55) booted healthy - the same capture proves it at line 8051 -
+  # and still failed as "no ssh read-back", because every address lookup got silence from the port it already owned.
   return Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',
-    (Join-Path $D 'tooling\native\capture-com.ps1'),'-OutFile',$log,'-Seconds',$seconds
+    (Join-Path $D 'tooling\native\capture-com.ps1'),'-OutFile',$log,'-Seconds',$seconds,'-ExcludePorts','COM6,COM7'
 }
 function StopCapture($p){ if($p -and -not $p.HasExited){ Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }; Start-Sleep -Seconds 2 }
 $found = FindBoard
