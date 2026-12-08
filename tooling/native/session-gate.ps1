@@ -14,13 +14,19 @@
 
 function Get-AquaSession {
   param([Parameter(Mandatory = $true)][scriptblock]$Run)
-  $lines = @((& $Run 'stat -f %Su /dev/console; pgrep -x Finder | head -1' 2>&1) | ForEach-Object { ('' + $_).Trim() })
+  # A leg's own board helper hands back one joined string (Out-String), so the two answers can arrive inside a single
+  # pipeline item, and a leg that joins with a space (fullscreen-leg Str) hands back "piano 1259": match tokens, or both
+  # answers fail an anchored ^...$ and a good desktop reads as unreadable.
+  $lines = @()
+  foreach ($r in @(& $Run 'stat -f %Su /dev/console; pgrep -x Finder | head -1' 2>&1)) {
+    foreach ($tok in (("$r") -split "[`r`n`t ]+")) { if ($tok) { $lines += $tok } }
+  }
   $user = ''
   $finder = ''
   foreach ($ln in $lines) {
     if ($ln.Length -eq 0) { continue }
     if ($ln -match '^[0-9]+$') { if (-not $finder) { $finder = $ln } }
-    elseif (-not $user) { $user = $ln }
+    elseif (-not $user -and $ln -match '^[A-Za-z0-9._-]+$') { $user = $ln }
   }
   $ok = ($user -eq 'piano') -and ($finder -match '^[0-9]+$')
   return [pscustomobject]@{ User = $user; Finder = $finder; Ok = [bool]$ok }
@@ -29,7 +35,7 @@ function Get-AquaSession {
 function Format-AquaSession {
   param([Parameter(Mandatory = $true)]$Session)
   if ($Session.Ok) { return 'console=' + $Session.User + ' finder=' + $Session.Finder + ': an unlocked desktop is up, so a page leg can grade' }
-  if (-not $Session.User) { return 'unreadable: the unit answered nothing to the console read, so a page leg would grade nothing' }
+  if (-not $Session.User) { return 'unreadable: the console read came back as neither a user name nor a pid, so a page leg would grade nothing' }
   if ($Session.User -ne 'piano') {
     return ('console=' + $Session.User + ': no Aqua session. loginwindow holds the console, so gui/501 does not exist: open is refused 125 and CoreVideo refuses the display link (-6661). Read why the session died before blaming the driver: tooling/native/harness-crash.ps1')
   }
