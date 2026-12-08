@@ -1360,17 +1360,20 @@ static void testPollPlan()
 static void testIrqWait()
 {
   PollPlan p;
-  // Polled: the mode's sleep. With the interrupt: 500 ms (the hall sensor's period) in every mode; a burst never waits; errors 1 s.
+  // Polled: the mode's sleep. With the interrupt: the read-every interval capped by the hall period (500 ms) while at rest, the 4 ms
+  // poll while reports flow (a report without a fresh edge must not wait the cap: the owner's laggy pointer, 2026-12-09); a burst
+  // never waits; errors 1 s.
   CHECK(p.waitMs(PollMode::active, false, false, false) == 4 && p.waitMs(PollMode::idle, false, false, false) == 30 &&
         p.waitMs(PollMode::slow, false, false, false) == 200);
-  CHECK(p.waitMs(PollMode::active, true, false, false) == 500 && p.waitMs(PollMode::idle, true, false, false) == 500 &&
+  CHECK(p.waitMs(PollMode::active, true, false, false) == 4 && p.waitMs(PollMode::idle, true, false, false) == 500 &&
         p.waitMs(PollMode::slow, true, false, false) == 500);
   CHECK(p.waitMs(PollMode::idle, true, true, false) == 0 && p.waitMs(PollMode::idle, false, true, false) == 0);
   CHECK(p.waitMs(PollMode::idle, true, false, true) == 1000 && p.waitMs(PollMode::idle, false, false, true) == 1000);
   PollConfig slowHall;
   slowHall.hallMs = 2000;
   p.configure(slowHall);
-  CHECK(p.waitMs(PollMode::active, true, false, false) == 1000 && p.waitMs(PollMode::idle, true, false, false) == 2000);
+  CHECK(p.waitMs(PollMode::active, true, false, false) == 4 && p.waitMs(PollMode::idle, true, false, false) == 2000 &&
+        p.waitMs(PollMode::slow, true, false, false) == 2000);
   // At rest with the interrupt: two wakeups a second instead of 33.
   PollPlan q;
   uint64_t t = 0;

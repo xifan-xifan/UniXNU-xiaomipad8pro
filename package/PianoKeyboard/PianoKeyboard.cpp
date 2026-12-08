@@ -288,6 +288,79 @@ int sysctlHallSim(struct sysctl_oid *oidp, void *, int, struct sysctl_req *req)
   return r == HallSimSet::off ? EPERM : r == HallSimSet::noSensor ? ENODEV : EINVAL;
 }
 
+// --------------------------------------------------------------------------------------------- the pointer cadence
+// machdep.piano_keyboard_pointer: how far apart the cover MCU pointer reports actually land, so a pointer that feels laggy has
+// an answer in numbers. A drag whose reports land every 8-16 ms is a display or WindowServer question; one whose reports land
+// every 60-200 ms is the I2C link. The last 64 gaps live in a ring, so a 20 s drag shows its own profile whenever it is read:
+// the per-minute console note cannot, and its line is clipped to 304 bytes on the capture anyway - the same reason
+// NativeGopDisplay grew machdep.native_gop_cursor (docs/drivers/keyboard.md).
+constexpr unsigned kPtrRing = 64;
+constexpr uint32_t kPtrStallMs = 40;   // a gap this wide reads as the pointer stuttering rather than as a fast drag
+uint32_t gPtrGap[kPtrRing] = {};
+unsigned gPtrGapNext = 0, gPtrGapN = 0;
+uint64_t gPtrLastMs = 0, gPtrReports = 0, gPtrSent = 0, gPtrStalls = 0;
+struct sysctl_oid gOidPointer;
+
+// The serving thread is the only writer; a reader can see one field from before another, which no answer here depends on.
+void pointerReportArrived(uint64_t now)
+{
+  __atomic_add_fetch(&gPtrReports, 1, __ATOMIC_RELAXED);
+  const uint64_t last = __atomic_load_n(&gPtrLastMs, __ATOMIC_RELAXED);
+  __atomic_store_n(&gPtrLastMs, now, __ATOMIC_RELAXED);
+  if (!last || now <= last) return;
+  const uint64_t gap = now - last;
+  __atomic_store_n(&gPtrGap[gPtrGapNext], gap > 0xffff ? 0xffffu : uint32_t(gap), __ATOMIC_RELAXED);
+  gPtrGapNext = (gPtrGapNext + 1) % kPtrRing;
+  if (gPtrGapN < kPtrRing) ++gPtrGapN;
+  if (gap >= kPtrStallMs) __atomic_add_fetch(&gPtrStalls, 1, __ATOMIC_RELAXED);
+}
+
+// The ring newest-last, sorted in a scratch copy: at most 64 values, so the sort is over before the sysctl answers.
+int sysctlPointerCadence(struct sysctl_oid *, void *, int, struct sysctl_req *req)
+{
+  if (req->newptr) return EPERM;   // read only
+  unsigned sorted[kPtrRing] = {};
+  const unsigned n = __atomic_load_n(&gPtrGapN, __ATOMIC_RELAXED), next = gPtrGapNext;
+  for (unsigned i = 0; i < n; ++i) sorted[i] = __atomic_load_n(&gPtrGap[(next + kPtrRing - n + i) % kPtrRing], __ATOMIC_RELAXED);
+  for (unsigned i = 1; i < n; ++i) {
+    const unsigned v = sorted[i];
+    unsigned j = i;
+    while (j && sorted[j - 1] > v) {
+      sorted[j] = sorted[j - 1];
+      --j;
+    }
+    sorted[j] = v;
+  }
+  const uint64_t now = nowMs(), last = __atomic_load_n(&gPtrLastMs, __ATOMIC_RELAXED);
+  char text[256];
+  const int len = snprintf(text, sizeof text,
+                           "reports=%llu sent=%llu gaps=%u ms min=%u med=%u max=%u stalls=%u (%u ms or more) last_gap=%llu",
+                           static_cast<unsigned long long>(__atomic_load_n(&gPtrReports, __ATOMIC_RELAXED)),
+                           static_cast<unsigned long long>(__atomic_load_n(&gPtrSent, __ATOMIC_RELAXED)), n,
+                           n ? sorted[0] : 0u, n ? sorted[n / 2] : 0u, n ? sorted[n - 1] : 0u,
+                           static_cast<unsigned long long>(__atomic_load_n(&gPtrStalls, __ATOMIC_RELAXED)), kPtrStallMs,
+                           static_cast<unsigned long long>(last && now > last ? now - last : 0));
+  return SYSCTL_OUT(req, text, len + 1);
+}
+
+void registerPointerCadence()
+{
+  struct sysctl_oid &o = gOidPointer;   // filled at run time: the parent and handler are signed pointers on arm64e
+  o.oid_parent = &sysctl__machdep_children;
+  o.oid_number = OID_AUTO;
+  o.oid_kind = int(CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_OID2);
+  o.oid_arg1 = nullptr;
+  o.oid_arg2 = 0;
+  o.oid_name = "piano_keyboard_pointer";
+  o.oid_handler = sysctlPointerCadence;
+  o.oid_fmt = "A";
+  o.oid_descr = "PianoKeyboard: the cover touchpad cadence, min/median/max of the last 64 report gaps in ms (read only)";
+  o.oid_version = SYSCTL_OID_VERSION;
+  o.oid_refcnt = 0;
+  sysctl_register_oid(&o);
+  note("machdep.piano_keyboard_pointer registered: the touchpad report gaps in ms, min/median/max of the last 64");
+}
+
 void registerHallSim()
 {
   gHallSimLock = IOLockAlloc();
@@ -868,6 +941,7 @@ bool PianoKeyboard::start(IOService *provider)
        gArgs.lidDrop, gArgs.lidDrop ? "key and touchpad input dropped while the cover is closed" : "input kept with the cover closed",
        gArgs.lid, gArgs.lid ? "this driver tells IOPMrootDomain the clamshell" : "the clamshell is PianoPolicy's (piano-policy-lid=1)");
   if (gArgs.hallSim) registerHallSim();
+  registerPointerCadence();   // always: the cadence is the answer to a report about feel, not a bring-up knob
   fSleepLock = IOLockAlloc();
   thread_t thread = nullptr;
   if (!fSleepLock || kernel_thread_start(threadMain, this, &thread) != KERN_SUCCESS) {
@@ -1680,6 +1754,7 @@ void PianoKeyboard::dispatch(const Report &r)
   }
   case kIdTouchpad: {
     ++fTouch;
+    pointerReportArrived(nowMs());   // machdep.piano_keyboard_pointer
     if (!fGate.pass()) return;
     if (!fTouchSeen) note("touchpad detected (first report 0x19): a cover with a touchpad");
     fTouchSeen = true;
@@ -1690,6 +1765,7 @@ void PianoKeyboard::dispatch(const Report &r)
     backlight(fBacklight.input(now), "backlight (a touch after idle)");
     const unsigned n = fPointer.touch(r.bytes, now, out, gArgs.mt ? &mo : nullptr);
     for (unsigned i = 0; i < n; ++i) {
+      __atomic_add_fetch(&gPtrSent, 1, __ATOMIC_RELAXED);
       const IOReturn rc = send(Kind::touchpad, out[i], kPointerBytes);
       if (fHid[1] && ++fPointerSent <= 3) note("pointer report %u to macOS: %s", fPointerSent, rc ? "handleReport FAILED" : "handleReport ok");
     }

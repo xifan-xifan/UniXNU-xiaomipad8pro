@@ -1205,7 +1205,9 @@ class Backlight {
 // it is detached or the hall sensor says closed. The read the loop makes without an edge (insurance against a lost one) follows the
 // mode too: every 1, 5 or 10 s. The hall sensor is sampled every `hallMs` (500). Wakeups are counted per minute for the log.
 // With piano-keyboard-irq=1 and the TLMM summary interrupt live (package/common/PianoIrq.h) the loop waits for the edge itself:
-// waitMs() below.
+// waitMs() below. One exception, from the owner's "the pointer feels laggy" (2026-12-09): while reports flow (active) the
+// wait is the 4 ms poll rather than the 500 ms bound, because a report the MCU sends without a fresh gpio97 edge would
+// otherwise wait that whole bound, and a pointer that stalls half a second reads as lag.
 // How an interrupt wait ended: woken with the edge latched (the interrupt), woken by an LED request (a kick), timed out with the
 // edge latched (a miss: the interrupt did not come), or none of these (a plain timeout, or the line went away).
 enum class WaitEnd : uint8_t { timeout, irq, kick, miss };
@@ -1250,6 +1252,7 @@ class PollPlan {
     if (burst) return 0;
     if (erroring) return 1000;
     if (!irqLive) return sleepMs(m);
+    if (m == PollMode::active) return cfg_.activeMs;   // while reports flow, the fast poll: see the note above
     const uint32_t every = readEveryMs(m);
     return every < cfg_.hallMs ? every : cfg_.hallMs;
   }
