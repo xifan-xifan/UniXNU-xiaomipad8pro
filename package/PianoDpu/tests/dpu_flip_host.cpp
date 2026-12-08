@@ -2397,8 +2397,10 @@ static void testCursorFrameOrder()
 static void testCursorRefusals()
 {
   using R = PianoDpuCursorResult;
-  const R reasons[] = {R::off, R::format, R::size, R::mapping, R::clean, R::route, R::readback, R::direct, R::scaled,
-                       R::paused, R::frame, R::latch, R::fault, R::underrun};
+  // route-bonded, route-smmu and route-pipe are not driven from here: breaking a CTL timing word makes the model's
+  // clearCursor() readback quarantine the rig, so those three terms are named here and proven on the tablet.
+  const R reasons[] = {R::off, R::format, R::size, R::mapping, R::clean, R::routeOverlay, R::routeCounter,
+                       R::readback, R::direct, R::scaled, R::paused, R::frame, R::latch, R::fault, R::underrun};
   for (auto reason : reasons) {
     Rig r;
     CHECK(readyCursor(r));
@@ -2412,7 +2414,8 @@ static void testCursorRefusals()
       case R::size: next.glyph.width = 129; break;
       case R::mapping: alt.mapFails = true; break;
       case R::clean: r.hw.failCleanBytes = alt.length; break;
-      case R::route: r.dpu.regs[kMdp + kCtlBase + kCtlStride + kCtlFetchActive] = overlay::kCursorFetch; break;
+      case R::routeOverlay: r.dpu.regs[kMdp + kCtlBase + kCtlStride + kCtlFetchActive] = overlay::kCursorFetch; break;
+      case R::routeCounter: r.f.directCounterVerified = false; break;
       case R::readback: r.dpu.ignoredWrite = overlay::kCursorSspp + kOutXy; break;
       case R::direct: r.f.directShown = true; break;
       case R::scaled: r.f.current.scale = {1600, 1068}; break;
@@ -2441,7 +2444,7 @@ static void testCursorRefusals()
     if (r.f.smmuOn) r.f.revert("model done");
     CHECK(!glyph.refs && !alt.refs && !r.hw.liveCookies);
   }
-  std::puts("PianoDpu DMA4: 14 refusals leave no cursor staged");
+  std::puts("PianoDpu DMA4: 15 refusals leave no cursor staged");
 }
 
 // A DP lease that routes the cursor plane's pipe is the plane's other owner: the cursor request is refused like one beside a direct

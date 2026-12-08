@@ -157,11 +157,15 @@ inline bool pianoDpuValidLeaseRequest(const PianoDpuDirectRequest &r)
 enum class PianoDpuCursorOp : uint32_t { update, clear, displayOff, displayOn };
 enum class PianoDpuCursorResult : uint32_t {
   shown, off, format, size, mapping, clean, route, readback, direct, scaled,
-  paused, frame, shadow, latch, fault, underrun, count
+  paused, frame, shadow, latch, fault, underrun,
+  // The route proof has six terms and said only "route" for all of them: ul177 read route=420 with plane_swaps=0 on the
+  // tablet, which names the proof but not the term, so the next question cost a build cycle. Each term gets its own name.
+  routeBase, routeCounter, routeBonded, routeSmmu, routePipe, routeOverlay, count
 };
 constexpr const char *kPianoDpuCursorResults[] = {
   "shown", "off", "format", "size", "mapping", "clean", "route", "readback", "direct", "scaled",
-  "paused", "frame", "shadow", "latch", "fault", "underrun"
+  "paused", "frame", "shadow", "latch", "fault", "underrun",
+  "route-base", "route-counter", "route-bonded", "route-smmu", "route-pipe", "route-overlay"
 };
 static_assert(sizeof kPianoDpuCursorResults / sizeof *kPianoDpuCursorResults == unsigned(PianoDpuCursorResult::count));
 

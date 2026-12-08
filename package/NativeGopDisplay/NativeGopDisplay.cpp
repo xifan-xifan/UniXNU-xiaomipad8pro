@@ -795,6 +795,24 @@ private:
     uint64_t fDirectHits = 0, fDirectFallbacks = 0;
     uint64_t fDirectRefused[unsigned(gopdirect::Reason::count)] = {};
     uint64_t fDirectDpuRefused[kPianoDpuFlipResults] = {};
+    uint64_t fDirectQuietMiss[unsigned(gopdirect::QuietMiss::count)] = {};   // why a cursor job was not quiet (GopDirectScanout.h)
+    uint64_t fDirectLayoutMiss[3] = {};   // a base that is not scannable by term: plane size, format or top, allocation layout
+    uint32_t fDirectLayoutSeen[5] = {};   // the last such base: fourcc, planes, tiled, tile format, compression
+    // "format" on its own says nothing actionable: whether the panel can take this base depends on three separate
+    // questions, and the tablet answered format=20 of 440 fallbacks with no way to tell them apart (2026-12-08).
+    void noteDirectLayout(unsigned term, IOSurface *base, uint32_t planes)
+    {
+        __atomic_add_fetch(&fDirectLayoutMiss[term], 1, __ATOMIC_RELAXED);
+        uint32_t tiled = 0, tileFormat = 0, compression = 0;
+#if PIANO_GOP_IOSURFACE_LAYOUT
+        tiled = ioSurfaceIsTiled(base) ? 1u : 0u;
+        tileFormat = ioSurfaceTileFormat(base);
+        compression = ioSurfaceCompressionType(base, 0);
+#endif
+        const uint32_t seen[5] = {ioSurfacePixelFormat(base), planes, tiled, tileFormat, compression};
+        for (unsigned i = 0; i < 5; ++i)
+            __atomic_store_n(&fDirectLayoutSeen[i], seen[i], __ATOMIC_RELAXED);
+    }
     struct sysctl_oid fDirectOid = {};
     void registerDirectStats();
     static int directStats(struct sysctl_oid *, void *, int, struct sysctl_req *);
@@ -4633,10 +4651,13 @@ bool NativeGopDisplay::runDirectJob(const Job &job, bool retired, bool covered, 
         // costs a whole-panel copy on every frame - ul175 counted cursor=619 of 639 refusals with the copy at mean-us=20577 against
         // an 8.3 ms budget at 120 Hz. The position is compared with where the glyph was last put down (fCursorX/Y), because a move
         // has to reach the cursor stage and only the composed path writes it.
-        const bool cursorQuiet = fDirectCursor && cursor && fCursorPlaneShown && !job.overlayChanged &&
-                                 !(job.scanoutChanged & 2u) && job.x1 == fCursorX && job.y1 == fCursorY;
+        const auto quietMiss = gopdirect::cursorQuietMiss(fDirectCursor, cursor, fCursorPlaneShown, job.overlayChanged,
+                                                         job.scanoutChanged, job.x1, job.y1, fCursorX, fCursorY);
+        const bool cursorQuiet = quietMiss == gopdirect::QuietMiss::none;
         Reason refusal = unsupported ? Reason::slotMove
                          : (job.scanoutActive & 2u) && !cursorQuiet ? Reason::cursor : Reason::roles;
+        if (refusal == Reason::cursor)
+            __atomic_add_fetch(&fDirectQuietMiss[unsigned(quietMiss)], 1, __ATOMIC_RELAXED);
         const bool baseSwap = job.scanoutActive == 1 || (cursorQuiet && job.scanoutActive == 3);
         if (!fScaledPixels && base && baseSwap && (job.scanoutChanged & 1u) && job.scanoutFullscreen) {
             Layer layer;
@@ -4651,15 +4672,20 @@ bool NativeGopDisplay::runDirectJob(const Job &job, bool retired, bool covered, 
                 s.offset = ioSurfacePlaneOffset(base, 0);
                 s.bytesPerElement = ioSurfacePlaneBytesPerElement(base, 0) == 4 ? 4 : 0;
                 const bool topMatches = s.rowBytes == ioSurfaceBytesPerRow(base) && s.offset == ioSurfaceBaseOffset(base);
-                if (ioSurfacePlaneWidth(base, 0) == width && ioSurfacePlaneHeight(base, 0) == height &&
-                    (s.fourcc == gopcompose::kFormatBGRALossless || topMatches) && ioSurfaceLinear(base, 1))
+                const bool planeIsFull = ioSurfacePlaneWidth(base, 0) == width && ioSurfacePlaneHeight(base, 0) == height;
+                const bool formatOk = s.fourcc == gopcompose::kFormatBGRALossless || topMatches;
+                if (planeIsFull && formatOk && ioSurfaceLinear(base, 1))
                     s.layout = Layout::linear;
+                else
+                    noteDirectLayout(planeIsFull ? (formatOk ? 2u : 1u) : 0u, base, s.planes);
             } else if (!s.planes) {
                 s.rowBytes = ioSurfaceBytesPerRow(base);
                 s.offset = ioSurfaceBaseOffset(base);
                 s.bytesPerElement = ioSurfaceBytesPerElement(base) == 4 ? 4 : 0;
                 if (ioSurfaceLinear(base, 0))
                     s.layout = Layout::linear;
+                else
+                    noteDirectLayout(2u, base, s.planes);
             }
             s.allocation = memory ? memory->getLength() : 0;
             s.fence = ready ? Fence::retired : job.fenced ? Fence::pending : Fence::missing;
@@ -5448,8 +5474,24 @@ int NativeGopDisplay::directStats(struct sysctl_oid *, void *arg, int, struct sy
     static_assert(sizeof names / sizeof names[0] == unsigned(gopdirect::Reason::count));
     for (unsigned i = 1; i < sizeof names / sizeof names[0]; ++i)
         append("", names[i], &display->fDirectRefused[i]);
+    const char *const quietNames[] = { "arg-off", "no-overlay", "glyph-off-stage", "overlay-damage", "overlay-moved", "position" };
+    static_assert(sizeof quietNames / sizeof quietNames[0] == unsigned(gopdirect::QuietMiss::count) - 1);
+    for (unsigned i = 1; i < unsigned(gopdirect::QuietMiss::count); ++i)
+        append("quiet-", quietNames[i - 1], &display->fDirectQuietMiss[i]);
     for (unsigned i = 1; i < kPianoDpuFlipResults; ++i)
         append("dpu-", pianoDpuFlipResultName(i), &display->fDirectDpuRefused[i]);
+    for (unsigned i = 0; i < 3; ++i)
+        append("layout-miss-", i == 0 ? "plane-size" : i == 1 ? "format" : "allocation", &display->fDirectLayoutMiss[i]);
+    uint32_t seen[5] = {};
+    for (unsigned i = 0; i < 5; ++i)
+        seen[i] = __atomic_load_n(&display->fDirectLayoutSeen[i], __ATOMIC_RELAXED);
+    if (seen[0]) {
+        char fourcc[5] = {char(seen[0] >> 24), char(seen[0] >> 16), char(seen[0] >> 8), char(seen[0]), 0};
+        const int size = snprintf(report + used, sizeof report - used, "layout-last=%s planes=%u tiled=%u tile=%u comp=%u",
+                                  fourcc, seen[1], seen[2], seen[3], seen[4]);
+        if (size > 0 && unsigned(size) < sizeof report - used)
+            used += unsigned(size);
+    }
     return SYSCTL_OUT(req, report, used + 1);
 }
 

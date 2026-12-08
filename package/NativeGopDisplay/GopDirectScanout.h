@@ -198,6 +198,25 @@ bool settleShadow(Compose compose, Restore restore, Commit commit)
   return true;
 }
 
+// The cursor-quiet rule is six terms, and a refusal that only says "a cursor was on the panel" cannot say which of
+// them failed. ul176 (2026-12-08 11:48, cursor_plane=on) counted cursor=634 with hits=0, so every term is a live suspect:
+// the argument off, a job carrying no overlay surface although the compositor says layer 1 is active, the glyph not latched
+// on the stage, damage to the overlay, this job moving the overlay, or the pointer sliding out from under the position the
+// glyph was last put down at. None means the pointer is quiet, which is the desktop sitting still under a live cursor.
+enum class QuietMiss : uint8_t { none = 0, argOff, noOverlay, glyphOffStage, overlayDamage, overlayMoved, position, count };
+
+constexpr QuietMiss cursorQuietMiss(bool argOn, const void *overlay, bool glyphOnStage, bool overlayChanged,
+                                    uint32_t changed, int32_t jobX, int32_t jobY, int32_t glyphX, int32_t glyphY)
+{
+  if (!argOn) return QuietMiss::argOff;
+  if (!overlay) return QuietMiss::noOverlay;
+  if (!glyphOnStage) return QuietMiss::glyphOffStage;
+  if (overlayChanged) return QuietMiss::overlayDamage;
+  if (changed & 2u) return QuietMiss::overlayMoved;
+  if (jobX != glyphX || jobY != glyphY) return QuietMiss::position;
+  return QuietMiss::none;
+}
+
 // The live single-layer compositor can prove this handoff independently of
 // the CA detach contract. DPU proves backing and cache visibility after wiring.
 // Slot 1 is the pointer, and the DPU owns it: the glyph is latched in its own stage (package/PianoDpu/DpuFlip.h's cursorShown),

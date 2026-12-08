@@ -430,6 +430,17 @@ static void leaseHandoffFallback()
   assert(quiet.refusal == Reason::none && quiet.result == kPianoDpuFlipShown && direct == 1);
   const auto moved = leasedHandoff(3, 3, layer, [] { return true; }, present, true);
   assert(moved.refusal == Reason::cursor && !moved.needsShadow() && direct == 1);
+  // Which term failed is the only thing that turns a cursor refusal into a next step: none is a quiet pointer, every
+  // other answer names the term that sent the frame to the copier.
+  const auto surface = reinterpret_cast<const void *>(&layer);
+  assert(cursorQuietMiss(true, surface, true, false, 1, 40, 60, 40, 60) == QuietMiss::none);
+  assert(cursorQuietMiss(false, surface, true, false, 1, 40, 60, 40, 60) == QuietMiss::argOff);
+  assert(cursorQuietMiss(true, nullptr, true, false, 1, 40, 60, 40, 60) == QuietMiss::noOverlay);
+  assert(cursorQuietMiss(true, surface, false, false, 1, 40, 60, 40, 60) == QuietMiss::glyphOffStage);
+  assert(cursorQuietMiss(true, surface, true, true, 1, 40, 60, 40, 60) == QuietMiss::overlayDamage);
+  assert(cursorQuietMiss(true, surface, true, false, 3, 40, 60, 40, 60) == QuietMiss::overlayMoved);
+  assert(cursorQuietMiss(true, surface, true, false, 1, 41, 60, 40, 60) == QuietMiss::position);
+  assert(cursorQuietMiss(true, surface, true, false, 1, 40, 61, 40, 60) == QuietMiss::position);
 }
 
 static void resetDuringShadowCopy()

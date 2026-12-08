@@ -1154,9 +1154,14 @@ class Flipper {
 
   using CursorResult = PianoDpuCursorResult;
 
-  bool cursorRoute()
+  // Each term of the proof is reported on its own: a cursor plane that never latches looks identical to a
+  // scanout that was never verified while every term shares the name "route".
+  bool cursorRoute(CursorResult *why = nullptr)
   {
-    if (!cursorBase.ok || !directCounterVerified || !bondedDirect()) return false;
+    const auto miss = [&](CursorResult reason) { if (why) *why = reason; return false; };
+    if (!cursorBase.ok) return miss(CursorResult::routeBase);
+    if (!directCounterVerified) return miss(CursorResult::routeCounter);
+    if (!bondedDirect()) return miss(CursorResult::routeBonded);
     SmmuIo io{hw};
     const auto installed = smmu::wantRegs(plan, found, tables.pa);
     if (!(io.rd(plan.cb + smmu::kSctlr) & smmu::kSctlrM) ||
@@ -1166,7 +1171,7 @@ class Flipper {
                                          (io.rd(plan.cb + smmu::kMair0) & 0xffu) != installed.mair0)) ||
         (io.rd(smmu::s2crOffset(plan.group)) & 0x300ffu) != plan.bank ||
         !smrCovers(io.rd(smmu::smrOffset(plan.group)), kStreamDpu))
-      return false;
+      return miss(CursorResult::routeSmmu);
     auto base = cursorBase;
     if (cursorShown.visible()) {
       base.fetchActive |= overlay::kCursorFetch;
@@ -1180,9 +1185,12 @@ class Flipper {
       if (p.pipe != side || p.offset[0] || p.multirect || (hw.rd(b + scaler::kMode) & scaler::kEnabled) ||
           hw.rd(b + kSrc0Addr) != current.base || (hw.rd(b + kYStride0) & 0xffffu) != current.stride ||
           hw.rd(b + kUnpack) != p.unpack || hw.rd(b + kOpMode) != p.opMode ||
-          hw.rd(b + kSrcFormat) != (p.format[0] & ~(current.surface && path.alpha ? kFormatAlphaEnable : 0u))) return false;
+          hw.rd(b + kSrcFormat) != (p.format[0] & ~(current.surface && path.alpha ? kFormatAlphaEnable : 0u)))
+        return miss(CursorResult::routePipe);
     }
-    return overlay::matchesSingleBase(base, unsigned(path.ctl), [&](uint64_t pa) { return hw.rd(pa); }, 0, overlay::kCursorFetch);
+    if (!overlay::matchesSingleBase(base, unsigned(path.ctl), [&](uint64_t pa) { return hw.rd(pa); }, 0, overlay::kCursorFetch))
+      return miss(CursorResult::routeOverlay);
+    return true;
   }
 
   CursorResult mapCursor(PianoDpuCursorRequest &r, overlay::CursorTarget &next)
@@ -1274,7 +1282,8 @@ class Flipper {
     if (state != State::ready || !smmuOn) return refuseCursor(R::off);
     if (cursorShown.visible() && !overlay::cursorStageReads(hw, path.flushPa() - kCtlFlush, true))
       return refuseCursor(R::readback);
-    if (!cursorRoute()) return refuseCursor(R::route);
+    R routeWhy = R::route;
+    if (!cursorRoute(&routeWhy)) return refuseCursor(routeWhy);
     overlay::CursorTarget next;
     if (r.glyph.surface) {
       const R result = mapCursor(r, next);
