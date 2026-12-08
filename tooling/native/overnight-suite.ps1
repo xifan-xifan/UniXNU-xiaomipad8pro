@@ -37,6 +37,15 @@ function Try-ParkExit([string]$why) {
   L ($why + ': park-exit did not bring the board back (logs\park-exit.log has the state) - stopping'); return 1
 }
 }
+function Test-Shell([string]$a) {
+  # A link-local address dies with the boot that made it, and on this host a connect to one that is gone costs the
+  # 21 s default, which is how a 900 s wait became 36 minutes of silence (ul182acc, 2026-12-08: the board was back in
+  # macOS on a new address from 17:23 and the suite's hard leg kept ringing the number it was handed at 16:55).
+  $c = New-Object Net.Sockets.TcpClient
+  try { if ($c.ConnectAsync($a, $SshPort).Wait(3000)) { $c.Close(); return $true } } catch { }
+  try { $c.Close() } catch { }
+  return $false
+}
 function Wait-Shell([int]$Limit) {
   # The legs before a reset end on a boot transition, and hard-reset-round refuses without a shell
   # (FAIL-0 no macOS shell before the reset, 2026-12-05 22:02:48 on ul127acc after dv1-macos handed
@@ -44,12 +53,21 @@ function Wait-Shell([int]$Limit) {
   if (-not $Board) { return $true }   # no address given: let the leg do its own subnet hunt
   $t = 0
   while ($t -lt $Limit) {
-    $c = New-Object Net.Sockets.TcpClient
-    try { $c.Connect($Board, $SshPort); $c.Close(); return $true } catch { $c.Close() }
+    if (Test-Shell $Board) { return $true }
+    # Every boot picks a new link-local address, so a recorded one is a hint: after a minute of silence follow the
+    # resolver the chains use and keep its answer, because the legs after this one are handed $Board as an argument.
+    if ($t -ge 45) {
+      $live = ((& $PS -NoProfile -ExecutionPolicy Bypass -File (Join-Path $D 'tooling\native\board-address.ps1') 2>$null) | Out-String).Trim() -split ' ' | Select-Object -First 1
+      if ($live -and $live -ne $Board -and (Test-Shell $live)) {
+        L ("board: following it to " + $live + " (the recorded " + $Board + " answers to nothing)")
+        $script:Board = $live; return $true
+      }
+    }
     Start-Sleep -Seconds 15; $t += 15
   }
   return $false
 }
+
 
 $fail = 0
 # -Note reaches switch-round.ps1 inside an argument array, where an empty string is dropped before binding and the leg
