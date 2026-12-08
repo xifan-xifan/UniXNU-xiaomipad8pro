@@ -215,8 +215,14 @@ if ($ConsoleLog) {
   if (-not (Test-Path $ConsoleLog)) { L ('no capture at ' + $ConsoleLog + ': the boot-log carriers will be asked of the board instead'); }
   else { $ConsoleFile = (Get-CaptureText $ConsoleLog) -replace "`r", '' ; L ('console capture ' + $ConsoleLog + ' read: ' + $ConsoleFile.Length + ' characters' + $(if ($ConsoleFile.Length -eq 0) { ' - the file is there and nothing could be read from it' } else { '' })) }
 }
-$up = ((Board $script:UpMarkerAsk) -match $script:UpPattern)
+# -match over an array hands back the matching lines rather than a yes/no, so on an unreachable board - whose Board call
+# comes back with ssh's own error lines - $up was an array and every carrier row died inside the [bool] binding instead
+# of reading UNREACHABLE (the ul182acc pass of 2026-12-08 18:01, handed the dead address the suite had recorded at
+# 16:55). Ask for a count, so an offline boot stays a verdict rather than becoming an exception.
+$upRaw = @(Board $script:UpMarkerAsk)
+$up = @($upRaw | Where-Object { "$_" -match $script:UpPattern }).Count -gt 0
 $argsLine = ''
+$argsWhole = $false   # the offline path never reaches the assignment inside if ($up), and $null will not bind to [bool]
 if ($up) {
   # kern.bootargs is the legacy 1024-byte clip and drops the ADT tail (docs/boot-args-length.md), so an argument armed in the
   # image but past the clip used to read back as NOT ARMED. 0076's kern.piano_bootargs holds the merged line; both views are kept.
@@ -236,8 +242,10 @@ if ($up) {
   $argsLine = ($argsLine -replace '\s+', ' ').Trim()
 }
 L ('board ' + $Board + ' up=' + $up + '; bootargs ' + $argsLine.Length + ' characters')
+$states = @()   # what this invocation actually read; the exit code below is only honest with it, so it has to
+                 # outlive the loop: with the reset inside, the last carrier alone decides whether the pass says
+                 # "measured nothing about this boot"
 foreach ($e in $CARRIERS) {
-$states = @()   # what this invocation actually read; the exit code below is only honest with it
   $read = ''
   if ($up) {
     $find = [string]$e.find
