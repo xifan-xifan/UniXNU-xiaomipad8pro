@@ -18,6 +18,12 @@
 - ABL's door and the suite's stale habits, both cost time tonight: `fastboot reboot` with no device on the wire waits forever, which is where
   `slot-rearm.ps1` sat for ten minutes after the maintenance shell failed; and `slot-rearm`'s maintenance step needs the host on
   192.168.88.0/24, which this machine's USB link no longer has (it self-assigns 10.80.x/169.254.x), so `maint-session` exits 3.
+- The lag has a number and it is not the copy path: the real fullscreen animation moves the glass at **12.6 / 14.3 presentations per second**
+  (cadence-ladder -Churn, `logs/ul190cad-cadence-1209-043800.log`) with the client display link at 121 Hz and the transition taking 785 ms; a
+  presenter that asks for 120 gets 2004 flips in 60 s. The installed set performs **0 copies** (`copies avoided 14899`, a copy would cost 39.5 ms,
+  and forcing them with flip_lossless=0 stops the panel at 0/s). WindowServer's `display.primary` thread sat in `mach_msg` in 5118 of 5119 samples,
+  so it is waiting to be told, not computing. Write-up with the numbers and the next three probes:
+  `docs/results-2026-12-09-the-glass-gets-13-frames-a-second-during-an-animation-while-the-client-ticks-at-121-and-it-is-not-the-copy-path.md`.
 ## 2026-12-09 03:4x the pointer's lane: the MCU says open, gpio80 says closed, and a report with no edge waits 500 ms
 
 - Full write-up: `docs/results-2026-12-09-the-cover-mcu-says-open-gpio80-says-closed-and-a-report-without-an-edge-waits-500-ms.md`. Three things
