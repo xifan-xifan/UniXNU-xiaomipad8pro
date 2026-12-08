@@ -8,11 +8,15 @@
 #   tooling/native/element-fullscreen-round.ps1 -Url <page> [-Fx 0.5 -Fy 0.9] [-FlipY] [-Toggles 6] [-PeriodMs 6000] [-GlassAB]
 #
 # A second is coarse next to a 100 ms animation, but a stall that the owner can see is a second with too few presentations,
-# and the median across the round is that boot's own refresh. Needs the diagnostic set (piano-touch-inject=1,
-# out/persistent/ul106-touchinject.img) and refuses anywhere else. Nothing here makes sound by itself, but the page does:
-# keep it inside 09:00-22:00 like every other audio leg.
+# and the median across the round is that boot's own refresh. The tap trigger needs the diagnostic set (piano-touch-inject=1,
+# out/persistent/ul106-touchinject.img) and refuses anywhere else. -Trigger key presses a real key instead - the USB HID
+# gadget's keyboard function through tooling/native/win-hid-input.py, and 'f' is the player's own fullscreen key - so the round
+# runs on the daily set, where a scripted client cannot be handed the Space at all: it is the owner's complaint (the switch is
+# slow, and after a few of them the sound dies) graded without a finger, and it reaches the control a blind white button hides.
+# Nothing here makes sound by itself, but the page does: keep it inside 09:00-22:00 like every other audio leg.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'efsround',
       [string]$Url = 'https://www.bilibili.com', [double]$Fx = 0.5, [double]$Fy = 0.9, [switch]$FlipY,
+      [ValidateSet('tap','key')][string]$Trigger = 'tap', [string]$Key = 'f', [string]$HidPort = 'COM7',
       [int]$Toggles = 6, [int]$PeriodMs = 6000, [int]$HoldMs = 90, [int]$SampleS = 8, [switch]$GlassAB, [switch]$GlassOff,
       [switch]$FlipAB, [int]$FlipLossless = -1,
       [string]$OutDir = 'out\shots')
@@ -100,13 +104,18 @@ Remove-Item "logs\$Tag-efsround.log" -ErrorAction SilentlyContinue
 $ping = (Board 'echo PING_OK')
 if ($ping -notmatch 'PING_OK') { Write-Output ('no ssh on ' + $Board); exit 4 }
 $oid = (Board 'sysctl -w machdep.piano_touch_inject= 2>&1 | head -1')
-L "=== element-fullscreen round $Tag on ${Board}: $Toggles presses at fraction $Fx,$Fy (period $PeriodMs ms, $SampleS s of presentations each) ==="
+# The gadget's input function (COM7) is one of the three CDC ports the resident console capture holds, so the presses take the
+# same marker tooling/native/cursor-plane-round.ps1 uses and hand it back at the end.
+$pause = Join-Path (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'logs\usb-console') '.busy'
+function Hid([string[]]$h) { (((& python (Join-Path $PSScriptRoot 'win-hid-input.py') '--port' $HidPort @h 2>&1) | ForEach-Object { "$_" }) -join ' ') }
+function PressKey { Hid @('key', $Key) }
+L "=== element-fullscreen round $Tag on ${Board}: $Toggles presses ($(if($Trigger -eq 'key'){'key ' + $Key + ' on ' + $HidPort}else{'tap at fraction ' + $Fx + ',' + $Fy})) (period $PeriodMs ms, $SampleS s of presentations each) ==="
 # Where the console capture stands before the presses, so the decoder verdict below quotes this round and not the boot.
 $consDir = 'logs\usb-console'
 $roundStart = Get-Date
 $consFile = @(Get-ChildItem $consDir -Filter '*.log' -Recurse -EA SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1)
 $consMark = if ($consFile.Count) { @{ Path = $consFile[0].FullName; Offset = [long]$consFile[0].Length } } else { $null }
-if ($oid -match 'unknown oid|does not exist|not supported') {
+if ($Trigger -eq 'tap' -and $oid -match 'unknown oid|does not exist|not supported') {
   L ('REFUSE: no machdep.piano_touch_inject on this boot (' + $oid + '). This round needs the diagnostic set piano-touch-inject=1 (out/persistent/ul106-touchinject.img); everywhere else a page cannot take the Space from a scripted client at all.')
   exit 3
 }
@@ -137,10 +146,17 @@ L ('shot before the presses: ' + (PullFile '/Users/Shared/e-b.png' $shot0) + ' b
 $base = 0; foreach ($tok in ((LedgerText) -split '\s+')) { if ($tok -match '^[0-9]+,[0-9]+,(?<ms>[0-9]+),') { $v = [long] $Matches['ms']; if ($v -gt $base) { $base = $v } } }
 L ('audio ledger at: ' + $base + ' ms; pool at the start: ' + (PoolText))
 $minima = @(); $verdict = 'PENDING'; $named = $false
+# Take the input port for the round's presses. A marker left by a round that died mid-loop is cleared here, which is what it is for.
+if ($Trigger -eq 'key') {
+  New-Item -ItemType Directory -Force -Path (Split-Path $pause) | Out-Null
+  New-Item -ItemType File -Force -Path $pause | Out-Null
+  Start-Sleep -Seconds 2
+  L ('hid: ' + (Hid @('status')))
+}
 $prevShot = $shot0
 for ($k = 1; $k -le $Toggles; $k++) {
   $s0 = Shown
-  $pressed = Tap $px $py
+  $pressed = if ($Trigger -eq 'key') { PressKey } else { Tap $px $py }
   $d = @()
   $prev = $s0
   for ($n = 1; $n -le $SampleS; $n++) {
@@ -199,6 +215,7 @@ if ($FlipLossless -ge 0 -and $flipBefore -match '^[0-9]+$' -and $flipBefore -ne 
   L ('flip arm: put back to ' + ((Board ('sysctl -w machdep.native_gop_flip_lossless=' + $flipBefore + ' 2>&1 | tail -1')) -replace '\s+', ' '))
 }
 
+if ($Trigger -eq 'key') { Remove-Item $pause -Force -ErrorAction SilentlyContinue }
 L ('done: ' + $verdict)
 Write-Output ('element-fullscreen round ' + $Tag + ': ' + $verdict + ' - log logs\' + $Tag + '-efsround.log')
 
