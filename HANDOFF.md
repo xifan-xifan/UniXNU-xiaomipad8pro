@@ -1,3 +1,24 @@
+## 2026-12-09 05:5x ul193-inject is installed, the pointer moves without a hand, and ul191/ul192 measured the same thing twice
+
+- Written 05:48 and proved by its first boot (`logs/ul193-flash.log`, `shot: source=flip`): `ul193-inject.img`
+  (`273b13d7...`, KC `165690926801bd24`, ADT `f090e5e3`) = the base line again (no `native-gop-display-timed-present`) plus the
+  TEST-ONLY `piano-touch-inject=1`. `check-daily-args.py` arms inject, so acceptance is not graded on this set; the daily set comes back
+  on its own round.
+- ul191 (`defer=0`, written 05:01) and ul192 (`timed-present=0`, written 05:09) both came back "no change": churn S3 326, S1 343 against
+  the 327 baseline, transition p50 766-792 ms either way. Both arguments stay at their driver defaults.
+- Why an added argument looks missing: the record's line is 744 chars, `kern.bootargs` is 1018 and stops at `piano-wifi-iova=1`; the added
+  word lives in `/chosen/piano-boot-args-macos` and reaches the kext by the long-args merge. `machdep.piano_touch_inject` answering on this
+  boot is the proof, and `live args: MATCH` only ever proves the record's own line.
+- The pointer is driven on **COM7**, not COM5 (`win-hid-input.py`, `HidInput.h`): sent to COM5 the reports read as
+  `unknown command: P 0 10 8`, which is what made three sample windows of `reports=0` look like dead input. The cover MCU and the glass were
+  idle, not broken (`MCU running ... attaches 1`, `119 reads/s ... checksum ok ... contacts 0`).
+- `cursor-plane-round.ps1 -Port COM7` on ul193: `ok 232`, `pointer moved 168 on the panel plane`, `VERDICT: PARTIAL - the plane latches but
+  direct scanout still takes no base`, `hits=0 fallbacks=5063 format=4632 cursor=431`. `IOMFBNumLayers MaxNumLayers=2` and
+  `IOMFBRGBSupportsCursorOnSCLregionKey=Yes` are published, so the pointer lag is not a missing cursor layer.
+- Full write-up: `docs/results-2026-12-09-the-pointer-round-runs-without-a-hand-the-plane-latches-and-direct-scanout-still-takes-no-base.md`.
+- Next: the flip pipeline depth (option 2 of `docs/display-flip-animation-fix-options.md`), because option 1's drain already exists at
+  `NativeGopDisplay.cpp:4216` and `fBehind` counts copy-thread waits.
+
 ## 2026-12-09 04:3x ul190 is installed, and the display server's compression survives every switch that was tried
 
 - ul190-pointercadence (KC 165690926801bd24) was written 04:12 with `-FromAbl -ViaFastboot` (the board was waiting in fastboot, and
