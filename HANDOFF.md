@@ -1,3 +1,34 @@
+## 2026-12-08 16:3x the copy path is gone on `ul181-gpu-perf`; the cold triple's failure was a column of spaces
+
+- Installed and proved: `out/persistent/ul181-gpu-perf.img` (`200f1aebfa595218ebb91e4f54bcb2c90fe932dd98481f016c01730f5693d0ac`),
+  written 16:06 through fastboot with the ESP-only span, first boot read the pre-marker back and the desktop came up
+  (`who` field-parsed: console user piano, Dock pid 1238). `logs/ul181-flash.log` ends `done`.
+- The lag's own counter moved: 1063 swaps flipped with **0 copied** and `plane_moves=168`, where ul173 copied 15346 times at
+  `mean-us=20577` per copy. `docs/results-2026-12-08-the-copy-is-gone-1063-swaps-flipped-with-none-copied-...md`, and the
+  cursor round still reads PARTIAL because direct scanout has `hits=0` with `layout-miss-allocation=1063`: the base is not
+  linear (`!ioSurfaceLinear`, `NativeGopDisplay.cpp:4704,4715`), so the DPU is never asked for it. That is the next display lever.
+- Why the cold triple "failed" three times: `who` pads its columns (`piano` + twelve spaces + `console`), and the check matched the
+  literal `piano console`, so three boots with a running desktop were graded as no session. The round now parses the console user and
+  the Dock pid as separate fields, waits for both, and names a console user without a Dock as its own failure (`752d1e91`).
+  `acceptance-rounds.ps1`'s default cold trigger moved from `detached` (two boots where launchd's own ask came back as
+  `reboot(2)` opts 0 with no shutdown line at all) to the console `reset`, and `-ColdModes` grades one trigger per leg.
+- The cursor plane's other trap is fixed and host-proven (`e14a407c`): `cursorWork` graded every cursor-only job `shadow` while
+  `panel.cursor` was set, and only a frame job clears that rectangle, so one CPU-drawn glyph kept the plane off for the boot
+  (`refusals=shadow=237` on the ul180 round with the route proved). A kCursor job with a base now asks for the lifting flip once per
+  episode and remembers a refusal until the cursor leaves the splash. All NativeGopDisplay host tests pass;
+  `build-native-gop-display.sh` takes `HOST_TESTS_ONLY=1` so the tests run without the k27 tree (they need only this repo).
+- Build host: `~/Codex/upstream-tip`'s working tree is content-identical to `fork/main` at `e14a407c` except `HANDOFF.md`
+  (verified with `git diff --ignore-cr-at-eol fork/main`), but its checked-out commit is an older one, so an image's git receipt
+  from `git rev-parse HEAD` is not trustworthy - verify against `fork/main` until the tree is reset after this build.
+- Running now: `ul182-cursor-flip` (kc then ESP from the `ul181-gpu-perf.json` base, same store/seed), then
+  `%TEMP%/ul182-chain.ps1`: scp + sha proof, `esp-write-round`, the cursor round, `overnight-suite -ColdModes console,console,console`,
+  and `acceptance-summary -Prefix ul182acc`.
+- Still unrun, in this order: the legs `acceptance-summary` says missing (`daily-checks -Controls -Backdrop -FlipAB`,
+  `control-on-panel-check`, `set-carriers`); the owner's Bilibili fullscreen round, which needs either the touch-inject set or the
+  USB HID gadget (`tooling/native/win-hid-input.py` has `key`, `click`, `drag` - the keyboard `f` reaches the player without the
+  kernel knob); and the group-alpha items (transparent web controls, the desktop calendar), where the open thread is
+  docs/results-2026-12-06-group-alpha-... and a probe window that never appears.
+
 ## 2026-12-08 15:4x the acceptance chain grades green on both switch paths and the hard reset; the cold triple is the part that does not run
 
 - Record `logs/ul180acc-acceptance.md` (12 of 61 rows green, prefix `ul180acc`, set `ul180-tcr2held`): PC-driven
