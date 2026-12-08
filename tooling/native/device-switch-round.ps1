@@ -11,11 +11,34 @@ param([Parameter(Mandatory=$true)][ValidateSet('android','macos')][string]$Direc
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $LOG = "logs\device-switch-$Tag-$Direction-$(Get-Date -Format 'HHmmss').log"
 function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $LOG -Value $line; $line }
+$script:Addr = $Board
 $ID = '7ccdd855'; $KEY = 'retained\backups\usb-dev-key\dev2'
 $A = "out\pt33\platform-tools\adb.exe"; $F = "out\pt33\platform-tools\fastboot.exe"
 function Str($b) { ($b | ForEach-Object { "$_" }) -join ' ' }
-function Board($c) { Str (& ssh -n -p 2222 -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=12 root@$Board $c 2>&1) }
-function MacUp([int]$lim) { $e = (Get-Date).AddSeconds($lim); while ((Get-Date) -lt $e) { if ((Board $script:UpMarkerAsk) -match $script:UpPattern) { return $true }; Start-Sleep 5 } ; return $false }
+function Board($c) { Str (& ssh -n -p 2222 -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=12 root@$script:Addr $c 2>&1) }
+# The address a round was started with is usually wrong after a switch: the USB gadget picks a link-local address afresh every
+# boot, and the Wi-Fi lease is only there once the ladder has joined (docs/drivers/wifi.md, 2026-12-08). So a failed probe asks
+# the root pipe again, the way tooling/native/esp-write-round.ps1 does, instead of waiting the whole limit on one dead address.
+function Usb-Ask { (& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'board-address.ps1') -Address 2>&1) }
+function Usb-Addr($a) {
+  (($a | ForEach-Object { "$_" }) | Where-Object { $_ -match '^\s*\d+\.\d+\.\d+\.\d+\s*$' } | Select-Object -First 1)
+}
+# The root pipe answers only while macOS's gadget has published the console, and on the 2026-12-08 10:28 leg it answered nothing
+# for nine minutes while macOS was demonstrably up (ssh on the USB link answered at once), so the leg failed on one stale address.
+# Ask three times, and say what the pipe answered when there is no address in it.
+function Try-Addr {
+  for ($k = 1; $k -le 3; $k++) {
+    $raw = (Usb-Ask)
+    $a = (Usb-Addr $raw)
+    if ($a) {
+      if ($a.Trim() -ne $script:Addr) { $script:Addr = $a.Trim(); L ('address now: ' + $script:Addr) }
+      return
+    }
+    if ($k -eq 3) { L ('the root pipe gave no address: ' + ((($raw | ForEach-Object { "$_" }) | Where-Object { $_ }) -join ' | ')) }
+    Start-Sleep 3
+  }
+}
+function MacUp([int]$lim) { $e = (Get-Date).AddSeconds($lim); while ((Get-Date) -lt $e) { if ((Board $script:UpMarkerAsk) -match $script:UpPattern) { return $true }; Try-Addr; Start-Sleep 5 } ; return $false }
 # Out-String, not Str: Str joins the lines with spaces, which erases the line starts that the (?m)^ anchor below needs,
 # and the wait then never notices HyperOS coming up. Every other round in this tree pipes the listing through Out-String.
 function AdbText { ((& $A devices 2>&1) | Out-String) }
