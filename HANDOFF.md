@@ -268,3 +268,12 @@
 - Wi-Fi joins unattended on both boots: 192.168.31.98, HTTPS 200 in 0.135 s, tx_stats submitted=1241 completed=1241 acked=1218.
 - The synthetic fullscreen-audio-round PASSes on this set, so the owner's audio drop is the Safari fullscreen gesture path, which
   needs the touch-inject diagnostic set or a real HID click to reproduce unattended.
+
+## 2026-12-08 17:4x ul182 is green on every switch leg, and the Safari abort has a home
+- ul182-cursor-flip (6be20d2d, booted 16:52): both PC switch round trips (sw1, sw2) and the tablet's own menu round trip (dv1)
+  exit=0 in `logs/ul182acc-suite.log`; only the three cold legs failed, on the `who` column layout and the capture that held the
+  root pipe - both fixed in 752d1e91 and be4dc634, re-queued as the cold chain (`logs/ul182-cold.log`).
+- The Safari SIGABRT is Apple's vendor/family gate, not WebKit: `GLDDeviceRec::initWithDisplayMask` asserts "Unknown GPU!!"
+  (line 405) unless `supportsFamily:` says YES to Apple7 or Apple5, and the bundle on the medium stops before frontend 0015,
+  the patch that answers for that caller. Written up with the disassembly, the CDHash trail and what a rebuild needs in
+  docs/results-2026-12-08-the-metal-bundle-on-the-medium-stops-at-frontend-0014-so-every-cgl-client-hits-apples-unknown-gpu-assert.md.
