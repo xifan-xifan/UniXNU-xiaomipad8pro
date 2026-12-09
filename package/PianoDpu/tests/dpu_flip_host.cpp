@@ -2093,6 +2093,22 @@ static void testDirectScanout()
   r.dpu.latchNever = false;
   CHECK(r.f.requestDirect(shadow) == kPianoDpuFlipShown && !r.f.directBusy());
   CHECK(!a.refs && !b.refs && !r.hw.liveCookies && r.dpu.lastFetch.front() == kSplash);
+
+  // The closed route reopens instead of costing the rest of the boot (2026-12-09: one producer verdict read 0 on ul202 and
+  // every frame after it, the pointer among them, was copied by CPU). The retire above left the panel on the boot framebuffer,
+  // so only the cool-down stands between the hold and another base, and holds in a row still close the route for good.
+  CHECK(r.f.requestDirect(qb) == kPianoDpuFlipOff);
+  r.hw.advance(5100000);
+  CHECK(r.f.requestDirect(qb) == kPianoDpuFlipShown);
+  CHECK(r.f.requestDirect(shadow) == kPianoDpuFlipShown && !r.f.directBusy());
+  for (unsigned cycle = 0; cycle < 4; ++cycle) {   // the shown flip above restarted the count: four holds in a row close it
+    r.dpu.latchNever = true;
+    CHECK(r.f.requestDirect(qa) == kPianoDpuFlipIndeterminate);
+    r.dpu.latchNever = false;
+    CHECK(r.f.requestDirect(shadow) == kPianoDpuFlipShown && !r.f.directBusy());
+    r.hw.advance(5100000);
+  }
+  CHECK(r.f.requestDirect(qb) == kPianoDpuFlipOff);
 }
 
 static void testDirectLeaseHandoff()

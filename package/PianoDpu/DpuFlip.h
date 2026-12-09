@@ -220,6 +220,8 @@ struct Config {
   bool underrun = true;       // piano-dpu-underrun: an underrun reverts
   uint32_t latchMs = 50;      // piano-dpu-latch: the latch timeout
   uint32_t watchS = 10;       // piano-dpu-watch: the fault/underrun check while a surface is shown (0 off)
+  uint32_t directReopenMs = 5000;  // piano-dpu-direct-reopen-ms: how long a closed direct route stays closed (0 never reopens)
+  uint32_t directReopens = 3;      // piano-dpu-direct-reopens: holds in a row before the route stays closed for the boot
   uint32_t reflushes = 3;     // level 1
   uint32_t holdMs = 2000;     // levels 2 and 3: how long the shifted picture / the pattern stays
   uint32_t minuteMs = 60000;  // level 3: the second fault check
@@ -359,6 +361,11 @@ class Flipper {
   CleanEpoch cleanEpochs[smmu::kSlots];
   uint64_t backingBytes[smmu::kSlots] = {};
   bool directShown = false, directUncertain = false, directFailed = false;
+  // Why the route is closed, so a timing miss can be told from a broken panel: the holds in a row, when the last one closed
+  // it, and whether the hardware itself spoke (a fault or an underrun seen with a surface on the panel: never reopened).
+  uint32_t directHolds = 0;
+  uint64_t directClosedUs = 0;
+  bool directFaulted = false;
   uint32_t directPlanLogged = 0;   // which plan term spoke last (bit 0: the swap shape, bit 1: the crossbar), noted once each
   bool directShadowLatched = false;  // retry TLB cleanup without staging another shadow flush
   bool directCounterVerified = false;
@@ -1452,8 +1459,8 @@ class Flipper {
       smmu::clearFault(io, plan.cb);
       const Latch l = flushTo(Target{}, directFlush);
       r.latchUs = l.us;
-      if (!l.ok || (fsr() & smmu::kFsrFaults) || underruns())
-        return holdDirect(r);
+      const uint32_t shadowFaults = fsr() & smmu::kFsrFaults, shadowLate = underruns();
+      if (!l.ok || shadowFaults || shadowLate) return holdDirect(r, shadowFaults || shadowLate != 0);
       directShadowLatched = true;
     }
     const int shown = slots.shown, pending = slots.pending;
@@ -1467,9 +1474,25 @@ class Flipper {
     return r.result = kPianoDpuFlipShown;
   }
 
-  uint32_t holdDirect(PianoDpuFlipRequest &r)
+  // Close the direct route and put the round in the budget. The panel keeps serving the boot framebuffer either way, so a
+  // closed round is safe; what it must not be is final. `faulted` is the hardware speaking (a fault or an underrun seen while
+  // a surface was on the panel), which closes the route for the boot; anything else is this round's timing, and directReopen()
+  // may offer the route again once the cool-down passed on a clean shadow base.
+  void closeDirect(bool faulted)
   {
+    const bool first = !directFailed;
     directUncertain = directFailed = true;
+    directFaulted = directFaulted || faulted;
+    if (first) ++directHolds;
+    directClosedUs = hw.nowUs();
+    if (directHolds == cfg.directReopens + 1 && !directFaulted && cfg.directReopenMs) {
+      hw.note("direct route stays closed for the boot: %u holds in a row", directHolds);
+    }
+  }
+
+  uint32_t holdDirect(PianoDpuFlipRequest &r, bool faulted = false)
+  {
+    closeDirect(faulted);
     return r.result = kPianoDpuFlipIndeterminate;
   }
 
@@ -1597,6 +1620,22 @@ class Flipper {
     return r.result = kPianoDpuFlipShown;
   }
 
+  // Whether a closed direct route may be offered a base again. One held flip closed it for the rest of the boot on ul202: a
+  // producer verdict read 0, dpu-off climbed past 7,500, and every frame after it was copied by CPU (the pointer path among
+  // them). Reopening needs the panel provably back on the boot framebuffer, the cool-down spent, no hardware fault ever seen
+  // with a surface up, and the holds not run out in a row.
+  bool directReopen()
+  {
+    if (!directFailed) return true;
+    if (directFaulted || cfg.directReopenMs == 0 || directHolds > cfg.directReopens) return false;
+    if (directBusy() || slots.shown >= 0 || slots.pending >= 0) return false;
+    if (hw.nowUs() - directClosedUs < uint64_t(cfg.directReopenMs) * 1000ull) return false;
+    directFailed = false;
+    hw.note("direct route reopened after %u hold(s), %llu ms on the boot framebuffer", directHolds,
+            (unsigned long long)((hw.nowUs() - directClosedUs) / 1000));
+    return true;
+  }
+
   uint32_t requestDirect(PianoDpuDirectRequest &request)
   {
     auto &r = request.flip;
@@ -1610,8 +1649,7 @@ class Flipper {
     if (!(request.activeSlots & 2u) && !clearCursor()) return r.result = kPianoDpuFlipIndeterminate;
     if (!r.surface) return retireDirect(r);
     if (directUncertain) return r.result = kPianoDpuFlipIndeterminate;
-    if (state != State::ready || !smmuOn || directFailed)
-      return r.result = kPianoDpuFlipOff;
+    if (state != State::ready || !smmuOn || !directReopen()) return r.result = kPianoDpuFlipOff;
     if (!request.lease || !hw.surfaceDirectProducer(request)) return r.result = kPianoDpuFlipFence;
     // Quiet here is this driver's own state, not the caller's word: the glyph has to be latched on the cursor stage for a base
     // swap to be allowed with slot 1 active, and a cursor layer with nothing staged and nothing visible has nothing to keep.
@@ -1706,6 +1744,7 @@ class Flipper {
     slots.shown = s;
     slots.pending = -1;
     directShown = true;
+    directHolds = 0;   // a base taken cleanly ends the streak of holds
     if (old >= 0 && !evict(unsigned(old))) return holdDirect(r);
     ++st.flips;
     return r.result = kPianoDpuFlipShown;
@@ -1720,11 +1759,11 @@ class Flipper {
       if (f & smmu::kFsrFaults) {
         hw.note("watch: SMMU fault: fsr %08x far %08x%08x fsynr0 %08x", f, hw.smmuRd(plan.cb + smmu::kFarHi), hw.smmuRd(plan.cb + smmu::kFarLo),
                 hw.smmuRd(plan.cb + smmu::kFsynr0));
-        if (directShown) directUncertain = directFailed = true;
+        if (directShown) closeDirect(true);
         else watchRevert("an SMMU fault while a surface was shown");
       } else if (cfg.underrun && u) {
         hw.note("watch: underrun %08x while a surface was shown", u);
-        if (directShown) directUncertain = directFailed = true;
+        if (directShown) closeDirect(true);
         else watchRevert("an underrun while a surface was shown");
       }
     }

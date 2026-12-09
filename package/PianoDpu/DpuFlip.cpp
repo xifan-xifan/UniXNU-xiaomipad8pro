@@ -28,6 +28,10 @@
 //   piano-dpu-cadence=S   a "cadence N:" line every S s of flips: latched-flip intervals, the clean, the latch wait (default 0: off)
 //   piano-dpu-watch=S     the fault/underrun check while a surface is on the panel (default 10, 0 off; nothing wakes while the boot
 //                         framebuffer is)
+//   piano-dpu-direct-reopen-ms=MS  how long a direct flip that held keeps the direct route closed before a base is offered
+//                         again (default 5000, 0: closed for the boot as before 2026-12-09)
+//   piano-dpu-direct-reopens=N     holds in a row before the route stays closed for the boot (default 3); an SMMU fault or an
+//                         underrun seen with a surface on the panel closes it for the boot whatever this says
 #include <IOKit/IOService.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOEventSource.h>
@@ -1449,6 +1453,10 @@ void flipRun(IOService *owner, const Survey &s, const SmmuSurvey &m, uint32_t sm
   cfg.latch2Stage = bootArg("piano-dpu-latch-2stage", 1) == 1;
   cfg.watchS = bootArg("piano-dpu-watch", 10);
   if (cfg.watchS > 3600) cfg.watchS = 3600;
+  cfg.directReopenMs = bootArg("piano-dpu-direct-reopen-ms", 5000);
+  if (cfg.directReopenMs > 600000) cfg.directReopenMs = 600000;
+  cfg.directReopens = bootArg("piano-dpu-direct-reopens", 3);
+  if (cfg.directReopens > 20) cfg.directReopens = 20;
   cfg.cleanThreads = bootArg("piano-dpu-clean-threads", 4);   // the installed value; explicit 0 still clamps to 1
   if (cfg.cleanThreads < 1) cfg.cleanThreads = 1;
   if (cfg.cleanThreads > kMaxCleanThreads) cfg.cleanThreads = kMaxCleanThreads;
