@@ -4,7 +4,8 @@
 # that answers ssh and says the boot arguments it was asked to say, so it cannot grade a set that is not installed.
 #   tooling/native/board-window-suite.ps1 -Prefix ul133acc -Set ul133-failoverreset -ExpectAbs 'piano-reset-to,piano-restart-failover-panic'
 param([Parameter(Mandatory=$true)][string]$Prefix, [string]$Set = '', [string]$ExpectAbs = '', [string]$ExpectHas = '',
-      [int]$SshPort = 2222, [int]$WaitMinutes = 300, [switch]$SkipRestart, [switch]$SkipAcceptance, [switch]$Audio)
+      [int]$SshPort = 2222, [int]$WaitMinutes = 300, [switch]$SkipRestart, [switch]$SkipAcceptance, [switch]$Audio,
+      [string]$From = '')
 $ErrorActionPreference = 'Continue'
 $D = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $D
@@ -22,7 +23,15 @@ function Ask([string]$b, [string]$cmd) {
   $SSH = @('-n', '-p', "$SshPort", '-i', $KEY, '-o', 'StrictHostKeyChecking=no', $UKH, '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR', '-o', 'ConnectTimeout=6')
   return ((& ssh @SSH ('root@' + $b) $cmd 2>&1) | Out-String)
 }
+# -From resumes a window whose tail was lost, so the cold boots, the switch rounds and the restart budget already paid for
+# are not spent twice. A board that rebooted mid-window answers from a new link-local address, which is how a tail is lost.
+$script:running = ($From -eq '')
 function Leg([string]$name, [string]$file, [string[]]$argv_) {
+  if (-not $script:running) {
+    if ($name -ne $From) { L ('--- leg ' + $name + ': SKIPPED (-From ' + $From + ')'); return 0 }
+    $script:running = $true
+    L ('--- resume at leg ' + $name + ' (-From)')
+  }
   L ('--- leg ' + $name + ': ' + $file + ' ' + ($argv_ -join ' '))
   $out = (& $PS -NoProfile -ExecutionPolicy Bypass -File (Join-Path $D ('tooling\native\' + $file)) @argv_ 2>&1) | Out-String
   $code = $LASTEXITCODE
@@ -167,6 +176,11 @@ Leg 'overlay' 'overlay-controls-check.ps1' @('-Board', $board, '-SshPort', "$Ssh
 # The pair below asks for two restarts of its own, so the slot budget is refilled first for the same reason the restart legs
 # ask for it: an A/B that runs out of retries mid-way leaves the board in fastboot and the window is over.
 Leg 'slot-rearm-glass' 'slot-rearm.ps1' @('-Board', $board, '-SshPort', "$SshPort", '-Key', $KEY)
+# The re-arm reboots the board, and a rebooted board answers from a new link-local address. Without this line every leg below
+# asks ssh of the address the window started with: ul195acc lost panel-content, its restore, the churn, both A/B legs, the two
+# touch legs and daily to one stale address, exactly the bug the restart legs already guard against.
+$b5 = Board; if (-not $b5) { $b5 = Rescue 'after the slot re-arm before the glass legs' }
+if ($b5) { $board = $b5 } else { L 'the board did not answer after the slot re-arm; the remaining legs are skipped'; exit 3 }
 # Does the content of a translucent panel reach the panel at all? The owner's report of 2026-12-06 is native chrome, not a web
 # page: the desktop's frosted calendar shows its plate and its day grid and no day numbers (out/shots/glass-1206-1415.png, graded
 # by tooling/native/widget-ink.py). The arm is Turnip 0007's framebuffer-fetch flush through /private/var/ngpu/debug/tu-debug,
