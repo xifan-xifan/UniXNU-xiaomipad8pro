@@ -28,6 +28,6 @@ pointer cadence and axis direction); network; audio; Data persistence.
    `PianoKeyboard.cpp:1946` `fEdgeSeen ? fPoll.readEveryMs(mode) : 100`, i.e. 5 s in `idle` and 10 s in `slow` between reads - the first
    report of a drag waits that long even though the loop wakes every 500 ms. Fix shape: shorten the interval whenever no edge has arrived
    for a whole interval, so an untrusted interrupt cannot gate input.
-5. Windows still cannot reach the board directly (aTrust virtual NIC); use `tooling/native/board-tunnel.ps1`, or ssh through `mac-lan`.
+5. Windows still cannot reach the board directly (aTrust virtual NIC): `tooling/native/board-tunnel.ps1` forwards 2222 through    mac-lan, and `tooling/native/board-ssh.sh` (installed as `mac-lan:~/Codex/pb.sh`) is the ssh call that also puts the rescue bin    on PATH. Never `mount -u -o rw /` on this board: it drops the union lower layer, and only a `reset` from the kernel console    (COM5) heals it.
 6. Then: Android->macOS->Android twice on ul206, full-screen switching with its audio continuity, the blank widgets (multi-linked resources
    first), 3 cold boots, hard-reset self-heal, and the rest of the v2 daily list.

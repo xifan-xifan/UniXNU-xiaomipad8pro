@@ -1,3 +1,22 @@
+## 2026-12-10 04:5x a rw remount of the union root drops the OS volume, and the kernel console brings it back
+
+- Tried to make the SystemOS layer writable so the shared names could be materialized in place, with
+  `mount -u -o rw /`. It reported success and `/` came back as `(apfs, local, journaled)` without `union`: every name the OS
+  volume served went with it, so /bin/sh could not be found, ssh could no longer spawn a shell, and mount.real came back
+  `Killed: 9` on the broken mount. Nothing on disk changed - only the mount flags - so a reboot is the whole cure.
+- No userspace reboot path survived that (no shell, no reboot binary, no sysctl binary), so the recovery is the kernel console:
+  `piano-console.ps1 -Port COM5 -Line reset`. The board went through `piano-halt: phase Notifying HaltRestart action handlers`,
+  came back 60 s later, and reported `boot_guard: armed; restart reason bootloader; health at 180 s` with launchd at 1 s and
+  `/` back as `read-only, union`. The Data volume and `/private/var/piano-bin` came through untouched. That is one hard-reset
+  self-heal round measured unattended, with no button pressed.
+- Rule for the round scripts: never remount `/` on this board. The SystemOS layer only becomes writable through a rebuilt window
+  (`tooling/k273/make-systemos-variant.sh` keeps the pinned volume UUID); `mount -u -o rw` is not a way to get there.
+- `audiomxd` at 73 percent and `configd` at 49 percent from the 00:36 boot are gone on this boot (load average 0.57 with nobody
+  logged in), so that spin builds up over a long boot rather than starting with it; re-check it at the next long-running boot.
+- `tooling/native/board-ssh.sh` is the ssh wrapper now installed as `mac-lan:~/Codex/pb.sh`: it puts
+  `/private/var/piano-bin/{bin,sbin,usr/bin,usr/sbin,usr/libexec}` first on the remote PATH, so a probe reads real numbers
+  instead of empty output. It takes `BOARD=<ip>` when the board moves.
+
 ## 2026-12-10 04:0x the board has had no userland binaries that share a name with another, and it now has them back
 
 - `grep`, `ioreg`, `pgrep`, `rm`, `ln`, `chown`, `mount`, `uptime`, `base64`, `unzip`, `python3` were unrunnable and the reason is exact:
