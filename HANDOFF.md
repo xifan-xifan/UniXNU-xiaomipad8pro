@@ -1,3 +1,20 @@
+## 2026-12-10 01:2x the 27.3 network headers are the family repo's, and a second copy in inc-hid won the include order
+
+- Full write-up: `docs/results-2026-12-10-the-27-3-network-headers-came-from-the-family-repo-and-a-second-copy-in-inc-hid-won-the-include-order.md`.
+  The base collection answers `IONetworkController` slots 2 to 5 with real methods, so the 27.2 SDK header (which reserves them) is
+  the whole `PianoNullEthernet` link failure. `inc-net-piano` is now `apple-oss-distributions/IONetworkingFamily` tag 188 plus the
+  four `IOKitUser` queue headers; the 27.3 KDK has no `IOKit` tree at all, so nothing else on the host can answer.
+- `inc-hid` is a full `Kernel.framework/IOKit` copy and carried its own 27.2 `IOKit/network/`; `build-native-piano-dwc3.sh` puts
+  `-I inc-hid` first, so `PianoUsbNet.o` still emitted `_RESERVEDIONetworkController2..5` after the fix. Both directories are 188 now.
+- `tooling/kc/check-vtable-padding.py` reads a file's `#ifdef __PRIVATE_SPI__` branch (used cancels unused in the same file) and only
+  the four staged sets, so a duplicate family cannot hide behind the include order or a stale tree under the header root.
+  11 base classes match `kc273-mac17j.bin`; header digest `53c186127243dbf068146b23eba73d8dbc313b125045a477c4336e41e9a1b2b7`.
+- Padding is inherited, so every native kext object is rebuilt, not relinked: `~/Codex/kbuild-0153-kexts.sh`
+  (`PIANO_STOP_AFTER=kexts`, clean 0130 kernel, `~/Codex/kbuild-0153-kexts.log`). Then `UL205_KERNEL_ROOT=~/Codex/kbuild-0153/
+  k273-native-wc-0130-cap0130 bash ~/Codex/ul205-kc.sh`, then `~/Codex/stage-0153.sh` (base `ul204-haltwatch`, the set installed).
+- `PianoDpu dpu_vblank_client_host` failed once on `firedAfterDrain == 1` and passed 5/5 on the binary; the drain test rendezvouses
+  on a 20 ms sleep, so a single failure under a full-suite load is not evidence yet.
+
 ## 2026-12-10 00:3x the clean train reaches 0130, and one held flip stops closing the direct route
 
 - `K27_SERIES_CAP` (not `K27_TREE_TOP`) is what stops the tail; with `K27_TREE_TOP=130 K27_SERIES_CAP=130` the train applies
