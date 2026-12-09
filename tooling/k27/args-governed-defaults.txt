@@ -91,7 +91,7 @@ piano-usb-hid|A|1|package/PianoDwc3/PianoDwc3.cpp:178|gArgs\.hid = bootArg\("pia
 piano-usb-net-txflow|A|1|package/PianoDwc3/PianoDwc3.cpp:181|gArgs\.netTxFlow = bootArg\("piano-usb-net-txflow", (1)\)
 piano-keyboard-gestures|A|1|package/PianoKeyboard/PianoKeyboard.cpp:212|gArgs\.gestures = bootArg\("piano-keyboard-gestures", (1)\)
 piano-keyboard-mt|A|1|package/PianoKeyboard/PianoKeyboard.cpp:213|gArgs\.mt = bootArg\("piano-keyboard-mt", (1)\)|the cover's Apple-multitouch route (CoverMt, 2026-12-02, closing B2); 0 is the byte-identical plain wheel fallback
-piano-keyboard-blank|A|1|package/PianoKeyboard/PianoKeyboard.cpp:223|gArgs\.blank = bootArg\("piano-keyboard-blank", (1)\)
+piano-keyboard-blank|A|1|package/PianoKeyboard/PianoKeyboard.cpp:234|gArgs\.blank = bootArg\("piano-keyboard-blank", (1)\)
 piano-keyboard-hall-active-low|E|1|package/PianoKeyboard/PianoKeyboard.cpp:204|bootArg\("piano-keyboard-hall-active-low", (1)\)
 piano-policy-lid|A|1|package/PianoPolicy/PianoPolicy.cpp:137|gArgs\.lid = bootArg\("piano-policy-lid", (1)\)
 piano-policy-profile|A|2|package/PianoPolicy/PianoPolicy.cpp:138|gArgs\.profile = bootArg\("piano-policy-profile", (2)\)
