@@ -806,6 +806,9 @@ private:
     uint64_t fDirectQuietMiss[unsigned(gopdirect::QuietMiss::count)] = {};   // why a cursor job was not quiet (GopDirectScanout.h)
     uint64_t fDirectLayoutMiss[3] = {};   // a base that is not scannable by term: plane size, format or top, allocation layout
     uint32_t fDirectLayoutSeen[5] = {};   // the last such base: fourcc, planes, tiled, tile format, compression
+    // validatePixels() answers "format" for three different questions (the base is not linear, its plane is not 4 bytes per
+    // element, its fourcc is not one the panel can scan), and ul199 refused 1333 acquired leases on that one word.
+    uint64_t fDirectFormatMiss[3] = {};   // layout, bytesPerElement, fourcc
     // "format" on its own says nothing actionable: whether the panel can take this base depends on three separate
     // questions, and the tablet answered format=20 of 440 fallbacks with no way to tell them apart (2026-12-08).
     void noteDirectLayout(unsigned term, IOSurface *base, uint32_t planes)
@@ -4834,6 +4837,17 @@ bool NativeGopDisplay::runDirectJob(const Job &job, bool retired, bool covered, 
                         return callDirect(request);
                     }, cursorQuiet);
                 refusal = outcome.refusal;
+                if (refusal == Reason::format) {
+                    if (s.layout != Layout::linear)
+                        __atomic_add_fetch(&fDirectFormatMiss[0], 1, __ATOMIC_RELAXED);
+                    if (s.bytesPerElement != 4)
+                        __atomic_add_fetch(&fDirectFormatMiss[1], 1, __ATOMIC_RELAXED);
+                    const bool bgra = s.fourcc == gopcompose::kFormatBGRA && s.planes <= 1;
+                    const bool lossless = s.fourcc == gopcompose::kFormatBGRALossless && s.planes == 1;
+                    if (!bgra && !lossless)
+                        __atomic_add_fetch(&fDirectFormatMiss[2], 1, __ATOMIC_RELAXED);
+                    noteDirectLayout(1u, base, s.planes);   // what the base actually is: fourcc, planes, tiled, tile, compression
+                }
                 const auto result = outcome.result;
                 if (request.lease) {
                     auto *lease = static_cast<OSObject *>(request.lease);
@@ -5585,6 +5599,9 @@ int NativeGopDisplay::directStats(struct sysctl_oid *, void *arg, int, struct sy
         append("dpu-", pianoDpuFlipResultName(i), &display->fDirectDpuRefused[i]);
     for (unsigned i = 0; i < 3; ++i)
         append("layout-miss-", i == 0 ? "plane-size" : i == 1 ? "format" : "allocation", &display->fDirectLayoutMiss[i]);
+    const char *const fmtNames[] = { "layout", "bytes-per-element", "fourcc" };
+    for (unsigned i = 0; i < 3; ++i)
+        append("fmt-miss-", fmtNames[i], &display->fDirectFormatMiss[i]);
     uint32_t seen[5] = {};
     for (unsigned i = 0; i < 5; ++i)
         seen[i] = __atomic_load_n(&display->fDirectLayoutSeen[i], __ATOMIC_RELAXED);
