@@ -1,3 +1,16 @@
+## 2026-12-10 03:2x ul206-net188 rebooted five times unattended; the desktop still needs a typed password
+
+- Flash -> boot -> self-heal held five times: every orderly `shutdown -r +1` came back `boot_guard: healthy; restart reason
+  normal` decided at 180 s, and a Data file written before the first one read back after it. No hands were needed for any of it.
+- Reaching the board is `tooling/native/board-tunnel.ps1` (prints `127.0.0.1`), because aTrust's virtual NIC swallows the
+  Windows-to-board TCP; the resident `capture-com.ps1 -Resident` is running and its log carries WindowServer, loginwindow,
+  SecurityAgent and PianoA830's `gpu va/map` line for WindowServer (744 pmaps), so the GPU path is compositing the login window.
+- Blocked on a person: autologin does not take on this build (both pref keys and the `AutoLogin` keychain item, with and without
+  `-A`, still booted to the login window; the item is deleted again), and `dscl . -authonly piano 123456` succeeds while
+  `dscl . -passwd` fails with -14483, so 123456 is the password but cannot be changed from ssh.
+- On-glass list unchanged and now queued behind that login: pointer cadence with the reopen patch on the board, both touch axes,
+  full-screen switching and its audio continuity, the blank vibrancy widgets.
+
 ## 2026-12-10 02:1x ul206-net188 is on the tablet: the clean 0130 kernel, the 188 network headers, and the DpuFlip reopen
 
 - Flashed 01:58 from ABL (`esp-write-round.ps1 -ESP ul206-net188.img -Expect 80d00d7b... -Tag ul206 -FromAbl -ViaFastboot`, `logs/ul206-flash.log`)
