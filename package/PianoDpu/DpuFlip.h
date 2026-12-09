@@ -430,19 +430,36 @@ class Flipper {
   }
   uint32_t frames() { return intf(1, kIntfFrameCount); }
 
-  bool bondedDirect()
+  // What of the bonding test refused, with the numbers the phase comparison read (term 0: bonded). The two links' line counters
+  // are read a register access apart and the panel's programmable fetch moves its start with every porch switch, so the phase is
+  // not a constant: the boot snapshot read 1530 against 1546 (16, refused) where an idle one read 3 against 6 (3, allowed) - see
+  // docs/results-2026-12-08-the-pointer-glyph-never-reaches-the-dpus-cursor-stage-and-the-refusal-would-not-name-its-term.md.
+  // A refusal of this term is worthless without the counters that produced it, so they travel with it.
+  struct Bonding
   {
+    uint32_t term = 0;   // 0 bonded, 1 the CTL role, 2 the link timing pair, 3 the line counters or the phase
+    uint32_t a = 0, b = 0, phase = 0, period = 0, hsync = 0, total = 0;
+  };
+
+  Bonding bondedDetail()
+  {
+    Bonding out;
     const uint64_t ctl = kMdp + kCtlBase + unsigned(path.ctl) * kCtlStride;
-    if (hw.rd(ctl + kCtlIntfActive) != 6 || hw.rd(ctl + kCtlIntfMaster) != 2) return false;
+    if (hw.rd(ctl + kCtlIntfActive) != 6 || hw.rd(ctl + kCtlIntfMaster) != 2) { out.term = 1; return out; }
     const unsigned h = intf(1, kIntfHsyncCtl) >> 16;
     const unsigned period = intf(1, kIntfVsyncPeriod);
+    out.hsync = h; out.period = period;
     if (!h || h != intf(2, kIntfHsyncCtl) >> 16 || period != intf(2, kIntfVsyncPeriod) ||
-        period % h || !(intf(1, kIntfEn) & intf(2, kIntfEn) & 1u)) return false;
+        period % h || !(intf(1, kIntfEn) & intf(2, kIntfEn) & 1u)) { out.term = 2; return out; }
     const unsigned total = period / h;
     const unsigned a = intf(1, kIntfLineCount), b = intf(2, kIntfLineCount);
     const unsigned phase = a >= b ? a - b : b - a;
-    return total > kPanelHeight && a < total && b < total && (phase <= 12 || total - phase <= 12);
+    out.total = total; out.a = a; out.b = b; out.phase = phase; out.term = 3;
+    if (total > kPanelHeight && a < total && b < total && (phase <= 12 || total - phase <= 12)) out.term = 0;
+    return out;
   }
+
+  bool bondedDirect() { return bondedDetail().term == 0; }
 
   // ------------------------------------------------------------------------------------------------- program and latch
   void programFrame(const Target &t)
@@ -1445,29 +1462,45 @@ class Flipper {
     return evict(slot) ? r.result = reason : holdDirect(r);
   }
 
-  overlay::Plan directBasePlan(uint32_t allowedPending = 0)
+  // Why the inherited crossbar is not a single base. term: 1 the frame counter never advanced, 2 the pipe path or the flush
+  // configuration, 3 the bonding (its own numbers ride along), 4 no layer-mixer stage carries the base's source, 5 the CTL
+  // registers are not the single-base plan, 6 a pipe is not in the state a direct flip assumes, 7 a pipe still points at other
+  // pixels than the ones this request carries.
+  struct DirectPlanMiss { uint32_t term = 0; Bonding bonding = {}; };
+
+  overlay::Plan directBasePlan(uint32_t allowedPending = 0, DirectPlanMiss *miss = nullptr)
   {
-    if (!directCounterVerified || !path.ok || path.ctl < 0 || path.count != 2 || cfg.flush || !bondedDirect()) return {};
+    const auto refuse = [&](uint32_t term, const Bonding *bond = nullptr) {
+      if (miss) {
+        miss->term = term;
+        if (bond) miss->bonding = *bond;
+      }
+      return overlay::Plan{};
+    };
+    if (!directCounterVerified) return refuse(1);
+    if (!path.ok || path.ctl < 0 || path.count != 2 || cfg.flush) return refuse(2);
+    const Bonding bond = bondedDetail();
+    if (bond.term) return refuse(3, &bond);
     const auto read = [&](uint64_t pa) { return hw.rd(pa); };
     const uint32_t selector = 0x4140;
     unsigned stage = 0;
     const uint64_t lm = kMdp + kLmBase;
     if (read(lm + kLmBgSrcSel) != selector) {
       while (stage < kLmStages && read(lm + lmStage(stage) + kLmFgSrcSel) != selector) ++stage;
-      if (stage == kLmStages) return {};
+      if (stage == kLmStages) return refuse(4);
       ++stage;
     }
     const auto base = overlay::makePlan({true, stage}, 0, nullptr, current.scale);
-    if (!overlay::matchesSingleBase(base, unsigned(path.ctl), read, allowedPending)) return {};
+    if (!overlay::matchesSingleBase(base, unsigned(path.ctl), read, allowedPending)) return refuse(5);
     for (unsigned i = 0; i < 2; ++i) {
       const auto &p = path.pipe[i];
       const uint64_t b = kMdp + kPipes[i].base;
       const uint32_t format = p.format[0] & ~(current.surface && path.alpha ? kFormatAlphaEnable : 0);
       const uint32_t op = p.opMode | (current.scale.scaled() ? scaler::kPixelExtensionOverride : 0);
       if (p.pipe != i || p.multirect || p.offset[0] || read(b + kUnpack) != p.unpack ||
-          read(b + kOpMode) != op) return {};
+          read(b + kOpMode) != op) return refuse(6);
       if (!allowedPending && (read(b + kSrc0Addr) != current.base || read(b + kSrcFormat) != format ||
-                              (read(b + kYStride0) & 0xffffu) != current.stride)) return {};
+                              (read(b + kYStride0) & 0xffffu) != current.stride)) return refuse(7);
     }
     return base;
   }
@@ -1577,12 +1610,16 @@ class Flipper {
     const Need need = checkSurface(r, kPianoDpuDirectVersion);
     if (need.result != kPianoDpuFlipShown) return r.result = need.result;
     if (r.width != kPanelWidth || r.height != kPanelHeight) return r.result = kPianoDpuFlipSize;
-    const auto base = directBasePlan();
+    DirectPlanMiss planMiss;
+    const auto base = directBasePlan(0, &planMiss);
     if (!base.ok) {
-      if (!(directPlanLogged & 2u)) {
-        directPlanLogged |= 2u;
-        hw.note("direct base refused by the crossbar: active %u changed %u cursor-quiet %d (the inherited single-base plan did not match)",
-                request.activeSlots, request.changedSlots, cursorQuiet ? 1 : 0);
+      const uint32_t bit = 2u | (planMiss.term << 8);
+      if (!(directPlanLogged & bit)) {
+        directPlanLogged |= bit;
+        const Bonding &bd = planMiss.bonding;
+        hw.note("direct base refused by the crossbar: term %u active %u changed %u cursor-quiet %d bonded[term %u a %u b %u phase %u period %u hsync %u total %u]",
+                planMiss.term, request.activeSlots, request.changedSlots, cursorQuiet ? 1 : 0, bd.term, bd.a, bd.b, bd.phase,
+                bd.period, bd.hsync, bd.total);
       }
       return r.result = kPianoDpuFlipPlan;
     }
