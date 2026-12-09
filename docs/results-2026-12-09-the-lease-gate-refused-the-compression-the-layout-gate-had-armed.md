@@ -58,3 +58,27 @@ next wall after this one.
   (ul200's `fmt-miss-*` and `layout-last`) or from this log line. The probe written to test this was not kept.
 - `scp` to the tablet closes the connection, so a binary goes over as gzip + base64 in the ssh argument, the way
   `metal-bundle-swap.ps1` already sends a script: 35648 bytes became 4516, ran as `/var/tmp/psprobe`.
+
+## Confirmed on hardware at 13:23, and the refusal moved
+
+`ul200-directcomp` (KC `224da058`, ESP `783ce65b`, written through the Android door at 13:11-13:22 with no hand, HyperOS
+reading `OS3.0.309.0.WPYCNXM` on the way) booted at 13:19 and answers:
+
+    hits=0 fallbacks=4501 format=0 fmt-miss-layout=0 fmt-miss-bytes-per-element=0 fmt-miss-fourcc=0 layout-miss-*=0
+    machdep.piano_adreno_display_lease_terms: acquired=2837 req-no-seed=3170 ring-not-drained=333 (every other term 0)
+    dpu-plan=2754
+
+`format` went from 16076 to zero, so the diagnosis above is the whole of that term: one argument at `:4832`. The direct
+path now validates the compressed base, takes the lease, and reaches PianoDpu with `Reason::none` - and PianoDpu's
+`requestDirect()` answers `kPianoDpuFlipPlan` (DpuFlip.h:1566 or :1571, "unqualified crossbar or slot move") for every
+one of the 2754, so `hits` stays 0 for a reason that is no longer this file's subject.
+
+Two reads from this boot that shape the next one:
+
+- `sysctl machdep.native-gop-display-cursor-plane=0` plus a pointer round (`logs/ul200-off-*`) moved nothing: `dpu-plan`
+  stayed 5069 and `lease` stayed 336, i.e. the direct attempts stop when the cursor plane is off, so the base path and the
+  cursor plane are coupled upstream of `requestDirect`.
+- The DPU's own quiet term (`DpuFlip.h:1565`: the glyph latched on the cursor stage and nothing staged) is not the
+  client's (`NativeGopDisplay.cpp:4767`), and the two cannot be compared from the counters. `ab3c4721` therefore notes
+  the first refusal of each kind with its `active / changed / cursor-quiet` inputs; `ul201` carries it. Host side:
+  `tooling/k27/build-native-piano-dpu.sh` (2777 + 31 checks, 7 objects) and `check-args-defaults.py` (0 failed).
