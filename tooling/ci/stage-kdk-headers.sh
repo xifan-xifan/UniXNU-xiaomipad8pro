@@ -23,8 +23,21 @@ pkgutil --expand-full "$W"/mnt/*.pkg "$W/pkg"
 hdiutil detach -quiet "$W/mnt"
 attached=0
 payload=$(find "$W/pkg" -type d -path '*Payload/Library/Developer/KDKs/*.kdk' -print -quit)
-[ -n "$payload" ] || { echo 'no KDK payload in the verified DMG' >&2; exit 1; }
+if [ -n "$payload" ]; then
+  roots=("$payload/System" "$payload/usr")
+else
+  # Kernel_Debug_Kit_27.2 (26C5035r) unpacks without the .kdk wrapper: KDK.pkg/Payload already is the header root, and
+  # System/Library/KernelSupport there carries CoreEntitlements/V2/Kernel.h, which the kernel's own amfi.h includes. A
+  # finder that only knows the wrapped layout calls a good image "no KDK payload in the verified DMG", and a header set
+  # staged from an older image compiles until libkern/amfi hits that include.
+  payload=$(find "$W/pkg" -type d -path '*Payload/System/Library/KernelSupport' -print -quit)
+  [ -n "$payload" ] && payload=${payload%/System/Library/KernelSupport}
+  [ -n "$payload" ] || { echo 'no KDK payload in the verified DMG' >&2; exit 1; }
+  roots=("$payload/System")
+  [ -d "$payload/usr" ] && roots+=("$payload/usr")
+fi
+[ -d "${roots[0]}" ] || { echo "$payload: no System directory to take headers from" >&2; exit 1; }
 rsync -a --include='*/' --include='*.h' --include='*.modulemap' --include='*.plist' --exclude='*' \
-  "$payload/System" "$payload/usr" "$W/headers/"
+  "${roots[@]}" "$W/headers/"
 find "$W/headers" -iname '*Tightbeam*' -prune -exec rm -rf {} +
 mv "$W/headers" "$DEST"

@@ -25,6 +25,27 @@ export K27_REFERENCE_KERNEL_SHA256=$(shasum -a 256 "$K27_REFERENCE_KERNEL" | cut
 export http_proxy=http://127.0.0.1:1087 https_proxy=http://127.0.0.1:1087 no_proxy=localhost,127.0.0.1
 unset K273_TREE K273_KERNEL K27_KERNEL K27_RECIPE_DIR K273_ROOT PIANO_KC_ONLY
 say() { echo "[ul205 $(date +%H:%M:%S)] $*"; }
+sha() { shasum -a 256 "$1" | cut -d" " -f1; }
+[ -d "$HOME/Codex/xnu-src" ] && export K27_SOURCE_REPO=$HOME/Codex/xnu-src
+# KDK headers: reuse a staged set only when it carries System/Library/KernelSupport, because the set staged here for the
+# 27.0.1 line does not, and a kernel compiled against it stops at libkern/amfi ('CoreEntitlements/V2/Kernel.h' not found).
+if [ -z "${K27_KDK_HEADERS:-}" ]; then
+  for cand in "$K27_BUILD_ROOT/kdk-notb" "$PWD/out/kernel-build/kdk-notb"; do
+    if [ -d "$cand/System/Library/KernelSupport" ]; then export K27_KDK_HEADERS=$cand; break; fi
+  done
+fi
+if [ -z "${K27_KDK_HEADERS:-}" ]; then
+  KDK=$HOME/Codex/kdk/Kernel_Debug_Kit_27.2_build_26C5035r.dmg
+  KDK_SHA=$(head -1 "$HOME/Codex/kdk/SHA256SUM" | cut -d" " -f1)
+  [ -f "$KDK" ] || { say "no KDK dmg at $KDK"; exit 1; }
+  [ "$(sha "$KDK")" = "$KDK_SHA" ] || { say "KDK dmg digest mismatch"; exit 1; }
+  bash tooling/ci/stage-kdk-headers.sh "$KDK" "$KDK_SHA" "$K27_BUILD_ROOT/kdk-notb" || { say "kdk stage failed"; exit 1; }
+  export K27_KDK_HEADERS=$K27_BUILD_ROOT/kdk-notb
+fi
+KDK_DIG=$(python3 -B tooling/kernel/build-kernel.py --hash-tree "$K27_KDK_HEADERS" | grep -Eo "[0-9a-f]{64}" | head -1)
+[ -n "$KDK_DIG" ] || { say "no kdk digest"; exit 1; }
+export K27_KDK_HEADERS_SHA256=$KDK_DIG
+say "kdk headers $K27_KDK_HEADERS $KDK_DIG, xnu source ${K27_SOURCE_REPO:-the pinned git URL}"
 say "head $(git log -1 --format=%h) building k273 native top $K27_TREE_TOP$CAP_NOTE from a clean tree in $K27_BUILD_ROOT"
 mkdir -p "$K27_BUILD_ROOT"
 python3 -B tooling/kernel/build-kernel.py --line k273 > "$K27_BUILD_ROOT/build-kernel.log" 2>&1
