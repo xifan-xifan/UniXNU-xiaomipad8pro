@@ -1,20 +1,5 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: UniXNU-piano
-Date: Fri, 4 Dec 2026 04:55:00 +0800
-Subject: [PATCH] k27: piano-restart-failover: a restart that will not finish resets the tablet on its own
-
-A restart asked for from macOS reaches the platform's restart entry about as often as it stops inside kern_shutdown.c: six asks on 2026-12-04, two of which came back by themselves and four stopped after the process sweep with the kext timers still printing (docs/results-2026-12-04-a-restart-asked-for-from-macos-stops-after-the-processes-are-killed-and-the-usb-monitor-finishes-it.md). Nothing resets the tablet, because the restart never arrives at PE_halt_restart, and nothing gets written down about it, because the daemons that write the reports were among the processes the sweep killed. The host can still read the console; once it has asked for a panic it can no longer make itself heard, since the monitor thread stops answering while the kernel's own threads keep printing. The only way back was a hand on the power key, which is exactly what an unattended tablet cannot use.
-
-- piano-restart-failover=SECONDS (0: off) starts a clock where a restart comes into existence: reboot_kernel's entry for a restart asked for by the running system, and piano_restart_begin for the platform's own entries, which is also the USB console's `reset''. A halt is not a restart, so reboot_kernel does not arm for one: a halt that stalls stays halted rather than being turned into a reset nobody asked for. The first caller wins, because a restart is terminal.
-- A kernel thread holds the tablet to that deadline. It prints who asked, when the restart began, how long it has been sitting there and the last halt-log stage that completed, records the wait in the retained reset record (PRR_REQUESTED) and then calls piano_psci_reset() - the same native PSCI SYSTEM_RESET the console's `reset'' has always used, and the only call proven to bring this tablet back from the stalled state: 72 s and 73 s back to a login prompt, twice on 2026-12-04.
-- kern_shutdown.c's halt_log_enter calls now go through piano_halt_log, which hands each completed stage's name to machine_routines.c as it is entered. That is what lets the deadline print last stage completed: proc_shutdown instead of saying nothing about where the restart stopped.
-- The deadline is deliberately longer than a slow restart: launchd waits its 60 s on services that will not quit, and a restart that finishes on its own flushes the disks, which the failover does not. The 27.3 line boots with 120 s, against a restart that measures 25-30 s when it completes at all.
-
-Kernel kernel-k273-0079-s0001-native.macho (docs/halt.md, docs/boot-guard.md)
-
----
 diff --git a/bsd/kern/kern_shutdown.c b/bsd/kern/kern_shutdown.c
-index 433e88a..cff6574 100644
+index 168c72b..bbb5215 100644
 --- a/bsd/kern/kern_shutdown.c
 +++ b/bsd/kern/kern_shutdown.c
 @@ -88,6 +88,23 @@ static void proc_shutdown(int only_non_dext);
@@ -41,7 +26,7 @@ index 433e88a..cff6574 100644
  #if DEVELOPMENT || DEBUG
  extern boolean_t kdp_has_polled_corefile(void);
  #endif /* DEVELOPMENT || DEBUG */
-@@ -188,6 +205,12 @@ reboot_kernel(int howto, char *message)
+@@ -195,6 +212,12 @@ piano_reboot_kernel(int howto, char *message, bool thermal)
  	int hostboot_option = 0;
  	uint64_t startTime;
  
@@ -54,7 +39,7 @@ index 433e88a..cff6574 100644
  	if ((howto & (RB_PANIC | RB_QUICK)) == (RB_PANIC | RB_QUICK)) {
  		panic_kernel(howto, message);
  	}
-@@ -240,12 +263,12 @@ reboot_kernel(int howto, char *message)
+@@ -269,12 +292,12 @@ piano_reboot_kernel(int howto, char *message, bool thermal)
  
  		startTime = mach_absolute_time();
  		proc_shutdown(TRUE);
@@ -69,7 +54,7 @@ index 433e88a..cff6574 100644
  #endif
  
  #if XNU_TARGET_OS_OSX
-@@ -260,7 +283,7 @@ reboot_kernel(int howto, char *message)
+@@ -289,7 +312,7 @@ piano_reboot_kernel(int howto, char *message, bool thermal)
  		if (kdebug_enable) {
  			startTime = mach_absolute_time();
  			kdbg_dump_trace_to_file("/var/log/shutdown/shutdown.trace", true);
@@ -78,10 +63,10 @@ index 433e88a..cff6574 100644
  		}
  
  		IOSystemShutdownNotification(howto, kIOSystemShutdownNotificationStageRootUnmount);
-@@ -284,14 +307,14 @@ reboot_kernel(int howto, char *message)
- #endif /* COREDUMP || CONFIG_UCOREDUMP */
- 			startTime = mach_absolute_time();
- 			vfs_unmountall(TRUE);
+@@ -319,14 +342,14 @@ piano_reboot_kernel(int howto, char *message, bool thermal)
+ #if defined(__arm64__) && defined(XNU_VM_GUEST)
+ 			piano_halt_stage(PH_PASS1_END);
+ #endif
 -			halt_log_enter("vfs_unmountall", 0, mach_absolute_time() - startTime);
 +			piano_halt_log("vfs_unmountall", 0, mach_absolute_time() - startTime);
  		}
@@ -95,16 +80,16 @@ index 433e88a..cff6574 100644
  
  #if DEVELOPMENT || DEBUG
  		if (!(howto & RB_PANIC) || !kdp_has_polled_corefile())
-@@ -299,7 +322,7 @@ reboot_kernel(int howto, char *message)
- 		{
- 			startTime = mach_absolute_time();
- 			vfs_unmountall(FALSE);
+@@ -340,7 +363,7 @@ piano_reboot_kernel(int howto, char *message, bool thermal)
+ #if defined(__arm64__) && defined(XNU_VM_GUEST)
+ 			piano_halt_stage(PH_PASS2_END);
+ #endif
 -			halt_log_enter("vfs_unmountall", 0, mach_absolute_time() - startTime);
 +			piano_halt_log("vfs_unmountall", 0, mach_absolute_time() - startTime);
  		}
  
  
-@@ -319,7 +342,7 @@ reboot_kernel(int howto, char *message)
+@@ -360,7 +383,7 @@ piano_reboot_kernel(int howto, char *message, bool thermal)
  		} else {
  			printf("done\n");
  		}
@@ -113,7 +98,7 @@ index 433e88a..cff6574 100644
  	}
  #if NETWORKING
  	/*
-@@ -329,7 +352,7 @@ reboot_kernel(int howto, char *message)
+@@ -370,7 +393,7 @@ piano_reboot_kernel(int howto, char *message, bool thermal)
  	 */
  	startTime = mach_absolute_time();
  	if_down_all();
@@ -123,10 +108,10 @@ index 433e88a..cff6574 100644
  
  force_reboot:
 diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
-index 8cfdb33..6e39b12 100644
+index faff38b..d77c369 100644
 --- a/osfmk/arm64/machine_routines.c
 +++ b/osfmk/arm64/machine_routines.c
-@@ -1091,6 +1091,89 @@ piano_reset_tick(thread_call_param_t p0 __unused, thread_call_param_t p1 __unuse
+@@ -1147,6 +1147,89 @@ piano_reset_tick(thread_call_param_t p0 __unused, thread_call_param_t p1 __unuse
  	thread_call_enter_delayed(piano_reset_call, deadline);
  }
  
@@ -216,7 +201,7 @@ index 8cfdb33..6e39b12 100644
  /*
   * k27 0057: piano-reset-to=bootloader. ABL boots the installed OS after a reset unless the PMIC restart reason says
   * otherwise; that reason is byte 0x48 of the SID 0 SDAM peripheral (PPID 0x071), bits 1-7 (2 = bootloader), bit 0 kept.
-@@ -1282,6 +1365,7 @@ piano_restart_begin(const char *who, int wait)
+@@ -1502,6 +1585,7 @@ piano_restart_begin(const char *who, int wait)
  		printf("piano-restart-word: the restart begun at %llu ms (%s) carries %s (%d)\n",
  		    piano_guard_uptime_ns() / NSEC_PER_MSEC, who, err == 0 ? "normal" : "the reason as it is", err);
  	}
@@ -224,7 +209,7 @@ index 8cfdb33..6e39b12 100644
  }
  
  int
-@@ -1351,6 +1435,12 @@ piano_pe_halt_restart(unsigned int type)
+@@ -1645,6 +1729,12 @@ piano_pe_halt_restart(unsigned int type)
  static void
  piano_psci_halt_init(void)
  {
@@ -238,10 +223,10 @@ index 8cfdb33..6e39b12 100644
  	if (ml_psci_conduit != ML_PSCI_CONDUIT_SMC) {
  		return;   /* a VM: halt_all_cpus' hvc ends it, as before */
 diff --git a/osfmk/arm64/piano_pm.h b/osfmk/arm64/piano_pm.h
-index 66c6c8a..d50790a 100644
+index 70f935f..72a37aa 100644
 --- a/osfmk/arm64/piano_pm.h
 +++ b/osfmk/arm64/piano_pm.h
-@@ -79,6 +79,12 @@ size_t piano_boot_guard_format(char *buf, size_t len);
+@@ -114,6 +114,12 @@ size_t piano_boot_guard_format(char *buf, size_t len);
   * machdep.piano_restart_started=1 (PianoDwc3's console reset) call it; piano_restart_started() answers whether one has.
   */
  void piano_restart_begin(const char *who, int wait);
@@ -252,5 +237,5 @@ index 66c6c8a..d50790a 100644
 +void piano_reboot_stage(const char *stage);
 +void piano_restart_failover_arm(const char *who);
  int piano_restart_started(void);
- /* k27 0069: piano-psci-halt, PE_halt_restart through PSCI; machdep.piano_psci_halt (get 0/1; set 0 done, -1/-2/-3 refused). */
- int piano_psci_halt_get(void);
+ /* k27 0080: reboot_kernel()'s orderly restart or power-off (PANIC: RB_PANIC): an armed boot guard sets the restart reason normal. */
+ void piano_boot_guard_orderly(int howto, int panic);

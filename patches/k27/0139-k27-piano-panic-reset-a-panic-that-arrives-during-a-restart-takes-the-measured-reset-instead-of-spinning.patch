@@ -1,42 +1,8 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: UniXNU-piano
-Date: Sat, 6 Dec 2026 09:20:00 +0800
-Subject: [PATCH] k27: piano-panic-reset: a panic that arrives during a restart takes the reset measured from this state instead of spinning forever
-
-Three parks on this unit are a panic inside the restart rather than a restart that stops: 2026-12-06 03:04 (`Attempt to take mutex ...
-with preemption disabled`, then `Nested panic string:`), 2026-12-05 16:31 (`MACH Reboot` with three empty nested panic markers), and
-2026-12-06 07:49, after which the console died and only the gadget stayed enumerated. In all three the kext timers kept printing for
-minutes, ssh answered with no banner, and nothing could reach the board - because on arm64 `panic_stop()` is
-`panic_spin_forever()`, and the CPU that loses the panic race is told to dead-loop in `debug_fatal_panic_begin()`'s other branch. A
-second spinner is what a nested panic adds, not an exit.
-
-The backstops that exist cannot reach this state. 0079's deadline runs on a kernel thread, and the restart has already silenced the
-CPUs that would run it - the reason 0082 moved the watchdog into the restart itself. And this unit has never been seen to take a
-watchdog bite: the one park that ended by itself (2026-12-05 00:38) was ended by ABL's A/B retry budget, with `slot-unbootable:a:
-yes` behind it (docs/results-2026-12-05-a-restart-asked-for-on-ul110-parks-again-and-this-set-has-no-software-door-into-abl.md), not
-by a dog; the PMIC dog is the DSP's (`WD_CFG 0000`, `pets 0 ... the DSP owns the`). What *has* been measured to come back from the
-stalled state is `piano_psci_reset()` - the console's own reset, 72 s and 73 s back to a prompt twice on 2026-12-04 - and a panic,
-unlike a deadline, runs on the CPU that is already here.
-
-So the spinner asks one question before it spins: is a restart under way (0081's `piano_restart_started`), and is
-`piano-panic-reset-ms` non-zero? Then it names the restart, gives the console its milliseconds, records the reset, and calls
-`piano_psci_reset()`; if that returns, it says so and spins as before. Default 0 keeps every print a panic on a healthy boot is
-worth, and the PMIC restart reason is untouched, so whoever asked for the restart still decides where ABL goes - the same rule
-piano-psci-halt follows. Edits `osfmk/kern/debug.c` (the spinner), `osfmk/arm64/machine_routines.c` (the writer and its armed line),
-`osfmk/arm64/piano_pm.h` (the declaration).
 diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
-index 07152aa..df8bbe4 100644
+index 5aad800..8dfb5c4 100644
 --- a/osfmk/arm64/machine_routines.c
 +++ b/osfmk/arm64/machine_routines.c
-@@ -1540,6 +1540,7 @@ piano_restart_started_bootloader(void)
- 	return err;
- }
- 
-+
- /*
-  * k27 0069: piano-psci-halt (default 1; 0: off, the course before). ArmDTPlatform, the platform expert here, has no haltRestart of
-  * its own and nothing sets PE_halt_restart (AppleARMPlatform's expert, which does, is not in the KC), so IOPlatformExpert::haltRestart
-@@ -1553,9 +1554,40 @@ piano_restart_started_bootloader(void)
+@@ -1839,9 +1839,40 @@ piano_boot_guard_orderly(int howto, int panic)
   */
  TUNABLE(uint32_t, piano_psci_halt_arg, "piano-psci-halt", 1);
  static TUNABLE(int64_t, piano_panic_hold_ms, "piano-panic-hold-ms", 0);
@@ -77,7 +43,7 @@ index 07152aa..df8bbe4 100644
  static int32_t
  piano_psci_call(uint32_t fn)
  {
-@@ -1621,6 +1653,11 @@ piano_psci_halt_init(void)
+@@ -1916,6 +1947,11 @@ piano_psci_halt_init(void)
  		    piano_restart_failover_secs);
  	}
  	piano_panic_hold_ms = MIN(piano_panic_hold_ms, 20000);
@@ -90,21 +56,21 @@ index 07152aa..df8bbe4 100644
  		return;   /* a VM: halt_all_cpus' hvc ends it, as before */
  	}
 diff --git a/osfmk/arm64/piano_pm.h b/osfmk/arm64/piano_pm.h
-index d57569a..66abc13 100644
+index 5d0d9c1..e28de64 100644
 --- a/osfmk/arm64/piano_pm.h
 +++ b/osfmk/arm64/piano_pm.h
-@@ -102,6 +102,9 @@ void piano_watchdog_freeze_pings(bool freeze);
+@@ -137,6 +137,9 @@ void piano_watchdog_freeze_pings(bool freeze);
  void piano_watchdog_ping_stage(void);
  void piano_restart_failover_arm(const char *who);
  int piano_restart_started(void);
 +/* k27 0087: called from panic_spin_forever: a panic during a restart takes piano_psci_reset() after
 + * piano-panic-reset-ms, so a panic inside a restart cannot park the tablet forever. */
 +void piano_panic_reset_here(void);
+ /* k27 0080: reboot_kernel()'s orderly restart or power-off (PANIC: RB_PANIC): an armed boot guard sets the restart reason normal. */
+ void piano_boot_guard_orderly(int howto, int panic);
  /* k27 0069: piano-psci-halt, PE_halt_restart through PSCI; machdep.piano_psci_halt (get 0/1; set 0 done, -1/-2/-3 refused). */
- int piano_psci_halt_get(void);
- int piano_psci_halt_set(int on);
 diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
-index 84fd581..97c68a3 100644
+index fc936c8..a8b7e12 100644
 --- a/osfmk/kern/debug.c
 +++ b/osfmk/kern/debug.c
 @@ -75,6 +75,7 @@
@@ -115,7 +81,7 @@ index 84fd581..97c68a3 100644
  #endif
  #include <kern/telemetry.h>
  #include <kern/trap_telemetry.h>
-@@ -1389,6 +1390,10 @@ panic_trap_to_debugger(const char *panic_format_str, va_list *panic_args, unsign
+@@ -1393,6 +1394,10 @@ panic_trap_to_debugger(const char *panic_format_str, va_list *panic_args, unsign
  void __attribute__((noinline, optnone))
  panic_spin_forever(void)
  {
