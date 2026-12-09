@@ -3008,7 +3008,7 @@ extern "C" bool native_adreno_display_lease(PianoDpuDirectRequest *r)
      * it apart from a refused proof. no-active-slot is counted and not refused, since it is the handoff's own term to name. */
     const auto offer=pianoDpuLeaseRequestTerm(*r);
     if(offer!=PianoDpuLeaseRequestTerm::ok) {
-        static constexpr adrenodisplay::Term map[unsigned(PianoDpuLeaseRequestTerm::count)-1]= {
+        static constexpr adrenodisplay::Term map[]= {
             adrenodisplay::termReqVersion, adrenodisplay::termReqSize, adrenodisplay::termReqNoSurface,
             adrenodisplay::termReqNoMemory, adrenodisplay::termReqNoSeed, adrenodisplay::termReqProducer, adrenodisplay::termReqHeld};
         const unsigned index=unsigned(offer)-1;
@@ -3016,6 +3016,7 @@ extern "C" bool native_adreno_display_lease(PianoDpuDirectRequest *r)
         return false;
     }
     if(!r->activeSlots)leaseTermHit(adrenodisplay::termReqNoSlots);
+    if(!r->seed)leaseTermHit(adrenodisplay::termReqNoSeed);   // a GPU-written base: the fence carries the revision
     pianodisplay::Fence now;
     if(!native_adreno_display_fence(&now)) {
         leaseTermHit(adrenodisplay::termNoFence);

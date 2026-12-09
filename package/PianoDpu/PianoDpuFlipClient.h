@@ -171,11 +171,21 @@ constexpr PianoDpuLeaseRequestTerm pianoDpuLeaseRequestTerm(const PianoDpuDirect
   if (r.flip.size < sizeof(r)) return PianoDpuLeaseRequestTerm::badSize;
   if (!r.flip.surface) return PianoDpuLeaseRequestTerm::noSurface;
   if (!r.flip.memory) return PianoDpuLeaseRequestTerm::noMemory;
-  if (!r.seed) return PianoDpuLeaseRequestTerm::noSeed;
   if (!r.producer.fresh()) return PianoDpuLeaseRequestTerm::producerNotFresh;
   if (r.lease) return PianoDpuLeaseRequestTerm::heldLease;
-  // Not a validation term: with no slot marked active there is nothing to hand off, and the caller's offer carries the
-  // seed and fence of slot 0 whatever that slot is holding. Counted, never refused here, so the verdict cannot drift.
+  /* Not a validation term, both of these.
+   *
+   * no-seed: the unlock seed is a CPU-lock counter, and a desktop surface written only by the GPU has none - ul198 read
+   * req-no-seed=632 with req-producer-not-fresh=0, which is the whole of six rounds of hits=0: the offer was refused before the
+   * producer was asked because WindowServer's frame carries no unlock seed, not because a fence term said no. What certifies the
+   * revision here is the producer fence: `covers()` before the acquisition, and NativeAdrenoDisplayLease::effective() re-reads it
+   * and refuses a lease whose issued sequence no longer matches. Where a seed does exist it is still compared, at the display's
+   * current() and the DPU's own, and a changed surface fails on its memory identity whatever the seed says.
+   *
+   * no-active-slot: with no slot marked active there is nothing to hand off, and the offer carries the seed and fence of slot 0
+   * whatever that slot is holding. compositorHandoff() is the term that should say so.
+   *
+   * Both are counted, never refused here, so the verdict cannot drift. */
   return PianoDpuLeaseRequestTerm::ok;
 }
 

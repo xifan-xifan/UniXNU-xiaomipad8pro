@@ -46,8 +46,10 @@ int main()
         assert(pianoDpuLeaseRequestTerm(q) == PianoDpuLeaseRequestTerm::noSurface);
         q = r; q.flip.memory = nullptr;
         assert(pianoDpuLeaseRequestTerm(q) == PianoDpuLeaseRequestTerm::noMemory);
+        // A base written only by the GPU has no unlock seed. It is a valid offer (the fence is the revision) and is counted, so
+        // the row still shows how often the lease is running on the fence alone.
         q = r; q.seed = 0;
-        assert(pianoDpuLeaseRequestTerm(q) == PianoDpuLeaseRequestTerm::noSeed);
+        assert(pianoDpuLeaseRequestTerm(q) == PianoDpuLeaseRequestTerm::ok && pianoDpuValidLeaseRequest(q));
         q = r; q.producer = {};
         assert(pianoDpuLeaseRequestTerm(q) == PianoDpuLeaseRequestTerm::producerNotFresh);
         q = r; q.lease = &memory;
