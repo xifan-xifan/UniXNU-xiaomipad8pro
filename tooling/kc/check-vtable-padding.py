@@ -29,6 +29,9 @@ from kc_vtable import Vtables
 UNUSED = "OSMetaClassDeclareReservedUnused"
 USED = "OSMetaClassDeclareReservedUsed"
 
+# The staged sets the native kexts actually compile against, the same list tooling/kernel/build-kernel.py hashes.
+KEXT_PRODUCTS = ("inc-hid", "inc-net-piano", "inc-gfx", "storage-abi/include")
+
 
 def header_parents(roots):
     """class -> parent, read from the staged headers (class X : public Y), to walk what a kext really inherits."""
@@ -94,7 +97,12 @@ def main():
         parser.exit(1, f"{args.kext_dir}: no descriptor declares a vtable base class\n")
 
     table = Vtables(Kernelcache(args.kc.read_bytes()))
-    roots = [args.headers, args.xnu_iokit] if args.xnu_iokit else [args.headers]
+    # Only the four staged sets are read, so a stale copy that sits under the root but is not one of them (an old
+    # out/x12377 staging tree was) cannot answer for the headers the compile actually uses.
+    roots = [args.headers] + ([args.xnu_iokit] if args.xnu_iokit else [])
+    products = [args.headers / name for name in KEXT_PRODUCTS if (args.headers / name).is_dir()]
+    if products:
+        roots = products + ([args.xnu_iokit] if args.xnu_iokit else [])
     # A kext descriptor names the class it derives from, but the padding of every class above it is inherited too, so
     # the chain is walked through the headers: IONetworkController is not a descriptor's base and was the one that disagreed.
     parents = header_parents(roots)
