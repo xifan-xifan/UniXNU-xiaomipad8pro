@@ -65,8 +65,10 @@ int main()
     const pianodisplay::Fence samples[] = {drained, target, writer, retired, {2, owner, 0, 6, 4}, {3, owner, 0, 6, 5},
                                            {2, owner + (1ull << 32), 0, 6, 5}, {2, owner, 0, 5, 6}, {2, owner, 0, 6, 6},
                                            {4, owner, 5, 6, 6}, {0, owner, 0, 6, 6}, {2, 0, 0, 6, 6}};
+    const Proof proofs[2] = {Proof::drain, Proof::owner};
     for (const auto &sample : samples) {
-        for (const Proof proof : {Proof::drain, Proof::owner}) {
+        for (unsigned pi = 0; pi < 2; ++pi) {
+            const Proof proof = proofs[pi];
             const uint32_t term = acquireTerm(sample, target, proof);
             assert((term == Term::termOk) == canAcquire(sample, target, proof));
             assert(term < Term::termCount && adrenodisplay::kTermNames[term] && *adrenodisplay::kTermNames[term]);
