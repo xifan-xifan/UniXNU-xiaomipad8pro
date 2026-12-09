@@ -435,6 +435,9 @@ class Flipper {
   // not a constant: the boot snapshot read 1530 against 1546 (16, refused) where an idle one read 3 against 6 (3, allowed) - see
   // docs/results-2026-12-08-the-pointer-glyph-never-reaches-the-dpus-cursor-stage-and-the-refusal-would-not-name-its-term.md.
   // A refusal of this term is worthless without the counters that produced it, so they travel with it.
+  // How far apart the bonded links may be, and how many times their counters are read to find the closest pair.
+  static constexpr unsigned kBondPhaseLines = 12, kBondSamples = 4;
+
   struct Bonding
   {
     uint32_t term = 0;   // 0 bonded, 1 the CTL role, 2 the link timing pair, 3 the line counters or the phase
@@ -452,10 +455,23 @@ class Flipper {
     if (!h || h != intf(2, kIntfHsyncCtl) >> 16 || period != intf(2, kIntfVsyncPeriod) ||
         period % h || !(intf(1, kIntfEn) & intf(2, kIntfEn) & 1u)) { out.term = 2; return out; }
     const unsigned total = period / h;
-    const unsigned a = intf(1, kIntfLineCount), b = intf(2, kIntfLineCount);
-    const unsigned phase = a >= b ? a - b : b - a;
+    // The pair is read a register access apart while both counters keep running, so a single reading measures the read
+    // spacing as well as the links. Twenty readings through machdep.piano_dpu_snapshot on 2026-12-09 (idle, and again
+    // under ten CPU hogs) put the real distance at 3 to 7 lines of 2310 with the frame counters equal every time, while
+    // the one reading inside a busy round said 17 and refused. Take the closest pair of the sample: that reading cannot
+    // be too big, only too small, and a refusal of this term is otherwise worthless.
+    unsigned a = 0, b = 0, phase = 0;
+    for (unsigned sample = 0; sample < kBondSamples; ++sample) {
+      const unsigned x = intf(1, kIntfLineCount), y = intf(2, kIntfLineCount);
+      unsigned raw = x >= y ? x - y : y - x;
+      if (total && raw > total) raw %= total;
+      const unsigned wrapped = total && raw > total - raw ? total - raw : raw;
+      if (!sample || wrapped < phase) { phase = wrapped; a = x; b = y; }
+      if (phase <= kBondPhaseLines) break;
+    }
     out.total = total; out.a = a; out.b = b; out.phase = phase; out.term = 3;
-    if (total > kPanelHeight && a < total && b < total && (phase <= 12 || total - phase <= 12)) out.term = 0;
+    if (total > kPanelHeight && a < total && b < total &&
+        (phase <= kBondPhaseLines || total - phase <= kBondPhaseLines)) out.term = 0;
     return out;
   }
 
@@ -1668,8 +1684,24 @@ class Flipper {
     r.workUs = uint32_t(hw.nowUs() - t0);
     const auto l = flushTo({smmu::slotIova(index) + uint32_t(r.offset), uint32_t(r.rowBytes), true}, directFlush);
     r.latchUs = l.us;
-    if (!l.ok || (fsr() & smmu::kFsrFaults) || underruns() || !hw.surfaceDirectProducer(request))
+    // The four terms keep their short-circuit order, because reading the underrun word takes the interrupt's bits and
+    // the producer check belongs last. One hold closes the direct path for the rest of the boot, so the reason that
+    // closed it goes on the console once: ul202 took a base, held the next flip, and answered off 7599 more times
+    // without saying which of these four spoke.
+    uint32_t bad = 0, faults = 0, late = 0;
+    bool producer = true;
+    if (!l.ok) bad = 1;
+    else if ((faults = fsr() & smmu::kFsrFaults)) bad = 2;
+    else if ((late = underruns())) bad = 4;
+    else if (!(producer = hw.surfaceDirectProducer(request))) bad = 8;
+    if (bad) {
+      if (!(directPlanLogged & 0x100u)) {
+        directPlanLogged |= 0x100u;
+        hw.note("direct flip held: bad %u flush %08x after %u us, fsr faults %08x, underrun %08x, producer %d, slot %d, shown %d",
+                bad, l.flush, l.us, faults, late, producer ? 1 : 0, s, directShown ? 1 : 0);
+      }
       return holdDirect(r);
+    }
 
     slots.shown = s;
     slots.pending = -1;
