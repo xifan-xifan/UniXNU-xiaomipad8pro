@@ -9,6 +9,11 @@ constexpr unsigned kNoPipe = kPipeCount;
 constexpr uint32_t kNoSource = 0xc0c0;
 constexpr uint32_t kBaseFetch = (1u << kPipes[0].activeBit) | (1u << kPipes[1].activeBit);
 constexpr uint32_t kOpaqueBlend = 0x100, kPremultipliedBlend = 0x600, kFullForegroundAlpha = 0x03ff0000;
+// ABL stages the base src-over-dst (op 2) with a 16-bit const alpha, where this file's own staging uses src (op 1)
+// with a 10-bit one. Read off the panel on 2026-12-09 14:16 through machdep.piano_dpu_snapshot: the base stage is
+// fg-src 00004140 op 00000400 alpha ffff0000. Both encodings leave an opaque layer, so the single-base test below
+// takes either on the base stage and only the plan's own words anywhere else.
+constexpr uint32_t kBootOpaqueBlend = 0x400, kBootForegroundAlpha = 0xffff0000;
 constexpr uint32_t kMixerSideMask = 1u << 31;
 constexpr uint32_t kVigMaxLineWidth = 8192; // SM8750 catalog
 constexpr uint32_t kScaleLimit = 4;
@@ -239,41 +244,76 @@ constexpr bool singleBaseSwap(uint32_t active, uint32_t changed, bool cursorQuie
   return active == 1 && (changed & 1u) && !(changed >> 4);
 }
 
-// Match the inherited single-plane crossbar without staging any LM writes.
+// Which single-base check refused, with the register it read and the two words that disagreed. which: 1 the CTL the plan
+// runs on, 2 another CTL claims part of it, 3 the mixer's own words, 4 a blend stage, 5 the pipe's geometry.
+struct MatchMiss { uint32_t which = 0; uint64_t addr = 0; uint32_t want = 0, got = 0; };
+
+// Match the inherited single-plane crossbar without staging any LM writes, and name the first word that disagrees.
 template<class Read>
-bool matchesSingleBase(const Plan &base, unsigned ctl, Read rd, uint32_t allowedPending = 0, uint32_t reservedFetch = 0)
+bool matchesSingleBaseDetail(const Plan &base, unsigned ctl, Read rd, uint32_t allowedPending, uint32_t reservedFetch,
+                             MatchMiss *miss)
 {
+  const auto record = [&](bool bad, uint32_t which, uint64_t addr, uint32_t want, uint32_t got) {
+    if (!bad) return false;
+    if (miss && !miss->which) { miss->which = which; miss->addr = addr; miss->want = want; miss->got = got; }
+    return true;
+  };
+  const auto one = [&](uint64_t addr, uint32_t want, uint32_t which) {
+    const uint32_t got = rd(addr);
+    return record(got != want, which, addr, want, got);
+  };
+  const auto masked = [&](uint64_t addr, uint32_t mask, uint32_t which) {
+    const uint32_t got = rd(addr) & mask;
+    return record(got != 0, which, addr, 0, got);
+  };
   if (!base.ok || ctl >= kCtlCount) return false;
   for (unsigned i = 0; i < kCtlCount; ++i) {
     const uint64_t b = kMdp + kCtlBase + i * kCtlStride;
     if (i == ctl) {
-      if (rd(b + kCtlIntfActive) != 6 || (rd(b + kCtlTop) & (1u << 17)) ||
-          rd(b + kCtlFetchActive) != base.fetchActive || rd(b + kCtlPipeActive) != base.pipeActive ||
-          rd(b + kCtlLayerActive) != base.layerActive || rd(b + kCtlWbActive) || rd(b + kCtlCwbActive) ||
-          (rd(b + kCtlFlush) & ~allowedPending)) return false;
+      if (one(b + kCtlIntfActive, 6, 1) || one(b + kCtlFetchActive, base.fetchActive, 1) ||
+          one(b + kCtlPipeActive, base.pipeActive, 1) || one(b + kCtlLayerActive, base.layerActive, 1) ||
+          one(b + kCtlWbActive, 0, 1) || one(b + kCtlCwbActive, 0, 1) || masked(b + kCtlTop, 1u << 17, 1) ||
+          masked(b + kCtlFlush, ~allowedPending, 1)) return false;
     } else if ((rd(b + kCtlIntfActive) & 6u) || (rd(b + kCtlLayerActive) & base.layerActive) ||
                ((rd(b + kCtlFetchActive) | rd(b + kCtlPipeActive)) & (base.fetchActive | reservedFetch))) {
+      record(true, 2, b, 0, rd(b + kCtlIntfActive));
       return false;
     }
   }
   for (unsigned side = 0; side < 2; ++side) {
     const uint64_t lm = kMdp + kLmBase + side * kLmStride;
     const Mixer &m = base.lm[side];
-    if ((rd(lm + kLmOpMode) & kMixerSideMask) != m.opMode ||
-        rd(lm + kLmOutSize) != base.base[side].outSize() || rd(lm + kLmBgSrcSel) != m.bgSource) return false;
+    if (record((rd(lm + kLmOpMode) & kMixerSideMask) != m.opMode, 3, lm + kLmOpMode, m.opMode,
+               rd(lm + kLmOpMode) & kMixerSideMask) ||
+        one(lm + kLmOutSize, base.base[side].outSize(), 3) || one(lm + kLmBgSrcSel, m.bgSource, 3)) return false;
     for (unsigned i = 0; i < kLmStages; ++i) {
       const uint64_t stage = lm + lmStage(i);
       const BlendStage &fg = m.fg[i];
-      if (rd(stage + kLmFgSrcSel) != fg.source ||
-          (fg.source != kNoSource && (rd(stage + kLmBlendOp) != fg.op || rd(stage + kLmConstAlpha) != fg.constAlpha)))
-        return false;
+      if (one(stage + kLmFgSrcSel, fg.source, 4)) return false;
+      if (fg.source == kNoSource) continue;
+      const bool onBase = i + 1 == base.baseStage;
+      const uint32_t op = rd(stage + kLmBlendOp), alpha = rd(stage + kLmConstAlpha);
+      if (onBase) {
+        if (record(op != kOpaqueBlend && op != kBootOpaqueBlend, 4, stage + kLmBlendOp, fg.op, op) ||
+            record(alpha != kFullForegroundAlpha && alpha != kBootForegroundAlpha, 4, stage + kLmConstAlpha,
+                   fg.constAlpha, alpha)) return false;
+        continue;
+      }
+      if (record(op != fg.op, 4, stage + kLmBlendOp, fg.op, op) ||
+          record(alpha != fg.constAlpha, 4, stage + kLmConstAlpha, fg.constAlpha, alpha)) return false;
     }
     const auto &rect = base.base[side];
     const uint64_t pipe = kMdp + kPipes[side].base;
-    if (rd(pipe + kMultirect) || rd(pipe + kSrcSize) != rect.srcSize() || rd(pipe + kSrcXy) != rect.srcXY() ||
-        rd(pipe + kOutSize) != rect.outSize() || rd(pipe + kOutXy) != rect.outXY()) return false;
+    if (one(pipe + kMultirect, 0, 5) || one(pipe + kSrcSize, rect.srcSize(), 5) || one(pipe + kSrcXy, rect.srcXY(), 5) ||
+        one(pipe + kOutSize, rect.outSize(), 5) || one(pipe + kOutXy, rect.outXY(), 5)) return false;
   }
   return true;
+}
+
+template<class Read>
+bool matchesSingleBase(const Plan &base, unsigned ctl, Read rd, uint32_t allowedPending = 0, uint32_t reservedFetch = 0)
+{
+  return matchesSingleBaseDetail(base, ctl, rd, allowedPending, reservedFetch, nullptr);
 }
 
 // Logical equivalent for pre-v12 register dumps only. DPU 12 stages in the LM crossbar.

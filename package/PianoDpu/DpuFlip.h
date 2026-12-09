@@ -1466,14 +1466,15 @@ class Flipper {
   // configuration, 3 the bonding (its own numbers ride along), 4 no layer-mixer stage carries the base's source, 5 the CTL
   // registers are not the single-base plan, 6 a pipe is not in the state a direct flip assumes, 7 a pipe still points at other
   // pixels than the ones this request carries.
-  struct DirectPlanMiss { uint32_t term = 0; Bonding bonding = {}; };
+  struct DirectPlanMiss { uint32_t term = 0; Bonding bonding = {}; overlay::MatchMiss match; };
 
   overlay::Plan directBasePlan(uint32_t allowedPending = 0, DirectPlanMiss *miss = nullptr)
   {
-    const auto refuse = [&](uint32_t term, const Bonding *bond = nullptr) {
+    const auto refuse = [&](uint32_t term, const Bonding *bond = nullptr, const overlay::MatchMiss *match = nullptr) {
       if (miss) {
         miss->term = term;
         if (bond) miss->bonding = *bond;
+        if (match) miss->match = *match;
       }
       return overlay::Plan{};
     };
@@ -1491,7 +1492,9 @@ class Flipper {
       ++stage;
     }
     const auto base = overlay::makePlan({true, stage}, 0, nullptr, current.scale);
-    if (!overlay::matchesSingleBase(base, unsigned(path.ctl), read, allowedPending)) return refuse(5);
+    overlay::MatchMiss match;
+    if (!overlay::matchesSingleBaseDetail(base, unsigned(path.ctl), read, allowedPending, 0, &match))
+      return refuse(5, &bond, &match);
     for (unsigned i = 0; i < 2; ++i) {
       const auto &p = path.pipe[i];
       const uint64_t b = kMdp + kPipes[i].base;
@@ -1617,9 +1620,11 @@ class Flipper {
       if (!(directPlanLogged & bit)) {
         directPlanLogged |= bit;
         const Bonding &bd = planMiss.bonding;
-        hw.note("direct base refused by the crossbar: term %u active %u changed %u cursor-quiet %d bonded[term %u a %u b %u phase %u period %u hsync %u total %u]",
+        const overlay::MatchMiss &mm = planMiss.match;
+        hw.note("direct base refused by the crossbar: term %u active %u changed %u cursor-quiet %d bonded[term %u a %u b %u "
+                "phase %u period %u hsync %u total %u] match[which %u addr %#llx want %#x got %#x]",
                 planMiss.term, request.activeSlots, request.changedSlots, cursorQuiet ? 1 : 0, bd.term, bd.a, bd.b, bd.phase,
-                bd.period, bd.hsync, bd.total);
+                bd.period, bd.hsync, bd.total, mm.which, (unsigned long long)mm.addr, mm.want, mm.got);
       }
       return r.result = kPianoDpuFlipPlan;
     }

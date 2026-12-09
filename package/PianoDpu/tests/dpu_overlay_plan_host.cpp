@@ -4,7 +4,9 @@
 #include <cassert>
 #include <cstdio>
 #include <initializer_list>
+#include <unordered_map>
 
+using namespace pianodpu;
 using namespace pianodpu::overlay;
 
 static void assertLegacy(const Plan &p, unsigned lm, uint32_t layer, uint32_t ext = 0, uint32_t ext2 = 0)
@@ -175,6 +177,58 @@ static void baseSwapRule()
   std::puts("DPU overlay plan: the base-swap rule with the cursor stage left alone");
 }
 
+// The inherited crossbar, word by word: build everything the single-base test reads from the plan itself, then check the
+// three cases the panel has actually shown - the plan's own words, ABL's blend words on the base stage (the whole of the
+// ul201 term-5 refusal), and a foreign blend word that has to refuse and name the register it read.
+static void singleBaseMatch()
+{
+  const Plan plan = makePlan({true, 6});
+  assert(plan.ok && plan.baseStage == 6);
+  std::unordered_map<uint64_t, uint32_t> reg;
+  const auto rd = [&](uint64_t addr) { const auto it = reg.find(addr); return it == reg.end() ? 0u : it->second; };
+  const uint64_t ctl = kMdp + kCtlBase;
+  reg[ctl + kCtlIntfActive] = 6;
+  reg[ctl + kCtlFetchActive] = plan.fetchActive;
+  reg[ctl + kCtlPipeActive] = plan.pipeActive;
+  reg[ctl + kCtlLayerActive] = plan.layerActive;
+  for (unsigned side = 0; side < 2; ++side) {
+    const uint64_t lm = kMdp + kLmBase + side * kLmStride;
+    const Mixer &m = plan.lm[side];
+    reg[lm + kLmOpMode] = m.opMode;
+    reg[lm + kLmOutSize] = plan.base[side].outSize();
+    reg[lm + kLmBgSrcSel] = m.bgSource;
+    for (unsigned i = 0; i < kLmStages; ++i) {
+      const uint64_t stage = lm + lmStage(i);
+      reg[stage + kLmFgSrcSel] = m.fg[i].source;
+      reg[stage + kLmBlendOp] = m.fg[i].op;
+      reg[stage + kLmConstAlpha] = m.fg[i].constAlpha;
+    }
+    const uint64_t pipe = kMdp + kPipes[side].base;
+    reg[pipe + kSrcSize] = plan.base[side].srcSize();
+    reg[pipe + kSrcXy] = plan.base[side].srcXY();
+    reg[pipe + kOutSize] = plan.base[side].outSize();
+    reg[pipe + kOutXy] = plan.base[side].outXY();
+  }
+  MatchMiss miss;
+  assert(matchesSingleBase(plan, 0, rd));
+  assert(matchesSingleBaseDetail(plan, 0, rd, 0, 0, &miss) && miss.which == 0);
+
+  const uint64_t baseStage = kMdp + kLmBase + lmStage(plan.baseStage - 1);
+  for (unsigned side = 0; side < 2; ++side) {
+    reg[kMdp + kLmBase + side * kLmStride + lmStage(plan.baseStage - 1) + kLmBlendOp] = kBootOpaqueBlend;
+    reg[kMdp + kLmBase + side * kLmStride + lmStage(plan.baseStage - 1) + kLmConstAlpha] = kBootForegroundAlpha;
+  }
+  assert(matchesSingleBase(plan, 0, rd));
+  (void)baseStage;
+
+  reg[kMdp + kLmBase + lmStage(plan.baseStage - 1) + kLmBlendOp] = kPremultipliedBlend;
+  miss = {};
+  assert(!matchesSingleBaseDetail(plan, 0, rd, 0, 0, &miss));
+  assert(miss.which == 4 && miss.got == kPremultipliedBlend &&
+         miss.addr == kMdp + kLmBase + lmStage(plan.baseStage - 1) + kLmBlendOp);
+  std::puts("single-base match: the plan's words and ABL's words pass, a foreign blend names the register");
+}
+
 int main()
 {
   registers();
@@ -182,5 +236,6 @@ int main()
   invalidGeometry();
   scaledBase();
   baseSwapRule();
+  singleBaseMatch();
   std::puts("DPU overlay plan OK");
 }
