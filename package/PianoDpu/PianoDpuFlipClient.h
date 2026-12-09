@@ -155,10 +155,39 @@ struct PianoDpuDirectRequest {
   void *lease;
 };
 
+/* Which term of the request stopped it, 0 for a well-formed one. The single lease= refusal count hid this for six rounds: an
+ * offer the display never accepted (a base with no recorded seed, or no active slot at all) and an offer the producer's proof
+ * refused looked identical, and the A830's own terms stayed at zero because nothing reached them. */
+enum class PianoDpuLeaseRequestTerm : uint32_t {
+  ok = 0, badVersion, badSize, noSurface, noMemory, noSeed, producerNotFresh, heldLease, noActiveSlot, count
+};
+constexpr const char *const kPianoDpuLeaseRequestTerms[unsigned(PianoDpuLeaseRequestTerm::count)] = {
+  "ok", "version", "size", "no-surface", "no-memory", "no-seed", "producer-not-fresh", "lease-held", "no-active-slot"
+};
+
+constexpr PianoDpuLeaseRequestTerm pianoDpuLeaseRequestTerm(const PianoDpuDirectRequest &r)
+{
+  if (r.flip.version != kPianoDpuDirectVersion) return PianoDpuLeaseRequestTerm::badVersion;
+  if (r.flip.size < sizeof(r)) return PianoDpuLeaseRequestTerm::badSize;
+  if (!r.flip.surface) return PianoDpuLeaseRequestTerm::noSurface;
+  if (!r.flip.memory) return PianoDpuLeaseRequestTerm::noMemory;
+  if (!r.seed) return PianoDpuLeaseRequestTerm::noSeed;
+  if (!r.producer.fresh()) return PianoDpuLeaseRequestTerm::producerNotFresh;
+  if (r.lease) return PianoDpuLeaseRequestTerm::heldLease;
+  // Not a validation term: with no slot marked active there is nothing to hand off, and the caller's offer carries the
+  // seed and fence of slot 0 whatever that slot is holding. Counted, never refused here, so the verdict cannot drift.
+  return PianoDpuLeaseRequestTerm::ok;
+}
+
+constexpr const char *pianoDpuLeaseRequestTermName(PianoDpuLeaseRequestTerm term)
+{
+  return unsigned(term) < unsigned(PianoDpuLeaseRequestTerm::count)
+           ? kPianoDpuLeaseRequestTerms[unsigned(term)] : "?";
+}
+
 inline bool pianoDpuValidLeaseRequest(const PianoDpuDirectRequest &r)
 {
-  return r.flip.version == kPianoDpuDirectVersion && r.flip.size >= sizeof(r) &&
-         r.flip.surface && r.flip.memory && r.seed && r.producer.fresh() && !r.lease;
+  return pianoDpuLeaseRequestTerm(r) == PianoDpuLeaseRequestTerm::ok;
 }
 
 enum class PianoDpuCursorOp : uint32_t { update, clear, displayOff, displayOn };

@@ -3002,7 +3002,20 @@ OSDefineMetaClassAndStructors(NativeAdrenoDisplayLease,OSObject)
 
 extern "C" bool native_adreno_display_lease(PianoDpuDirectRequest *r)
 {
-    if(!r || !pianoDpuValidLeaseRequest(*r))return false;
+
+    if(!r)return false;
+    /* The offer itself first: an invalid request used to return here uncounted, and the display's one lease= refusal could not tell
+     * it apart from a refused proof. no-active-slot is counted and not refused, since it is the handoff's own term to name. */
+    const auto offer=pianoDpuLeaseRequestTerm(*r);
+    if(offer!=PianoDpuLeaseRequestTerm::ok) {
+        static constexpr adrenodisplay::Term map[unsigned(PianoDpuLeaseRequestTerm::count)-1]= {
+            adrenodisplay::termReqVersion, adrenodisplay::termReqSize, adrenodisplay::termReqNoSurface,
+            adrenodisplay::termReqNoMemory, adrenodisplay::termReqNoSeed, adrenodisplay::termReqProducer, adrenodisplay::termReqHeld};
+        const unsigned index=unsigned(offer)-1;
+        leaseTermHit(index<sizeof map/sizeof map[0] ? map[index] : adrenodisplay::termReqHeld);
+        return false;
+    }
+    if(!r->activeSlots)leaseTermHit(adrenodisplay::termReqNoSlots);
     pianodisplay::Fence now;
     if(!native_adreno_display_fence(&now)) {
         leaseTermHit(adrenodisplay::termNoFence);

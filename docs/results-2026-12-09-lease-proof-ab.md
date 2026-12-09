@@ -35,3 +35,18 @@ drift, and the host test asserts they agree over the samples it already covers.
 
 - built, to be run: the histogram on the next boot, with the pointer round armed at `native-gop-direct-compression=2` and both
   proofs, which is the round that says whether the base is refused by a fence term or by the VM.
+
+
+## Second read on the same boot: the offer, not the proof
+
+`ul197-directcomp` (ESP `08895b04...`, KC `fd277b91...`) came up on the same unattended path at 10:50, `slot-successful:a = yes`. The first read of the new switch answers the question the A/B could not:
+
+```
+proof=0 no-fence=0 now-not-fresh=0 target-not-fresh=0 reset=0 producer=0 issued-behind=0 completed-behind=0 order=0 ring-not-drained=0 vm=0 backing=0 late=0 acquired=0
+```
+
+against `machdep.piano_dpu_direct_scanout` reading `hits=0 fallbacks=1635 lease=1628` with every other refusal term at 0. The display refused 1628 handoffs and the producer's proof was asked none of them. The only path through `native_adreno_display_lease()` that returns without a term is `pianoDpuValidLeaseRequest()`, so the offer itself - the seed and producer fence the display copies out of `job.scanout[0]`, refreshed only on the slot-change edge - is what has been failing since the switch existed, and the drain-vs-owner experiment was measuring a call that never happened.
+
+`pianoDpuLeaseRequestTerm()` now names the field (`req-version`, `req-size`, `req-no-surface`, `req-no-memory`, `req-no-seed`, `req-producer-not-fresh`, `req-lease-held`), and `req-no-active-slot` counts an offer with `activeSlots == 0` without refusing it, because `directProducerReady()` calls that vacuously ready and `compositorHandoff()` is the term that should say so. Validation is `pianoDpuLeaseRequestTerm(...)==ok`, so the term cannot drift from the verdict.
+
+- built, to be run: which `req-*` row carries those 1628 refusals on the next boot.

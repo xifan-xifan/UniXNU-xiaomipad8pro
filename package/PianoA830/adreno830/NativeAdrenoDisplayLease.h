@@ -36,11 +36,17 @@ enum class Proof : uint32_t { drain, owner };
  * request whose producer epoch never matched the ring's, so the failing term is what the next round is graded on. */
 enum Term : uint32_t {
     termOk=0, termNoFence, termNowNotFresh, termTargetNotFresh, termResetMismatch, termProducerMismatch,
-    termIssuedBehind, termCompletedBehind, termOrder, termRingNotDrained, termVm, termBacking, termLate, termAcquired, termCount
+    termIssuedBehind, termCompletedBehind, termOrder, termRingNotDrained, termVm, termBacking, termLate, termAcquired,
+    /* What the display was offered. Six rounds of hits=0 with lease= in the thousands were read as the producer's proof refusing,
+     * while the A830's terms stayed at zero: the offer never reached the proof. These rows say what the offer was missing. */
+    termReqVersion, termReqSize, termReqNoSurface, termReqNoMemory, termReqNoSeed, termReqProducer, termReqHeld, termReqNoSlots,
+    termCount
 };
 
 constexpr const char *const kTermNames[termCount] = {"ok","no-fence","now-not-fresh","target-not-fresh","reset","producer",
-    "issued-behind","completed-behind","order","ring-not-drained","vm","backing","late","acquired"};
+    "issued-behind","completed-behind","order","ring-not-drained","vm","backing","late","acquired",
+    "req-version","req-size","req-no-surface","req-no-memory","req-no-seed","req-producer-not-fresh","req-lease-held",
+    "req-no-active-slot"};
 
 /* The first reason the acquisition cannot proceed, 0 for canAcquire. The order is covers()'s, term for term, and the drain
  * proof's extra term comes last so a sample that drain refuses is attributed to the ring rather than to a term owner shares. */

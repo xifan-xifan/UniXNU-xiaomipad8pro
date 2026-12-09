@@ -33,6 +33,32 @@ int main()
     bad=r;bad.lease=&memory;
     assert(!pianoDpuValidLeaseRequest(bad));
 
+    /* The offer's own terms (machdep.piano_adreno_display_lease_terms' req-* rows): six rounds of lease= refusals were a request the
+     * display never accepted, and no counter said so. */
+    assert(pianoDpuLeaseRequestTerm(r) == PianoDpuLeaseRequestTerm::ok);
+    assert(pianoDpuValidLeaseRequest(r));
+    {
+        auto q = r; q.flip.version = 1;
+        assert(pianoDpuLeaseRequestTerm(q) == PianoDpuLeaseRequestTerm::badVersion);
+        q = r; q.flip.size = sizeof(r.flip);
+        assert(pianoDpuLeaseRequestTerm(q) == PianoDpuLeaseRequestTerm::badSize);
+        q = r; q.flip.surface = nullptr;
+        assert(pianoDpuLeaseRequestTerm(q) == PianoDpuLeaseRequestTerm::noSurface);
+        q = r; q.flip.memory = nullptr;
+        assert(pianoDpuLeaseRequestTerm(q) == PianoDpuLeaseRequestTerm::noMemory);
+        q = r; q.seed = 0;
+        assert(pianoDpuLeaseRequestTerm(q) == PianoDpuLeaseRequestTerm::noSeed);
+        q = r; q.producer = {};
+        assert(pianoDpuLeaseRequestTerm(q) == PianoDpuLeaseRequestTerm::producerNotFresh);
+        q = r; q.lease = &memory;
+        assert(pianoDpuLeaseRequestTerm(q) == PianoDpuLeaseRequestTerm::heldLease);
+        // A base with no slot marked active is a valid offer and no handoff: counted, not refused, so the row is the answer.
+        q = r; q.activeSlots = 0;
+        assert(pianoDpuLeaseRequestTerm(q) == PianoDpuLeaseRequestTerm::ok && pianoDpuValidLeaseRequest(q));
+        for (unsigned i = 0; i < unsigned(PianoDpuLeaseRequestTerm::count); ++i)
+            assert(*pianoDpuLeaseRequestTermName(PianoDpuLeaseRequestTerm(i)));
+    }
+
     using adrenodisplay::canAcquire;
     using adrenodisplay::Proof;
     assert(canAcquire(drained,target));
