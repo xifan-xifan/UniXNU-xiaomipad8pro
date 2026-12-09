@@ -210,6 +210,18 @@ def build(root, xnu, plan, pins, reference):
     archives = build_platform(root, recipes, plan, pins, env)
     run(*native, 'link', *make_inputs, env=env)
     kernel = recipes / 'mach.development.bcm2837.unstripped.noctf'
+    passes = [{'reference': str(ref[0]) if ref else 'vma2', 'kernel_sha256': inputs.sha256(kernel),
+               'segaddrs': inputs.sha256(layout)}]
+    if subprocess.run((sys.executable, planner, kc, kernel, '--natives', natives,
+                       '--check-linked')).returncode:
+        print('kc-layout: the reference under-sized the relink, re-planning from the linked kernel',
+              file=sys.stderr)
+        layout = root / 'segaddrs.sh'
+        make_inputs = (xnu, root, fr, kdk, layout)
+        run(sys.executable, planner, kc, kernel, '--natives', natives, '--write', layout)
+        run(*native, 'link', *make_inputs, env=env)
+        passes.append({'reference': 'first linked kernel', 'kernel_sha256': passes[0]['kernel_sha256'],
+                       'segaddrs': inputs.sha256(layout)})
     run(sys.executable, planner, kc, kernel, '--natives', natives, '--check-linked')
     write_json(receipt, {'schema': 1, 'config': context,
                         'source': inputs.read_json(xnu / '.git/piano-source.json'),
@@ -217,6 +229,7 @@ def build(root, xnu, plan, pins, reference):
                         'recipes': {'path': str(recipes), 'entries': inputs.snapshot(root, [OBJ.as_posix()], recipes=True)},
                         'platform_archives': archives, 'fakeroot_sha256': fr_digest, 'firehose_sha256': firehose_sha,
                         'layout_sha256': inputs.sha256(layout),
+                        'layout_passes': passes,
                         **({'layout_json_sha256': inputs.sha256(layout.with_suffix('.json'))} if ref else {})})
     return kernel
 
