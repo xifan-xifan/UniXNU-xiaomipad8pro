@@ -25,7 +25,7 @@ pick() {
 i=0
 first=1
 while [ $i -lt $N ]; do
-  l1=$(sysctl -n machdep.touch_native 2>/dev/null)
+  l1=$(sysctl -n machdep.piano_touch_native 2>/dev/null)
   l2=$(sysctl -n machdep.native_gop_cursor 2>/dev/null)
   l3=$(sysctl -n machdep.piano_keyboard_pointer 2>/dev/null)
   l4=$(sysctl -n machdep.native_gop_gpu_presenter 2>/dev/null)
