@@ -1,3 +1,19 @@
+## 2026-12-09 21:3x the kernel recipe stops at 0089, the KDK was half-staged, and a cursor moved without a hand
+
+- Full write-up: `docs/results-2026-12-09-a-kernel-recipe-that-stops-at-0089-and-a-cursor-that-moves-without-a-hand.md`. Three things it settles:
+  a k273 train is base + relink + *every later patch*, so reproducing the installed kernel needs `K27_SERIES_CAP` (`9566998a`, `43253ae2`);
+  the 27.2 KDK unpacks without the `.kdk` wrapper and its kernel-private headers are in the *other* payload, so a single-payload staging
+  dies at `amfi.h`/`pmap_cs.h` after minutes of compiling (`c600f95e`); and the cover pad's pointer leaves through the multitouch route,
+  which is why `machdep.piano_keyboard_pointer` reads `reports=0` on a working pad.
+- Running on the Mac: `ul205-clean-build.sh` at top 89 / cap 89 in `~/Codex/kbuild-0146` (`~/Codex/ul205-0089.log`). When it links, the next
+  steps are the recipes-into-`kext-headers` symlink, `build-native-piano-keyboard.sh` for `b6e2978b`, then KC, then `ul205-stage-esp.sh`.
+- Board: Wi-Fi ssh alive at 192.168.31.98:2222; still no USB on either host (no COM, no fastboot), so no flash and no console ring. The
+  network dropped for about ten minutes around 21:00 and came back on the same address.
+- Instruments added and used (`28292dce`): `piano-pointer sweep`, `pt-flip-check.sh`, `pt-skip-ab.sh`. On the installed set a 12 s sweep
+  (719 of 720 steps at a new x) left `clean: shown 1348 skip 1344` untouched in both `clean_skip` legs while `intf1` counted 3987 frames
+  in 8 s, and `gop-shot` answered `no readable scanout`. A warp is not a device: the input half still needs a finger.
+- Acceptance is still zero recorded: no cold-boot triple, no Android-macOS-Android round, no write-and-read-back, no hard-reset self-heal.
+
 ## 2026-12-09 06:5x the daily set is back on the tablet and the full acceptance chain is running on it
 
 - `ul195-daily` (ESP `4f26a13d...`, KC `d1755c7b7ee2599e`, base ADT `85cfb0bd...`) is installed: `check-daily-args.py` PASS, `live args: MATCH`,

@@ -24,20 +24,27 @@ hdiutil detach -quiet "$W/mnt"
 attached=0
 payload=$(find "$W/pkg" -type d -path '*Payload/Library/Developer/KDKs/*.kdk' -print -quit)
 if [ -n "$payload" ]; then
-  roots=("$payload/System" "$payload/usr")
+  roots="$payload/System $payload/usr"
 else
-  # Kernel_Debug_Kit_27.2 (26C5035r) unpacks without the .kdk wrapper: KDK.pkg/Payload already is the header root, and
-  # System/Library/KernelSupport there carries CoreEntitlements/V2/Kernel.h, which the kernel's own amfi.h includes. A
-  # finder that only knows the wrapped layout calls a good image "no KDK payload in the verified DMG", and a header set
-  # staged from an older image compiles until libkern/amfi hits that include.
-  payload=$(find "$W/pkg" -type d -path '*Payload/System/Library/KernelSupport' -print -quit)
-  [ -n "$payload" ] && payload=${payload%/System/Library/KernelSupport}
-  [ -n "$payload" ] || { echo 'no KDK payload in the verified DMG' >&2; exit 1; }
-  roots=("$payload/System")
-  [ -d "$payload/usr" ] && roots+=("$payload/usr")
+  # Kernel_Debug_Kit_27.2 (26C5035r) unpacks without the .kdk wrapper: the headers sit in two payloads, KDK.pkg carrying
+  # System/Library/KernelSupport (CoreEntitlements/V2/Kernel.h, which libkern's amfi.h includes) and KDK_SDK.pkg carrying
+  # Kernel.framework's Headers/platform and PrivateHeaders/platform (TrustCache/API.h and CoreEntitlements/V2/API.h).
+  # XNU's own include list names paths in both, so taking one payload gives a tree that compiles until amfi or pmap_cs
+  # asks the other one, and a finder that only knows the wrapped layout calls the whole image "no KDK payload".
+  roots=$(find "$W/pkg" -type d \( -path '*Payload/System' -o -path '*Payload/usr' \) | LC_ALL=C sort | tr '\n' ' ')
+  [ -n "${roots// /}" ] || { echo 'no KDK payload in the verified DMG' >&2; exit 1; }
 fi
-[ -d "${roots[0]}" ] || { echo "$payload: no System directory to take headers from" >&2; exit 1; }
-rsync -a --include='*/' --include='*.h' --include='*.modulemap' --include='*.plist' --exclude='*' \
-  "${roots[@]}" "$W/headers/"
+set -- $roots
+have=0
+for r in "$@"; do
+  [ -d "$r" ] || continue
+  rsync -a --include='*/' --include='*.h' --include='*.modulemap' --include='*.plist' --exclude='*' "$r" "$W/headers/"
+  have=$((have + 1))
+done
+[ "$have" -gt 0 ] || { echo 'no System or usr directory to take headers from' >&2; exit 1; }
+for need in System/Library/Frameworks/Kernel.framework/Versions/A/PrivateHeaders/platform System/Library/KernelSupport; do
+  find "$W/headers/$need" -name '*.h' -print -quit | grep -q . \
+    || { echo "$W/headers/$need holds no headers, and the kernel build names that include path" >&2; exit 1; }
+done
 find "$W/headers" -iname '*Tightbeam*' -prune -exec rm -rf {} +
 mv "$W/headers" "$DEST"
