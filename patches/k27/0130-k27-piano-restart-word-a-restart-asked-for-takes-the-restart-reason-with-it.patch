@@ -15,7 +15,7 @@ with the reason at bootloader, plugging the cable back in hands the board to ABL
   at 0, and piano-reset-to writes before any restart has begun.
 - piano_restart_begin() takes the reason after its wait, so a restart of the running system ends in the installed system. The host
   test now grades that restart 0 (normal) instead of the reason it inherited.
----diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
+diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
 index 6211af2..8cfdb33 100644
 --- a/osfmk/arm64/machine_routines.c
 +++ b/osfmk/arm64/machine_routines.c
