@@ -1,3 +1,29 @@
+## 2026-12-10 04:4x the fastboot park has a name: ABL spent the A slot retry budget, and the login window was one missing preference
+
+- Why the tablet stopped in fastboot after `shutdown -r +1`: `logs/fv-1210.txt` reads `slot-successful:a no`,
+  `slot-retry-count:a 0`, `slot-unbootable:a yes`. ABL spends one retry on every boot of a slot it has never been told is
+  successful, and macOS never tells it, so the seventh boot since `ul206-net188` was refused. `tooling/native/slot-rearm.ps1`
+  is the right tool and it did refill the budget (`--set-active=a`, retry 7 read back), but its maintenance door did not run:
+  `maint-boot` reaches the maintenance shell at `192.168.88.2:2323`, and this Windows host's UsbNcm adapter (ifIndex 23)
+  carries 10.80.216.85/30, so it has no route to that link; adding an address is refused without elevation. Bit 54 of boot_a
+  is therefore still unset and the budget is a fresh seven rather than permanent. The durable fix is to mark the slot
+  successful from macOS itself (the same edit `slot-success-crc` makes: bit 54 plus both GPT copies).
+- The tablet after that: `fastboot reboot` returned it to fastboot once (retry 0 then), the refill plus a second reboot left it
+  with UsbNcm enumerated, no CDC-ACM ports, no fastboot device and no answer on the WiFi address - the maintenance RAM image
+  is the state that matches (NCM without ACM). `logs/park-watch.ps1` hands it back with `fastboot reboot` when ABL reappears.
+- The login window was not the password: `/private/etc/kcpassword` equals
+  `private/piano-auth-backup-20261201/kcpassword-123456.bin` (sha-256 `bd8608de…9bfa`, the file our own
+  `private/mkpw-123456.py` makes) and `dscl . -authonly piano 123456` returns 0, while
+  `/Library/Preferences/com.apple.loginwindow` had no `autoLoginUser` key at all. Wrote `autoLoginUser=piano`,
+  `autoLoginUserScreenLocked=false`, `askForPassword=0`; `pkill -x loginwindow` does not log in (console stayed root,
+  WindowServer 83833), so the question is now only whether the boot path logs in, and that boot is the one that parked.
+- What the pointer question actually needs: this boot both channels are silent - the cover answered only vendor frames
+  (`alive at 1020 s` reads `keys 0`, `touch 0`, `mouse 0`, `irq high in 38331 of 38340 polls`, hall closed) and the touch
+  screen read 120 frames/s of type 3 with `reports=0 downs=0`. `tooling/native/pointer-path-watch.sh` (new) prints the
+  per-second deltas of `machdep.touch_native`, `native_gop_cursor`, `piano_keyboard_pointer` and `native_gop_gpu_presenter`
+  in one column set, so a 40 s drag says at once whether the glass, the cover, the compositor or the host relay is the slow
+  one; `machdep.piano_keyboard_pointer` still counts only kind-19 reports, so a cover that answers with its own kind-02 mouse
+  reports cannot be graded with it - that instrument gap is the next patch.
 ## 2026-12-10 05:0x autologin is not reachable on this build, so a desktop-level round starts with one typed password
 
 - Four ways tried, all booted back to the login window: `com.apple.loginwindow autoLoginUser`, `com.apple.autologin

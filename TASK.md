@@ -1,4 +1,4 @@
-# TASK.md - current state (2026-12-09 21:3x)
+# TASK.md - current state (2026-12-10 04:4x)
 
 Goal: native macOS 27.3 on the Xiaomi Pad 8 Pro next to HyperOS 3.0.309, with unattended Android<->macOS switching
 (no button presses, no new confirmations, no new backups). See HANDOFF.md for the running log.
@@ -9,25 +9,31 @@ self-heal; desktop and full-screen video without churn; input (both touch axes a
 pointer cadence and axis direction); network; audio; Data persistence.
 
 ## Now
-1. `ul206-net188` is installed and boots healthy: clean 0130 kernel `1ceae75f`, KC `926f5238`, header set `53c18612` (IONetworkingFamily
-   tag 188). Five orderly `shutdown -r +1` restarts each reached `machdep.piano_boot_guard: healthy; restart reason normal` decided at 180 s,
-   and a Data write read back after the first (`/Users/Shared/ul206-persist-2cd8e74e.txt`). Artifact row: `artifacts/ARTIFACTS.md`.
-2. Root-volume defect, measured and documented: every file on `/` with more than one link opens as ENOENT, so 407 userland binaries
-   (`grep ioreg pgrep rm ln chown mount uptime base64 unzip python3`) cannot exec, and the 41,351 shared names on the OS volume carry the
-   same failure outward - the current best explanation for the blank vibrancy surfaces and the empty desktop widgets.
-   `docs/results-2026-12-10-every-multi-linked-file-on-the-root-volume-answers-enoent.md`, scan:
-   `tooling/native/link-read-scan.sh`. Workaround in place and self-tested: `tooling/native/piano-bin-install.sh` laid the 407 real files at
-   `/private/var/piano-bin/<dir>/<name>` on Data; board-side probes must prepend those five directories to PATH (`mac-lan:~/Codex/pb.sh` does).
-   Not fixed: services that exec an absolute path, and the SystemOS-layer fix (clone the window with
-   `tooling/k273/make-systemos-variant.sh`, which keeps the pinned volume UUID) or the union lookup itself.
-3. Since the 00:36 boot nobody has logged in (`/dev/console` root, 0 users, no Dock/Finder, load average ~2.1 with no session), so pointer
-   cadence, both touch axes, full-screen switching and the widgets are still ungraded: `machdep.piano_keyboard_pointer` has been `reports=0`
-   all boot, and a 20 s drag on the cover touchpad is what grades it. `dscl . -authonly piano 123456` returns 0, `dscl . -passwd` fails
-   -14483 and autologin does not take, so a person types the password.
-4. Pointer mechanism to confirm against that drag: with gpio97 stuck high no edge arrives, so reads fall back to
-   `PianoKeyboard.cpp:1946` `fEdgeSeen ? fPoll.readEveryMs(mode) : 100`, i.e. 5 s in `idle` and 10 s in `slow` between reads - the first
-   report of a drag waits that long even though the loop wakes every 500 ms. Fix shape: shorten the interval whenever no edge has arrived
-   for a whole interval, so an untrusted interrupt cannot gate input.
-5. Windows still cannot reach the board directly (aTrust virtual NIC): `tooling/native/board-tunnel.ps1` forwards 2222 through    mac-lan, and `tooling/native/board-ssh.sh` (installed as `mac-lan:~/Codex/pb.sh`) is the ssh call that also puts the rescue bin    on PATH. Never `mount -u -o rw /` on this board: it drops the union lower layer, and only a `reset` from the kernel console    (COM5) heals it.
-6. Then: Android->macOS->Android twice on ul206, full-screen switching with its audio continuity, the blank widgets (multi-linked resources
-   first), 3 cold boots, hard-reset self-heal, and the rest of the v2 daily list.
+1. The board is parked and unreachable. At 04:2x ABL refused the slot: `slot-successful:a no`, `slot-retry-count:a 0`,
+   `slot-unbootable:a yes` (evidence: `logs/fv-1210.txt`), because nothing in macOS ever marks the A slot successful and ABL
+   spends one retry per boot - tonight was the seventh boot since `ul206-net188` was written. `tooling/native/slot-rearm.ps1`
+   refilled the budget (`--set-active=a`, retry read back 7) and then its maintenance door failed, so bit 54 is still unset and
+   the budget is seven boots again, not permanent.
+2. What the tablet is doing now: UsbNcm enumerated on Windows, no CDC-ACM ports, no fastboot device, no answer at
+   192.168.31.98:2222 - consistent with the maintenance RAM image still running (NCM only, no ACM). `logs/park-watch.ps1`
+   (hidden, 75 min) runs `fastboot reboot` the moment ABL fastboot appears and logs the return to macOS. Two ways out, both
+   needing one thing from a person: elevation to put 192.168.88.1/24 on the UsbNcm adapter (ifIndex 23, which currently
+   carries 10.80.216.85/30), or 15-20 s power + volume-down into ABL fastboot.
+3. Auto-login is half proved and needs one boot to settle. `/private/etc/kcpassword` is byte-identical to
+   `private/piano-auth-backup-20261201/kcpassword-123456.bin` (sha-256 `bd8608de…9bfa`) and `dscl . -authonly piano 123456`
+   returns 0, so the secret was never the problem; `/Library/Preferences/com.apple.loginwindow` simply had no `autoLoginUser`
+   at all. Written: `autoLoginUser=piano`, `autoLoginUserScreenLocked=false`, `askForPassword=0`. `pkill -x loginwindow` did not
+   log anybody in (console stayed root), so only a boot answers it, and that is the boot that parked. Grade it with `who`.
+4. Pointer lag: which channel moves the pointer is still unproven. This boot the cover sent only vendor frames
+   (`alive at 1020 s: keys 0, touch 0, mouse 0`, `irq high in 38331 of 38340 polls`, hall closed) and the touch screen served
+   120 reads/s of type-3 frames with `reports=0 downs=0` (nobody touched the glass since that boot). New instrument
+   `tooling/native/pointer-path-watch.sh` prints per-second deltas of touch reports/downs, cursor moves/flips, cover
+   reports/sent and presenter frames, so one 40 s drag grades the touch screen, the cover, the compositor and the host relay
+   (`tooling/native/win-hid-input.py move --steps`) against each other; compare with board-side `l sweep` to separate the link
+   from WindowServer.
+5. Windows has no route to the tablet's USB link (the maintenance shell above, and the board's macOS link-local
+   169.254.138.244): ifIndex 23 needs a static address, which needs elevation. Until then every door that goes through the USB
+   network has to run over WiFi through mac-lan, and `maint-session.py` cannot run at all.
+6. Then, in order: prove auto-login at boot; the pointer round (both axes, the cover, the relay, the fullscreen leg); make the
+   A slot stay successful from macOS (bit 54 plus both GPT copies, the same edit as `slot-success-crc`) so a plain reboot can
+   never park; then the un-run acceptance list (3 cold boots, 2 Android-macOS-Android rounds, hard reset self-heal).
