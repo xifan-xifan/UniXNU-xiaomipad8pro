@@ -571,7 +571,27 @@ static inline IOLock *piano_wcn_kernel_mutex(PianoWcnKernelRails *k)
 }
 static inline PianoWcnKernelRails *piano_wcn_kernel_of(void *c) { return static_cast<PianoWcnKernelRails *>(c); }
 static inline void piano_wcn_kernel_sleep(void *, uint32_t ms) { IOSleep(ms); }
-static inline void piano_wcn_kernel_mutex_lock(void *c) { IOLockLock(piano_wcn_kernel_mutex(piano_wcn_kernel_of(c))); }
+static inline void piano_wcn_kernel_mutex_lock(void *c)
+{
+    PianoWcnKernelRails *k = piano_wcn_kernel_of(c);
+    IOLock *m = piano_wcn_kernel_mutex(k);
+    if (IOLockTryLock(m)) return;
+    // A hold mutex with no bound can freeze a caller mid-halt without ever naming it (2026-12-09, the restart that
+    // stopped after the Wi-Fi NoC vote). Wait with a voice: the first wait says who holds the PMU lock, every 5 s says
+    // it is still held, and the taking says how long it was.
+    IOLog("%s: wcn rails (ours %#x): hold mutex waited (PMU lock %#x)\n", k->label, k->rails.tag,
+          piano_wcn_load(k->rails.lock));
+    for (unsigned waited = 50;; waited += 50) {
+        if (IOLockTryLock(m)) {
+            IOLog("%s: wcn rails (ours %#x): hold mutex taken after %u ms\n", k->label, k->rails.tag, waited);
+            return;
+        }
+        IOSleep(50);
+        if (waited % 5000 == 0)
+            IOLog("%s: wcn rails (ours %#x): hold mutex still held past %u ms (PMU lock %#x)\n", k->label,
+                  k->rails.tag, waited, piano_wcn_load(k->rails.lock));
+    }
+}
 static inline void piano_wcn_kernel_mutex_unlock(void *c) { IOLockUnlock(piano_wcn_kernel_of(c)->mutex); }
 static inline void piano_wcn_kernel_report(void *c, uint32_t event, uint32_t a, uint32_t b)
 {

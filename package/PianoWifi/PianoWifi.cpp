@@ -1487,13 +1487,28 @@ PIANO_WCN_KERNEL_RAILS(gWcn, PianoWcnTagWifi, "PianoWifi", wcnVrm, hwPmic, nullp
 bool restartEnabled() { return gArgs.level >= 8 && gArgs.restart; }
 bool sleepRailReleaseEnabled() { return restartEnabled() && gArgs.sleepOff == 2 && (gArgs.sleepRelease || gArgs.wcnSleepRelease); }
 
+// ul204: the halt path speaks to the console directly. The ladder's deferred log can end before the driver's last
+// power-down runs, and the waits between these steps have no bound, so a stop mid-way would print nothing: every step
+// says begin and end, and the one that only said begin is where a restart stopped. Quiet outside a shutdown or
+// suspend, so the ladder's own restarts stay as they were.
+bool haltContext()
+{
+  return gStopWhy && ((gStopWhy[0] == 's' && gStopWhy[1] == 'h') || (gStopWhy[0] == 's' && gStopWhy[1] == 'u'));
+}
+void haltStep(const char *step)
+{
+  if (haltContext()) IOLog("PianoWifi: halt step: %s (%s)\n", step, gStopWhy);
+}
+
 int wcnReleaseSafe(void *)
 {
   if (!wifiOffPins(gHw) || !gArbiterReady || !spmiObserverMapped()) return false;
   PmicPeripheral btEn;
   unsigned commands = 0;
   const PmicPin &pin = kPmicPins[0];
+  haltStep("release safe: the PMIC's BT_EN read");
   pmicRead(gSpmi, gArbiter, pin.sid, pin.page, btEn, true, &commands);
+  haltStep(btEn.read ? "release safe: BT_EN read" : "release safe: BT_EN unread");
   // Bluetooth may have inherited power. In sleep-release mode require a live pad sample.
   if (!btEn.read) return false;
   if (!sleepRailReleaseEnabled()) return piano_wcn_bt_en_low(btEn.type, btEn.subtype, btEn.regs40);
@@ -1515,8 +1530,11 @@ bool gChipHeld;   // level 2 acquired the chip, and has yet to give up the NoC v
 void dropChipOwners(bool releaseForSleep = false)
 {
   if (!gChipHeld) return;
+  haltStep("drop chip owners: the NoC vote goes first");
   nocVote(false);
+  haltStep("drop chip owners: the rails put");
   (void)wcnPutOwners(releaseForSleep);
+  haltStep("drop chip owners: done");
   gChipHeld = false;
 }
 
@@ -2135,7 +2153,10 @@ bool chipCleanupNeeded() { return gDdrFloor.cleanupNeeded(gChipHeld); }
 bool chipPowerOff(PowerState &power, const Options &opt, bool releaseForSleep = false)
 {
   if (!gWin[kWinTlmm].va) return !chipCleanupNeeded();
-  return gDdrFloor.powerOff(gHw, power, opt, pcieDdrFloor, [&] { dropChipOwners(releaseForSleep); });
+  haltStep("chip power-off: the DDR floor and the chip's cleanup");
+  const bool done = gDdrFloor.powerOff(gHw, power, opt, pcieDdrFloor, [&] { dropChipOwners(releaseForSleep); });
+  haltStep(done ? "chip power-off: power-down confirmed" : "chip power-off: a release is still pending");
+  return done;
 }
 
 // Level 4, where the sink page used to be the only MSI destination: the endpoint's capability gets the receiver's address,
