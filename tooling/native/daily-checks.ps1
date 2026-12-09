@@ -172,6 +172,31 @@ foreach ($ax in 'ud', 'lr') {
   else { L ('touch axis ' + $ax + ': PASS - taps ' + ($j.taps -join '/') + ' under ' + $mflip + ' ' + $mdpi + ', the same knobs this boot runs, ' + $age + ' h ago') }
 }
 
+# 4d. The cover's own pointer: how far apart the touchpad reports land. The complaint is a pointer that feels laggy with the
+#     cover attached, and the driver answers it in one line (machdep.piano_keyboard_pointer, docs/drivers/keyboard.md): the
+#     reports it took from the MCU, the ones it handed to macOS, and the min/median/max gap of the last 64. The bands are the
+#     diagnosis: 8-16 ms means reports arrive at mouse rate and what lags is past the driver; 60-200 ms is this link; a median
+#     near the 500 ms interrupt ceiling means something still gates the poll, which is the hall reading (b6e2978b lets a closed
+#     hall slow the poll only where that reading gates input, so a folio folded behind the pad costs no pointer cadence) or the
+#     power gate. Zero reports is not a verdict: nobody touched the pad while this run looked.
+$kbi = Board 'ioreg -l -w 0 -c PianoKeyboard'
+$kb = Board 'sysctl -n machdep.piano_keyboard_pointer 2>&1'
+if ($kbi -notmatch 'IOClass" = "PianoKeyboard"') { L 'cover pointer: FAIL - no PianoKeyboard service in the IORegistry, so the cover has no driver and its pad cannot move the pointer at all' }
+elseif ($kb -match 'No such file') { L 'cover pointer: FAIL - machdep.piano_keyboard_pointer is absent, so this kernel predates the cadence counter and the reported lag cannot be graded on the board' }
+else {
+  $hp = [regex]::Match($kbi, 'piano-keyboard-hall-poll" = ([0-9]+)')
+  $sp = [regex]::Match($kbi, 'piano-keyboard-slow-poll" = ([0-9]+)')
+  L ('cover pointer: ' + $kb)
+  L ('cover poll knobs: ' + $(if ($hp.Success) { 'hall-poll=' + $hp.Groups[1].Value } else { 'hall-poll=absent' }) + ' ' + $(if ($sp.Success) { 'slow-poll=' + $sp.Groups[1].Value + ' ms' } else { 'slow-poll=200 ms (default)' }))
+  if ($kb -match 'reports=0') { L 'cover pointer: NOTE - nothing crossed the pad during the window, so this measures nothing: run tooling/native/pointer-lag-probe.ps1 while the owner swipes the pad for 20 s and take the verdict from that' }
+  elseif ($kb -match 'med=([0-9]+)') {
+    $med = [int]$Matches[1]
+    if ($med -le 16) { L ('cover pointer: PASS - ' + $med + ' ms median is the mouse rate, so the reports are not what lags') }
+    elseif ($med -le 200) { L ('cover pointer: FAIL - ' + $med + ' ms median: the reports reach macOS slower than a hand moves, which is the lag the owner feels') }
+    else { L ('cover pointer: FAIL - ' + $med + ' ms median is the interrupt ceiling, so the poll is still being gated (see the poll knobs above)') }
+  }
+}
+
 # 5. The rest of the daily picture.
 L ('gpu: ' + (Board 'sysctl -n machdep.piano_gpu_state machdep.piano_gpu_busy 2>&1'))
 L ('data: ' + (Board 'sysctl -n machdep.piano_data_io 2>&1 | head -2'))
