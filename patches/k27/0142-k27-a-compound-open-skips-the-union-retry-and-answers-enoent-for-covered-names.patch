@@ -1,8 +1,8 @@
 diff --git a/bsd/vfs/vfs_lookup.c b/bsd/vfs/vfs_lookup.c
-index 0a361d5..f01fc32 100644
+index 0a361d5..a38178e 100644
 --- a/bsd/vfs/vfs_lookup.c
 +++ b/bsd/vfs/vfs_lookup.c
-@@ -894,10 +894,66 @@ error_out:
+@@ -894,10 +894,72 @@ error_out:
  	return error;
  }
  
@@ -12,9 +12,10 @@ index 0a361d5..f01fc32 100644
 + * carry is a compound open (ndp->ni_flag NAMEI_COMPOUNDOPEN), so lookup1 returns before the union retry at lookup_error:
 + * and the covering volume answers ENOENT for a name only the covered one has - which on the owner chain's SystemOS volume
 + * over the OS volume at "/" is every multi-linked file on the root volume (grep, ioreg, pgrep, rm, chown, mount: 41,351
-+ * names), while stat of the same name, single-linked files, and names the covering volume carries itself all work. With
-+ * piano-union-nocompound=1 a compound open is refused wherever the directory is not the union's own top, so the open goes
-+ * the ordinary way and is retried in the covered volume. piano-union-trace=1 names who returned the error.
++ * names), while stat of the same name, single-linked files, and names the covering volume carries itself all work. The
++ * compound open is therefore refused wherever the directory is not the union's own top, so the open goes the ordinary way
++ * and is retried in the covered volume; piano-union-compound=1 asks for the old combined path back, and piano-union-trace=1
++ * names who returned the error.
 + */
 +extern mount_t virt_union_top(mount_t mp);
 +extern boolean_t PE_parse_boot_argn(const char *arg_string, void *arg_ptr, int arg_len);
@@ -33,7 +34,12 @@ index 0a361d5..f01fc32 100644
 +	int enabled = 0;
 +	mount_t mp;
 +
-+	if (dp == NULLVP || !PE_parse_boot_argn("piano-union-nocompound", &enabled, sizeof(enabled)) || !enabled) {
++	/*
++	 * Refused unless asked for: the ADT's argument line reaches the kernel clipped to 1023 bytes (k27 0066), so a fix that
++	 * needed a boot argument placed after the head of the tail would never arrive. piano-union-compound=1 restores the
++	 * combined lookup-and-open for the covered volume, which is what this behaviour replaced.
++	 */
++	if (dp == NULLVP || (PE_parse_boot_argn("piano-union-compound", &enabled, sizeof(enabled)) && enabled)) {
 +		return 0;
 +	}
 +	mp = vnode_mount(dp);
@@ -69,7 +75,7 @@ index 0a361d5..f01fc32 100644
  		return vnode_compound_open_available(dp);
  	}
  
-@@ -1757,6 +1813,16 @@ lookup_error:
+@@ -1757,6 +1819,16 @@ lookup_error:
  		    !(ndp->ni_flag & NAMEI_NOUNION)) {
  			tdp = dp;
  			error = lookup_traverse_union(tdp, &dp, ctx);
