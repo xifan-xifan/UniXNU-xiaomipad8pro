@@ -576,3 +576,9 @@
 - Owner's trackpad ask: no pointer report reached this boot (PianoThermal: input reports 2, pointer 0; cursor plane moves=1 eleven minutes in) and no HID relay runs on the Windows side - a drag test must wait for the owner's setup; the counter lane is otherwise ready.
 
 - Gate follow-up (same evening): a dext termination asks as driver stop, which the first halt gate kept quiet - `e05dc407` prints the entry/exit of PianoWifi::stop directly and lets that path speak the halt steps; the ul204 build on the Mac restarted on this head (PID 47793, `~/Codex/logs/ul204-build.log`) so the KC carries both halves.
+
+## 2026-12-09 19:2x build provenance: the flashed kernel is 23 patches behind the repo
+- Checker: `tooling/native/k27-patch-presence.py`; write-up: `docs/results-2026-12-09-the-kernel-on-the-tablet-is-not-this-repositorys-patch-series.md`. Both prepared trees on the build Mac (Dec 1 and Dec 7) miss the same 23 of 72 patches, including 0080 (orderly reboot sets the reason normal), 0097 (the persistent halt trace `piano-halt-trace=1` asks for) and 0100/0101.
+- Consequence for the restart leg: the park at uptime <180 s is 0063-without-0080, so 'no failover arm line, no halt banner' was not evidence about the hang. Re-grade every kernel-side restart/sleep claim made from the tablet since Dec 1.
+- Build Mac freed 34 GiB (126 old ESP images, two stale prepared trees, three tarballs); ul205 goes through the standalone recipe with `K27_BUILD_ROOT`, gate = the checker reports only the WC pair missing.
+- The tablet is out of reach since 18:39 (console bytes stopped at uptime 164 s, no gadget, no ssh, no fastboot, and the watchdog did not bite); the owner is reconnecting the cable.
