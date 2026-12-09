@@ -1,3 +1,15 @@
+## 2026-12-09 22:5x a clean train produced kernels, and the kext headers were the user variant
+
+- `a7c60aab` makes the relink plan from the kernel it just linked, and the clean k273 train (top 89, cap 89, WC) finished `exit=0` twice:
+  `~/Codex/kbuild-0148/...` kernel `bf127d4dd508efd0b20f` (armcpu applied) and `~/Codex/kbuild-0149/...` kernel
+  `71424d21b80f46baf709` with `K27_ARMCPU_SERIES=0`, the recipe the installed kernel declares. The declared reference reserves
+  0xabc000 where we link 0xad0000, which is the whole "overlap __TEXT_EXEC / __KLD" refusal.
+- `da132290` stages the ESP helper; `da132290`+this round's script `tooling/ci/stage-kext-headers.sh` stage the header sets from the
+  host. Full write-up: docs/results-2026-12-09-the-kext-header-set-has-to-be-the-kernels-own-copy.md. `inc-hid` has to come from
+  `Kernel.framework/Versions/A/Headers` (`_IOKIT_HID_IOHIDDEVICE_H`), not `IOKit.framework` (`..._USER_H`); with that set plus
+  kbuild-0148's recipes, `build-native-piano-keyboard.sh` runs green (host tests pass, 3 objects, pinned MCU image verified).
+- Board: no USB on either host and the tablet is off the network (arp incomplete on 192.168.31.98), so no flash, no console, no sysctl.
+  Flashing kbuild-0149's KC is the next thing that needs the owner's hands.
 ## 2026-12-09 21:3x the kernel recipe stops at 0089, the KDK was half-staged, and a cursor moved without a hand
 
 - Full write-up: `docs/results-2026-12-09-a-kernel-recipe-that-stops-at-0089-and-a-cursor-that-moves-without-a-hand.md`. Three things it settles:
