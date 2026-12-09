@@ -129,7 +129,23 @@ def baseline_patches(directory, *, overlay):
             for row in expected]
 
 
-def local_series(line, variant, top, first=53, *, standalone=False):
+def series_cap():
+    """Highest patches/k27 number the train may carry, or None for "every patch above base_series_top".
+
+    Why: the kernel on the tablet declares itself as kernel-k273-0089-s0001-native.macho, but a k273 train is
+    base(53..K27_TREE_TOP) + patches/k273 + every later patches/k27 patch, so --top 89 still drags 0090-0135 with
+    it. K27_SERIES_CAP=89 asks for the declared recipe and nothing newer.
+    """
+    value = os.environ.get('K27_SERIES_CAP')
+    if not value:
+        return None
+    cap = int(value)
+    if cap < 54:
+        raise ValueError('K27_SERIES_CAP is below the first locally tracked patch')
+    return cap
+
+
+def local_series(line, variant, top, first=53, *, standalone=False, cap=None):
     local = sorted((REPO / 'patches/k27').glob('*.patch'))
     if type(top) is not int or not 54 <= top <= int(local[-1].name[:4]):
         raise ValueError('base_series_top is outside the tracked k27 series')
@@ -143,7 +159,17 @@ def local_series(line, variant, top, first=53, *, standalone=False):
         groups = base
     else:
         relink = sorted((REPO / 'patches/k273').glob('*.patch'))
-        tail = [p for p in local if top < int(p.name[:4]) and (wc or not p.name.startswith('0077-'))]
+        # The GPU-tier band is one switch: 0077 creates pmap_piano_gpu_wc.h and 0089 edits that same header (README's 0089 row:
+        # "On top of 0077 (same switch: piano-gpu-tier=1 or =2, default 0)"), so a non-WC series carries neither. Listing only
+        # 0077 here left 0089 in the standalone train, which then failed with "patch does not apply to pinned XNU".
+        wc_band = ('0077-', '0089-')
+        tail = [p for p in local if top < int(p.name[:4]) and (wc or not p.name.startswith(wc_band))]
+        if cap is None:
+            cap = series_cap()
+        if cap is not None:
+            if cap < top:
+                raise ValueError('the series cap is below base_series_top')
+            tail = [p for p in tail if int(p.name[:4]) <= cap]
         groups = base + relink + tail
     if standalone:
         groups += sorted((REPO / 'patches/armcpu').glob('*.patch'))
@@ -152,11 +178,11 @@ def local_series(line, variant, top, first=53, *, standalone=False):
     return groups
 
 
-def patch_series(baseline, line, variant, top, *, standalone=False):
+def patch_series(baseline, line, variant, top, *, standalone=False, cap=None):
     series = baseline_patches(baseline, overlay=not standalone)
     if standalone:
         series += owned_baseline_patches()
-    groups = local_series(line, variant, top, len(series) + 1, standalone=standalone)
+    groups = local_series(line, variant, top, len(series) + 1, standalone=standalone, cap=cap)
     return series + [{'path': path.relative_to(REPO / 'patches').as_posix(), 'sha256': sha256(path)}
                      for path in groups]
 
@@ -234,7 +260,7 @@ def plan_data(path, line, variant, pins):
     sources = source_pins()
     top = plan['base_series_top']
     patches = patch_series(path.parent / plan['baseline'], line, variant, top,
-                           standalone=plan.get('standalone', False))
+                           standalone=plan.get('standalone', False), cap=series_cap())
     groups = PRODUCTS | (RELINK_PRODUCTS if line == 'k273' else set())
     if plan['products'].keys() != groups:
         raise ValueError(f'expected product groups: {", ".join(sorted(groups))}')

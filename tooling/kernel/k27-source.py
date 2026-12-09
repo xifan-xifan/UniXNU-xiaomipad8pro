@@ -78,7 +78,7 @@ def source_pin(sources):
     return {**sources['xnu'], 'sha256': pin['sha256']}
 
 
-def patch_plan(baseline, line, variant, top):
+def patch_plan(baseline, line, variant, top, cap=None):
     manifest = inputs.baseline_pin()
     if baseline is None:
         upstream = [dict(row, path=f'baseline/{row["path"]}') for row in manifest['upstream']]
@@ -88,7 +88,7 @@ def patch_plan(baseline, line, variant, top):
         raise ValueError('expected the ordered upstream patches 0001–0049')
     return upstream + inputs.owned_baseline_patches() + [
         {'path': path.relative_to(REPO / 'patches').as_posix(), 'sha256': inputs.sha256(path)}
-        for path in inputs.local_series(line, variant, top, standalone=True)
+        for path in inputs.local_series(line, variant, top, standalone=True, cap=cap)
     ]
 
 

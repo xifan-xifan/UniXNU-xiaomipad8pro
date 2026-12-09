@@ -255,15 +255,17 @@ def main():
         if not os.environ.get('K27_BUILD_ROOT'):
             raise ValueError('set K27_BUILD_ROOT to a dedicated build directory')
         root_base = Path(os.environ['K27_BUILD_ROOT']).resolve()
-        root = root_base / f'{args.line}-{variant}-{top:04d}'
+        cap = inputs.series_cap()
+        suffix = f'-cap{cap:04d}' if cap is not None else ''
+        root = root_base / f'{args.line}-{variant}-{top:04d}{suffix}'
         if args.kernel_path:
             print(root / OBJ / 'mach.development.bcm2837.unstripped.noctf')
             return
         baseline = input_path('K27_BASELINE_DIR') if os.environ.get('K27_BASELINE_DIR') else None
         pins = inputs.source_pins()
         plan = {'xnu': source.source_pin(pins), 'baseline_commit': inputs.baseline_pin()['upstream_commit'],
-                'line': args.line, 'variant': variant, 'base_series_top': top,
-                'patches': source.patch_plan(baseline, args.line, variant, top)}
+                'line': args.line, 'variant': variant, 'base_series_top': top, 'series_cap': cap,
+                'patches': source.patch_plan(baseline, args.line, variant, top, cap)}
         if args.dry_run:
             print(json.dumps({'root': str(root), **plan}, indent=2))
             return
