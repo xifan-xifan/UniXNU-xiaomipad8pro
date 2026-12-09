@@ -4829,7 +4829,11 @@ bool NativeGopDisplay::runDirectJob(const Job &job, bool retired, bool covered, 
                     [&] {
                         const bool acquired = gpu && gpu->callPlatformFunction("native-adreno-display-lease", false, &request,
                             nullptr, nullptr, nullptr) == kIOReturnSuccess && request.lease;
-                        if (acquired && !ioSurfaceLinear(base, s.planes))
+                        // The same arm as the gate above: a base WindowServer submits compressed is accepted by
+                        // ioSurfaceLinear only for the compression type native-gop-direct-compression arms, and ul199
+                        // proves the two gates disagreed - the layout gate let 1333 bases through and this one turned
+                        // every one of them back to unknown, which is the format=1333 on top of acquired=1333.
+                        if (acquired && !ioSurfaceLinear(base, s.planes, gDirectCompression))
                             s.layout = Layout::unknown;
                         return acquired;
                     }, [&] {
