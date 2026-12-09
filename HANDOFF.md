@@ -1,3 +1,19 @@
+## 2026-12-10 02:1x ul206-net188 is on the tablet: the clean 0130 kernel, the 188 network headers, and the DpuFlip reopen
+
+- Flashed 01:58 from ABL (`esp-write-round.ps1 -ESP ul206-net188.img -Expect 80d00d7b... -Tag ul206 -FromAbl -ViaFastboot`, `logs/ul206-flash.log`)
+  and it booted: Wi-Fi joined, `piano_dpu_direct_scanout hits=1 fallbacks=20 disabled=0`, `native_gop_cursor plane=on shown=1 swaps=1 moves=0`,
+  `piano_touch_native native=1 published=1`, `piano_touch_mt mt=1 published=1`.
+- Reaching it needs the Mac: `ssh -i retained/backups/usb-dev-key/dev2 -p 2222 -J mac-lan root@192.168.31.98`. Windows-to-board 2222 still times out,
+  which is why phase 4 of the write round reported `wait-board` failures while the board was healthy. Its `Board()` needs the same jump before
+  any unattended round is graded on it.
+- The board's `/usr/bin/grep` and `/usr/bin/uptime` fail to exec (rc=127, ENOENT) while `/bin/ps`, `sed`, `awk`, `cut`, `sysctl` work; remote
+  probes are written without `grep` until that is understood.
+- To grade in the morning: pointer cadence with a finger on the cover touchpad (`tooling/native/pointer-lag-probe.ps1`), the touch up/down axis
+  direction, `machdep.piano_dpu_direct_scanout` fallbacks before/after the reopen budget engages (5000 ms, 3 reopens), and whether a logged-in
+  session is up (Dock and Finder were not in `ps`; WindowServer and loginwindow were).
+- `dpu_vblank_client_host` failed once on `firedAfterDrain == 1` in the first suite pass and passed 5/5 when the binary was rerun; the suite went
+  green afterwards (rc=0, 29 object trees rebuilt at header digest `53c186127243dbf068146b23eba73d8dbc313b125045a477c4336e41e9a1b2b7`).
+
 ## 2026-12-10 01:2x the 27.3 network headers are the family repo's, and a second copy in inc-hid won the include order
 
 - Full write-up: `docs/results-2026-12-10-the-27-3-network-headers-came-from-the-family-repo-and-a-second-copy-in-inc-hid-won-the-include-order.md`.
