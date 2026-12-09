@@ -6,6 +6,8 @@
 - `closeDirect()` + `directReopen()` (`piano-dpu-direct-reopen-ms=5000`, `piano-dpu-direct-reopens=3`) with a host test for
   the reopen and for the budget: `build-native-piano-dpu.sh` green against kbuild-0153's recipes. Built, to be run.
 - Next blocker for the KC: `PianoNullEthernet`'s `_RESERVEDIONetworkController5` against the 27.3 base. Measure before changing.
+- The network blocker is measured, not guessed: the 27.2 header reserves `IONetworkController` slots 2-5, the 27.3 base's
+  padding starts at 8. `tooling/kc/check-vtable-padding.py` compares the staged headers with the base's own vtable and fails.
 - The tablet went dark (cover closed) mid-session: `piano-display-power = No`, `gop-shot: no readable scanout`, the sweep moved
   nothing, then the Wi-Fi dropped. A dark panel mutes touch and nothing woke it from software.
 

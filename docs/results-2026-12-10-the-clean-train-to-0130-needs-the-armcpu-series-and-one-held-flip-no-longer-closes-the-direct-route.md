@@ -43,3 +43,18 @@ IONetworkController, IOEthernetController), and those resolve for the kernel-cor
 from `libkern/c++/OSMetaClass.h`'s `APPLE_KEXT_VTABLE_PADDING`, which is 1 unless `TARGET_OS_IPHONE`. The macro's value in
 the recipe and what the 27.3 base's IONetworkingFamily actually exports still have to be measured before anything is changed:
 padding on/off also moves vtable slots, so guessing here produces a kext that links and breaks later.
+
+Measured, with `tooling/kc/kc_vtable.py` over the pinned base and the staged headers: the base's `IONetworkController`
+pads slots 8..31 of 361 (its last real methods are `setInputPacketPollingEnable`, `pollInputPackets`,
+`networkInterfaceNotification`, `allocatePacketNoWait`, `setHardwareAssists`), while the staged 27.2 header declares
+slots 2, 3, 4 and 5 as `OSMetaClassDeclareReservedUnused`. The 27.2 header is therefore four methods behind the
+collection, and that is the whole unresolved symbol. Every other inherited class agrees with the base: `OSObject`
+0..15, `IORegistryEntry` 0..31, `IOService` 0..47, `IOHIDDevice` 18..40, `IOBlockStorageDevice` 4..31,
+`IOEthernetController` 10..31, and `AppleUSBXHCI`, `IOAESAccelerator`, `IOAccelerator`, `IOMobileFramebufferLegacy`
+carry no padding on either side.
+
+`tooling/kc/check-vtable-padding.py` now reads both sides and fails before the compile, so this cannot be discovered
+twenty minutes into a collection build again. What is still missing is a 27.3 `IOKit/network` header set: neither the
+KDK (kernel headers only) nor the pinned xnu tree carries the families, and `apple-oss-distributions` has no
+`IOKitFamily`. The four slots are named by the base's own symbols, so the header can be brought up to the collection
+and re-checked with the new guard; that, not the kext source, is what stands between kbuild-0153 and `kc-ul205.bin`.

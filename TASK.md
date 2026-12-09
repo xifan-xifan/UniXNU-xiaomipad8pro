@@ -13,9 +13,11 @@ pointer cadence and axis direction); network; audio; Data persistence.
    without it) produced `~/Codex/kbuild-0153/k273-native-wc-0130-cap0130` kernel `1ceae75ff82ca0739f345ffccaba857a...`, `exit=0`.
    Ten native kexts link against it with 0 problem slots. See
    docs/results-2026-12-10-the-clean-train-to-0130-needs-the-armcpu-series-and-one-held-flip-no-longer-closes-the-direct-route.md.
-2. The KC stops at `PianoNullEthernet: unresolved symbol __ZN19IONetworkController29_RESERVEDIONetworkController5Ev`: the vtable
-   padding the objects were compiled with does not match what the 27.3 base's IONetworkingFamily exports. Measure the padding
-   (`APPLE_KEXT_VTABLE_PADDING` in the recipe) and the base's exports before changing either - padding also moves vtable slots.
+2. The KC stops at `PianoNullEthernet: unresolved symbol __ZN19IONetworkController29_RESERVEDIONetworkController5Ev`, measured to
+   the slot: the staged 27.2 `IOKit/network` header reserves slots 2-5 of `IONetworkController` and the pinned 27.3 base answers
+   those four with real methods (its padding starts at 8). Every other inherited class matches the base. `tooling/kc/check-vtable-
+   padding.py` now fails on that before a compile; what is needed is a 27.3 network header set (the KDK and the pinned xnu tree
+   carry no families), after which the network objects must be recompiled, not just relinked.
 3. A held direct flip used to close the route for the rest of the boot (`dpu-off` past 7,500 on ul202, every later frame copied
    by CPU, the pointer among them). `closeDirect()`/`directReopen()` make the closure expire; host tests green, not run yet.
 4. The tablet: reachable only through the Mac (`ssh -i retained/backups/usb-dev-key/dev2 -p 2222 -J mac-lan root@192.168.31.98`;
