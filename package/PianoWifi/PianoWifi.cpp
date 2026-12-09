@@ -1493,7 +1493,8 @@ bool sleepRailReleaseEnabled() { return restartEnabled() && gArgs.sleepOff == 2 
 // suspend, so the ladder's own restarts stay as they were.
 bool haltContext()
 {
-  return gStopWhy && ((gStopWhy[0] == 's' && gStopWhy[1] == 'h') || (gStopWhy[0] == 's' && gStopWhy[1] == 'u'));
+  return gStopWhy && ((gStopWhy[0] == 's' && (gStopWhy[1] == 'h' || gStopWhy[1] == 'u')) ||
+                      (gStopWhy[0] == 'd' && gStopWhy[1] == 'r'));   // a dext termination asks as "driver stop"
 }
 void haltStep(const char *step)
 {
@@ -9266,10 +9267,12 @@ bool PianoWifi::start(IOService *provider)
 
 void PianoWifi::stop(IOService *provider)
 {
+  IOLog("PianoWifi: halt step: the driver stop begins (level %d)\n", gArgs.level);
   if (__atomic_load_n(&fLadderReady, __ATOMIC_ACQUIRE) && gArgs.level >= 2) {
     PMstop();
     stopRadio(this, "driver stop");
   }
+  IOLog("PianoWifi: halt step: the driver stop is done\n");
   IOService::stop(provider);
 }
 
