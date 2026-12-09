@@ -26,7 +26,7 @@ function Channel-Probe([string]$before) {
   $what = ($before -replace '.*\\', '' -replace '\.ps1$', '')
   $addr = Board-Address
   if (-not $addr) { $line = 'DOWN | no address from find-tablet.py'; Add-Content -Path $CHLOG -Value ((Get-Date -Format 'MM-dd HH:mm:ss') + ' | ' + $what + ' | ' + $line); return }
-  $S = @('-n', '-p', "$SshPort", '-i', $Key, '-o', 'StrictHostKeyChecking=no', $UKH, '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR', '-o', 'ConnectTimeout=6')
+  $S = @('-n', '-p', "$SshPort", '-i', $Key, '-o', 'StrictHostKeyChecking=no', $UKH, '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR', '-o', 'ConnectTimeout=20')
   $out = (((ssh @S ('root@' + $addr) 'echo CHANNEL_UP' 2>&1) | Out-String) -replace '\s+', ' ').Trim()
   $line = if ($out -match 'CHANNEL_UP') { 'UP | ' + $addr } else { 'DOWN | ' + $addr + ' | ' + $out }
   Add-Content -Path $CHLOG -Value ((Get-Date -Format 'MM-dd HH:mm:ss') + ' | ' + $what + ' | ' + $line)
@@ -47,7 +47,7 @@ function State {
   if (((& $FB devices 2>&1) | Out-String) -match [regex]::Escape($Serial)) { return 'fastboot' }
   $addr = Board-Address
   if ($addr) {
-    $SSH = @('-n', '-p', "$SshPort", '-i', $Key, '-o', 'StrictHostKeyChecking=no', $UKH, '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR', '-o', 'ConnectTimeout=6')
+    $SSH = @('-n', '-p', "$SshPort", '-i', $Key, '-o', 'StrictHostKeyChecking=no', $UKH, '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR', '-o', 'ConnectTimeout=20')
     if ((((ssh @SSH ('root@' + $addr) $script:UpMarkerAsk 2>&1) | Out-String) -match $script:UpPattern)) { return 'macos' }
   }
   if (((& $ADB devices 2>&1) | Out-String) -match [regex]::Escape($Serial)) { return 'android' }
