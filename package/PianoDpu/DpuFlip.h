@@ -359,6 +359,7 @@ class Flipper {
   CleanEpoch cleanEpochs[smmu::kSlots];
   uint64_t backingBytes[smmu::kSlots] = {};
   bool directShown = false, directUncertain = false, directFailed = false;
+  uint32_t directPlanLogged = 0;   // which plan term spoke last (bit 0: the swap shape, bit 1: the crossbar), noted once each
   bool directShadowLatched = false;  // retry TLB cleanup without staging another shadow flush
   bool directCounterVerified = false;
   uint32_t directFlush = 0;
@@ -1563,12 +1564,28 @@ class Flipper {
     // Quiet here is this driver's own state, not the caller's word: the glyph has to be latched on the cursor stage for a base
     // swap to be allowed with slot 1 active, and a cursor layer with nothing staged and nothing visible has nothing to keep.
     const bool cursorQuiet = (request.activeSlots & 2u) && cursorShown.visible() && !cursorStaged;
-    if (!overlay::singleBaseSwap(request.activeSlots, request.changedSlots, cursorQuiet)) return r.result = kPianoDpuFlipPlan;
+    if (!overlay::singleBaseSwap(request.activeSlots, request.changedSlots, cursorQuiet)) {
+      // The count says the plan refused 2754 of 2837 acquired leases on ul200 (2026-12-09 13:23) and nothing says which of the
+      // two terms below spoke, so the first refusal of each kind names its own inputs once.
+      if (!(directPlanLogged & 1u)) {
+        directPlanLogged |= 1u;
+        hw.note("direct base refused by the swap shape: active %u changed %u cursor-quiet %d (slot 1 active wants the glyph latched and nothing staged)",
+                request.activeSlots, request.changedSlots, cursorQuiet ? 1 : 0);
+      }
+      return r.result = kPianoDpuFlipPlan;
+    }
     const Need need = checkSurface(r, kPianoDpuDirectVersion);
     if (need.result != kPianoDpuFlipShown) return r.result = need.result;
     if (r.width != kPanelWidth || r.height != kPanelHeight) return r.result = kPianoDpuFlipSize;
     const auto base = directBasePlan();
-    if (!base.ok) return r.result = kPianoDpuFlipPlan;
+    if (!base.ok) {
+      if (!(directPlanLogged & 2u)) {
+        directPlanLogged |= 2u;
+        hw.note("direct base refused by the crossbar: active %u changed %u cursor-quiet %d (the inherited single-base plan did not match)",
+                request.activeSlots, request.changedSlots, cursorQuiet ? 1 : 0);
+      }
+      return r.result = kPianoDpuFlipPlan;
+    }
     if (!hw.surfaceDirectCurrent(r, request.seed)) return r.result = kPianoDpuFlipStale;
 
     const uint64_t t0 = hw.nowUs(), length = hw.surfaceLength(r);
