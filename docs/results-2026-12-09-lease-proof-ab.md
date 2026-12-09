@@ -50,3 +50,20 @@ against `machdep.piano_dpu_direct_scanout` reading `hits=0 fallbacks=1635 lease=
 `pianoDpuLeaseRequestTerm()` now names the field (`req-version`, `req-size`, `req-no-surface`, `req-no-memory`, `req-no-seed`, `req-producer-not-fresh`, `req-lease-held`), and `req-no-active-slot` counts an offer with `activeSlots == 0` without refusing it, because `directProducerReady()` calls that vacuously ready and `compositorHandoff()` is the term that should say so. Validation is `pianoDpuLeaseRequestTerm(...)==ok`, so the term cannot drift from the verdict.
 
 - built, to be run: which `req-*` row carries those 1628 refusals on the next boot.
+
+
+## Third read on the same boot, and the answer: the base has no unlock seed
+
+The offer's own terms on `ul198-directcomp` (ESP `400a71d8...`, KC `8dacabca...`, up at 11:36):
+
+```
+req-no-seed=632  req-producer-not-fresh=0  req-no-active-slot=0  req-no-surface=0  req-no-memory=0  req-version=0  req-size=0
+```
+
+against `hits=0 fallbacks=698 lease=632`. So the request was well-formed except for one field: `seed`, which the display copies from `ioSurfaceUnlockSeed()` of the composed desktop surface. That counter is a **CPU lock** counter: a surface WindowServer renders on the GPU and never locks from the CPU keeps it at 0 forever, and `pianoDpuValidLeaseRequest` required `r.seed` non-zero. Every direct-scanout offer on this unit has therefore been refused at the door since the door existed, and `drain` versus `owner` was never asked - which is why six rounds read as "the proof is too strict".
+
+What does certify the revision without a seed: the producer fence. `covers()` gates the acquisition, and `NativeAdrenoDisplayLease::effective()` re-reads it and refuses a lease whose `issued` sequence no longer matches, after the wiring and again after the latch. Memory identity (`IOMemoryDescriptor`, retained) is checked at both the display's and the DPU's `current()`, and where a surface *does* carry an unlock seed the equality check still runs - `0 == 0` was already equal there, so the staleness tests were never what blocked this.
+
+`80aa162d` drops `r.seed` from validity and keeps the row as a counted-only one, so the boot still says how many leases are running on the fence alone; `5dc97f1e` extends the host test to a seedless offer standing on its fence and falling without one. `ul199-build.sh` is running from `5dc97f1e` (`~/Codex/kc-ul199.log`, started 11:41:09).
+
+- built, to be run: `hits` leaving 0 on `ul199-directcomp`, with the pointer round and `machdep.piano_adreno_display_lease_terms`' `acquired` row as the witnesses, and the DPU's underrun/SMMU backstops checked on the same boot.
