@@ -79,7 +79,8 @@ int main()
     assert(acquireTerm(writer, retired, Proof::drain) == Term::termRingNotDrained);   // the desktop shape, attributed to the ring
     assert(acquireTerm(writer, retired, Proof::owner) == Term::termOk);
     assert(acquireTerm({2, owner + (1ull << 32), 0, 6, 5}, target, Proof::owner) == Term::termProducerMismatch);
-    assert(acquireTerm({3, owner, 0, 6, 5}, target, Proof::owner) == Term::termResetMismatch);
+    assert(acquireTerm({3, owner, 0, 6, 5}, target, Proof::owner) == Term::termNowNotFresh);   // an odd reset is not a producer, whatever it says
+    assert(acquireTerm({4, owner, 0, 6, 5}, target, Proof::owner) == Term::termResetMismatch);
     assert(acquireTerm({0, owner, 0, 5, 5}, target, Proof::owner) == Term::termNowNotFresh);
     assert(acquireTerm(drained, {}, Proof::owner) == Term::termTargetNotFresh);
     assert(acquireTerm({2, owner, 0, 5, 6}, target, Proof::owner) == Term::termOrder);
