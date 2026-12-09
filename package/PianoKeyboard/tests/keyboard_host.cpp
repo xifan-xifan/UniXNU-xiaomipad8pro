@@ -1321,6 +1321,14 @@ static void testPollPlan()
   CHECK(p.mode(12000, true, false) == PollMode::idle && p.mode(12000, false, false) == PollMode::slow);
   CHECK(p.sleepMs(PollMode::active) == 4 && p.sleepMs(PollMode::idle) == 30 && p.sleepMs(PollMode::slow) == 200);
   CHECK(p.readEveryMs(PollMode::active) == 1000 && p.readEveryMs(PollMode::idle) == 5000 && p.readEveryMs(PollMode::slow) == 10000);
+  // The quiet interrupt: no edge for the window with the line high, so the loop reads at its own cadence instead of the
+  // interval (2026-12-10: gpio97 read high in 38,331 of 38,340 polls and a drag was read once per interval). piano-keyboard-
+  // "irq-quiet=0" keeps the interval, and a board that has seen no edge yet is the 100 ms fallback's case, not this one.
+  CHECK(p.readIntervalMs(PollMode::active, false) == 1000 && p.readIntervalMs(PollMode::active, true) == 4);
+  CHECK(p.readIntervalMs(PollMode::idle, true) == 30 && p.readIntervalMs(PollMode::slow, true) == 200);
+  CHECK(p.config().irqQuietMs == 2000);
+  CHECK(!irqGoneQuiet(2499, 500, 2000) && irqGoneQuiet(2500, 500, 2000));
+  CHECK(!irqGoneQuiet(9000, 500, 0) && !irqGoneQuiet(9000, 0, 2000));
   // Typing: each key keeps it active; the first key after a pause waits at most one idle period.
   p.activity(20000);
   p.activity(21500);

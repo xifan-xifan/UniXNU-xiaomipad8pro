@@ -1219,10 +1219,22 @@ inline WaitEnd waitEnd(bool woke, bool edge, bool kicked)
   return WaitEnd::timeout;
 }
 
+// irqGoneQuiet: no latched edge for the whole quiet window, so waiting for one is not worth the wait. The call site adds
+// the other half of the case, that the line reads high and so may be holding a frame nobody announced.
+inline bool irqGoneQuiet(uint64_t now, uint64_t lastEdgeMs, uint32_t quietMs)
+{
+  return quietMs != 0 && lastEdgeMs != 0 && now - lastEdgeMs >= quietMs;
+}
+
 enum class PollMode : uint8_t { active, idle, slow };
 inline const char *pollModeName(PollMode m) { return m == PollMode::active ? "active" : m == PollMode::idle ? "idle" : "slow"; }
 struct PollConfig {
   uint32_t activeMs = 4, idleMs = 30, slowMs = 200, holdMs = 2000, hallMs = 500;
+  // How long gpio97 may stay quiet (no latched edge) while it reads high before the loop stops trusting it to carry
+  // the next report and reads on its own schedule instead: piano-keyboard-irq-quiet, 2 s, 0 off. The desk unit 2026-12-10 read
+  // the line high in 38,331 of 38,340 polls with 257 edges in 17 min, so a low-to-high level edge never formed and the only
+  // reads were the idle insurance every 5 s: one pointer report per interval, which the owner feels as a pointer that lags.
+  uint32_t irqQuietMs = 2000;
   // Whether the hall sensor's "closed" reading selects slow. The owner folds the folio behind the pad, which parks a magnet over
   // gpio80 while the touchpad is in use, so a closed reading only justifies the 200 ms cadence where it actually gates something
   // (the lid, or input dropped while closed); otherwise an attached, powered cover idles at idleMs and the first report of a drag
@@ -1249,6 +1261,9 @@ class PollPlan {
   }
   uint32_t sleepMs(PollMode m) const { return m == PollMode::active ? cfg_.activeMs : m == PollMode::idle ? cfg_.idleMs : cfg_.slowMs; }
   uint32_t readEveryMs(PollMode m) const { return m == PollMode::active ? 1000 : m == PollMode::idle ? 5000 : 10000; }
+  // With a quiet interrupt the interval is the mode's own sleep, so a report no edge announced is one poll late instead of
+  // one interval late. A trusted interrupt keeps readEveryMs and keeps its battery.
+  uint32_t readIntervalMs(PollMode m, bool irqQuiet) const { return irqQuiet ? sleepMs(m) : readEveryMs(m); }
   // How long the loop waits for gpio97 (docs/power-irq.md §6). Polled: the mode's sleep. With the interrupt live the wait ends
   // early on the edge, so its timeout only bounds the bookkeeping: the read-every interval, at most the hall sensor's period
   // (500 ms), in every mode; a burst (a frame with reports just read) never waits; after 50 read errors in a row 1 s.

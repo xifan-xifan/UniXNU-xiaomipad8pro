@@ -156,7 +156,7 @@ struct Args {
   uint32_t level, stop, trace, halfUs, pollMs, rails, touchpad, backlight, tap, invert, divide, mouse, auth, raw, fnrow, hall, lid;
   uint32_t hallPull, hallActiveLow, hallTrace, hallSim, hallPoll;
   uint32_t dpi, scrollRes, scroll, scrollInvert, gestures, mt, typing, backlightIdle, idlePoll, slowPoll, irq;
-  uint32_t blank, lidDrop, resting, tapMs, tapTravel, tapVeto;
+  uint32_t blank, lidDrop, resting, tapMs, tapTravel, tapVeto, irqQuiet;
   uint32_t hall2;
 };
 Args gArgs;
@@ -228,6 +228,9 @@ void readArgs()
   gArgs.idlePoll = clampArg(bootArg("piano-keyboard-idle-poll", 30), 1, 200);
   gArgs.slowPoll = clampArg(bootArg("piano-keyboard-slow-poll", 200), 10, 1000);
   gArgs.irq = bootArg("piano-keyboard-irq", 1);   // event-driven by default (2026-12-01, AUDIT.md rank 2); =0 the polled fallback
+  // The quiet window after which an edge is no longer waited for (Wn8030Piano.h PollPlan::readIntervalMs). 0 trusts the
+  // interrupt forever, which is what made a drag on the pad read once per interval on a line that never went low.
+  gArgs.irqQuiet = clampArg(bootArg("piano-keyboard-irq-quiet", 2000), 0, 60000);
   gArgs.blank = bootArg("piano-keyboard-blank", 1);
   gArgs.lidDrop = bootArg("piano-keyboard-lid-drop", 0);
 }
@@ -306,13 +309,14 @@ constexpr unsigned kPtrRing = 64;
 constexpr uint32_t kPtrStallMs = 40;   // a gap this wide reads as the pointer stuttering rather than as a fast drag
 uint32_t gPtrGap[kPtrRing] = {};
 unsigned gPtrGapNext = 0, gPtrGapN = 0;
-uint64_t gPtrLastMs = 0, gPtrReports = 0, gPtrSent = 0, gPtrStalls = 0;
+uint64_t gPtrLastMs = 0, gPtrReports = 0, gPtrSent = 0, gPtrStalls = 0, gPtrMouse = 0;   // gPtrMouse: the kind-02 route alone
 struct sysctl_oid gOidPointer;
 
 // The serving thread is the only writer; a reader can see one field from before another, which no answer here depends on.
-void pointerReportArrived(uint64_t now)
+void pointerReportArrived(uint64_t now, bool mouseRoute = false)
 {
   __atomic_add_fetch(&gPtrReports, 1, __ATOMIC_RELAXED);
+  if (mouseRoute) __atomic_add_fetch(&gPtrMouse, 1, __ATOMIC_RELAXED);   // the MCU's own mouse reports: the same lag question
   const uint64_t last = __atomic_load_n(&gPtrLastMs, __ATOMIC_RELAXED);
   __atomic_store_n(&gPtrLastMs, now, __ATOMIC_RELAXED);
   if (!last || now <= last) return;
@@ -342,9 +346,10 @@ int sysctlPointerCadence(struct sysctl_oid *, void *, int, struct sysctl_req *re
   const uint64_t now = nowMs(), last = __atomic_load_n(&gPtrLastMs, __ATOMIC_RELAXED);
   char text[256];
   const int len = snprintf(text, sizeof text,
-                           "reports=%llu sent=%llu gaps=%u ms min=%u med=%u max=%u stalls=%llu (%u ms or more) last_gap=%llu",
+                           "reports=%llu sent=%llu mouse=%llu gaps=%u ms min=%u med=%u max=%u stalls=%llu (%u ms or more) last_gap=%llu",
                            static_cast<unsigned long long>(__atomic_load_n(&gPtrReports, __ATOMIC_RELAXED)),
-                           static_cast<unsigned long long>(__atomic_load_n(&gPtrSent, __ATOMIC_RELAXED)), n,
+                           static_cast<unsigned long long>(__atomic_load_n(&gPtrSent, __ATOMIC_RELAXED)),
+                           static_cast<unsigned long long>(__atomic_load_n(&gPtrMouse, __ATOMIC_RELAXED)), n,
                            n ? sorted[0] : 0u, n ? sorted[n / 2] : 0u, n ? sorted[n - 1] : 0u,
                            static_cast<unsigned long long>(__atomic_load_n(&gPtrStalls, __ATOMIC_RELAXED)), kPtrStallMs,
                            static_cast<unsigned long long>(last && now > last ? now - last : 0));
@@ -800,6 +805,9 @@ class PianoKeyboard : public IOService {
   uint32_t fConsecutiveErrors = 0, fRawLogged = 0, fEmptyLogged = 0, fLevelReads = 0, fIrqHigh = 0, fPolls = 0;
   uint32_t fAcks = 0, fStates = 0, fPointerSent = 0, fSumBad = 0;
   bool fIrqWasLow = false;   // gpio97 low at the last wakeup
+  uint64_t fLastEdgeMs = 0;   // the last latched gpio97 edge: while it is old and the line reads high, the interrupt is quiet
+  bool fIrqQuiet = false;     // the loop is reading on its own schedule rather than waiting for an edge
+  uint32_t fQuietWindows = 0; // times this boot the loop decided the interrupt had gone quiet (the note is logged five times)
   // The hall sensor (gpio80): accepted level (1 open, 0 closed; -1 not read) and pending confirmation.
   int fHall = -1;
   HallDebounce fHallDebounce;
@@ -923,6 +931,7 @@ bool PianoKeyboard::start(IOService *provider)
   poll.idleMs = gArgs.idlePoll;
   poll.slowMs = gArgs.slowPoll;
   poll.hallSlowsPoll = gArgs.hallPoll == 2 ? (gArgs.lid || gArgs.lidDrop) != 0 : gArgs.hallPoll != 0;
+  poll.irqQuietMs = gArgs.irqQuiet;
   fPoll.configure(poll);
   note("touchpad: %u dpi declared (%u counts per pointer count), scroll %u counts per wheel count at %u per inch%s, %s, taps %s, "
        "typing guard %u ms, three-finger gestures %s; backlight %u%s; poll %u / %u / %u ms (active / idle / detached or closed)%s",
@@ -1807,6 +1816,7 @@ void PianoKeyboard::dispatch(const Report &r)
   }
   case kIdMouse: {
     ++fMouse;
+    pointerReportArrived(nowMs(), true);   // machdep.piano_keyboard_pointer counts this route too (kind 19 alone used to)
     if (!fGate.pass()) return;
     if (show && (fMouse <= 40 || fMouse % 50 == 0)) note("mouse %u: %s", fMouse, hex(r.bytes, r.length, line, sizeof line));
     if (!gArgs.mouse || fTouchSeen) return;
@@ -1930,6 +1940,7 @@ void PianoKeyboard::serve()
     if (edge) {
       if (!fEdgeSeen) note("first gpio97 edge after %llu ms", (unsigned long long)(now - fStartMs));
       fEdgeSeen = true;
+      fLastEdgeMs = now;
       ++fEdges;
       fPoll.activity(now);
     }
@@ -1943,7 +1954,16 @@ void PianoKeyboard::serve()
     const bool levelDue = !edge && !fReadAgain && high && fIrqWasLow;
     fIrqWasLow = !high;
     if (levelDue) ++fLevelReads;
-    const bool due = edge || levelDue || fReadAgain || now - fLastReadMs >= (fEdgeSeen ? fPoll.readEveryMs(before) : 100u);
+    // A silent interrupt with the line high: read at the mode's own cadence, because the edge that would have ended the wait
+    // is not coming. An edge is what leaves the state, and it is also what puts the long interval back.
+    const bool quiet = high && irqGoneQuiet(now, fLastEdgeMs, fPoll.config().irqQuietMs);
+    if (quiet != fIrqQuiet) {
+      fIrqQuiet = quiet;
+      if (quiet && ++fQuietWindows <= 5)
+        note("serving: no gpio97 edge for %u ms with the line high: reading every %u ms, not every %u, until an edge returns",
+             fPoll.config().irqQuietMs, fPoll.sleepMs(before), fPoll.readEveryMs(before));
+    }
+    const bool due = edge || levelDue || fReadAgain || now - fLastReadMs >= (fEdgeSeen ? fPoll.readIntervalMs(before, quiet) : 100u);
     unsigned burst = 0;
     if (due && !fCover.running()) {   // blanked: the MCU sleeps, nothing is read (an edge is dropped)
       fReadAgain = false;
@@ -2012,7 +2032,7 @@ void PianoKeyboard::serve()
            gArgs.irq && !fIrqLive ? "; interrupt off (polled)" : "");
     if (minute.wakes) fIrqWakesAtMinute = fIrqWakes;
     const bool erroring = fConsecutiveErrors >= 50;
-    const uint32_t waitMs = fPoll.waitMs(mode, fIrqLive && fPin.live(), fReadAgain, erroring);
+    const uint32_t waitMs = fPoll.waitMs(mode, fIrqLive && fPin.live() && !fIrqQuiet, fReadAgain, erroring);
     edge = waitForEdge(waitMs, mode == PollMode::slow && !fAttached && !fReadAgain && !erroring);
   }
 }
@@ -2222,10 +2242,11 @@ void PianoKeyboard::describe(uint64_t seconds)
 {
   // Two lines: the console cuts a line near 255 characters (attend4's alive line lost its reports-to-macOS field).
   note("alive at %llu s: %s, %u reads (%u frames, %u empty, %u errors, %u bad, %u checksum mismatches), %u edges%s, %u level reads, "
-       "irq high in %u of %u polls; irq %u status %u; hall %s; poll %s", seconds, fAttached ? "attached" : "no cover", fReads, fFrames,
+       "irq high in %u of %u polls; irq %u status %u; hall %s; poll %s%s", seconds, fAttached ? "attached" : "no cover", fReads, fFrames,
        fEmpty, fReadErrors, fBadFrames, fSumBad, fEdges, fEdgeSeen ? "" : " (none yet: polled every 100 ms)", fLevelReads, fIrqHigh,
        fPolls, level(kIrq), level(kStatus), fHall < 0 ? "not read" : fHall ? "open" : "closed",
-       pollModeName(fPoll.mode(nowMs(), fAttached && fCover.running(), fHall == 0)));
+       pollModeName(fPoll.mode(nowMs(), fAttached && fCover.running(), fHall == 0)),
+       fIrqQuiet ? " (irq quiet: reading on the poll)" : "");
   note("alive at %llu s: keys %u (%u rollovers), consumer %u, touch %u (gestures %u, taps %u, vetoed %u, swipes %u/%u), mouse %u, "
        "vendor %u (accel %u, auth %u, acks %u), attaches %u; commands %u (%u failed), reports to macOS %u (%u failed), LED requests %u",
        seconds, fKeys, fKeyFilter.rollovers(), fConsumer, fTouch, fPointer.gestures(), fPointer.taps(),
