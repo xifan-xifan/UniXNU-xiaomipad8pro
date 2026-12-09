@@ -96,12 +96,12 @@ piano-keyboard-hall-active-low|E|1|package/PianoKeyboard/PianoKeyboard.cpp:204|b
 piano-policy-lid|A|1|package/PianoPolicy/PianoPolicy.cpp:137|gArgs\.lid = bootArg\("piano-policy-lid", (1)\)
 piano-policy-profile|A|2|package/PianoPolicy/PianoPolicy.cpp:138|gArgs\.profile = bootArg\("piano-policy-profile", (2)\)
 piano-policy-lid-arm|E|1|package/PianoPolicy/PianoPolicy.cpp:439|bootArg\("piano-policy-lid-arm",\s?(1)\)
-native-gop-display-builtin|A|1|package/NativeGopDisplay/NativeGopDisplay.cpp:1555|uint32_t builtin = (1);
-native-gop-display-night-shift|A|1|package/NativeGopDisplay/NativeGopDisplay.cpp:1707|unsigned nightShift = (1);
-native-gop-display-shot|A|1|package/NativeGopDisplay/NativeGopDisplay.cpp:1889|unsigned shot = ([01]);
-native-gop-display-flip-lossless|A|1|package/NativeGopDisplay/NativeGopDisplay.cpp:1773|unsigned lossless = ([01]);
-piano-gop-swapinfo-hold|A|1|package/NativeGopDisplay/NativeGopDisplay.cpp:1657|uint32_t swapInfoHold = (1);|ABI 1 and 2 panel power edges hold and flush swap info. Explicit 0 is the rollback.
-piano-dark-idle|A|15|package/NativeGopDisplay/NativeGopDisplay.cpp:1666|uint32_t darkIdle = (15);|Pad1 live 2026-12-03: dark scan-out 10 Hz, 2.7 to 2.0 W, 38 ms wake to 120 Hz, zero timeouts. Boot and live overrides remain available.
+native-gop-display-builtin|A|1|package/NativeGopDisplay/NativeGopDisplay.cpp:1562|uint32_t builtin = (1);
+native-gop-display-night-shift|A|1|package/NativeGopDisplay/NativeGopDisplay.cpp:1715|unsigned nightShift = (1);
+native-gop-display-shot|A|1|package/NativeGopDisplay/NativeGopDisplay.cpp:1897|unsigned shot = ([01]);
+native-gop-display-flip-lossless|A|1|package/NativeGopDisplay/NativeGopDisplay.cpp:1781|unsigned lossless = ([01]);
+piano-gop-swapinfo-hold|A|1|package/NativeGopDisplay/NativeGopDisplay.cpp:1665|uint32_t swapInfoHold = (1);|ABI 1 and 2 panel power edges hold and flush swap info. Explicit 0 is the rollback.
+piano-dark-idle|A|15|package/NativeGopDisplay/NativeGopDisplay.cpp:1674|uint32_t darkIdle = (15);|Pad1 live 2026-12-03: dark scan-out 10 Hz, 2.7 to 2.0 W, 38 ms wake to 120 Hz, zero timeouts. Boot and live overrides remain available.
 piano-dpu-flip|A|4|package/PianoDpu/DpuFlip.cpp:1427|cfg\.level = bootArg\("piano-dpu-flip", (4)\)
 piano-dpu-clean-threads|A|4|package/PianoDpu/DpuFlip.cpp:1450|cfg\.cleanThreads = bootArg\("piano-dpu-clean-threads", (4)\)
 piano-dpu-flip-ring|A|1|package/PianoDpu/DpuFlip.cpp:1461|bootArg\("piano-dpu-flip-ring", (1)\)
@@ -189,13 +189,13 @@ piano-gpu|A|2|package/PianoPolicy/PianoPolicy.cpp:151|bootArg\("piano-gpu", pian
 piano-usb|A|2|package/PianoDwc3/PianoDwc3.cpp:165|bootArg\("piano-usb", pianoboot::(kDefaultUsbLevel)|driver level
 piano-usb|A|2|package/PianoUsbHost/PianoUsbHost.cpp:2870|bootArg\("piano-usb", pianoboot::(kDefaultUsbLevel)|driver level
 piano-keyboard|A|2|package/PianoKeyboard/PianoKeyboard.cpp:185|bootArg\("piano-keyboard", pianoboot::(kDefaultKeyboardLevel)|driver level
-piano-backlight|A|2|package/NativeGopDisplay/NativeGopDisplay.cpp:1695|unsigned backlight = pianoboot::(kDefaultBacklightLevel);|driver level
+piano-backlight|A|2|package/NativeGopDisplay/NativeGopDisplay.cpp:1703|unsigned backlight = pianoboot::(kDefaultBacklightLevel);|driver level
 piano-backlight|A|2|package/PianoBacklight/PianoBacklight.cpp:116|bootArg\("piano-backlight", pianoboot::(kDefaultBacklightLevel)|driver level
 piano-backlight|A|2|package/PianoSensors/PianoSensors.cpp:143|bootArg\("piano-backlight", pianoboot::(kDefaultBacklightLevel)|driver level
-piano-touch|A|2|package/NativeGopDisplay/NativeGopDisplay.cpp:1721|unsigned touch = pianoboot::(kDefaultTouchLevel);|driver level
+piano-touch|A|2|package/NativeGopDisplay/NativeGopDisplay.cpp:1729|unsigned touch = pianoboot::(kDefaultTouchLevel);|driver level
 piano-touch|A|2|package/PianoTouch/PianoTouch.cpp:193|bootArg\("piano-touch", pianoboot::(kDefaultTouchLevel)|driver level
 piano-cpufreq|A|3|package/PianoThermal/PianoThermal.cpp:187|bootArg\("piano-cpufreq", pianoboot::(kDefaultCpuFreqLevel)|driver level
-piano-dpu|A|2|package/NativeGopDisplay/NativeGopDisplay.cpp:1750|unsigned dpuLevel = pianoboot::(kDefaultDpuLevel), dpuFlip = 4;|driver level
+piano-dpu|A|2|package/NativeGopDisplay/NativeGopDisplay.cpp:1758|unsigned dpuLevel = pianoboot::(kDefaultDpuLevel), dpuFlip = 4;|driver level
 piano-dpu|A|2|package/PianoDpu/DpuSliceArgs.h:63|argNumber\("piano-dpu", pianoboot::(kDefaultDpuLevel)|driver level
 piano-dpu|A|2|package/PianoDpu/PianoDpu.cpp:79|bootArg\("piano-dpu", pianoboot::(kDefaultDpuLevel)|driver level
 piano-dpu|A|2|package/include/PianoDpDisplay.h:35|arg\("piano-dpu", pianoboot::(kDefaultDpuLevel)|driver level
@@ -237,8 +237,8 @@ piano-dp|A|2|package/include/PianoDpDisplay.h:36|arg\("piano-dp", pianoboot::(kD
 
 # --- Installed feature values verified on hardware (2026-12-03) ---
 piano-dpu-panel|A|0|package/PianoDpu/DpuSliceArgs.h:96|argNumber\("piano-dpu-panel", (0), 0, UINT32_MAX\)|diagnostic default=1
-piano-dpu-panel|A|0|package/NativeGopDisplay/NativeGopDisplay.cpp:1717|unsigned dpuPanel = (0);
-piano-dpu-flip|A|4|package/NativeGopDisplay/NativeGopDisplay.cpp:1750|dpuFlip = (4);
+piano-dpu-panel|A|0|package/NativeGopDisplay/NativeGopDisplay.cpp:1725|unsigned dpuPanel = (0);
+piano-dpu-flip|A|4|package/NativeGopDisplay/NativeGopDisplay.cpp:1758|dpuFlip = (4);
 piano-dpu-flip|A|4|package/include/PianoDpDisplay.h:35|arg\("piano-dpu-flip", (4)\)
 piano-ir|A|2|package/PianoIR/PianoIR.cpp:85|if \(!PE_parse_boot_argn\("piano-ir", &level, sizeof level\)\) level = (2);|driver level
 piano-sleep-usb|A|0|package/PianoDwc3/PianoDwc3.cpp:185|bootArg\("piano-sleep-usb", (0)\)|diagnostic default=1
