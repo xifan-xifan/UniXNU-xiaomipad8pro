@@ -1354,6 +1354,14 @@ static void testPollPlan()
   tuned.slowMs = 500;
   r.configure(tuned);
   CHECK(r.sleepMs(PollMode::idle) == 50 && r.sleepMs(PollMode::slow) == 500 && r.sleepMs(PollMode::active) == 4);
+  // A closed hall reading selects slow only while it gates something (Wn8030Piano.h PollConfig::hallSlowsPoll).
+  PollPlan u;
+  PollConfig ungated;
+  ungated.hallSlowsPoll = false;
+  u.configure(ungated);
+  CHECK(u.mode(0, true, true) == PollMode::idle && u.mode(0, false, true) == PollMode::slow);
+  u.activity(1000);
+  CHECK(u.mode(2000, true, true) == PollMode::active);
 }
 
 // The interrupt wait (piano-keyboard-irq=1): its timeout and how it ended.

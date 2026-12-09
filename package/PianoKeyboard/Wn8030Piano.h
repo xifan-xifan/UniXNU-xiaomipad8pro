@@ -1223,6 +1223,11 @@ enum class PollMode : uint8_t { active, idle, slow };
 inline const char *pollModeName(PollMode m) { return m == PollMode::active ? "active" : m == PollMode::idle ? "idle" : "slow"; }
 struct PollConfig {
   uint32_t activeMs = 4, idleMs = 30, slowMs = 200, holdMs = 2000, hallMs = 500;
+  // Whether the hall sensor's "closed" reading selects slow. The owner folds the folio behind the pad, which parks a magnet over
+  // gpio80 while the touchpad is in use, so a closed reading only justifies the 200 ms cadence where it actually gates something
+  // (the lid, or input dropped while closed); otherwise an attached, powered cover idles at idleMs and the first report of a drag
+  // waits 30 ms instead of up to the 500 ms interrupt-wait bound.
+  bool hallSlowsPoll = true;
 };
 class PollPlan {
  public:
@@ -1240,7 +1245,7 @@ class PollPlan {
   PollMode mode(uint64_t now, bool attached, bool closed) const
   {
     if (seen_ && now - last_ < cfg_.holdMs) return PollMode::active;
-    return !attached || closed ? PollMode::slow : PollMode::idle;
+    return !attached || (closed && cfg_.hallSlowsPoll) ? PollMode::slow : PollMode::idle;
   }
   uint32_t sleepMs(PollMode m) const { return m == PollMode::active ? cfg_.activeMs : m == PollMode::idle ? cfg_.idleMs : cfg_.slowMs; }
   uint32_t readEveryMs(PollMode m) const { return m == PollMode::active ? 1000 : m == PollMode::idle ? 5000 : 10000; }

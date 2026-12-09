@@ -64,6 +64,8 @@
 //   piano-keyboard-backlight-idle=S  backlight off after S s without a key or touch, back at the next (default 0: never)
 //   piano-keyboard-poll=MS      the latch poll while reports flow (default 4)       piano-keyboard-idle-poll=MS  idle (default 30)
 //   piano-keyboard-slow-poll=MS detached or closed (default 200); the hall sensor every 500 ms
+//   piano-keyboard-hall-poll=N    a closed hall reading selects the slow poll: 2 auto (default: only where -lid or -lid-drop
+//                               consumes the reading), 0 never, 1 always; the cover power gate always slows, whatever the hall says
 //   piano-keyboard-irq=1        wait for gpio97's edge by the TLMM summary interrupt (SPI 208, package/common/PianoIrq.h) instead of
 //                               sleeping: the wait then times out after 500 ms (the hall sensor's period) at most; back to polling
 //                               after 3 waits that timed out with the edge latched, or when the line's storm guard trips. Default 0
@@ -76,6 +78,8 @@
 // (package/PianoBacklight/PianoBacklightClient.h); the reports still go to macOS.
 //   piano-keyboard-fnrow=1      Right Ctrl + 1..0 - = are F1..F12 (Wn8030Piano.h Keys; default 0: keys as the cover sends them)
 //   piano-keyboard-hall=0       do not read gpio80 at all
+//   piano-keyboard-hall-poll=N    a closed hall reading: 2 auto (default; slows the poll only where the reading gates input),
+//                               0 never (the folio-behind-the-pad pose parks a magnet on gpio80 while the pad is in use), 1 always
 //   piano-keyboard-hall-sim=1   machdep.piano_keyboard_hall_sim (root writes 0 closed, 1 open, -1 the sensor): a test's cover
 //                               (HallSim.h), accepted and published like gpio80's; a system wake gives the cover back to the
 //                               sensor. Default 0: the sysctl does not exist
@@ -150,7 +154,7 @@ namespace {
 
 struct Args {
   uint32_t level, stop, trace, halfUs, pollMs, rails, touchpad, backlight, tap, invert, divide, mouse, auth, raw, fnrow, hall, lid;
-  uint32_t hallPull, hallActiveLow, hallTrace, hallSim;
+  uint32_t hallPull, hallActiveLow, hallTrace, hallSim, hallPoll;
   uint32_t dpi, scrollRes, scroll, scrollInvert, gestures, mt, typing, backlightIdle, idlePoll, slowPoll, irq;
   uint32_t blank, lidDrop, resting, tapMs, tapTravel, tapVeto;
   uint32_t hall2;
@@ -205,6 +209,10 @@ void readArgs()
   gArgs.hallTrace = bootArg("piano-keyboard-hall-trace", 0);
   gArgs.hallSim = bootArg("piano-keyboard-hall-sim", 0) == 1 ? 1 : 0;
   gArgs.hall2 = bootArg("piano-keyboard-hall2", 0) == 1 ? 1 : 0;   // the table hall's read-only survey (gpio11)
+  // Whether a closed hall reading may slow the serving loop: 0 never, 1 always, 2 auto (only where the reading gates something).
+  // A folio folded behind the pad puts its magnet over gpio80 while the pad is in use, and with piano-keyboard-lid and
+  // piano-keyboard-lid-drop both off nothing consumes the reading at all, so by default it does not cost the pointer its cadence.
+  gArgs.hallPoll = clampArg(bootArg("piano-keyboard-hall-poll", 2), 0, 2);
   gArgs.dpi = touchpadDpi(bootArg("piano-keyboard-dpi", kTouchpadDpi));
   gArgs.scrollRes = touchpadScrollResolution(bootArg("piano-keyboard-scroll-res", kTouchpadScrollResolution));
   gArgs.scroll = clampArg(bootArg("piano-keyboard-scroll", 5), 1, 200);
@@ -914,13 +922,15 @@ bool PianoKeyboard::start(IOService *provider)
   poll.activeMs = gArgs.pollMs;
   poll.idleMs = gArgs.idlePoll;
   poll.slowMs = gArgs.slowPoll;
+  poll.hallSlowsPoll = gArgs.hallPoll == 2 ? (gArgs.lid || gArgs.lidDrop) != 0 : gArgs.hallPoll != 0;
   fPoll.configure(poll);
   note("touchpad: %u dpi declared (%u counts per pointer count), scroll %u counts per wheel count at %u per inch%s, %s, taps %s, "
-       "typing guard %u ms, three-finger gestures %s; backlight %u%s; poll %u / %u / %u ms (active / idle / detached or closed)",
+       "typing guard %u ms, three-finger gestures %s; backlight %u%s; poll %u / %u / %u ms (active / idle / detached or closed)%s",
        gArgs.dpi, gArgs.divide, gArgs.scroll, gArgs.scrollRes, gArgs.scrollRes ? "" : " (none: macOS's 9)",
        gArgs.scrollInvert ? "scrolling inverted" : "natural scrolling", gArgs.tap ? "on" : "off", gArgs.typing,
        gArgs.gestures ? "ON" : "off (recognised for the log only)", gArgs.backlight,
-       gArgs.backlightIdle ? ", off when idle" : "", gArgs.pollMs, gArgs.idlePoll, gArgs.slowPoll);
+       gArgs.backlightIdle ? ", off when idle" : "", gArgs.pollMs, gArgs.idlePoll, gArgs.slowPoll,
+       poll.hallSlowsPoll ? "; a closed hall reading slows it" : "; a closed hall reading does not slow it");
   note("touchpad: a tap at most %u ms and %u counts of travel, %s; a thumb resting in the bottom fifth %s; two fingers pressing "
        "within 45 mm: the right button, else the left", gArgs.tapMs, gArgs.tapTravel,
        gArgs.tapVeto ? "dropped while a finger is on the touch screen" : "sent whatever the touch screen does",
@@ -1923,7 +1933,7 @@ void PianoKeyboard::serve()
       ++fEdges;
       fPoll.activity(now);
     }
-    const PollMode before = fPoll.mode(now, fAttached, fHall == 0 || !fCover.running());
+    const PollMode before = fPoll.mode(now, fAttached && fCover.running(), fHall == 0);
     // A frame per edge; after a frame with reports one more read (edges coalesce while a read runs). Until an edge is seen every
     // 100 ms, then every 1 / 5 / 10 s (active / idle / slow) a read anyway (an edge lost before arming leaves the MCU waiting).
     // gpio97 seen low at the last wakeup and high now without a latched edge is a missed edge: a frame is waiting.
@@ -1991,7 +2001,7 @@ void PianoKeyboard::serve()
       nextDescribe = nextDescribe < 60000 ? nextDescribe + 15000 : nextDescribe < 120000 ? nextDescribe + 30000 : nextDescribe + 300000;
     }
     // How long to sleep: no sleep while a burst goes on; 1 s after 50 read errors in a row; else the poll plan's period.
-    const PollMode mode = fPoll.mode(nowMs(), fAttached, fHall == 0 || !fCover.running());
+    const PollMode mode = fPoll.mode(nowMs(), fAttached && fCover.running(), fHall == 0);
     fPoll.wake(now, mode);
     PollPlan::Minute minute;
     if (fPoll.takeMinute(&minute) && (++fWakeLogs <= 5 || fWakeLogs % 10 == 0))
@@ -2215,7 +2225,7 @@ void PianoKeyboard::describe(uint64_t seconds)
        "irq high in %u of %u polls; irq %u status %u; hall %s; poll %s", seconds, fAttached ? "attached" : "no cover", fReads, fFrames,
        fEmpty, fReadErrors, fBadFrames, fSumBad, fEdges, fEdgeSeen ? "" : " (none yet: polled every 100 ms)", fLevelReads, fIrqHigh,
        fPolls, level(kIrq), level(kStatus), fHall < 0 ? "not read" : fHall ? "open" : "closed",
-       pollModeName(fPoll.mode(nowMs(), fAttached, fHall == 0 || !fCover.running())));
+       pollModeName(fPoll.mode(nowMs(), fAttached && fCover.running(), fHall == 0)));
   note("alive at %llu s: keys %u (%u rollovers), consumer %u, touch %u (gestures %u, taps %u, vetoed %u, swipes %u/%u), mouse %u, "
        "vendor %u (accel %u, auth %u, acks %u), attaches %u; commands %u (%u failed), reports to macOS %u (%u failed), LED requests %u",
        seconds, fKeys, fKeyFilter.rollovers(), fConsumer, fTouch, fPointer.gestures(), fPointer.taps(),
