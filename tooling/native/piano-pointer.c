@@ -10,6 +10,12 @@
 //   piano-pointer windows         the on-screen windows, top-most first, with layer, alpha and bounds
 //   piano-pointer release         post the left (and right) button-up that macOS never got, which is what a stuck
 //                                 "button held" state needs: the pointer is frozen because WindowServer is mid-drag.
+//   piano-pointer sweep [SEC] [HZ]  move the cursor itself with CGWarpMouseCursorPosition along a horizontal path for
+//                                 SEC (default 12) at HZ steps/s (default 60), reading the position back every step.
+//                                 drag posts events, and a posted event that WindowServer ignores leaves the cursor
+//                                 exactly where it was (measured on the tablet: 90 dragged events, cursor still 10,10),
+//                                 which cannot grade a flip path at all. sweep puts the cursor where it asks, so the
+//                                 DPU counters can be read while a cursor really is moving and nobody has to touch glass.
 //   piano-pointer drag [X1 Y1 X2 Y2] [STEPS] [MS]
 //                                 post a repeatable drag: button-down at the first pair, STEPS dragged events (default 90)
 //                                 MS apart (default 16) to the second pair, button-up. The pointer-drag flicker report is
@@ -112,6 +118,48 @@ static void drag(int argc, char **argv) {
   printOnce();
 }
 
+// A cursor that only moves when something moves it is no instrument at all, so this moves it: CGWarpMouseCursorPosition
+// puts the hardware cursor on the path, a posted MouseMoved at the same point gives WindowServer the hover it would get
+// from a device, and the read-back says whether the warp landed. The path is the desktop's own width at mid height, so it
+// crosses nothing but wallpaper unless the owner left a window there.
+static void sweep(int argc, char **argv) {
+  int seconds = argc > 2 ? atoi(argv[2]) : 12;
+  int hz = argc > 3 ? atoi(argv[3]) : 60;
+  if (seconds < 1) seconds = 1;
+  if (seconds > 120) seconds = 120;
+  if (hz < 5) hz = 5;
+  if (hz > 240) hz = 240;
+  const CGRect desk = CGDisplayBounds(CGMainDisplayID());
+  const double x0 = desk.origin.x + desk.size.width * 0.15, x1 = desk.origin.x + desk.size.width * 0.85;
+  const double y = desk.origin.y + desk.size.height * 0.5;
+  const int steps = seconds * hz, delay = 1000000 / hz, legsteps = hz / 2 + 1;
+  int landed = 0, moves = 0;
+  double lastX = -1e9;
+  printf("sweep %d s at %d/s across %.0f..%.0f at y %.0f\n", seconds, hz, x0, x1, y);
+  for (int i = 0; i < steps; ++i) {
+    const int trip = i / legsteps, k = i % legsteps;
+    const double f = (trip % 2 == 0) ? (double)k / legsteps : (double)(legsteps - k) / legsteps;
+    const CGPoint p = CGPointMake(x0 + (x1 - x0) * f, y);
+    CGWarpMouseCursorPosition(p);
+    CGEventRef d = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, p, kCGMouseButtonLeft);
+    if (d) { CGEventPost(kCGHIDEventTap, d); CFRelease(d); }
+    CGEventRef e = CGEventCreate(NULL);
+    if (e) {
+      const CGPoint now = CGEventGetLocation(e);
+      CFRelease(e);
+      const double dx = now.x - p.x;
+      if (dx < 0) { }
+      if (dx > -3 && dx < 3) ++landed;
+      if (lastX > -1e8 && now.x != lastX) ++moves;
+      lastX = now.x;
+    }
+    usleep(delay);
+  }
+  printf("swept %d steps in %d s: %d read-backs, %d of them at a different x than the last\n", steps, seconds, landed, moves);
+  printf("after the sweep: ");
+  printOnce();
+}
+
 static void windows(void) {
   CFArrayRef list = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
   if (!list) { printf("CGWindowListCopyWindowInfo failed\n"); return; }
@@ -147,6 +195,8 @@ int main(int argc, char **argv) {
     watch(argc > 2 ? atoi(argv[2]) : 20);
   } else if (!strcmp(mode, "release")) {
     release();
+  } else if (!strcmp(mode, "sweep")) {
+    sweep(argc, argv);
   } else if (!strcmp(mode, "drag")) {
     drag(argc, argv);
   } else if (!strcmp(mode, "windows")) {
