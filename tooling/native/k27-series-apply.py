@@ -5,7 +5,7 @@
 tooling/kernel/k27-source.py stages the whole series inside a scratch directory it deletes when a patch
 refuses to apply, so a series that stops halfway leaves nothing to read: the only clue is the last file
 name Git printed. This asks the same applier (k27-source.py's own apply_patch, verified_patch and patch
-order) for one entry at a time and keeps the tree where it stopped, committing each accepted patch, so
+order) for one entry at a time and keeps the tree where it stopped, recording how far it got in a state file, so
 a repaired patch is retried from that point rather than from the pinned base.
 
   tooling/native/k27-series-apply.py --stage DIR [--line k273] [--variant native-wc] [--top 89]
