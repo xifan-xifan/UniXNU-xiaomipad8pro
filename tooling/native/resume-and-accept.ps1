@@ -88,7 +88,7 @@ $addr = Board-Address
 # per-round capture cannot see a spontaneous reboot, so one resident capture covers the whole pass; it hands the ports to any
 # round that touches logs\usb-console\.busy, so it never fights a leg (tooling/native/capture-com.ps1 -Resident).
 foreach ($old in @(& Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -EA SilentlyContinue | Where-Object { $_.CommandLine -match 'capture-com\.ps1' -and $_.CommandLine -match '-Resident' })) { Stop-Process -Id $old.ProcessId -Force -EA SilentlyContinue }
-$null = Start-Process $PS -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','tooling\native\capture-com.ps1','-Resident') -WindowStyle Hidden
+$null = Start-Process $PS -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','tooling\native\capture-com.ps1','-Resident','-ExcludePorts','COM6,COM7') -WindowStyle Hidden
 Start-Sleep -Seconds 6
 $comPid = @(& Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -EA SilentlyContinue | Where-Object { $_.CommandLine -match 'capture-com\.ps1' -and $_.CommandLine -match '-Resident' } | ForEach-Object { $_.ProcessId })
 L ('resident console capture ' + $(if ($comPid) { 'PID ' + ($comPid -join ',') } else { 'did not start' }) + ' (segments in logs\usb-console\resident\)')
