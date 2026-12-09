@@ -36,8 +36,9 @@ function Answering([int]$WaitSeconds) {
 }
 $SH = 'tooling\native\piano-sshd\piano-sshd.sh'
 $PL = 'tooling\native\piano-sshd\com.unixnu.piano-sshd.plist'
-$wantSh = (Get-FileHash $SH -Algorithm SHA256).Hash.ToLower()
-$wantPl = (Get-FileHash $PL -Algorithm SHA256).Hash.ToLower()
+function HashFile([string]$path) { $b = [System.IO.File]::ReadAllBytes($path); ([System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($b)) -replace '-','').ToLower() }
+$wantSh = HashFile $SH
+$wantPl = HashFile $PL
 L ('refresh sshd on ' + $Board + ':' + $SshPort + ' (script ' + $wantSh.Substring(0, 12) + ', job ' + $wantPl.Substring(0, 12) + ')')
 if (-not (Answering 20)) {
   # Saying this plainly is the point: without it every later leg reads as its own failure, which is how 2026-12-04 lost a pass.

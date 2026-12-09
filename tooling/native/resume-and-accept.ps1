@@ -46,6 +46,7 @@ function Board-Address {
 function State {
   if (((& $FB devices 2>&1) | Out-String) -match [regex]::Escape($Serial)) { return 'fastboot' }
   $addr = Board-Address
+  if ($addr) { $script:LastAddr = $addr }
   if ($addr) {
     $SSH = @('-n', '-p', "$SshPort", '-i', $Key, '-o', 'StrictHostKeyChecking=no', $UKH, '-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR', '-o', 'ConnectTimeout=20')
     if ((((ssh @SSH ('root@' + $addr) $script:UpMarkerAsk 2>&1) | Out-String) -match $script:UpPattern)) { return 'macos' }
@@ -84,6 +85,7 @@ if ($s -eq 'android') { L 'HyperOS is up: asking it for the bootloader, whose de
 if ($s -ne 'macos') { L "the board came up as $s and the chain needs macOS: stopping here rather than grading the wrong thing"; exit 6 }
 $addr = Board-Address
 foreach ($try in 1..4) { if ($addr) { break }; Start-Sleep 5; $addr = Board-Address }  # the ports re-enumerate right after the resident handover; one miss is not a dead pipe
+if (-not $addr -and $script:LastAddr) { $addr = $script:LastAddr; L ('address from the opening probe: ' + $addr) }
 # The console is the only witness for three things this pass is graded on: the four hops inside a slow fullscreen animation,
 # the line a latched audio mute prints (sleep-contract1: owner fail-safe mute) and PianoTouch's own orientation line. A
 # per-round capture cannot see a spontaneous reboot, so one resident capture covers the whole pass; it hands the ports to any
