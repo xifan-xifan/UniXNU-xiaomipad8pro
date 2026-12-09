@@ -47,15 +47,16 @@ def header_parents(roots):
 
 
 def header_reserved(roots, classes):
-    """class -> {slot: the header that declares it unused}, over every header under the roots.
+    """class -> {slot: the header that reserves it}, over every header under the roots.
 
-    A private SPI header declares the same slot twice, once as a real method in the #ifdef __PRIVATE_SPI__
-    branch and once as padding in the #else; these kexts compile the private branch, so a slot that is Used
-    anywhere is inherited as a method. Counting only the Unused lines makes a current header look as stale as
-    an old one, which is the mistake this file exists to catch.
+    A private SPI header declares one slot twice, a real method in the #ifdef __PRIVATE_SPI__ branch and padding
+    in the #else, and these kexts compile the private branch: within a header, a slot Used anywhere is a method.
+    That reading is per file, because two staged copies of a family can disagree and then the include order
+    decides silently: PianoDwc3 passes inc-hid before inc-net-piano, and a 27.2 IONetworkController.h left in
+    inc-hid handed it padding for the four slots the 27.3 base answers with real methods. A slot that any staged
+    copy reserves is checked, so the duplicate has to be refreshed or removed rather than out-ordered.
     """
     found = {name: {} for name in classes}
-    used = {name: set() for name in classes}
     for root in roots:
         if not root.is_dir():
             continue
@@ -67,13 +68,11 @@ def header_reserved(roots, classes):
             if UNUSED not in text:
                 continue
             for name in classes:
-                for match in re.finditer(rf"{USED}\(\s*{name}\s*,\s*(\d+)\s*\)", text):
-                    used[name].add(int(match.group(1)))
+                used = {int(m.group(1)) for m in re.finditer(rf"{USED}\(\s*{name}\s*,\s*(\d+)\s*\)", text)}
                 for match in re.finditer(rf"{UNUSED}\(\s*{name}\s*,\s*(\d+)\s*\)", text):
-                    found[name].setdefault(int(match.group(1)), path)
-    for name in classes:
-        for slot in used[name]:
-            found[name].pop(slot, None)
+                    slot = int(match.group(1))
+                    if slot not in used:
+                        found[name].setdefault(slot, path)
     return found
 
 
