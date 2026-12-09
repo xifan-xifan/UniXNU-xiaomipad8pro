@@ -27,7 +27,9 @@ int main()
     bad=r;bad.flip.memory=nullptr;
     assert(!pianoDpuValidLeaseRequest(bad));
     bad=r;bad.seed=0;
-    assert(!pianoDpuValidLeaseRequest(bad));
+    assert(pianoDpuValidLeaseRequest(bad));   // a GPU-written base has no unlock seed: the fence carries the revision
+    bad=r;bad.seed=0;bad.producer={};
+    assert(!pianoDpuValidLeaseRequest(bad));  // with neither seed nor fence there is nothing to certify
     bad=r;bad.producer={};
     assert(!pianoDpuValidLeaseRequest(bad));
     bad=r;bad.lease=&memory;
