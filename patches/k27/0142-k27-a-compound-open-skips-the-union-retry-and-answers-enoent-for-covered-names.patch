@@ -1,8 +1,8 @@
 diff --git a/bsd/vfs/vfs_lookup.c b/bsd/vfs/vfs_lookup.c
-index 0a361d5..3d09487 100644
+index 0a361d5..f01fc32 100644
 --- a/bsd/vfs/vfs_lookup.c
 +++ b/bsd/vfs/vfs_lookup.c
-@@ -894,10 +894,65 @@ error_out:
+@@ -894,10 +894,66 @@ error_out:
  	return error;
  }
  
@@ -17,6 +17,7 @@ index 0a361d5..3d09487 100644
 + * the ordinary way and is retried in the covered volume. piano-union-trace=1 names who returned the error.
 + */
 +extern mount_t virt_union_top(mount_t mp);
++extern boolean_t PE_parse_boot_argn(const char *arg_string, void *arg_ptr, int arg_len);
 +
 +static int
 +piano_union_tracing(void)
@@ -68,7 +69,7 @@ index 0a361d5..3d09487 100644
  		return vnode_compound_open_available(dp);
  	}
  
-@@ -1757,6 +1812,16 @@ lookup_error:
+@@ -1757,6 +1813,16 @@ lookup_error:
  		    !(ndp->ni_flag & NAMEI_NOUNION)) {
  			tdp = dp;
  			error = lookup_traverse_union(tdp, &dp, ctx);
