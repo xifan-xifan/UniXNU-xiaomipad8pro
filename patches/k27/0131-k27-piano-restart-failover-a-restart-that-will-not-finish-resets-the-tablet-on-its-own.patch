@@ -2,7 +2,7 @@ diff --git a/bsd/kern/kern_shutdown.c b/bsd/kern/kern_shutdown.c
 index 168c72b..bbb5215 100644
 --- a/bsd/kern/kern_shutdown.c
 +++ b/bsd/kern/kern_shutdown.c
-@@ -88,6 +88,23 @@ static void proc_shutdown(int only_non_dext);
+@@ -88,6 +88,23 @@
  static void zprint_panic_info(void);
  extern void halt_log_enter(const char * what, const void * pc, uint64_t time);
  
@@ -26,7 +26,7 @@ index 168c72b..bbb5215 100644
  #if DEVELOPMENT || DEBUG
  extern boolean_t kdp_has_polled_corefile(void);
  #endif /* DEVELOPMENT || DEBUG */
-@@ -195,6 +212,12 @@ piano_reboot_kernel(int howto, char *message, bool thermal)
+@@ -195,6 +212,12 @@
  	int hostboot_option = 0;
  	uint64_t startTime;
  
@@ -39,7 +39,7 @@ index 168c72b..bbb5215 100644
  	if ((howto & (RB_PANIC | RB_QUICK)) == (RB_PANIC | RB_QUICK)) {
  		panic_kernel(howto, message);
  	}
-@@ -269,12 +292,12 @@ piano_reboot_kernel(int howto, char *message, bool thermal)
+@@ -269,12 +292,12 @@
  
  		startTime = mach_absolute_time();
  		proc_shutdown(TRUE);
@@ -54,7 +54,7 @@ index 168c72b..bbb5215 100644
  #endif
  
  #if XNU_TARGET_OS_OSX
-@@ -289,7 +312,7 @@ piano_reboot_kernel(int howto, char *message, bool thermal)
+@@ -289,7 +312,7 @@
  		if (kdebug_enable) {
  			startTime = mach_absolute_time();
  			kdbg_dump_trace_to_file("/var/log/shutdown/shutdown.trace", true);
@@ -63,7 +63,7 @@ index 168c72b..bbb5215 100644
  		}
  
  		IOSystemShutdownNotification(howto, kIOSystemShutdownNotificationStageRootUnmount);
-@@ -319,14 +342,14 @@ piano_reboot_kernel(int howto, char *message, bool thermal)
+@@ -319,14 +342,14 @@
  #if defined(__arm64__) && defined(XNU_VM_GUEST)
  			piano_halt_stage(PH_PASS1_END);
  #endif
@@ -80,7 +80,7 @@ index 168c72b..bbb5215 100644
  
  #if DEVELOPMENT || DEBUG
  		if (!(howto & RB_PANIC) || !kdp_has_polled_corefile())
-@@ -340,7 +363,7 @@ piano_reboot_kernel(int howto, char *message, bool thermal)
+@@ -340,7 +363,7 @@
  #if defined(__arm64__) && defined(XNU_VM_GUEST)
  			piano_halt_stage(PH_PASS2_END);
  #endif
@@ -89,7 +89,7 @@ index 168c72b..bbb5215 100644
  		}
  
  
-@@ -360,7 +383,7 @@ piano_reboot_kernel(int howto, char *message, bool thermal)
+@@ -360,7 +383,7 @@
  		} else {
  			printf("done\n");
  		}
@@ -98,7 +98,7 @@ index 168c72b..bbb5215 100644
  	}
  #if NETWORKING
  	/*
-@@ -370,7 +393,7 @@ piano_reboot_kernel(int howto, char *message, bool thermal)
+@@ -370,7 +393,7 @@
  	 */
  	startTime = mach_absolute_time();
  	if_down_all();
@@ -111,7 +111,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
 index faff38b..d77c369 100644
 --- a/osfmk/arm64/machine_routines.c
 +++ b/osfmk/arm64/machine_routines.c
-@@ -1147,6 +1147,89 @@ piano_reset_tick(thread_call_param_t p0 __unused, thread_call_param_t p1 __unuse
+@@ -1147,6 +1147,89 @@
  	thread_call_enter_delayed(piano_reset_call, deadline);
  }
  
@@ -161,7 +161,7 @@ index faff38b..d77c369 100644
 +	printf("piano-restart-failover: PSCI SYSTEM_RESET, because the restart itself will not finish\n");
 +	piano_reset_reason_record(PRR_REQUESTED, "piano-restart-failover deadline");
 +	delay(200000);
-+	piano_psci_reset();
++	piano_psci_reset(PR_FALLBACK_RESET);
 +	piano_reset_reason_record(PRR_WATCHDOG, "piano-restart-failover PSCI reset returned");
 +	printf("piano-restart-failover: still running after the reset: leaving the stage at %s\n", piano_reboot_last_stage);
 +}
@@ -201,7 +201,7 @@ index faff38b..d77c369 100644
  /*
   * k27 0057: piano-reset-to=bootloader. ABL boots the installed OS after a reset unless the PMIC restart reason says
   * otherwise; that reason is byte 0x48 of the SID 0 SDAM peripheral (PPID 0x071), bits 1-7 (2 = bootloader), bit 0 kept.
-@@ -1502,6 +1585,7 @@ piano_restart_begin(const char *who, int wait)
+@@ -1502,6 +1585,7 @@
  		printf("piano-restart-word: the restart begun at %llu ms (%s) carries %s (%d)\n",
  		    piano_guard_uptime_ns() / NSEC_PER_MSEC, who, err == 0 ? "normal" : "the reason as it is", err);
  	}
@@ -209,7 +209,7 @@ index faff38b..d77c369 100644
  }
  
  int
-@@ -1645,6 +1729,12 @@ piano_pe_halt_restart(unsigned int type)
+@@ -1645,6 +1729,12 @@
  static void
  piano_psci_halt_init(void)
  {
@@ -226,7 +226,7 @@ diff --git a/osfmk/arm64/piano_pm.h b/osfmk/arm64/piano_pm.h
 index 70f935f..72a37aa 100644
 --- a/osfmk/arm64/piano_pm.h
 +++ b/osfmk/arm64/piano_pm.h
-@@ -114,6 +114,12 @@ size_t piano_boot_guard_format(char *buf, size_t len);
+@@ -114,6 +114,12 @@
   * machdep.piano_restart_started=1 (PianoDwc3's console reset) call it; piano_restart_started() answers whether one has.
   */
  void piano_restart_begin(const char *who, int wait);

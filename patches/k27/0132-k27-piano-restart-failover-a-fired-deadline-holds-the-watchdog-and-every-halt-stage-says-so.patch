@@ -2,7 +2,7 @@ diff --git a/bsd/kern/kern_shutdown.c b/bsd/kern/kern_shutdown.c
 index bbb5215..311913e 100644
 --- a/bsd/kern/kern_shutdown.c
 +++ b/bsd/kern/kern_shutdown.c
-@@ -96,6 +96,7 @@ extern void halt_log_enter(const char * what, const void * pc, uint64_t time);
+@@ -96,6 +96,7 @@
   * the failover prints when it takes the reset over.
   */
  extern void piano_reboot_stage(const char *stage);
@@ -10,7 +10,7 @@ index bbb5215..311913e 100644
  extern void piano_restart_failover_arm(const char *who);
  
  static void
-@@ -272,6 +273,7 @@ piano_reboot_kernel(int howto, char *message, bool thermal)
+@@ -272,6 +273,7 @@
  	/*
  	 * Notify the power management root domain that the system will shut down.
  	 */
@@ -18,7 +18,7 @@ index bbb5215..311913e 100644
  	IOSystemShutdownNotification(howto, kIOSystemShutdownNotificationStageProcessExit);
  
  	if ((howto & RB_QUICK) == RB_QUICK) {
-@@ -291,30 +293,36 @@ piano_reboot_kernel(int howto, char *message, bool thermal)
+@@ -291,30 +293,36 @@
  		/* handle live procs (deallocate their root and current directories), suspend initproc */
  
  		startTime = mach_absolute_time();
@@ -55,7 +55,7 @@ index bbb5215..311913e 100644
  		IOSystemShutdownNotification(howto, kIOSystemShutdownNotificationStageRootUnmount);
  
  		if (cl_sparse_push_error) {
-@@ -338,6 +346,7 @@ piano_reboot_kernel(int howto, char *message, bool thermal)
+@@ -338,6 +346,7 @@
  #if defined(__arm64__) && defined(XNU_VM_GUEST)
  			piano_halt_stage(PH_PASS1);
  #endif
@@ -63,7 +63,7 @@ index bbb5215..311913e 100644
  			vfs_unmountall(TRUE);
  #if defined(__arm64__) && defined(XNU_VM_GUEST)
  			piano_halt_stage(PH_PASS1_END);
-@@ -345,9 +354,11 @@ piano_reboot_kernel(int howto, char *message, bool thermal)
+@@ -345,9 +354,11 @@
  			piano_halt_log("vfs_unmountall", 0, mach_absolute_time() - startTime);
  		}
  
@@ -75,7 +75,7 @@ index bbb5215..311913e 100644
  		proc_shutdown(FALSE);
  		piano_halt_log("proc_shutdown", 0, mach_absolute_time() - startTime);
  
-@@ -359,6 +370,7 @@ piano_reboot_kernel(int howto, char *message, bool thermal)
+@@ -359,6 +370,7 @@
  #if defined(__arm64__) && defined(XNU_VM_GUEST)
  			piano_halt_stage(PH_PASS2);
  #endif
@@ -83,7 +83,7 @@ index bbb5215..311913e 100644
  			vfs_unmountall(FALSE);
  #if defined(__arm64__) && defined(XNU_VM_GUEST)
  			piano_halt_stage(PH_PASS2_END);
-@@ -370,6 +382,7 @@ piano_reboot_kernel(int howto, char *message, bool thermal)
+@@ -370,6 +382,7 @@
  
  		/* Wait for the buffer cache to clean remaining dirty buffers */
  		startTime = mach_absolute_time();
@@ -91,7 +91,7 @@ index bbb5215..311913e 100644
  		for (iter = 0; iter < 100; iter++) {
  			nbusy = count_busy_buffers();
  			if (nbusy == 0) {
-@@ -392,6 +405,7 @@ piano_reboot_kernel(int howto, char *message, bool thermal)
+@@ -392,6 +405,7 @@
  	 * drivers depend on to finish DMAs.
  	 */
  	startTime = mach_absolute_time();
@@ -103,7 +103,7 @@ diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
 index d77c369..b571232 100644
 --- a/osfmk/arm64/machine_routines.c
 +++ b/osfmk/arm64/machine_routines.c
-@@ -1035,6 +1035,7 @@ piano_smc(uint64_t fn, uint64_t a1, uint64_t a2)
+@@ -1035,6 +1035,7 @@
   * wake window no longer turns off a watchdog another holder still needs. Anyone may ping it (0056's and the guard's thread calls,
   * 0062's loop while the thread calls are frozen); a ping is a no-op while it is off. Native only (the SMC conduit).
   */
@@ -111,7 +111,7 @@ index d77c369..b571232 100644
  static SIMPLE_LOCK_DECLARE(piano_wdt_lock, 0);
  static uint32_t piano_wdt_holders;
  static uint32_t piano_wdt_on;              /* 1: enabled in Gunyah */
-@@ -1096,6 +1097,9 @@ piano_watchdog_release(uint32_t who)
+@@ -1096,6 +1097,9 @@
  void
  piano_watchdog_ping(void)
  {
@@ -121,7 +121,7 @@ index d77c369..b571232 100644
  	if (os_atomic_load(&piano_wdt_on, relaxed) != 0) {
  		(void)piano_smc(GH_WDT_PING, 0, 0);
  	}
-@@ -1113,6 +1117,21 @@ piano_watchdog_holders(void)
+@@ -1113,6 +1117,20 @@
  	return os_atomic_load(&piano_wdt_holders, relaxed);
  }
  
@@ -135,15 +135,14 @@ index d77c369..b571232 100644
 +piano_watchdog_freeze_pings(bool freeze)
 +{
 +	os_atomic_store(&piano_wdt_pings_frozen, freeze, relaxed);
-+	printf("piano-restart-failover: watchdog pings %s, holders 0x%x
-+", freeze ? "frozen" : "running again",
++	printf("piano-restart-failover: watchdog pings %s, holders 0x%x\n+", freeze ? "frozen" : "running again",
 +	    piano_watchdog_holders());
 +}
 +
  /* PSCI SYSTEM_RESET on the ADT's conduit (a warm reset); returns only if the firmware refused. */
  static void
  piano_psci_reset(unsigned site)
-@@ -1163,6 +1182,7 @@ piano_reset_tick(thread_call_param_t p0 __unused, thread_call_param_t p1 __unuse
+@@ -1163,6 +1182,7 @@
  static uint32_t piano_restart_failover_secs;
  static uint64_t piano_restart_failover_at;                 /* nanoseconds since boot; 0: no restart asked for */
  static uint64_t piano_restart_failover_begun;
@@ -151,7 +150,7 @@ index d77c369..b571232 100644
  static const char *piano_restart_failover_who = "";
  static const char *piano_reboot_last_stage = "none";
  static SIMPLE_LOCK_DECLARE(piano_failover_lock, 0);
-@@ -1177,6 +1197,16 @@ piano_reboot_stage(const char *stage)
+@@ -1177,6 +1197,16 @@
  	}
  }
  
@@ -168,7 +167,7 @@ index d77c369..b571232 100644
  static void
  piano_restart_failover_thread(void *arg, wait_result_t wait)
  {
-@@ -1191,6 +1221,16 @@ piano_restart_failover_thread(void *arg, wait_result_t wait)
+@@ -1191,6 +1221,16 @@
  	    piano_restart_failover_who, piano_restart_failover_begun / NSEC_PER_MSEC,
  	    (now - piano_restart_failover_begun) / NSEC_PER_MSEC, piano_reboot_last_stage);
  	printf("piano-restart-failover: PSCI SYSTEM_RESET, because the restart itself will not finish\n");
@@ -184,8 +183,8 @@ index d77c369..b571232 100644
 +	}
  	piano_reset_reason_record(PRR_REQUESTED, "piano-restart-failover deadline");
  	delay(200000);
- 	piano_psci_reset();
-@@ -1731,6 +1771,10 @@ piano_psci_halt_init(void)
+ 	piano_psci_reset(PR_FALLBACK_RESET);
+@@ -1731,6 +1771,10 @@
  {
  	/* k27 0079: the failover clock is worth arming only where a native PSCI reset is available, which is this function's subject. */
  	(void)PE_parse_boot_argn("piano-restart-failover", &piano_restart_failover_secs, sizeof(piano_restart_failover_secs));
@@ -208,7 +207,7 @@ index ea846e8..ce45967 100644
  
  /* After a hold or a release (HOLDERS now, ENABLED the watchdog's state): 1 enable it (also a retry after a failed enable),
   * -1 disable it (the last holder left), 0 leave it. */
-@@ -209,6 +210,9 @@ piano_guard_format(char *buf, size_t len, const struct piano_guard_view *v)
+@@ -209,6 +210,9 @@
  		if (v->holders & PIANO_WDT_SLEEP) {
  			PIANO_GUARD_PUT(" sleep");
  		}
@@ -222,7 +221,7 @@ diff --git a/osfmk/arm64/piano_pm.h b/osfmk/arm64/piano_pm.h
 index 72a37aa..d05b76c 100644
 --- a/osfmk/arm64/piano_pm.h
 +++ b/osfmk/arm64/piano_pm.h
-@@ -119,6 +119,14 @@ void piano_restart_begin(const char *who, int wait);
+@@ -119,6 +119,14 @@
   * kern_shutdown.c's halt log arrive here as they complete, so the deadline print can say where the restart stopped before
   * piano_psci_reset() takes the tablet over. SECONDS 0 (the default) leaves the restart entirely on its own. */
  void piano_reboot_stage(const char *stage);

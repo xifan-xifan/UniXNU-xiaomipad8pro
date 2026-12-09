@@ -2,7 +2,7 @@ diff --git a/bsd/kern/kern_shutdown.c b/bsd/kern/kern_shutdown.c
 index 9b3e633..18dd284 100644
 --- a/bsd/kern/kern_shutdown.c
 +++ b/bsd/kern/kern_shutdown.c
-@@ -245,6 +245,10 @@ piano_reboot_kernel(int howto, char *message, bool thermal)
+@@ -245,6 +245,10 @@
  		if ((howto & RB_QUICK) == RB_QUICK) {
  			goto force_reboot;
  		}
@@ -13,7 +13,7 @@ index 9b3e633..18dd284 100644
  		return EBUSY;
  	}
  
-@@ -257,20 +261,43 @@ piano_reboot_kernel(int howto, char *message, bool thermal)
+@@ -257,20 +261,41 @@
  	piano_boot_guard_orderly(howto, (howto & RB_PANIC) != 0);
  #endif
  
@@ -47,13 +47,11 @@ index 9b3e633..18dd284 100644
 +
 +		while (vm_swapfile_create_thread_running || vm_swapfile_gc_thread_running) {
 +			if (rounds == 0) {
-+				printf("piano-restart: waiting for swapfile work to end: create %d, gc %d
-+",
++				printf("piano-restart: waiting for swapfile work to end: create %d, gc %d\n+",
 +				    vm_swapfile_create_thread_running, vm_swapfile_gc_thread_running);
 +			}
 +			if (++rounds > 10) {
-+				printf("piano-restart: swapfile work is still here after 10 s (create %d, gc %d): the restart goes on without it
-+",
++				printf("piano-restart: swapfile work is still here after 10 s (create %d, gc %d): the restart goes on without it\n+",
 +				    vm_swapfile_create_thread_running, vm_swapfile_gc_thread_running);
 +				break;
 +			}
