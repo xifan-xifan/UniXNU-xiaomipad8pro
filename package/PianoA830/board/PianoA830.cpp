@@ -1467,6 +1467,60 @@ int sysctlGpuExtInflight(struct sysctl_oid *oidp,void *,int,struct sysctl_req *r
             value>=2?"a second job in the newest shared slot":"one job per external range");
   return 0;
 }
+// The proof the display's producer lease asks for (NativeAdrenoDisplayLease.h): 0 drain, the whole ring empty (the rule that has not
+// had a moment to be true on a live desktop, because the compositor has the next frame in flight: ul194 hits=0 lease=4075); 1 owner,
+// the frame about to be fetched retired plus the two exclusions the VM and the swap already enforce (a page reached by one mapping
+// alone, refused to any new mapping while leased, and the surface the display has not handed back). Live: read per acquisition.
+// machdep.piano_adreno_display_lease (root), piano-adreno-display-lease-owner=1 to start there.
+int sysctlGpuDisplayLease(struct sysctl_oid *oidp,void *,int,struct sysctl_req *req)
+{
+  int value=int(native_adreno_display_lease_owner());
+  const int err=sysctl_handle_int(oidp,&value,0,req);
+  if(err || !req->newptr)return err;
+  if(value!=0 && value!=1)return EINVAL;
+  const uint32_t before=native_adreno_display_lease_owner();
+  native_adreno_display_lease_owner_set(uint32_t(value));
+  if(before!=uint32_t(value))
+    gpuLine("display lease proof %u (machdep.piano_adreno_display_lease; was %u): %s",value,before,
+            value?"the retired frame, one mapping over the pages, and the swap still held":"the whole ring drained");
+  return 0;
+}
+// machdep.piano_adreno_display_lease_terms (root): one read of what stopped the last acquisitions, in the term order of
+// NativeAdrenoDisplayLease.h. The switch says which proof was armed when they were counted, so a round can read proof and terms
+// together and attribute a refusal without a second boot.
+extern "C" uint64_t native_adreno_display_lease_term(unsigned index);
+extern "C" unsigned native_adreno_display_lease_term_count(void);
+extern "C" const char *native_adreno_display_lease_term_name(unsigned index);
+int sysctlGpuDisplayLeaseTerms(struct sysctl_oid *,void *,int,struct sysctl_req *req)
+{
+  if(req->newptr)return EPERM;
+  char report[512];
+  int n=snprintf(report,sizeof report,"proof=%u ",int(native_adreno_display_lease_owner()));
+  if(n<0 || unsigned(n)>=sizeof report)return EINVAL;
+  unsigned used=unsigned(n);
+  const unsigned count=native_adreno_display_lease_term_count();
+  for(unsigned i=1;i<count;++i) {
+    n=snprintf(report+used,sizeof report-used,"%s=%llu",native_adreno_display_lease_term_name(i),
+               static_cast<unsigned long long>(native_adreno_display_lease_term(i)));
+    if(n<=0 || unsigned(n)>=sizeof report-used)break;
+    used+=unsigned(n);
+  }
+  return SYSCTL_OUT(req,report,used+1);
+}
+void registerGpuDisplayLease()
+{
+  static struct sysctl_oid leaseOid, termsOid;
+  leaseOid.oid_parent=&sysctl__machdep_children;leaseOid.oid_number=OID_AUTO;
+  leaseOid.oid_kind=int(CTLTYPE_INT|CTLFLAG_RW|CTLFLAG_LOCKED|CTLFLAG_OID2);
+  leaseOid.oid_name="piano_adreno_display_lease";leaseOid.oid_handler=sysctlGpuDisplayLease;leaseOid.oid_fmt="I";
+  leaseOid.oid_descr="A830 producer lease proof: 0 the ring drained, 1 the frame retired and the backing uniquely mapped";
+  leaseOid.oid_version=SYSCTL_OID_VERSION;sysctl_register_oid(&leaseOid);
+  termsOid.oid_parent=&sysctl__machdep_children;termsOid.oid_number=OID_AUTO;
+  termsOid.oid_kind=int(CTLTYPE_STRING|CTLFLAG_RD|CTLFLAG_LOCKED|CTLFLAG_OID2);
+  termsOid.oid_name="piano_adreno_display_lease_terms";termsOid.oid_handler=sysctlGpuDisplayLeaseTerms;termsOid.oid_fmt="S,GpuLeaseTerms";
+  termsOid.oid_descr="A830 producer lease: the term of every acquisition attempt since boot";
+  termsOid.oid_version=SYSCTL_OID_VERSION;sysctl_register_oid(&termsOid);
+}
 void registerGpuGap()
 {
   static struct sysctl_oid fenceOid,inflightOid;
@@ -3138,6 +3192,8 @@ bool PianoA830::start(IOService *provider)
   registerGpuLegacyBoard();
   __atomic_store_n(&adreno830_fence_event, bootArg("piano-gpu-fence-event", 1) == 1, __ATOMIC_RELEASE);
   registerGpuGap();
+  native_adreno_display_lease_owner_set(bootArg("piano-adreno-display-lease-owner", 0) == 1);
+  registerGpuDisplayLease();
   registerGpuCacheBatch();
   // GPU-PAGED P0b: the pool bypass switch, off unless piano-gpu-pool-bypass=1 (machdep.piano_gpu_pool_bypass switches it at run time)
   __atomic_store_n(&native_adreno_pool_bypass, bootArg("piano-gpu-pool-bypass", 0) == 1 ? 1u : 0u, __ATOMIC_RELEASE);

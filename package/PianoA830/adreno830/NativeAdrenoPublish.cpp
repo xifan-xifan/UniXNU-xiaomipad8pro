@@ -2883,6 +2883,41 @@ extern "C" bool native_adreno_display_fence(pianodisplay::Fence *out)
     return true;
 }
 
+static volatile uint32_t adreno_display_lease_owner=0;
+/* Why an acquisition stopped, one counter per term of NativeAdrenoDisplayLease.h, read as
+ * machdep.piano_adreno_display_lease_terms. hits=0 across two proofs (ul196) cannot say which term refused, and the term is the
+ * only thing that tells a frame that has not retired from a request whose producer epoch never matched the ring's. */
+static volatile uint64_t adreno_display_lease_terms[adrenodisplay::termCount]={};
+static void leaseTermHit(uint32_t term)
+{
+    if(term && term<adrenodisplay::termCount)__atomic_add_fetch(&adreno_display_lease_terms[term],1ull,__ATOMIC_RELAXED);
+}
+extern "C" uint64_t native_adreno_display_lease_term(unsigned index)
+{
+    return index<adrenodisplay::termCount
+        ? __atomic_load_n(&adreno_display_lease_terms[index],__ATOMIC_RELAXED) : 0;
+}
+extern "C" unsigned native_adreno_display_lease_term_count(void)
+{
+    return adrenodisplay::termCount;
+}
+extern "C" const char *native_adreno_display_lease_term_name(unsigned index)
+{
+    return index<adrenodisplay::termCount ? adrenodisplay::kTermNames[index] : "?";
+}
+extern "C" uint32_t native_adreno_display_lease_owner(void)
+{
+    return __atomic_load_n(&adreno_display_lease_owner,__ATOMIC_ACQUIRE);
+}
+void native_adreno_display_lease_owner_set(uint32_t mode)
+{
+    __atomic_store_n(&adreno_display_lease_owner,mode?1u:0u,__ATOMIC_RELEASE);
+}
+static adrenodisplay::Proof leaseProof()
+{
+    return native_adreno_display_lease_owner() ? adrenodisplay::Proof::owner : adrenodisplay::Proof::drain;
+}
+
 class IOSurface;
 uint32_t ioSurfaceUnlockSeed(const IOSurface *) __asm("__ZNK9IOSurface13getUnlockSeedEv");
 IOMemoryDescriptor *ioSurfaceMemory(const IOSurface *) __asm("__ZNK9IOSurface19getMemoryDescriptorEv");
@@ -2913,7 +2948,7 @@ class NativeAdrenoDisplayLease final : public OSObject {
     }
 
 public:
-    bool acquire(const PianoDpuDirectRequest &r)
+    bool acquire(const PianoDpuDirectRequest &r,uint32_t *why=nullptr)
     {
         if(!OSObject::init())return false;
         surface_=static_cast<OSObject *>(r.flip.surface);
@@ -2925,16 +2960,31 @@ public:
         producer_=r.producer;
         const auto length=memory_->getLength();
         using namespace pianodpu::smmu;
-        if(!length || (length&4095) || length>(kSlotPages-kGuardPages)*4096u || !current())return false;
+        if(!length || (length&4095) || length>(kSlotPages-kGuardPages)*4096u || !current()) {
+            if(why)*why=adrenodisplay::termBacking;
+            return false;
+        }
         prepared_=pianoPrepareSurface([&](bool readOnly) {
             return memory_->prepare(readOnly?kIODirectionOut:kIODirectionNone)==kIOReturnSuccess;
         })!=pianoPrepareNone;
-        if(!prepared_ || !current())return false;
+        if(!prepared_ || !current()) {
+            if(why)*why=adrenodisplay::termBacking;
+            return false;
+        }
         NativeAdrenoSubmitGuard ring(g.submit,NativeAdrenoSubmitLockRing);
         pianodisplay::Fence now;
-        if(!native_adreno_display_fence(&now) || !adrenodisplay::canAcquire(now,producer_))return false;
+        if(!native_adreno_display_fence(&now)) {
+            if(why)*why=adrenodisplay::termNoFence;
+            return false;
+        }
+        const uint32_t term=adrenodisplay::acquireTerm(now,producer_,leaseProof());
+        if(term) {
+            if(why)*why=term;
+            return false;
+        }
         vm_=g.vm;
         bo_=vm_->beginDisplayLease(memory_);
+        if(!bo_ && why)*why=adrenodisplay::termVm;
         return bo_!=nullptr;
     }
 
@@ -2954,13 +3004,29 @@ extern "C" bool native_adreno_display_lease(PianoDpuDirectRequest *r)
 {
     if(!r || !pianoDpuValidLeaseRequest(*r))return false;
     pianodisplay::Fence now;
-    if(!native_adreno_display_fence(&now) || !adrenodisplay::canAcquire(now,r->producer))return false;
+    if(!native_adreno_display_fence(&now)) {
+        leaseTermHit(adrenodisplay::termNoFence);
+        return false;
+    }
+    const uint32_t term=adrenodisplay::acquireTerm(now,r->producer,leaseProof());
+    if(term) {
+        leaseTermHit(term);
+        return false;
+    }
     auto *lease=new NativeAdrenoDisplayLease;
     if(!lease)return false;
-    if(!lease->acquire(*r) || !lease->effective(r)) {
+    uint32_t why=adrenodisplay::termBacking;
+    if(!lease->acquire(*r,&why)) {
+        leaseTermHit(why);
         lease->release();
         return false;
     }
+    if(!lease->effective(r)) {
+        leaseTermHit(adrenodisplay::termLate);
+        lease->release();
+        return false;
+    }
+    leaseTermHit(adrenodisplay::termAcquired);
     r->lease=lease;
     return true;
 }

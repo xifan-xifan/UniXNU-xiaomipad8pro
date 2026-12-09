@@ -774,6 +774,11 @@ uint32_t native_adreno_coherent_imports(void);
  * "native-adreno-fence-event-wait" runs it). kIOReturnUnsupported with the switch off or before the fence started. */
 IOReturn native_adreno_fence_event_wait(uint32_t seq,uint64_t timeout_ns,pianodisplay::FenceWake *wake=nullptr);
 IOReturn native_adreno_display_fence_watch(uint32_t seq,uint64_t timeout_ns,pianodisplay::FenceWake *wake=nullptr);
+/* Which proof the display's producer lease asks for (adrenodisplay::Proof, read per acquisition): 0 drain, today's whole-ring
+ * proof; 1 owner, the retired frame plus the VM's unique mapping and the outstanding swap (docs/drivers/dpu-direct-scanout-design.md
+ * "A830 producer lease"). piano-adreno-display-lease-owner=1 at boot, machdep.piano_adreno_display_lease to switch it live. */
+uint32_t native_adreno_display_lease_owner(void);
+void native_adreno_display_lease_owner_set(uint32_t mode);
 /* The promise behind the plugin's seed rule (AdrenoMetal SurfaceMaintenance.h, METAL2VULKAN_SURFACE_CLEAN=seed), a property of the accelerator and
  * the published service, value 1: NativeAdrenoVm::mapLocked cleans and invalidates an import's pages through their physical addresses, once,
  * after the pin and before the GPU can see them, so lines the zero fill or the pages' last owner left dirty are gone before the first GPU

@@ -34,14 +34,54 @@ int main()
     assert(!pianoDpuValidLeaseRequest(bad));
 
     using adrenodisplay::canAcquire;
+    using adrenodisplay::Proof;
     assert(canAcquire(drained,target));
+    assert(canAcquire(drained,target,Proof::drain));
     assert(!canAcquire(target,target));
     const pianodisplay::Fence writer{2,owner,0,6,5};
     assert(writer.covers(target) && !canAcquire(writer,target));
-    assert(canAcquire({2,owner,0,6,6},target));
+    /* The desktop's own shape: the frame being scanned out retired and the next one is already issued. drain refuses it forever, and
+     * owner accepts it on the strength of the terms the VM and the swap carry (beginDisplayLease and the outstanding swap). */
+    assert(canAcquire(writer,target,Proof::owner));
+    assert(!canAcquire(target,target,Proof::owner));      // this very frame has not retired
+    assert(!canAcquire({2,owner,0,6,4},target,Proof::owner));   // an older completion, whatever the issue counter says
+    assert(!canAcquire({3,owner,0,6,5},target,Proof::owner));   // a reset since the frame
+    assert(!canAcquire({2,owner+(1ull<<32),0,6,5},target,Proof::owner));   // the producer's epoch closed and reopened
+    assert(!canAcquire({2,owner,0,5,6},target,Proof::owner));   // the completion ahead of the issue counter: not fresh
+    /* The pair the desktop hands over: the sample has this frame retired and the next one issued, so a drain can never be
+     * certified, while the frame the DPU is about to fetch is. */
+    const pianodisplay::Fence retired{2,owner,0,5,5};
+    assert(!canAcquire(writer,retired));                // drain: completion 5 against issued 6
+    assert(canAcquire(writer,retired,Proof::owner));    // owner: what is on the panel is finished
+    assert(canAcquire({2,owner,0,6,6},target,Proof::owner));
     assert(!canAcquire({3,owner,0,6,6},target));
     assert(!canAcquire({4,owner,5,6,6},target));
     assert(!canAcquire({2,owner+(1ull<<32),5,6,6},target));
+
+    /* The term is what the board reports (machdep.piano_adreno_display_lease_terms), so it has to agree with the verdict term for
+     * term and attribute the desktop pair to the ring rather than to a term the owner proof shares. */
+    using adrenodisplay::acquireTerm;
+    using adrenodisplay::Term;
+    const pianodisplay::Fence samples[] = {drained, target, writer, retired, {2, owner, 0, 6, 4}, {3, owner, 0, 6, 5},
+                                           {2, owner + (1ull << 32), 0, 6, 5}, {2, owner, 0, 5, 6}, {2, owner, 0, 6, 6},
+                                           {4, owner, 5, 6, 6}, {0, owner, 0, 6, 6}, {2, 0, 0, 6, 6}};
+    for (const auto &sample : samples) {
+        for (const Proof proof : {Proof::drain, Proof::owner}) {
+            const uint32_t term = acquireTerm(sample, target, proof);
+            assert((term == Term::termOk) == canAcquire(sample, target, proof));
+            assert(term < Term::termCount && adrenodisplay::kTermNames[term] && *adrenodisplay::kTermNames[term]);
+        }
+    }
+    assert(acquireTerm(target, target, Proof::owner) == Term::termCompletedBehind);   // the frame on the panel has not retired
+    assert(acquireTerm({2, owner, 0, 6, 4}, target, Proof::owner) == Term::termCompletedBehind);
+    assert(acquireTerm(writer, retired, Proof::drain) == Term::termRingNotDrained);   // the desktop shape, attributed to the ring
+    assert(acquireTerm(writer, retired, Proof::owner) == Term::termOk);
+    assert(acquireTerm({2, owner + (1ull << 32), 0, 6, 5}, target, Proof::owner) == Term::termProducerMismatch);
+    assert(acquireTerm({3, owner, 0, 6, 5}, target, Proof::owner) == Term::termResetMismatch);
+    assert(acquireTerm({0, owner, 0, 5, 5}, target, Proof::owner) == Term::termNowNotFresh);
+    assert(acquireTerm(drained, {}, Proof::owner) == Term::termTargetNotFresh);
+    assert(acquireTerm({2, owner, 0, 5, 6}, target, Proof::owner) == Term::termOrder);
+    for (uint32_t term = 0; term < adrenodisplay::termCount; ++term) assert(*adrenodisplay::kTermNames[term]);
 
     adrenodisplay::BackingLease mark;
     assert(!mark.held() && !mark.effective());
@@ -52,5 +92,5 @@ int main()
     assert(!mark.held() && !mark.effective());
     assert(mark.begin() && mark.effective());
     mark.end();
-    std::puts("PASS: display lease request validation, drained-ring proof, producer epochs and release");
+    std::puts("PASS: display lease request validation, drained-ring proof, producer epochs, refusal terms and release");
 }

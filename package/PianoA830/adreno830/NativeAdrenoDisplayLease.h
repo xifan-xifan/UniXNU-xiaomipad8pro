@@ -6,11 +6,61 @@
 
 namespace adrenodisplay {
 
-/* The swap watermark alone can precede another writer. Certify a drained
- * ring with its issue lock held, then publish the BO exclusion under it. */
-inline bool canAcquire(const pianodisplay::Fence &now,const pianodisplay::Fence &target)
+/* The swap watermark alone can precede another writer, so acquisition asks a
+ * proof of the ring with its issue lock held and then publishes the BO
+ * exclusion under it. Two proofs are offered for the same backing.
+ *
+ * drain: nothing at all is in flight, so no job of any connection can still
+ * write the backing. It is the strongest statement the ring alone can make,
+ * and on a live desktop it is a moment that never comes: WindowServer renders
+ * the next frame the instant this one retires, so completion never equals
+ * issue at the instant the display worker asks (ul194: hits=0, lease=4075).
+ *
+ * owner: the frame that is about to be fetched retired, and the exclusion is
+ * carried by the VM and the swap instead of by the ring. All three of its
+ * terms are checked outside this header: vm_->beginDisplayLease() takes the
+ * backing only while one mapping alone reaches every one of its pages
+ * (an alias, or a degraded physical index, is a refusal), the VM refuses a
+ * new mapping of those pages for as long as the lease is held
+ * (NativeAdrenoVm::displayBackingBusy at both map paths), and the display
+ * keeps the swap outstanding until the latch, which is the point at which
+ * IOMFB hands the surface back to its owner. So the one writer that could
+ * still touch the backing is the client that does not own it right now, and
+ * a second connection cannot reach it at all. The DPU's own underrun bits and
+ * the display context's SMMU faults are the backstop, and the display worker
+ * returns to shadow on either. */
+enum class Proof : uint32_t { drain, owner };
+
+/* One acquisition asks three things of the same pair of fences, and a refusal has to say which. ul196 measured both proofs at
+ * hits=0 on a live desktop with the refusals landing in the lease term, which cannot tell a frame that has not retired from a
+ * request whose producer epoch never matched the ring's, so the failing term is what the next round is graded on. */
+enum Term : uint32_t {
+    termOk=0, termNoFence, termNowNotFresh, termTargetNotFresh, termResetMismatch, termProducerMismatch,
+    termIssuedBehind, termCompletedBehind, termOrder, termRingNotDrained, termVm, termBacking, termLate, termAcquired, termCount
+};
+
+constexpr const char *const kTermNames[termCount] = {"ok","no-fence","now-not-fresh","target-not-fresh","reset","producer",
+    "issued-behind","completed-behind","order","ring-not-drained","vm","backing","late","acquired"};
+
+/* The first reason the acquisition cannot proceed, 0 for canAcquire. The order is covers()'s, term for term, and the drain
+ * proof's extra term comes last so a sample that drain refuses is attributed to the ring rather than to a term owner shares. */
+inline uint32_t acquireTerm(const pianodisplay::Fence &now,const pianodisplay::Fence &target,Proof proof=Proof::drain)
 {
-    return now.completed==now.issued && now.covers(target);
+    using Fence=pianodisplay::Fence;
+    if(!now.fresh())return termNowNotFresh;
+    if(!target.fresh())return termTargetNotFresh;
+    if(now.reset!=target.reset)return termResetMismatch;
+    if(now.producer!=target.producer)return termProducerMismatch;
+    if(!(now.issued==target.issued || Fence::later(now.issued,target.issued)))return termIssuedBehind;
+    if(!(now.completed==target.issued || Fence::later(now.completed,target.issued)))return termCompletedBehind;
+    if(!(now.completed==now.issued || Fence::later(now.issued,now.completed)))return termOrder;
+    if(proof==Proof::drain && now.completed!=now.issued)return termRingNotDrained;
+    return termOk;
+}
+
+inline bool canAcquire(const pianodisplay::Fence &now,const pianodisplay::Fence &target,Proof proof=Proof::drain)
+{
+    return acquireTerm(now,target,proof)==termOk;
 }
 
 class BackingLease {

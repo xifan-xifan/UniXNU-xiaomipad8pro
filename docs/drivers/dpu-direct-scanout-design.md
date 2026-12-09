@@ -24,8 +24,21 @@ confirmed hits and fallback decisions with refusal counts.
 PianoA830 answers the kernel-only `native-adreno-display-lease` request for the current IOSurface descriptor and unlock seed.
 It prepares the descriptor, matches its physical pages to one writable imported BO, and refuses ambiguous aliases. With the
 ring issue lock held, it requires a current producer and reset epoch, completion covering the swap, and completion of the
-latest issued fence. The VM marks the BO leased before submissions can issue again. This is a whole-ring proof. The
-per-allocation write targets in upstream Adreno740's `surfaceFenceProgress` are a separate refinement.
+latest issued fence. The VM marks the BO leased before submissions can issue again. Acquisition asks one of two proofs
+(`machdep.piano_adreno_display_lease`, `piano-adreno-display-lease-owner=1` to start there):
+
+| proof | asks | measured |
+|---|---|---|
+| `drain` (default) | nothing at all is in flight, so no job of any connection can still write the backing. | the compositor has the next frame issued before this one retires, so on a live desktop the moment never comes: `ul194-directcomp` reads `hits=0 fallbacks=4324 lease=4075`. |
+| `owner` | the frame about to be fetched retired (`covers`), which is what the DPU latches. The exclusion comes from the other terms instead: one mapping alone reaches every page of the backing (`beginDisplayLease`, and a degraded physical index is a refusal), a new mapping of those pages is refused while the lease is held (`NativeAdrenoVm::displayBackingBusy`), and the display keeps the swap outstanding until the latch, so the client that could write it does not own it. | one boot, both proofs: `ul196-directcomp` reads `hits=0` under each (drain +854 lease refusals, owner +1045 lease and +188 cursor refusals, 164 panel-plane moves) - the owner proof lets requests reach the cursor term and still takes no base. See [results-2026-12-09-lease-proof-ab](results-2026-12-09-lease-proof-ab.md). |
+
+`machdep.piano_adreno_display_lease_terms` (read-only) names the term each attempt stopped at, since a single `lease=` refusal count
+cannot tell a frame that has not retired from a request whose producer epoch never matched the ring's.
+
+Both rest on the same runtime backstop: the DPU's underrun bits and the display context's SMMU faults return the
+worker to shadow, and the retained lease is rechecked after wiring and after the latch. The per-allocation write
+targets in upstream Adreno740's `surfaceFenceProgress` remain the refinement that would let a writer be named rather
+than excluded.
 
 The base submit ABI lists indirect buffers. Manifest accesses are advisory. Work from a connection whose GPU window can
 reach the BO retries until retirement, as does any unscoped submit. New aliases, unmapping and cache-mode changes are
