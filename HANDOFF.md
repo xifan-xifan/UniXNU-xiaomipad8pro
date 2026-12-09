@@ -1,3 +1,14 @@
+## 2026-12-10 00:3x the clean train reaches 0130, and one held flip stops closing the direct route
+
+- `K27_SERIES_CAP` (not `K27_TREE_TOP`) is what stops the tail; with `K27_TREE_TOP=130 K27_SERIES_CAP=130` the train applies
+  53..130 cleanly, then needs `patches/armcpu` (`_armcpu_timer_deadline`) to link. kbuild-0153 `exit=0`, kernel
+  `1ceae75ff82ca0739f345ffccaba857a...`; ten kexts link against it, `_piano_halt_stage` gone.
+- `closeDirect()` + `directReopen()` (`piano-dpu-direct-reopen-ms=5000`, `piano-dpu-direct-reopens=3`) with a host test for
+  the reopen and for the budget: `build-native-piano-dpu.sh` green against kbuild-0153's recipes. Built, to be run.
+- Next blocker for the KC: `PianoNullEthernet`'s `_RESERVEDIONetworkController5` against the 27.3 base. Measure before changing.
+- The tablet went dark (cover closed) mid-session: `piano-display-power = No`, `gop-shot: no readable scanout`, the sweep moved
+  nothing, then the Wi-Fi dropped. A dark panel mutes touch and nothing woke it from software.
+
 ## 2026-12-09 22:5x a clean train produced kernels, and the kext headers were the user variant
 
 - `a7c60aab` makes the relink plan from the kernel it just linked, and the clean k273 train (top 89, cap 89, WC) finished `exit=0` twice:

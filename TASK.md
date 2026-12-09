@@ -9,17 +9,18 @@ self-heal; desktop and full-screen video without churn; input (both touch axes a
 pointer cadence and axis direction); network; audio; Data persistence.
 
 ## Now
-1. A clean train now yields a kernel: kbuild-0148 (armcpu applied) `bf127d4dd508efd0b20f...` and kbuild-0149 (`K27_ARMCPU_SERIES=0`,
-   the recipe the installed kernel declares) `71424d21b80f46baf709...`, both `exit=0` with two layout passes recorded. Nothing booted.
-2. Kext inputs: `tooling/ci/stage-kext-headers.sh` stages the kernel-variant `inc-hid` (the SDK's IOKit.framework copy is the user
-   header and cannot compile a kext); PianoKeyboard builds green against it plus kbuild-0148's recipes. Do not flash a set that mixes
-   these objects with the installed ones until the IOHIDDevice view is compared - see
-   docs/results-2026-12-09-the-kext-header-set-has-to-be-the-kernels-own-copy.md.
-3. Blocked on hardware, not on code: no USB device on either host (no COM, no fastboot) and the tablet is off the network, so nothing
-   can be flashed and no sysctl can be read. Next flash target is kbuild-0149's KC through tooling/native/ul205-stage-esp.sh.
-4. Pointer/trackpad lag is a presentation-path problem, not a cover problem: `native_gop_gpu_presenter` reads `offered=0 gpu_frames=0
-   no_client=14`, direct scanout stops at `Reason::lease`, so every frame is copied by CPU into the GOP framebuffer. See
-   docs/results-2026-12-09-one-boot-argument-removed-9252-format-refusals-...-md.
-5. Queued: full-screen toggle animation jank and the audio dropout after a few toggles; white controls and desktop widgets transparent
-   (`package/PianoDpu/DpuFlip.h:1696` `bad 8` producer=0); `daily-checks.ps1` leg 4d MT misread (`reports=0` on the MT route is normal);
-   disk3s1/UFS deaths.
+1. A clean train reaches 0130: `K27_TREE_TOP=130 K27_SERIES_CAP=130` with `patches/armcpu` on (a train above 0089 cannot link
+   without it) produced `~/Codex/kbuild-0153/k273-native-wc-0130-cap0130` kernel `1ceae75ff82ca0739f345ffccaba857a...`, `exit=0`.
+   Ten native kexts link against it with 0 problem slots. See
+   docs/results-2026-12-10-the-clean-train-to-0130-needs-the-armcpu-series-and-one-held-flip-no-longer-closes-the-direct-route.md.
+2. The KC stops at `PianoNullEthernet: unresolved symbol __ZN19IONetworkController29_RESERVEDIONetworkController5Ev`: the vtable
+   padding the objects were compiled with does not match what the 27.3 base's IONetworkingFamily exports. Measure the padding
+   (`APPLE_KEXT_VTABLE_PADDING` in the recipe) and the base's exports before changing either - padding also moves vtable slots.
+3. A held direct flip used to close the route for the rest of the boot (`dpu-off` past 7,500 on ul202, every later frame copied
+   by CPU, the pointer among them). `closeDirect()`/`directReopen()` make the closure expire; host tests green, not run yet.
+4. The tablet: reachable only through the Mac (`ssh -i retained/backups/usb-dev-key/dev2 -p 2222 -J mac-lan root@192.168.31.98`;
+   a direct connection from Windows times out), and it went dark mid-session with `piano-display-power = No` after the cover
+   read closed. Touch is muted while dark and does not wake the panel, `caffeinate -u` did not light it, and the Wi-Fi then
+   dropped, so nothing could be measured after that. The pointer cadence and both touch axes still have to be graded on glass.
+5. Queued: full-screen toggle animation jank and the audio dropout after a few toggles; white controls and desktop widgets
+   transparent (`bad 8` producer=0 at the direct hold); `daily-checks.ps1` leg 4d MT misread; disk3s1/UFS deaths.
