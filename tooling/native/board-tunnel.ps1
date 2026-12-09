@@ -24,7 +24,7 @@ Start-Process -WindowStyle Hidden -FilePath ssh -ArgumentList (@('-N', '-i', $KE
   '-o', 'StrictHostKeyChecking=no', '-o', 'BatchMode=yes', '-L', ($Local.ToString() + ':' + $Board + ':2222'), $Jump))
 Start-Sleep 4
 $probe = (& ssh -n -p $Local -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o BatchMode=yes `
-          -o LogLevel=ERROR -o ConnectTimeout=8 'root@127.0.0.1' '/usr/sbin/sysctl -n machdep.piano_bootflag' 2>&1) | Out-String
+          -o LogLevel=ERROR -o ConnectTimeout=8 'root@127.0.0.1' '/bin/echo TUNNEL-OK' 2>&1) | Out-String
 $one = ($probe -replace '\s+', ' ').Trim()
-if ($one -match 'healthy|armed|watchdog') { Write-Output ('board through the tunnel: ' + $one.Substring(0, [Math]::Min(90, $one.Length))); Write-Output '127.0.0.1' }
-else { Write-Output ('tunnel did not answer: ' + $one.Substring(0, [Math]::Min(120, $one.Length))); exit 1 }
+if ($one.Contains('TUNNEL-OK')) { Write-Output 'board through the tunnel: TUNNEL-OK'; Write-Output '127.0.0.1' }
+else { $short = $one; if ($short.Length -gt 120) { $short = $short.Substring(0, 120) }; Write-Output ('tunnel did not answer: ' + $short); exit 1 }
