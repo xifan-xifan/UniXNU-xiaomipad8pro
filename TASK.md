@@ -19,11 +19,17 @@ pointer cadence and axis direction); network; audio; Data persistence.
    (hidden, 75 min) runs `fastboot reboot` the moment ABL fastboot appears and logs the return to macOS. Two ways out, both
    needing one thing from a person: elevation to put 192.168.88.1/24 on the UsbNcm adapter (ifIndex 23, which currently
    carries 10.80.216.85/30), or 15-20 s power + volume-down into ABL fastboot.
-3. Auto-login is half proved and needs one boot to settle. `/private/etc/kcpassword` is byte-identical to
-   `private/piano-auth-backup-20261201/kcpassword-123456.bin` (sha-256 `bd8608de…9bfa`) and `dscl . -authonly piano 123456`
-   returns 0, so the secret was never the problem; `/Library/Preferences/com.apple.loginwindow` simply had no `autoLoginUser`
-   at all. Written: `autoLoginUser=piano`, `autoLoginUserScreenLocked=false`, `askForPassword=0`. `pkill -x loginwindow` did not
-   log anybody in (console stayed root), so only a boot answers it, and that is the boot that parked. Grade it with `who`.
+3. Auto-login on this build ignores the classic pair, proved on a real boot this time. With `autoLoginUser=piano`,
+   `autoLoginUserScreenLocked=false`, `askForPassword=0` in `/Library/Preferences/com.apple.loginwindow`, and
+   `/private/etc/kcpassword` byte-identical to `private/piano-auth-backup-20261201/kcpassword-123456.bin`
+   (`bd8608de...9bfa`) with `dscl . -authonly piano 123456` returning 0, the boot still leaves `who` empty,
+   `/dev/console` owned by root, no uid-501 processes, and loginwindow (pid 164) reporting
+   `kCGSessionLoginDoneKey = 0` with `kCGSessionLongUserNameKey = "Unknown User"`. So the older `auto-login works on
+   this install` notes (2026-12-02, 12-08) were not this mechanism. The author's own unattended path is HID typing
+   (`tooling/native/desk-login.sh`, called from `pad_install.py` with `--login-secret` and `--input-device`), which
+   needs that run's USB HID input device attached; `private/piano-account-password.txt` still holds 123456 and the
+   `--secret` file has to be regenerated for it. A second candidate is the `_autorelogin` local record, which this
+   install does not have (`ls /var/db/dslocal/nodes/Default/users` has no `_autorelogin.plist`).
 4. Pointer lag: which channel moves the pointer is still unproven. This boot the cover sent only vendor frames
    (`alive at 1020 s: keys 0, touch 0, mouse 0`, `irq high in 38331 of 38340 polls`, hall closed) and the touch screen served
    120 reads/s of type-3 frames with `reports=0 downs=0` (nobody touched the glass since that boot). New instrument
