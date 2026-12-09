@@ -1,3 +1,28 @@
+## 2026-12-10 04:0x the board has had no userland binaries that share a name with another, and it now has them back
+
+- `grep`, `ioreg`, `pgrep`, `rm`, `ln`, `chown`, `mount`, `uptime`, `base64`, `unzip`, `python3` were unrunnable and the reason is exact:
+  on the installed root every file with `nlink > 1` opens as ENOENT (407 of them in `bin sbin usr/bin usr/sbin usr/libexec`, and
+  `readable_multi=0` in each of the five), while single-linked neighbours open fine. Evidence and ruled-out causes:
+  `docs/results-2026-12-10-every-multi-linked-file-on-the-root-volume-answers-enoent.md`; the scan is
+  `tooling/native/link-read-scan.sh` and now runs in seconds because it uses a redirect per name instead of a fork.
+- Not the image (the same volume opened from the Mac reads those objects, same file ids), not apfs.kext (the board runs the 27.3
+  build 3288.60.7), not snapshots (the volume has none), not a plain union (cryptex over OS volume on a 27.2.1 host reads the
+  lower layer's `grep`), not link creation (`cp -l` on Data gives a readable pair): it is the k27 kernel's read-only union at `/`
+  that cannot reach a data record shared by several names.
+- Workaround installed and self-tested: `tooling/native/piano-bin-install.sh` laid the 407 real files at
+  `/private/var/piano-bin/<dir>/<name>` on Data (`ioreg -l | grep -c IOKit` = 14, `pgrep -x WindowServer` = 157, `uptime` works).
+  Board-side probes must prepend `/private/var/piano-bin/{bin,sbin,usr/bin,usr/sbin,usr/libexec}` to PATH;
+  `mac-lan:~/Codex/pb.sh` does it, and it should be added to the round scripts that build their own ssh command.
+- This is why the earlier daily-check legs came back quietly empty: the probes were reading nothing, not a healthy board. Any
+  `reports=0`, `passes=0` or empty `ioreg` note decided before 2026-12-10 needs re-grading.
+- Still open on the root side: services that exec those absolute paths, and the 41,351 shared names outside these directories
+  (1,748 MiB) - the best current explanation for the blank vibrancy surfaces and the empty desktop widgets. Fix options: carry the
+  names in the SystemOS layer via `tooling/k273/make-systemos-variant.sh` (keeps the pinned volume UUID) or fix the union lookup.
+- The board has been at the login window since the 00:36 boot (`/dev/console` root, 0 users, no Dock/Finder, load average ~2.1 with
+  no session) and `machdep.piano_keyboard_pointer` is `reports=0` all boot, so the owner's pointer complaint belongs to the earlier
+  boot and is still unmeasured: a 20 s cover drag grades it. Mechanism to confirm: `PianoKeyboard.cpp:1946` gates reads by
+  `readEveryMs` once any edge was ever seen (5 s idle, 10 s slow), so a report with no fresh edge waits that long.
+
 ## 2026-12-10 03:2x ul206-net188 rebooted five times unattended; the desktop still needs a typed password
 
 - Flash -> boot -> self-heal held five times: every orderly `shutdown -r +1` came back `boot_guard: healthy; restart reason

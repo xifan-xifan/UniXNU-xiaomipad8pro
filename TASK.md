@@ -9,27 +9,25 @@ self-heal; desktop and full-screen video without churn; input (both touch axes a
 pointer cadence and axis direction); network; audio; Data persistence.
 
 ## Now
-1. `ul206-net188` is installed and boots healthy: the clean 0130 kernel `1ceae75f`, KC `926f5238`, header set
-   `53c18612` (IONetworkingFamily tag 188 in `inc-net-piano` and in `inc-hid`, whose stale 27.2 copy is what left
-   `PianoUsbNet.o` referencing thunks the base does not have). All 11 inherited classes match `kc273-mac17j.bin` and
-   the kext suite is green (29 object trees rebuilt; `dpu_vblank_client_host` failed once on `firedAfterDrain == 1` and
-   passed 5/5 on the binary). Artifact row: `artifacts/ARTIFACTS.md`.
-2. Graded on this image without a hand: five orderly `shutdown -r +1` restarts, each one reaching
-   `machdep.piano_boot_guard: healthy; restart reason normal` decided at 180 s, and a Data write read back after the
-   first of them (`/Users/Shared/ul206-persist-2cd8e74e.txt`). Not graded: pointer cadence, both touch axes, full-screen
-   switching, the blank vibrancy widgets, audio.
-3. `closeDirect()`/`directReopen()` are on the board (`direct_scanout hits=1 fallbacks=20 dpu-off=9`, no reopen counter is
-   published), so the pointer fix is measured on glass, not in the log: `tooling/native/board-tunnel.ps1` then
-   `tooling/native/pointer-lag-probe.ps1 -Board 127.0.0.1`, finger on the cover touchpad, plus the up/down axis check.
-4. The tablet sits at the login window with nobody logged in (`/dev/console` owned by root, no Dock/Finder, SecurityAgent
-   up). `dscl . -authonly piano 123456` returns 0, so 123456 is the password; `dscl . -passwd` fails with
-   eDSOperationFailed (-14483), so it cannot be changed from ssh. Autologin does not take: `com.apple.loginwindow
-   autoLoginUser`, `com.apple.autologin AutoLoginUserName`, and an `AutoLogin` System-keychain item with and without `-A`
-   each booted back to the login window; the keychain item has been deleted again. A login has to be typed by a person.
-5. Windows reaches nothing on 192.168.31.98 since aTrust's virtual NIC appeared (TCP times out even with `ssh -b` bound to
-   the WLAN address), while mac-lan answers at once: `tooling/native/board-tunnel.ps1` forwards 2222 through mac-lan and
-   prints `127.0.0.1` for `-Board`. On the board `grep`, `uptime` and `sysadminctl` fail to exec (rc=127) while `ps`, `sed`,
-   `awk`, `cut`, `sysctl`, `defaults`, `security`, `dscl` work, so remote probes avoid `grep`.
-6. Then: Android->macOS->Android rounds on ul206, full-screen switching with its audio continuity, the blank widgets, and
-   the rest of the v2 daily list.
-
+1. `ul206-net188` is installed and boots healthy: clean 0130 kernel `1ceae75f`, KC `926f5238`, header set `53c18612` (IONetworkingFamily
+   tag 188). Five orderly `shutdown -r +1` restarts each reached `machdep.piano_boot_guard: healthy; restart reason normal` decided at 180 s,
+   and a Data write read back after the first (`/Users/Shared/ul206-persist-2cd8e74e.txt`). Artifact row: `artifacts/ARTIFACTS.md`.
+2. Root-volume defect, measured and documented: every file on `/` with more than one link opens as ENOENT, so 407 userland binaries
+   (`grep ioreg pgrep rm ln chown mount uptime base64 unzip python3`) cannot exec, and the 41,351 shared names on the OS volume carry the
+   same failure outward - the current best explanation for the blank vibrancy surfaces and the empty desktop widgets.
+   `docs/results-2026-12-10-every-multi-linked-file-on-the-root-volume-answers-enoent.md`, scan:
+   `tooling/native/link-read-scan.sh`. Workaround in place and self-tested: `tooling/native/piano-bin-install.sh` laid the 407 real files at
+   `/private/var/piano-bin/<dir>/<name>` on Data; board-side probes must prepend those five directories to PATH (`mac-lan:~/Codex/pb.sh` does).
+   Not fixed: services that exec an absolute path, and the SystemOS-layer fix (clone the window with
+   `tooling/k273/make-systemos-variant.sh`, which keeps the pinned volume UUID) or the union lookup itself.
+3. Since the 00:36 boot nobody has logged in (`/dev/console` root, 0 users, no Dock/Finder, load average ~2.1 with no session), so pointer
+   cadence, both touch axes, full-screen switching and the widgets are still ungraded: `machdep.piano_keyboard_pointer` has been `reports=0`
+   all boot, and a 20 s drag on the cover touchpad is what grades it. `dscl . -authonly piano 123456` returns 0, `dscl . -passwd` fails
+   -14483 and autologin does not take, so a person types the password.
+4. Pointer mechanism to confirm against that drag: with gpio97 stuck high no edge arrives, so reads fall back to
+   `PianoKeyboard.cpp:1946` `fEdgeSeen ? fPoll.readEveryMs(mode) : 100`, i.e. 5 s in `idle` and 10 s in `slow` between reads - the first
+   report of a drag waits that long even though the loop wakes every 500 ms. Fix shape: shorten the interval whenever no edge has arrived
+   for a whole interval, so an untrusted interrupt cannot gate input.
+5. Windows still cannot reach the board directly (aTrust virtual NIC); use `tooling/native/board-tunnel.ps1`, or ssh through `mac-lan`.
+6. Then: Android->macOS->Android twice on ul206, full-screen switching with its audio continuity, the blank widgets (multi-linked resources
+   first), 3 cold boots, hard-reset self-heal, and the rest of the v2 daily list.
