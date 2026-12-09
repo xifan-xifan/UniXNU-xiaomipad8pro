@@ -26,6 +26,15 @@ function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add
 function Board([string]$c) { ((& ssh @SSH ('root@' + $Board) $c 2>&1) | ForEach-Object { "$_" }) -join ' ' }
 function Answers { return ((Board 'echo NR_UP') -match 'NR_UP') }
 function Parked { return (((& $FB devices 2>&1) | Out-String) -match [regex]::Escape($Serial)) }
+# The link-local address the round was handed is stale after a restart, and a round that cannot follow it reads a board
+# that is back in macOS as "silent after 540s" (ul195accnr try 1 at 08:03:58: the board was up again at 169.254.x while
+# this loop kept dialing the address of the boot that had just died).
+function FindBoard {
+  $seen = ((& D:\python3\python.exe 'tooling/native/find-tablet.py' 2>$null) | Out-String).Trim()
+  if ($seen) { return (($seen -split "`r`n")[0]).Trim() }
+  return ''
+}
+$script:follows = 0
 # A restart is only real once the board stops answering. Wait-Back answers 'macos' the moment ssh replies, and the moment
 # after `shutdown -r now` the old boot is still alive, so a round that measured with it alone read a live board as
 # 'back in 0s' and then failed it with 'the boot time did not move' (ul140nr 19:18:56 today, and the same shape in
@@ -46,6 +55,10 @@ function Wait-Back {
   while ((Get-Date) -lt $end) {
     if (Answers) { return @('macos', [int]((Get-Date) - $t0).TotalSeconds) }
     if (Parked) { return @('parked', [int]((Get-Date) - $t0).TotalSeconds) }
+    if ($script:follows -lt 2) {
+      $fresh = FindBoard
+      if ($fresh -and $fresh -ne $Board) { L ('  board: following it to ' + $fresh + ' (the address moved across the restart)'); $script:Board = $fresh; $script:follows++ }
+    }
     Start-Sleep -Seconds 10
   }
   return @('silent', $SettleLimit)
