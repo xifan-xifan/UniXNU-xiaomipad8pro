@@ -15,37 +15,39 @@ with the reason at bootloader, plugging the cable back in hands the board to ABL
   at 0, and piano-reset-to writes before any restart has begun.
 - piano_restart_begin() takes the reason after its wait, so a restart of the running system ends in the installed system. The host
   test now grades that restart 0 (normal) instead of the reason it inherited.
+
 diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
-index 6211af2..8cfdb33 100644
+index 05f2fda..faff38b 100644
 --- a/osfmk/arm64/machine_routines.c
 +++ b/osfmk/arm64/machine_routines.c
-@@ -1122,6 +1122,9 @@ piano_spmi_wait(volatile uint32_t *status)
- 	return false;
+@@ -1367,6 +1367,10 @@ done:
  }
+ STARTUP(EARLY_BOOT, STARTUP_RANK_MIDDLE, piano_last_halt_init);
  
-+/* k27 0078: the restart word (piano_halt_policy.h), declared above the reason writer so a write after a restart began can claim it. */
++/* k27 0130: the restart word (piano_halt_policy.h) is declared above the reason writer, so a reason written once a restart
++ * has begun can claim it there; k27 0069 kept it below, beside the guard that reads it. */
 +static uint32_t piano_restart_word;
 +
  static int
  piano_set_restart_reason(uint8_t reason, const char *who)
  {
-@@ -1165,7 +1168,14 @@ piano_set_restart_reason(uint8_t reason, const char *who)
- 	(void)piano_spmi_wait(&obsv[2]);
- 	uint8_t now = (uint8_t)obsv[6];
- 	printf("%s: SDAM restart reason 0x%02x -> 0x%02x (APID %u)\n", who, old, now, apid);
--	return (now >> 1) == reason ? 0 : -7;                    /* k27 0063: the read-back must say it */
-+	if ((now >> 1) != reason) {
-+		return -7;                                   /* k27 0063: the read-back must say it */
+@@ -1382,7 +1386,14 @@ piano_set_restart_reason(uint8_t reason, const char *who)
+ 	bool ok = read_ok && halt_write(SDAM_REASON, next);
+ 	halt_bus_give(irq);
+ 	if (ok) printf("%s: SDAM restart reason 0x%02x -> 0x%02x (APID %u)\n", who, old, next, halt_apid);
+-	return ok ? 0 : -7;
++	if (!ok) {
++		return -7;                                   /* k27 0063: the write must have taken */
 +	}
 +	if (piano_restart_is_started(&piano_restart_word)) {
-+		/* k27 0078: a reason written while a restart is under way was written for that restart: it keeps it */
++		/* k27 0130: a reason written while a restart is under way was written for that restart: it keeps it */
 +		piano_restart_claim(&piano_restart_word);
 +	}
 +	return 0;
  }
  
- static void
-@@ -1244,7 +1254,6 @@ piano_guard_uptime_ns(void)
+ 
+@@ -1463,7 +1474,6 @@ piano_guard_uptime_ns(void)
   * the panic restart booted the installed system instead of ABL fastboot. The word and its order are piano_halt_policy.h's
   * (host-tested, tooling/k27/test-piano-halt.sh); STARTED is never cleared in a boot.
   */
@@ -53,13 +55,13 @@ index 6211af2..8cfdb33 100644
  static uint64_t piano_restart_ns;
  static const char *piano_restart_who = "";
  
-@@ -1265,6 +1274,14 @@ piano_restart_begin(const char *who, int wait)
+@@ -1484,6 +1494,14 @@ piano_restart_begin(const char *who, int wait)
  	for (int i = 0; wait && i < 2000 && piano_restart_guard_busy(&piano_restart_word); i++) {
  		delay(100);
  	}
-+	/* k27 0078: the restart takes the reason with it unless someone claimed it for this restart. The guard cannot be writing here (its
-+	 * write needs the word at 0), so the wait above is only for a write that was already in flight. A power-off is the same: with the
-+	 * reason at bootloader, plugging the cable back in would hand the board to ABL instead of to the installed system. */
++	/* k27 0130: the restart takes the reason with it unless someone claimed it for this restart. The guard cannot be writing
++	 * here (its write needs the word at 0), so the wait above is only for a write that was already in flight. A power-off is the
++	 * same: with the reason at bootloader, plugging the cable back in would hand the board to ABL, not to the installed system. */
 +	if (piano_restart_take_normal(&piano_restart_word)) {
 +		int err = piano_set_restart_reason(0, who);
 +		printf("piano-restart-word: the restart begun at %llu ms (%s) carries %s (%d)\n",
@@ -68,6 +70,7 @@ index 6211af2..8cfdb33 100644
  }
  
  int
+
 diff --git a/osfmk/arm64/piano_halt_policy.h b/osfmk/arm64/piano_halt_policy.h
 index 6537350..7d4b51c 100644
 --- a/osfmk/arm64/piano_halt_policy.h
