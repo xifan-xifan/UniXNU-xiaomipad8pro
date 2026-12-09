@@ -26,6 +26,41 @@ function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add
 function Board([string]$c) { ((& ssh @SSH ('root@' + $Board) $c 2>&1) | ForEach-Object { "$_" }) -join ' ' }
 function Answers { return ((Board 'echo NR_UP') -match 'NR_UP') }
 function Parked { return (((& $FB devices 2>&1) | Out-String) -match [regex]::Escape($Serial)) }
+
+# A park has two routes and from here they look identical unless the ABL bookkeeping is read at the moment of the park: the
+# boot guard's bootloader reason (docs/boot-guard.md) and ABL's own slot budget (every macOS boot spends one
+# slot-retry-count:a, and at zero ABL marks the slot unbootable and waits for a host). A round that only says 'parked'
+# cannot tell them apart, which is how the ul204 rounds spent five tries on a park nobody could attribute.
+# Bounded on purpose: `fastboot -s <serial> getvar` waits forever when the device is gone, and a park read is worth less than a
+# round that can still finish (measured on 2026-12-09 with the tablet off USB: 12 s in and still `waiting for any device`).
+# Bounded on purpose: `fastboot -s <serial> getvar` waits forever once the device is gone (measured 2026-12-09 off USB: still
+# `waiting for any device` after 12 s), and a park read is worth less than a round that can still finish. The bound runs the
+# call in a job and clears a fastboot.exe the stopped job leaves behind, because Stop-Job does not kill a child process.
+function FastbootBounded([string[]]$fbArgs, [int]$limit) {
+  $root = (Get-Location).Path
+  $t0 = Get-Date
+  $j = Start-Job -ArgumentList $root, $FB, $fbArgs -ScriptBlock {
+    param($root, $fb, $a)
+    Set-Location $root
+    (& $fb @a 2>&1) | Out-String
+  }
+  if (-not (Wait-Job $j -Timeout $limit)) {
+    Stop-Job $j
+    Get-Process fastboot -ErrorAction SilentlyContinue | Where-Object { $_.StartTime -ge $t0.AddSeconds(-2) } | Stop-Process -Force -ErrorAction SilentlyContinue
+    Remove-Job $j -Force
+    return "no answer in $limit s"
+  }
+  $o = (Receive-Job $j | Out-String)
+  Remove-Job $j -Force
+  return $o
+}
+function SlotGet([string]$v) {
+  $o = FastbootBounded @('-s', $Serial, 'getvar', $v) 10
+  $line = (($o -split "`n") | Where-Object { $_ -match ':' } | Select-Object -First 1)
+  if ($line) { return $line.Trim() }
+  return ($o -replace '\s+', ' ').Trim()
+}
+function SlotState { return ((@('slot-retry-count:a', 'slot-unbootable:a', 'slot-successful:a') | ForEach-Object { SlotGet $_ }) -join ' / ') }
 # The link-local address the round was handed is stale after a restart, and a round that cannot follow it reads a board
 # that is back in macOS as "silent after 540s" (ul195accnr try 1 at 08:03:58: the board was up again at 169.254.x while
 # this loop kept dialing the address of the boot that had just died).
@@ -127,9 +162,12 @@ for ($n = 1; $n -le $Tries; $n++) {
   $rescued = 'no'
   if ($state -eq 'parked') {
     $parked++
-    L "  came back PARKED in ABL fastboot after ${secs}s, guard before the restart was [" + $pre.guard + ']'
-    L ('  rescue: ' + (((& $FB -s $Serial --set-active=a 2>&1) | Out-String) -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 1).Trim())
-    & $FB -s $Serial reboot 2>&1 | Out-Null
+    L ('  came back PARKED in ABL fastboot after ' + $secs + 's, guard before the restart was [' + $pre.guard + ']')
+    L ('  abl at the park: ' + (SlotState))
+    L ('  rescue: ' + ((FastbootBounded @('-s', $Serial, '--set-active=a') 60) -split "`n" | Where-Object { $_.Trim() } | Select-Object -First 1).Trim())
+    L ('  rescue reboot: ' + ((FastbootBounded @('-s', $Serial, 'reboot') 60) -replace '\s+', ' ').Trim())
+    L ('  abl after the rescue: ' + (SlotState))
+    ((& $FB -s $Serial getvar all 2>&1) | Out-String) | Set-Content -Path ('logs\' + $Tag + '-abl-state-' + $n + '.txt')
     $again = Wait-Back
     $state = $again[0]; $rescued = 'yes'
     L ("  after the rescue: $state after " + $again[1] + 's')
