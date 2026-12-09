@@ -5,15 +5,20 @@
 # took on 2026-12-04 22:4x, `0 -> 161`, SDAM 0x49 00 -> a1 - so an ordinary restart still lands in HyperOS, and HyperOS can ask
 # for its own bootloader. From there the ESP write is the normal -FromAbl round, and the set that goes in is the one whose
 # kernel claims the restart word, so the next round needs none of this.
-param([string]$Esp = 'ul110-audioguard.img', [string]$Expect = 'd1532bc6838af196d30df33b24912d8b711b4ca03519372614832618fa50a51b', [string]$Tag = 'ul110', [string]$Log = 'logs\ul110-android-door.log')
+param([string]$Esp = 'ul110-audioguard.img', [string]$Expect = 'd1532bc6838af196d30df33b24912d8b711b4ca03519372614832618fa50a51b', [string]$Tag = 'ul110', [string]$Log = 'logs\ul110-android-door.log', [string]$Board = '')
 $ErrorActionPreference = 'Continue'
 Set-Location 'E:\project\UniXNU-xiaomipad8pro'
 $log = $Log
 $F = 'out\pt33\platform-tools\fastboot.exe'; $ADB = 'out\pt33\platform-tools\adb.exe'
 $KEY = 'retained\backups\usb-dev-key\dev2'; $UKH = '-oUserKnownHostsFile=' + (Join-Path $env:TEMP 'piano-known-hosts')
-$BOARD = '192.168.31.98'
+if ($Board) { $BOARD = $Board } else {
+  $found = ((& python tooling\native\find-tablet.py 2>&1) | Out-String) -split "`n" |
+    Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+$' } | Select-Object -First 1
+  $BOARD = ($found -replace '\s+', '')
+}
 function Board([string]$c) { (((ssh -p 2222 -i $KEY -o StrictHostKeyChecking=no $UKH -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=8 ('root@' + $BOARD) $c 2>&1) | Out-String) -replace "`r", '') }
 function L([string]$m) { $line = (Get-Date -Format 'MM-dd HH:mm:ss') + ' | ' + $m; Add-Content -Path $log -Value $line; $line }
+L ('board ssh address: ' + $BOARD)
 L 'phase A: restart with the flag already read as once-android'
 L ('flag reads ' + (Board 'sysctl -n machdep.piano_bootflag').Trim() + ' (161 = ours, once-android)')
 . (Join-Path $PSScriptRoot 'restart-door.ps1')

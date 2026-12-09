@@ -48,6 +48,7 @@ foreach ($mode in @(0, 1, 0)) {
             -Moves $Moves -Steps $Steps -Port $Port 2>&1 | Out-String)
   $z1 = (Board 'sysctl -n machdep.piano_dpu_direct_scanout') -replace '\s+', ' '
   $g1 = (Board 'sysctl -n machdep.piano_gpu_busy') -replace '\s+', ' '
+  $tm = (Board 'sysctl -n machdep.piano_adreno_display_lease_terms') -replace '\s+', ' '
   $ws = (Board 'ps -Ao pcpu,comm | awk ''/WindowServer/{print $1; exit}''') -replace '\s+', ' '
   $pick = { param($re, $txt) $m = [regex]::Match($txt, $re); if ($m.Success) { [int64]$m.Groups[1].Value } else { -1 } }
   $h0 = & $pick 'hits=(\d+)' $z0;      $h1 = & $pick 'hits=(\d+)' $z1
@@ -69,6 +70,7 @@ foreach ($mode in @(0, 1, 0)) {
      $row.mode, $row.hits, $row.fallbacks, $row.lease, $row.cursor, $row.plane_moves, $row.flipped, $row.copied, $row.windowserver)
   L ("  before: " + $z0); L ("  after:  " + $z1)
   L ("  gpu before: " + $g0); L ("  gpu after:  " + $g1)
+  L ('  lease terms: ' + $tm)
   $round -split "`r?`n" | Where-Object { $_ -match 'VERDICT|after:|flip after:|refusals' } | ForEach-Object { L ('  round | ' + $_.Trim()) }
 }
 # The two terms sit in series: the base is compressed (comp=2), so a set without native-gop-direct-compression=2 is refused at the
