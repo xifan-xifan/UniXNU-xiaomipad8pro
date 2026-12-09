@@ -1,0 +1,102 @@
+diff --git a/bsd/vfs/vfs_lookup.c b/bsd/vfs/vfs_lookup.c
+index 0a361d5..3d09487 100644
+--- a/bsd/vfs/vfs_lookup.c
++++ b/bsd/vfs/vfs_lookup.c
+@@ -894,10 +894,65 @@ error_out:
+ 	return error;
+ }
+ 
++
++/*
++ * Bring-up (boot args piano-union-nocompound=1, piano-union-trace=1): an open() of a name the covering volume does not
++ * carry is a compound open (ndp->ni_flag NAMEI_COMPOUNDOPEN), so lookup1 returns before the union retry at lookup_error:
++ * and the covering volume answers ENOENT for a name only the covered one has - which on the owner chain's SystemOS volume
++ * over the OS volume at "/" is every multi-linked file on the root volume (grep, ioreg, pgrep, rm, chown, mount: 41,351
++ * names), while stat of the same name, single-linked files, and names the covering volume carries itself all work. With
++ * piano-union-nocompound=1 a compound open is refused wherever the directory is not the union's own top, so the open goes
++ * the ordinary way and is retried in the covered volume. piano-union-trace=1 names who returned the error.
++ */
++extern mount_t virt_union_top(mount_t mp);
++
++static int
++piano_union_tracing(void)
++{
++	int enabled = 0;
++
++	return PE_parse_boot_argn("piano-union-trace", &enabled, sizeof(enabled)) && enabled;
++}
++
++int
++piano_union_compound_refused(vnode_t dp)
++{
++	int enabled = 0;
++	mount_t mp;
++
++	if (dp == NULLVP || !PE_parse_boot_argn("piano-union-nocompound", &enabled, sizeof(enabled)) || !enabled) {
++		return 0;
++	}
++	mp = vnode_mount(dp);
++	return virt_union_top(mp) != mp;
++}
++
++void
++piano_union_note(const char *stage, vnode_t vp, int error, int extra)
++{
++	char path[512];
++	int length = sizeof(path);
++	mount_t mp;
++
++	if (error == 0 || !piano_union_tracing()) {
++		return;
++	}
++	mp = (vp != NULLVP) ? vnode_mount(vp) : NULL;
++	path[0] = '\0';
++	if (vp == NULLVP || vn_getpath(vp, path, &length) != 0) {
++		strlcpy(path, "<unknown>", sizeof(path));
++	}
++	printf("piano-union: %s error=%d extra=%d mount=%s path=%s\n", stage, error, extra,
++	    (mp != NULL) ? mp->mnt_vfsstat.f_mntfromname : "-", path);
++}
++
+ int
+ namei_compound_available(vnode_t dp, struct nameidata *ndp)
+ {
+ 	if ((ndp->ni_flag & NAMEI_COMPOUNDOPEN) != 0) {
++		if (piano_union_compound_refused(dp)) {
++			return 0;
++		}
+ 		return vnode_compound_open_available(dp);
+ 	}
+ 
+@@ -1757,6 +1812,16 @@ lookup_error:
+ 		    !(ndp->ni_flag & NAMEI_NOUNION)) {
+ 			tdp = dp;
+ 			error = lookup_traverse_union(tdp, &dp, ctx);
++			if (piano_union_tracing()) {
++				char upath[256];
++				int ulen = sizeof(upath);
++
++				upath[0] = '\0';
++				(void)vn_getpath(tdp, upath, &ulen);
++				printf("piano-union: lookup %s in %s error=%d traverse=%d\n",
++				    cnp->cn_nameptr, (upath[0] != '\0') ? upath : "<unknown>",
++				    (error == 0) ? ((dp != NULL) ? 0 : ENOENT) : error, error);
++			}
+ 			if (error == 0 && dp->v_mount == tdp->v_mount) {
+ 				/*
+ 				 * The directory's path in the covered mount led back into this one (the owner chain's SystemOS volume over
+diff --git a/bsd/vfs/vfs_vnops.c b/bsd/vfs/vfs_vnops.c
+index 95cc4c0..26ecbad 100644
+--- a/bsd/vfs/vfs_vnops.c
++++ b/bsd/vfs/vfs_vnops.c
+@@ -716,7 +716,10 @@ continue_create_lookup:
+ 			}
+ 		}
+ 
++		extern void piano_union_note(const char *stage, vnode_t vp, int error, int extra);
++
+ 		error = VNOP_OPEN(vp, fmode, ctx);
++		piano_union_note("vnop_open", vp, error, batched ? 1 : 0);
+ 		if (error) {
+ 			/*
+ 			 * Some file systems fail in vnop_open call with absense of both
