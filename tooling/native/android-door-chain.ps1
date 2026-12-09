@@ -20,7 +20,22 @@ function Board([string]$c) { (((ssh -p 2222 -i $KEY -o StrictHostKeyChecking=no 
 function L([string]$m) { $line = (Get-Date -Format 'MM-dd HH:mm:ss') + ' | ' + $m; Add-Content -Path $log -Value $line; $line }
 L ('board ssh address: ' + $BOARD)
 L 'phase A: restart with the flag already read as once-android'
-L ('flag reads ' + (Board 'sysctl -n machdep.piano_bootflag').Trim() + ' (161 = ours, once-android)')
+# The flag byte carries the v2 selector magic (0xE0) since the merged encoding, so an armed one-shot-on-Android reads 225
+# where a set built before the merge read 161 (v1 magic 0xA0). The ONCE field is bits 1:0 either way, so that is the test.
+# A restart on any other byte boots the default entry, which phase B cannot survive: arm it here instead of learning that ten
+# minutes later (measured 2026-12-09 12:57, when an unarmed board restarted, came back on macOS under a new link-local
+# address, and burned the whole phase-B window).
+function Flag { $t = ((Board 'sysctl -n machdep.piano_bootflag') -replace '[^0-9]', ''); $v = 0; if (-not [int]::TryParse($t, [ref]$v)) { $v = -1 }; $v }
+function Armed([int]$v) { $v -ge 0 -and ($v -band 3) -eq 1 }
+$flag = Flag
+L ('flag reads ' + $flag + ' (225 = v2 once-android, 161 = v1 once-android)')
+if (-not (Armed $flag)) {
+  L 'no pending once-android: writing request 1 (PIANO_REQ_ONCE_ANDROID) before the restart'
+  [void](Board 'sysctl -w machdep.piano_bootflag=1')
+  $flag = Flag
+  L ('flag arms as ' + $flag)
+  if (-not (Armed $flag)) { L 'FAIL-A the flag did not arm, so a restart would boot the default entry: nothing restarted'; exit 2 }
+}
 . (Join-Path $PSScriptRoot 'restart-door.ps1')
 $asked = Ask-Restart -Tag ($Tag + '-door') -Send { param($c) Board $c }
 L ('restart asked of launchd, answer: ' + (($asked -replace '\s+', ' ')))
