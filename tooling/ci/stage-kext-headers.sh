@@ -44,7 +44,16 @@ if [ ! -e "$KEYS" ]; then
     '   kernelcache this kext links against. */' \
     '#ifndef _IOKIT_HID_IOHIDPRIVATEKEYS_H' '#define _IOKIT_HID_IOHIDPRIVATEKEYS_H' '#endif' > "$KEYS"
 fi
+# inc-net-piano is the IOKit/network set PianoNullEthernet, PianoDwc3 and PianoWifiEthernet build against, and inc-gfx is
+# IOKit/graphics alone (tooling/k27/build-native-piano-a830.sh says the same); both are plain public kernel headers, so the
+# same Kernel.framework copy stages them. storage-abi/include is the IOStorageFamily wrapper and is not staged here.
+for pair in inc-net-piano:network inc-gfx:graphics; do
+  set=${pair%%:*}; sub=${pair##*:}
+  if [ -d "$H/IOKit/$sub" ]; then mkdir -p "$OUT/$set/IOKit"; cp -R "$H/IOKit/$sub" "$OUT/$set/IOKit/"; fi
+done
+
 for set in inc-net-piano inc-gfx storage-abi/include; do
+
   [ -d "$OUT/$set" ] || echo "note: $OUT/$set not staged (it comes from the kernel build tree)"
 done
 if [ -d "$OUT/inc-net-piano" ] && [ -d "$OUT/inc-gfx" ] && [ -d "$OUT/storage-abi/include" ]; then
