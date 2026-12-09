@@ -1,3 +1,19 @@
+## 2026-12-10 05:0x autologin is not reachable on this build, so a desktop-level round starts with one typed password
+
+- Four ways tried, all booted back to the login window: `com.apple.loginwindow autoLoginUser`, `com.apple.autologin
+  AutoLoginUserName`, an `AutoLogin` System-keychain item with and without the `-A` ACL, and a fresh admin account (uid 508) with
+  no `AuthenticationAuthority` at all, i.e. an empty password - that account could not even pass `dscl . -authonly`
+  (`eDSAuthMethodNotSupported`), and `sysadminctl` in this build has no `-automatic-login` verb at all (its option list carries
+  `-screenLock`, `-afpGuestAccess` and friends only). The account and the pref key are deleted again; `piano` still authenticates
+  with 123456 (`dscl . -authonly piano 123456` returns 0), but `dscl . -passwd` still answers -14483, so the password cannot be
+  changed from ssh either.
+- Consequence for the acceptance list: pointer cadence, both touch axes, full-screen switching and the widgets each need a person
+  to type 123456 once per boot. Everything that does not need a session can be graded unattended.
+- The same boot also graded the orderly path again: `/sbin/shutdown -r now` came back `boot_guard: healthy; restart reason
+  normal` decided at 180 s, WindowServer 157 and loginwindow 163 up, load average 0.57 with nobody logged in.
+- Note for log correlation: the board clock runs about five hours behind this host (it reported 23:52 while the host said 05:0x),
+  so pair board timestamps with `uptime`, not with wall time.
+
 ## 2026-12-10 04:5x a rw remount of the union root drops the OS volume, and the kernel console brings it back
 
 - Tried to make the SystemOS layer writable so the shared names could be materialized in place, with
