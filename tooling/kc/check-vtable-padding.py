@@ -27,6 +27,7 @@ from fileset_kc import Kernelcache
 from kc_vtable import Vtables
 
 UNUSED = "OSMetaClassDeclareReservedUnused"
+USED = "OSMetaClassDeclareReservedUsed"
 
 
 def header_parents(roots):
@@ -46,8 +47,15 @@ def header_parents(roots):
 
 
 def header_reserved(roots, classes):
-    """class -> {slot: the header that declares it unused}, over every header under the roots."""
+    """class -> {slot: the header that declares it unused}, over every header under the roots.
+
+    A private SPI header declares the same slot twice, once as a real method in the #ifdef __PRIVATE_SPI__
+    branch and once as padding in the #else; these kexts compile the private branch, so a slot that is Used
+    anywhere is inherited as a method. Counting only the Unused lines makes a current header look as stale as
+    an old one, which is the mistake this file exists to catch.
+    """
     found = {name: {} for name in classes}
+    used = {name: set() for name in classes}
     for root in roots:
         if not root.is_dir():
             continue
@@ -59,8 +67,13 @@ def header_reserved(roots, classes):
             if UNUSED not in text:
                 continue
             for name in classes:
+                for match in re.finditer(rf"{USED}\(\s*{name}\s*,\s*(\d+)\s*\)", text):
+                    used[name].add(int(match.group(1)))
                 for match in re.finditer(rf"{UNUSED}\(\s*{name}\s*,\s*(\d+)\s*\)", text):
                     found[name].setdefault(int(match.group(1)), path)
+    for name in classes:
+        for slot in used[name]:
+            found[name].pop(slot, None)
     return found
 
 
