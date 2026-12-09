@@ -256,7 +256,7 @@ def main():
             raise ValueError('set K27_BUILD_ROOT to a dedicated build directory')
         root_base = Path(os.environ['K27_BUILD_ROOT']).resolve()
         cap = inputs.series_cap()
-        suffix = f'-cap{cap:04d}' if cap is not None else ''
+        suffix = (f'-cap{cap:04d}' if cap is not None else '') + ('' if inputs.armcpu_series() else '-noarmcpu')
         root = root_base / f'{args.line}-{variant}-{top:04d}{suffix}'
         if args.kernel_path:
             print(root / OBJ / 'mach.development.bcm2837.unstripped.noctf')

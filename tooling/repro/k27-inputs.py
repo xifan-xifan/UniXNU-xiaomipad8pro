@@ -145,6 +145,17 @@ def series_cap():
     return cap
 
 
+def armcpu_series():
+    """Whether a standalone train also carries patches/armcpu. It does unless K27_ARMCPU_SERIES=0.
+
+    Why the switch exists: the relink kernel on the tablet carries no armcpu series at all - strings -a over the kernel taken
+    out of ul204-haltwatch.img finds no armcpu_timer_stats - and the 27.3 layout is sized against that kernel, so a train that
+    also applies the eight patches/armcpu entries links a __TEXT_EXEC that runs past __KLD and kc_layout refuses it
+    ("overlap __TEXT_EXEC / __KLD"). K27_ARMCPU_SERIES=0 asks for the recipe the installed kernel declares.
+    """
+    return os.environ.get('K27_ARMCPU_SERIES', '1') != '0'
+
+
 def local_series(line, variant, top, first=53, *, standalone=False, cap=None):
     local = sorted((REPO / 'patches/k27').glob('*.patch'))
     if type(top) is not int or not 54 <= top <= int(local[-1].name[:4]):
@@ -171,7 +182,7 @@ def local_series(line, variant, top, first=53, *, standalone=False, cap=None):
                 raise ValueError('the series cap is below base_series_top')
             tail = [p for p in tail if int(p.name[:4]) <= cap]
         groups = base + relink + tail
-    if standalone:
+    if standalone and armcpu_series():
         groups += sorted((REPO / 'patches/armcpu').glob('*.patch'))
     if variant.endswith('-options'):
         groups += sorted((REPO / 'patches/armdtplatform').glob('*.patch'))
