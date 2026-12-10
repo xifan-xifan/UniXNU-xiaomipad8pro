@@ -1739,40 +1739,28 @@ class Flipper {
     const int old = slots.shown;
     if (old >= 0 && (slots.slot[old].key == r.surface || slots.slot[old].key2 == r.memory))
       return r.result = kPianoDpuFlipStale;
-    // A base that already owns a window keeps it. Asking for one only through victim() meant that every change of base
-    // evicted a client surface and mapped its 6672 pages again: measured on the installed set on 2026-12-11, 60 s of one
-    // animating window took 1467 flips, 722 maps, 1475 evictions and 740 returns to the boot framebuffer, and the flip
-    // thread spent 10.325 ms (p50) before the flush - which is the choppiness the owner watches. Only a base with no
-    // window of its own, or one whose window no longer covers the backing, is mapped.
-    int s = slots.find(r.surface, r.memory);
-    if (s >= 0 && (s == old || s == slots.pending || backingBytes[unsigned(s)] != length)) s = -1;
-    const bool fresh = s < 0;
-    if (fresh) {
-      s = slots.victim();
-      if (s < 0) return r.result = kPianoDpuFlipSlots;
-    }
+    const int s = slots.victim();
+    if (s < 0) return r.result = kPianoDpuFlipSlots;
     const auto index = unsigned(s);
     directFlush = overlay::transition({}, base).flush;
     directStage = base.baseStage;
-    unsigned count = fresh ? 0 : slots.slot[index].pages;
-    if (fresh) {
-      if (slots.slot[index].key && !evict(index)) return holdDirect(r, false, "a stale window that would not come unwired");
-      void *cookie = nullptr;
-      const char *why = nullptr;
-      if (!hw.surfaceMap(r, pages, smmu::kSlotPages - smmu::kGuardPages, &count, &cookie, &why, request.lease))
-        return r.result = kPianoDpuFlipMemory;
-      if (uint64_t(count) * 4096 < length) {
-        hw.surfaceRelease(cookie);
-        return r.result = kPianoDpuFlipSize;
-      }
-      slots.take(index, r.surface, r.memory, cookie, count);
-      if (!mapPages(index, count, &why)) {
-        if (slots.slot[index].quarantined) return holdDirect(r, false, "the slot came back quarantined from the map");
-        releaseSlot(index);
-        return r.result = kPianoDpuFlipMemory;
-      }
-      backingBytes[index] = length;
+    if (slots.slot[index].key && !evict(index)) return holdDirect(r, false, "a stale window that would not come unwired");
+    unsigned count = 0;
+    void *cookie = nullptr;
+    const char *why = nullptr;
+    if (!hw.surfaceMap(r, pages, smmu::kSlotPages - smmu::kGuardPages, &count, &cookie, &why, request.lease))
+      return r.result = kPianoDpuFlipMemory;
+    if (uint64_t(count) * 4096 < length) {
+      hw.surfaceRelease(cookie);
+      return r.result = kPianoDpuFlipSize;
     }
+    slots.take(index, r.surface, r.memory, cookie, count);
+    if (!mapPages(index, count, &why)) {
+      if (slots.slot[index].quarantined) return holdDirect(r, false, "the slot came back quarantined from the map");
+      releaseSlot(index);
+      return r.result = kPianoDpuFlipMemory;
+    }
+    backingBytes[index] = length;
     if (!hw.surfaceDirectClean(tables.slotL3(index), count, length))
       return rejectDirect(r, index, kPianoDpuFlipClean);
     if (!hw.surfaceDirectProducer(request))
