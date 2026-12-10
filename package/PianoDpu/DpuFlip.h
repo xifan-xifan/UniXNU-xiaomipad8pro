@@ -230,6 +230,7 @@ struct Config {
   uint32_t cadenceS = 0;      // piano-dpu-cadence=S (default 0 off): a "cadence N:" line every S s of flips (DpuCadence.h)
   uint32_t cleanThreads = 1;  // piano-dpu-clean-threads=N (1..8, default 1): the clean of a flip split over N threads (DpuFlip.cpp)
   bool latch2Stage = false;   // piano-dpu-latch-2stage=1: adaptive polling when the vsync IRQ is unavailable
+  bool tlbiAll = true;        // piano-dpu-tlbi=0: one invalidation command per page instead of one bank-wide TLBIALL per window change
   // The DP scanout's pipe query (dp::dpScanoutHoldsPipe, DpuDpKernel.h; null on the host model): the cursor plane refuses a pipe
   // a DP lease routes. The DP lease in turn never chooses the cursor plane's pipe while that plane is enabled (DpuDpKernel.cpp).
   bool (*dpHoldsPipe)(unsigned) = nullptr;
@@ -263,6 +264,7 @@ struct Cadence {
 struct Stats {
   uint64_t flips = 0, reshows = 0, toBoot = 0, maps = 0, evictions = 0, cleans = 0, uncleaned = 0;
   uint64_t latchUs = 0, latchMaxUs = 0, mapUs = 0, cleanUs = 0, workUs = 0, copyUs = 0;
+  uint64_t mapPteUs = 0, mapWalkUs = 0, mapTlbiUs = 0, directWireUs = 0, directCheckUs = 0;
   uint64_t refused[kPianoDpuFlipResults] = {};
   uint64_t windowStartUs = 0, windowFlips = 0, windowRefused = 0;
   uint64_t cleanSkips = 0, cleanInits = 0, cleanFailures = 0, aliasFailures = 0, cleanCheckUs = 0;
@@ -287,6 +289,8 @@ struct Stats {
          reason(CleanReason::forced), reason(CleanReason::handoff), reason(CleanReason::unknownMode), reason(CleanReason::mode),
          reason(CleanReason::attributes), reason(CleanReason::backing), reason(CleanReason::initialClean));
     line("clean: pixel-us %llu check-us %llu", n(cleanUs), n(cleanCheckUs));
+    line("clean: map-us pte %llu walk %llu tlbi %llu; direct-us wire %llu check %llu",
+         n(mapPteUs), n(mapWalkUs), n(mapTlbiUs), n(directWireUs), n(directCheckUs));
   }
 };
 
@@ -879,12 +883,21 @@ class Flipper {
   // is releasable only after an acknowledged cleanup.
   bool mapPages(unsigned s, unsigned count, const char **why)
   {
+    // A window's cost in three terms, timed apart: the page-table stores with their cache clean, the self-check walk over
+    // our own view, and the invalidation. ul227 spent 10.325 ms (p50) of the flip thread before the flush on a window of
+    // 6672 pages, and only the invalidation had a cost per page (one 64-bit store each), so it is the term worth counting
+    // rather than inferring.
+    const uint64_t w0 = hw.nowUs();
     if (!smmu::mapSlot(tables, s, pages, count, guardPa, [&](const void *p, size_t n) { hw.clean(p, n); }, why)) return false;
+    const uint64_t w1 = hw.nowUs();
     SmmuIo io{hw};
     const uint32_t iova = smmu::windowIova(s);
     const Walk first = smmu::lookup(tables, iova), last = smmu::lookup(tables, iova + (count - 1) * 4096u + 4092u);
     const Walk guard = smmu::lookup(tables, iova + count * 4096u);
+    const uint64_t w2 = hw.nowUs();
     const bool synced = syncPrimarySlot(io, s, count);
+    const uint64_t w3 = hw.nowUs();
+    st.mapPteUs += w1 - w0; st.mapWalkUs += w2 - w1; st.mapTlbiUs += w3 - w2;
     if (!first.ok || first.pa != pages[0] || !last.ok || last.pa != pages[count - 1] + 4092 || !guard.ok || guard.pa != guardPa || !synced) {
       *why = synced ? "the window does not translate as written" : "TLB sync timeout";
       window(s).quarantined = !unmap(s);
@@ -1744,6 +1757,9 @@ class Flipper {
     const auto index = unsigned(s);
     directFlush = overlay::transition({}, base).flush;
     directStage = base.baseStage;
+    // The wire (evict, the surface's page list, the window's page tables) and the three per-flip checks timed apart, so a
+    // flip thread's milliseconds name themselves instead of being inferred from the map counter.
+    const uint64_t wire0 = hw.nowUs();
     if (slots.slot[index].key && !evict(index)) return holdDirect(r, false, "a stale window that would not come unwired");
     unsigned count = 0;
     void *cookie = nullptr;
@@ -1761,12 +1777,15 @@ class Flipper {
       return r.result = kPianoDpuFlipMemory;
     }
     backingBytes[index] = length;
+    st.directWireUs += hw.nowUs() - wire0;
+    const uint64_t check0 = hw.nowUs();
     if (!hw.surfaceDirectClean(tables.slotL3(index), count, length))
       return rejectDirect(r, index, kPianoDpuFlipClean);
     if (!hw.surfaceDirectProducer(request))
       return rejectDirect(r, index, kPianoDpuFlipFence);
     if (!hw.surfaceDirectCurrent(r, request.seed))
       return rejectDirect(r, index, kPianoDpuFlipStale);
+    st.directCheckUs += hw.nowUs() - check0;
     slots.pending = s;
     r.workUs = uint32_t(hw.nowUs() - t0);
     const auto l = flushTo({smmu::slotIova(index) + uint32_t(r.offset), uint32_t(r.rowBytes), true}, directFlush);
@@ -2092,7 +2111,10 @@ class Flipper {
     void barrier() { hw.barrier(); }
     void delayUs(uint32_t us) { hw.delayUs(us); }
   };
+  static constexpr unsigned kTlbiAllPages = 64;   // piano-dpu-tlbi: a window at least this wide goes bank-wide
   bool syncPrimarySlot(SmmuIo &io, unsigned slot, unsigned count)
+  {
+    if (!sharedContext) return smmu::tlbSync(io, plan.cb);
   {
     if (!sharedContext) return smmu::tlbSync(io, plan.cb);
     return smmu::invalidateLeaves(io, plan, smmu::installedAsid(found.ttbr0hi), smmu::windowIova(slot),

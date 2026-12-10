@@ -1451,6 +1451,7 @@ void flipRun(IOService *owner, const Survey &s, const SmmuSurvey &m, uint32_t sm
   if (cfg.latchMs < 10) cfg.latchMs = 10;
   if (cfg.latchMs > 500) cfg.latchMs = 500;
   cfg.latch2Stage = bootArg("piano-dpu-latch-2stage", 1) == 1;
+  cfg.tlbiAll = bootArg("piano-dpu-tlbi", 1) != 0;   // installed: bank-wide; =0 restores one command per page
   cfg.watchS = bootArg("piano-dpu-watch", 10);
   if (cfg.watchS > 3600) cfg.watchS = 3600;
   cfg.directReopenMs = bootArg("piano-dpu-direct-reopen-ms", 5000);
@@ -1467,6 +1468,7 @@ void flipRun(IOService *owner, const Survey &s, const SmmuSurvey &m, uint32_t sm
   gHw.cleanPolicy = cfg.clean;
   gHw.cleanSkip = cfg.cleanSkip;
   gHw.cleanThreads = cfg.cleanThreads;
+  note("flip: TLB invalidation %s a window change", cfg.tlbiAll ? "bank-wide for" : "one command per page for");
   if (cfg.level >= 4) registerCleanThreadsSysctl(&gHw.cleanThreads, &cfg.cleanThreads);
   if (cfg.level >= 4 && bootArg("piano-dpu-flip-ring", 1) == 1) registerFlipRing();   // installed; explicit 0 still keeps it off
   stage(6, "B1b: zero-copy flips (docs/drivers/dpu.md section 8)");
