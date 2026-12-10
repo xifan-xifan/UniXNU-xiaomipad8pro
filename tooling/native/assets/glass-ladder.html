@@ -1,0 +1,30 @@
+<!doctype html>
+<html><head><meta charset=utf-8><title>glass-ladder</title>
+<style>
+html,body{margin:0;padding:0;overflow:hidden}
+html,body{background:#000}
+#frame{position:fixed;left:0;top:0;right:0;bottom:0;background:#000;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(3,1fr)}
+.m{position:absolute;width:24px;height:24px;z-index:9}
+#mR{left:0;top:0;background:#f00}
+#mB{right:0;bottom:0;background:#00f}
+.cell{position:relative;background:#000;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.lb{position:absolute;left:4px;top:2px;font:11px -apple-system,sans-serif;color:#6b6b6b;z-index:8}
+.bd{position:absolute;left:0;top:0;right:0;bottom:0;background:repeating-linear-gradient(45deg,#787878 0 14px,#101010 14px 28px)}
+.p{width:64px;height:64px;background:#fff;position:relative;z-index:3}
+.tx{font:40px -apple-system;color:#fff;position:relative;z-index:3}
+.panel{position:absolute;left:50%;top:50%;width:220px;height:150px;margin:-75px 0 0 -110px;display:flex;align-items:center;justify-content:center;z-index:2}
+</style></head><body><div id=frame>
+<i id=mR class=m></i><i id=mB class=m></i>
+<div class=cell><span class=lb>1 control</span><div class=p></div></div>
+<div class=cell><span class=lb>2 opacity .8</span><div class=p style=opacity:.8></div></div>
+<div class=cell><span class=lb>3 parent .8</span><div style=opacity:.8><div class=p></div></div></div>
+<div class=cell><span class=lb>4 promote .8</span><div class=p style=opacity:.8;transform:translateZ(0)></div></div>
+<div class=cell><span class=lb>5 filter blur2</span><div class=p style=filter:blur(2px)></div></div>
+<div class=cell><span class=bd></span><span class=lb>6 bd panel text</span><div class=panel style=backdrop-filter:blur(14px);background:rgba(0,0,0,.55)><span class=tx>Ag</span></div></div>
+<div class=cell><span class=lb>7 blend screen</span><div style=background:#808080;width:200px;height:150px;display:flex;align-items:center;justify-content:center><div class=p style=mix-blend-mode:screen></div></div></div>
+<div class=cell><span class=lb>8 mask linear</span><div class=p style=-webkit-mask-image:linear-gradient(black,black);mask-image:linear-gradient(black,black)></div></div>
+<div class=cell><span class=lb>9 mask radial</span><div class=p style=-webkit-mask-image:radial-gradient(circle,black 60%,transparent 61%);mask-image:radial-gradient(circle,black 60%,transparent 61%)></div></div>
+<div class=cell><span class=bd></span><span class=lb>10 vibrancy text</span><div class=panel style=backdrop-filter:blur(30px) saturate(180%);background:rgba(255,255,255,.12);border-radius:16px><span class=tx>Ag</span></div></div>
+<div class=cell><span class=lb>11 sprite use</span><span><svg width="48" height="48" viewBox="0 0 1024 1024" style="color:#fff"><use xlink:href="#play"/></svg></span></div>
+<div class=cell><span class=bd></span><span class=lb>12 sprite in bar</span><div class=panel style="height:96px;background:linear-gradient(rgba(0,0,0,.75),rgba(0,0,0,.25));backdrop-filter:blur(10px)"><svg width="48" height="48" viewBox="0 0 1024 1024" style="color:rgba(255,255,255,.85)"><use xlink:href="#play"/></svg></div></div>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" style="display:none"><symbol id="play" viewBox="0 0 1024 1024"><path d="M170 114 L854 512 L170 910 Z" style="fill:currentColor"/></symbol></svg>
