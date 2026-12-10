@@ -107,6 +107,10 @@ if ($ViaFastboot) {
   L (Str (& $F -s $ID erase esp 2>&1))
   L (Str (& $F -s $ID flash esp $span 2>&1))
   if ($LASTEXITCODE -ne 0) { L 'FAIL-3d the ESP write was refused'; exit 3 }
+  # The maintenance session publishes the ledger after it reads an ESP back; this path has to say so itself, or the next
+  # maint-session check stops on a ledger naming an older ESP (2026-12-11 02:14: ledger on ul220, panel on ul222).
+  & python tooling\k273\publish-esp-ledger.py "out\persistent\$ESP" --by ('esp-write-round -ViaFastboot at ' + (Get-Date -Format 'yyyy-MM-dd HH:mm')) 2>&1 | ForEach-Object { L ('ledger: ' + $_) }
+  if ($LASTEXITCODE -ne 0) { L 'WARN: the ledger still names an older ESP, so a maintenance check will stop until it is published' }
 } else {
 L 'phase 3: maint-session, ESP only'
 $R = (Get-Location).Path
