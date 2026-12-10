@@ -39,7 +39,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     record_path = pathlib.Path(a.record)
-    record = json.loads(record_path.read_text())
+    record = json.loads(record_path.read_bytes())   # bytes, so a host whose locale is not UTF-8 still reads the record
     missing = [k for k in ('image', 'sha256', 'seed') if not record.get(k)]
     if missing:
         print(f'refuse: {record_path.name} has no {", ".join(missing)}', file=sys.stderr)
@@ -58,14 +58,14 @@ def main(argv=None):
     was = None
     if out.is_file():
         try:
-            was = json.loads(out.read_text()).get('image')
+            was = json.loads(out.read_bytes()).get('image')
         except (OSError, ValueError):
             was = 'unreadable'
     if a.check_only:
         print(f'would publish {out.name}: {was} -> {entry["image"]} ({entry["sha256"][:16]})')
         return 0
     tmp = out.with_name(out.name + f'.{out.stat().st_ino if out.exists() else 0}.new')
-    tmp.write_text(json.dumps(entry, indent=2) + '\n')
+    tmp.write_bytes((json.dumps(entry, indent=2) + '\n').encode('utf-8'))
     tmp.replace(out)
     print(f'published {out.name}: {was} -> {entry["image"]} ({entry["sha256"][:16]}, by {entry["by"]})')
     return 0
