@@ -30,7 +30,8 @@ def main(argv):
     if not record_path.is_file() or not live_path.is_file():
         print("missing input:", str(record_path) if not record_path.is_file() else str(live_path))
         return 1
-    wanted, entry = record_line(json.loads(record_path.read_text(encoding="utf-8")))
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    wanted, entry = record_line(record)
     live = live_path.read_text(encoding="utf-8", errors="replace").strip()
     if not wanted or not live:
         print("empty side: record %d chars, live %d chars" % (len(wanted), len(live)))
@@ -40,6 +41,22 @@ def main(argv):
         extra = live[len(wanted):].strip()
         print("MATCH: the board is running the arguments this record built")
         print("  beyond the record (%d chars, the ADT adds these): %s" % (len(extra), extra if extra else "(nothing)"))
+        # The prefix only proves the loader line landed. A word put in the ADT tail reaches a driver only while the
+        # merged line still fits the kernel copy: measured 2026-12-11 on ul229-defer0, whose record tail is 1128 bytes
+        # and whose kern.bootargs stops at 1016, 43 of the 56 tail words - among them the native-gop-display-defer=0
+        # this record added - are not in the live arguments. The same trap made ul228-vblrun a copy of the installed
+        # set under a different hash. So the tail is graded here, and a word this record meant to add is a failure.
+        split = record.get("boot_args_split") or {}
+        tail = (split.get("tail") or "").split()
+        live_words = set(live.split())
+        missing = [w for w in tail if w not in live_words]
+        if missing:
+            print("  TRUNCATED: the live line stops at %d bytes, so %d of the %d ADT-tail words reach no driver: %s"
+                  % (len(live), len(missing), len(tail), " ".join(missing)))
+        lost = [w for w in ((record.get("arg_edits") or {}).get("add") or []) if w not in live_words]
+        if lost:
+            print("MISSING: the board is not running words this record added: %s" % " ".join(lost))
+            return 3
         return 0
     keep = 0
     while keep < min(len(wanted), len(live)) and wanted[keep] == live[keep]:
