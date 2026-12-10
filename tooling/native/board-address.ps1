@@ -21,7 +21,9 @@ few hundred bytes there has stopped the pipe for the rest of the boot (tooling/n
 param([string]$Port = 'COM6', [switch]$Quiet, [switch]$Address)
 $ErrorActionPreference = 'Continue'
 $root = Split-Path $PSScriptRoot | Split-Path
-$cmd = 'ifconfig en1 | grep inet'
+$cmd = 'ifconfig en1'   # asked bare: while the root union answers ENOENT for every multi-linked name, grep
+# cannot exec on the board (docs/results-2026-12-10-every-multi-linked-file-on-the-root-volume-answers-enoent.md),
+# and this tool read that silence as no address.
 # The handshake piano-console.ps1 and piano-shell.ps1 already make: a resident console capture (capture-com.ps1 -Resident)
 # holds the CDC-ACM ports and stands down only while logs\\usb-console\\.busy is there. On 2026-12-08 the ul175 round left one
 # running, so this tool got "Access to the path 'COM6' is denied" and returned nothing, and six legs of the acceptance suite
