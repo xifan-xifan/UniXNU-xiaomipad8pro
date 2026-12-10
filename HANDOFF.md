@@ -853,3 +853,17 @@
 - Still open on this line, in order: `ul220-directreopen` on the panel (hits climbing, flips/s up); why `bad 8` (producer
   verdict 0) spoke on the second direct base; the `k27-volgrp-ids=0` decision; the pointer cadence with a hand on the cover;
   `slot-rearm` maint-session exit=3; the acceptance list, whose counters are all still zero.
+
+## 2026-12-11 01:2x the reopen gate landed on the panel: 57.7 flips/s instead of 9.8, and no CPU copy for three minutes
+- `ul221-directflip` (`8eecc206...`, base `ul206-net188`, `kc-ul220.bin` `63edba25...`, same ADT and arguments as ul220) boots,
+  logs in at the login window with 123456, and shows Finder, Safari's privacy report, the calendar and weather widgets and the Dock.
+  Console: `direct route reopened after 1 hold(s), 5027 ms` - ul220 never reopened, because term 4 read `slots.shown`.
+- Counters, 10 s apart: `hits 145 -> 147`, `flips 3308 -> 3891` (57.7/s, against 9.8/s on ul220), `copies=0`, `cursor_forced=0`,
+  `refused=1`. The panel itself runs 127 Hz (`frame` +254 in 2 s), so the old 10/s was the boot path, not the link.
+- Pointer lane graded without a hand on the glass: `win-hid-input.py move` sent 200 reports and `native_gop_cursor moves` rose 200
+  with 0 copies, so the pointer glyph path is 1:1 and was never the lag; what the owner saw was the 10 Hz boot path around it.
+- Still gating, in the order the counters put them: `dpu-plan` 2528 (no note printed, so the answering site is not the two that
+  `92908704` instrumented), then `bad 8` (producer verdict 0) six closes in four minutes, each costing the 5 s cool-down.
+- ABL: `slot-successful:a no` + `retry-count 0` parked the board in fastboot and closed the RAM-image door (every
+  `fastboot boot` read Load Error, as documented 2026-12-06). Wrote the ESP with `esp-write-round.ps1 -ViaFastboot -FromAbl`,
+  which re-armed retry to 6. `-FromAbl` skips the pre marker, so the cross-boot read-back is still owed for ul221.
