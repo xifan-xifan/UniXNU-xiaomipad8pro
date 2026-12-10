@@ -841,3 +841,15 @@
 - Consequence for the tree: 0142/0143 are downstream noise and 0144 was withdrawn (02244fb7). The daily line has to state `k27-volgrp-ids=0` because the compiled default is 3; the governed default row in `tooling/k27/args-governed-defaults.txt` and `docs/k27-userland-args.md` still describe 3 and need a decision, not a silent flip.
 - Still to grade before that decision is safe: app launch and bookmarks without the fold (0083's reason for existing), Spotlight/mds, the auto-login user, then the pointer round the owner reported (both touch axes and the cover, `machdep.piano_keyboard_pointer` and `machdep.native_gop_cursor`), then the acceptance list (3 cold boots, 2 Android->macOS->Android rounds, write/read-back, hard reset).
 - `tooling/native/board-address.ps1` was asking the board `ifconfig en1 | grep inet`, and grep is one of the names that could not exec - that is why every round lost its address. Fixed in 02244fb7 and re-checked: it now answers 169.254.51.50 / 169.254.x per boot.
+
+## 2026-12-10 10:2x the pointer lag has a counter behind it: the direct route closed on its way out and 17,653 frames were copied by CPU
+- `ul219-volgrp0` runs the desktop but flips the DPU about eleven times a second, all of them copies (`hits=2`,
+  `dpu-off=17653`, `native_gop_gpu_presenter offered=0`, latch mean 6.3 ms). GPU fences are not what is slow on that path:
+  the copies waited 2.1 ms mean and none timed out.
+- Cause and fix in `docs/results-2026-12-10-an-underron...` (see the short name: `...underrun-on-the-way-back...`): an
+  underrun seen while the handoff back to the boot framebuffer latched was promoted to the never-reopen verdict.
+  63ea8f80 keeps that verdict for what the panel itself says, lets a timing miss reopen after the cool-down, and prints the
+  term that closed the route and the term that keeps it closed. Host side green, and the old header fails six of the new checks.
+- Still open on this line, in order: `ul220-directreopen` on the panel (hits climbing, flips/s up); why `bad 8` (producer
+  verdict 0) spoke on the second direct base; the `k27-volgrp-ids=0` decision; the pointer cadence with a hand on the cover;
+  `slot-rearm` maint-session exit=3; the acceptance list, whose counters are all still zero.
