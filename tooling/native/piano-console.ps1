@@ -31,7 +31,10 @@ if ($NoReply) {
   Remove-Item $box -Force -ErrorAction SilentlyContinue
   Write-Output ('no resident capture answered the mailbox in 12 s, opening ' + $Port + ' itself')
 }
-$giveup = (Get-Date).AddSeconds(30)
+# The resident capture only looks at the marker between its read segments, and those segments run 20 to 30 s, so a sender
+# that waits half a minute loses the coin flip: ul224's Android leg (2026-12-11 03:29) typed nothing at all, and the round
+# went on believing it had asked for ABL. Wait long enough for a whole segment boundary plus a retry.
+$giveup = (Get-Date).AddSeconds(90)
 while ($true) {
   if (-not (Test-Path (Split-Path -Parent $pause))) { New-Item -ItemType Directory -Path (Split-Path -Parent $pause) | Out-Null }
   Set-Content -Path $pause -Value ("$PID piano-console $Port")

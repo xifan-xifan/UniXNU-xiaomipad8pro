@@ -132,6 +132,7 @@ if ($side -ne "fastboot") {
     if (-not $doorIn) {
       Say ("console reset fastboot on " + $Port + " (captured to " + (Split-Path $console -Leaf) + ")")
       & (Join-Path $D "tooling\native\piano-console.ps1") -Port $Port -Line "reset fastboot" -WaitSeconds 14 -OutFile $console *>$null
+      if ($LASTEXITCODE -ne 0) { Say ("ABORT: the console never took the line (exit " + $LASTEXITCODE + ", " + (Flat (Get-Content $console -Raw -ErrorAction SilentlyContinue)) + "); the tablet was not asked for ABL"); exit 5 }
     }
   }
   $until = (Get-Date).AddSeconds(120)
