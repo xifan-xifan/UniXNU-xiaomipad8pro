@@ -2115,8 +2115,10 @@ class Flipper {
   bool syncPrimarySlot(SmmuIo &io, unsigned slot, unsigned count)
   {
     if (!sharedContext) return smmu::tlbSync(io, plan.cb);
-  {
-    if (!sharedContext) return smmu::tlbSync(io, plan.cb);
+    // One bank-wide invalidation instead of count commands. An invalidation never loses data: a co-master that shares the
+    // bank walks the tables, which stay valid, on its next fetch. The per-page path costs one posted store per page, which
+    // is what made a 6672-page window take milliseconds instead of microseconds.
+    if (cfg.tlbiAll && count >= kTlbiAllPages) return smmu::tlbSync(io, plan.cb);
     return smmu::invalidateLeaves(io, plan, smmu::installedAsid(found.ttbr0hi), smmu::windowIova(slot),
                                   count + smmu::kGuardPages);
   }
