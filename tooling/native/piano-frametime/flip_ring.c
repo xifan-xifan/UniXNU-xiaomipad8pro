@@ -102,6 +102,18 @@ static void reference(const FtRingLog *log, unsigned *line, unsigned *spread)
     free(seen);
 }
 
+static int compare_double(const void *a, const void *b)
+{
+    const double x = *(const double *)a, y = *(const double *)b;
+    return x < y ? -1 : (x > y ? 1 : 0);
+}
+
+static size_t nearest_rank(size_t count, double p)
+{
+    size_t idx = (size_t)(p * (double)(count - 1) + 0.5);
+    return idx < count ? idx : count - 1;
+}
+
 static double latch_time(const FtRingEntry *e, uint32_t lines, unsigned ref, double hz)
 {
     const double t = e->us / 1e6;
@@ -115,10 +127,15 @@ bool ft_ring_analyze(const FtRingLog *log, double start, double end, double hz, 
     for (int i = 0; i < 2; ++i)
         report->line_before_min[i] = report->line_after_min[i] = UINT_MAX;
     double *wraps = log->count ? malloc(log->count * sizeof(*wraps)) : NULL;
-    if (log->count && !wraps)
+    double *works = log->count ? malloc(log->count * sizeof(*works)) : NULL;
+    if (log->count && (!wraps || !works)) {
+        free(wraps);
+        free(works);
         return false;
+    }
     if (!(hz > 0) || !(end > start)) {
         free(wraps);
+        free(works);
         return false;
     }
     reference(log, &report->reference_line, &report->line_spread);
@@ -152,6 +169,18 @@ bool ft_ring_analyze(const FtRingLog *log, double start, double end, double hz, 
         latch += ms;
         if (ms > report->latch_max_ms)
             report->latch_max_ms = ms;
+        works[kept - 1] = e->work_us / 1000.0;
+        report->work_irqs += e->irqs;
+    }
+    if (kept) {
+        qsort(works, kept, sizeof(*works), compare_double);
+        report->work_p50_ms = works[nearest_rank(kept, 0.50)];
+        report->work_p95_ms = works[nearest_rank(kept, 0.95)];
+        report->work_max_ms = works[kept - 1];
+        double sum = 0;
+        for (size_t i = 0; i < kept; ++i)
+            sum += works[i];
+        report->work_mean_ms = sum / kept;
     }
     for (int i = 0; i < 2; ++i) {
         if (!report->frame_delta[i])
@@ -161,6 +190,7 @@ bool ft_ring_analyze(const FtRingLog *log, double start, double end, double hz, 
     report->latch_mean_ms = kept ? latch / kept : 0;
     const bool ok = ft_analyze(wraps, kept, start, end, hz, &report->latches);
     free(wraps);
+    free(works);
     return ok;
 }
 

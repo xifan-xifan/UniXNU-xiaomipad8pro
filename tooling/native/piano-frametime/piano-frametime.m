@@ -222,7 +222,10 @@ static NSDictionary *ring_json(const FtRingLog *log, const FtRingReport *r, int 
              @"frame_delta_lines": phase,
              @"counter_steps": @[@(r->counter_steps[0]), @(r->counter_steps[1]), @(r->counter_steps[2]),
                                  @(r->counter_steps[3]), @(r->counter_steps[4])],
-             @"latch_mean_ms": @(r->latch_mean_ms), @"latch_max_ms": @(r->latch_max_ms)};
+             @"latch_mean_ms": @(r->latch_mean_ms), @"latch_max_ms": @(r->latch_max_ms),
+             @"work_ms": @{@"mean": @(r->work_mean_ms), @"p50": @(r->work_p50_ms), @"p95": @(r->work_p95_ms),
+                           @"max": @(r->work_max_ms)},
+             @"work_irqs": @(r->work_irqs)};
 }
 
 @interface Probe : NSObject <NSApplicationDelegate, NSWindowDelegate>
@@ -633,11 +636,14 @@ static NSDictionary *ring_json(const FtRingLog *log, const FtRingReport *r, int 
         const FtStats *w = &panel.latches;
         fprintf(stderr, "panel new-surface flips %.3f Hz (%.3f Hz over full window), %zu in window, %llu lost, "
                 "%llu skipped refreshes, p50/p95/p99/max %.3f/%.3f/%.3f/%.3f ms, %zu off-grid, %zu stalls > 50 ms; "
-                "frame delta 0/1/2/other %zu/%zu/%zu/%zu, first line after a latch %u (spread %u)\n",
+                "frame delta 0/1/2/other %zu/%zu/%zu/%zu, first line after a latch %u (spread %u);\n"
+                "flip-thread work before the flush mean/p50/p95/max %.3f/%.3f/%.3f/%.3f ms, %llu wakes by vsync\n",
                 w->cadence_hz, w->window_hz, panel.in_window, (unsigned long long)panel.lost,
                 (unsigned long long)w->missed_vsync, w->p50_ms, w->p95_ms, w->p99_ms, w->max_ms, w->off_grid,
                 w->stalls_gt_50_ms, panel.frame_delta[0], panel.frame_delta[1], panel.frame_delta[2], panel.frame_delta[3],
-                panel.reference_line, panel.line_spread);
+                panel.reference_line, panel.line_spread,
+                panel.work_mean_ms, panel.work_p50_ms, panel.work_p95_ms, panel.work_max_ms,
+                (unsigned long long)panel.work_irqs);
     } else {
         fprintf(stderr, "panel flip ring unavailable (%s, errno %d): boot with piano-dpu-flip-ring=1\n", ringName, _ringError);
     }

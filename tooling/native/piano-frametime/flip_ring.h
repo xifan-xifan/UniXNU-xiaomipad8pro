@@ -51,6 +51,10 @@ typedef struct {
     unsigned line_before_min[2], line_before_max[2], line_after_min[2], line_after_max[2];   // for delta 0 and delta 1
     size_t counter_steps[5];  // frame_after of consecutive records: +0, +1, +2, +3, more
     double latch_mean_ms, latch_max_ms;
+    // The flip thread's own cost before the flush (Entry.workUs: map + clean). The swap's completion waits for this job, so
+    // these milliseconds are taken out of every present; the latch only starts after them.
+    double work_mean_ms, work_p50_ms, work_p95_ms, work_max_ms;
+    uint64_t work_irqs;
 } FtRingReport;
 
 // Records with start <= latch time < end. hz is the display's nominal rate; false as ft_analyze.
