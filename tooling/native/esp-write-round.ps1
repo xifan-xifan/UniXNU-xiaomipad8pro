@@ -173,7 +173,10 @@ if ($FromAbl) {
 # line with the record that was just built: an inherited entry and a write that did not land look identical from here.
 if (Test-Path $rec) {
   $liveFile = "logs\$Tag-live-args.txt"
-  Set-Content -Path $liveFile -Value ((Board 'sysctl -n kern.bootargs') -join ' ')
+  $argLines = @(((Board 'sysctl -n kern.bootargs') -join ' '))
+  $mergedArgs = (((Board 'sysctl -n kern.piano_bootargs 2>/dev/null') -join ' ')).Trim()
+  if ($mergedArgs) { $argLines += ('merged: ' + $mergedArgs) }
+  Set-Content -Path $liveFile -Value $argLines
   & python tooling\k273\live-args-match.py $rec $liveFile 2>&1 | ForEach-Object { L ('live args: ' + $_) }
 }
 L 'phase 5: diagnostics'

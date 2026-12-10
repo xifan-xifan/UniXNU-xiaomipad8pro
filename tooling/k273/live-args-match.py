@@ -10,6 +10,11 @@ which ESP answered. Measured on the unit on 2026-12-06 with ul129-dailytimer wri
 the ADT adds (piano-gpu, piano-touch, piano-wifi and friends). So the record's line has to be a prefix of the live
 arguments, and what follows it is reported rather than demanded.
 
+kern.bootargs is the legacy view and is clipped at 1024 bytes by design (k27 0066's PE_boot_args_clip), while a kext reads
+the merged 4096-byte line through PE_parse_boot_argn. A round that wants the ADT tail graded against what the drivers can
+actually see appends a second line `merged: <kern.piano_bootargs>`; words beyond the clip are then reported as beyond the
+clip rather than as lost.
+
 Exit 0 means the board starts with the record's line, 3 means it does not (and the first place they part is named), 1
 means an input is missing or empty.
 """
@@ -32,7 +37,15 @@ def main(argv):
         return 1
     record = json.loads(record_path.read_text(encoding="utf-8"))
     wanted, entry = record_line(record)
-    live = live_path.read_text(encoding="utf-8", errors="replace").strip()
+    raw = live_path.read_text(encoding="utf-8", errors="replace").strip()
+    lines = raw.splitlines()
+    # A round may hand over the merged line as well (kern.piano_bootargs, k27 0076). The legacy kern.bootargs is clipped to
+    # 1024 bytes by design (0066's PE_boot_args_clip); it is not what a kext's PE_parse_boot_argn reads.
+    merged = ""
+    for line in lines:
+        if line.startswith("merged:"):
+            merged = line[len("merged:"):].strip()
+    live = lines[0].strip()
     if not wanted or not live:
         print("empty side: record %d chars, live %d chars" % (len(wanted), len(live)))
         return 1
@@ -48,11 +61,18 @@ def main(argv):
         # set under a different hash. So the tail is graded here, and a word this record meant to add is a failure.
         split = record.get("boot_args_split") or {}
         tail = (split.get("tail") or "").split()
-        live_words = set(live.split())
+        seen = set(live.split()) | set(merged.split())
+        if merged:
+            print("  merged kern.piano_bootargs: %d chars" % len(merged))
+        live_words = seen
         missing = [w for w in tail if w not in live_words]
+        clipped = [w for w in tail if w not in set(live.split())]
+        if clipped and merged:
+            print("  beyond the legacy clip: %d of the %d ADT-tail words are absent from kern.bootargs and present in the"
+                  " merged line, so the kexts read them" % (len(clipped), len(tail)))
         if missing:
-            print("  TRUNCATED: the live line stops at %d bytes, so %d of the %d ADT-tail words reach no driver: %s"
-                  % (len(live), len(missing), len(tail), " ".join(missing)))
+            print("  ABSENT: %d of the %d ADT-tail words are in neither view, so no post-merge reader can see them: %s"
+                  % (len(missing), len(tail), " ".join(missing)))
         lost = [w for w in ((record.get("arg_edits") or {}).get("add") or []) if w not in live_words]
         if lost:
             print("MISSING: the board is not running words this record added: %s" % " ".join(lost))

@@ -2354,6 +2354,7 @@ static void testSharedBankPrimaryRecovery()
   Rig r;
   CHECK(r.ready());
   r.f.sharedContext = r.hw.sharedSmmu = true;
+  r.f.cfg.tlbiAll = false;   // this rig grades the per-page path; the bank-wide default has its own rig below
   const auto cb = r.smmu.cb();
   // AS=0 ignores the upper byte of TTBR0.ASID. It must not be written to TLBIVAL.
   r.f.found.ttbr0hi |= 0xa5000000u;
@@ -2376,6 +2377,34 @@ static void testSharedBankPrimaryRecovery()
   CHECK(r.smmu.tlb.at(dpPage) == 0x8c1000);
   for (const auto &[offset, value] : r.smmu.writes)
     CHECK(offset == cb + sm::kTlbSync && value == UINT32_MAX);
+}
+
+// The installed default: a wide window is invalidated with one bank-wide command instead of one store per page. A
+// co-master's entry does not survive it, and nothing faults: the walk answers for it on the next fetch.
+static void testSharedBankBankWideInvalidation()
+{
+  Rig r;
+  CHECK(r.ready());
+  r.f.sharedContext = r.hw.sharedSmmu = true;
+  const auto cb = r.smmu.cb();
+  const uint64_t dpPage = dp::slotIova(0) >> 12;
+  r.smmu.tlb[dpPage] = 0x8c1000;
+  r.smmu.writes.clear();
+  FakeSurface surface(0x8c3000000ull, kSplashStride * kPanelHeight);
+  auto flip = req(&surface);
+  CHECK(r.f.request(flip) == kPianoDpuFlipShown);
+  CHECK(r.hw.leafInvalidations == 0);
+  unsigned all = 0, sync = 0, other = 0;
+  for (const auto &[offset, value] : r.smmu.writes) {
+    if (offset == cb + sm::kTlbiAll && value == UINT32_MAX) ++all;
+    else if (offset == cb + sm::kTlbSync) ++sync;
+    else ++other;
+  }
+  CHECK(all == 1 && sync == 1 && !other);
+  CHECK(r.smmu.tlb.find(dpPage) == r.smmu.tlb.end());
+  CHECK(r.f.state == State::ready);
+  for (auto &slot : r.f.slots.slot)
+    if (slot.cookie) r.hw.surfaceRelease(slot.cookie);
 }
 
 static uint64_t cursorStagePa(unsigned side)
@@ -2805,6 +2834,7 @@ int main(int argc, char **argv)
   testDirectProducerRaceKept();
   testModeQuarantineHoldsScanout();
   testSharedBankPrimaryRecovery();
+  testSharedBankBankWideInvalidation();
   testCursorGeometry();
   testCursorFrameOrder();
   testCursorRefusals();
