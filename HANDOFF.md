@@ -867,3 +867,18 @@
 - ABL: `slot-successful:a no` + `retry-count 0` parked the board in fastboot and closed the RAM-image door (every
   `fastboot boot` read Load Error, as documented 2026-12-06). Wrote the ESP with `esp-write-round.ps1 -ViaFastboot -FromAbl`,
   which re-armed retry to 6. `-FromAbl` skips the pre marker, so the cross-boot read-back is still owed for ul221.
+
+## 2026-12-11 01:3x the maintenance shell needs three and a half minutes, and slot A still owes its successful bit
+- Second boot on `ul221-directflip` is clean too (login window, `hits 54 -> 55`, `copies=0`, `cursor_forced=0`), and the board
+  answers `123456` at the login window, so the daily line is now two boots deep with no park.
+- A debt with a cost: `slot-successful:a no` while `slot-retry-count:a` fell 6 -> 5, so macOS spends one retry a boot and ABL
+  parks in fastboot at zero. Every `fastboot flash esp` re-arms it to 6, which is why the ESP round masked it; the un-run
+  acceptance item "a plain restart self-heals" needs `slot-success-crc` to have run.
+- `tooling/persist/maint-session.py` now waits 420 s for the maintenance shell (was 180, `PIANO_MAINT_SHELL_WAIT` to shorten):
+  `fastboot boot` was issued 01:22:14 and port 2323 answered at 01:24:47 on this unit, so the old wait gave up while the shell
+  was still coming up - that is the `maint-session exit=3` that ul216 also hit, not a broken image.
+- To grade when the retry budget is spent: ABL refuses every `fastboot boot` with Load Error (docs 2026-12-06), so a round that
+  has the door open writes with `esp-write-round.ps1 -ViaFastboot -FromAbl` (erase + flash the span, and the flash re-arms
+  retry to 6). `-FromAbl` skips the pre marker, which is why ul221 still owes the cross-boot read-back.
+- Not yet explained: the maintenance image's `piano-maint fastboot` left the board in macOS rather than ABL, so `maint-exit`
+  stopped at "not back in ABL fastboot" after 120 s. Reproduce before leaning on it.

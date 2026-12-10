@@ -1327,7 +1327,13 @@ class Session:
             time.sleep(0.5)
         return False
 
-    def wait_shell(self, seconds=180):
+    def wait_shell(self, seconds=None):
+        # This unit needs about three and a half minutes from `fastboot boot` to a listening shell: the boot was issued at
+        # 01:22:14 on 2026-12-11 and port 2323 answered at 01:24:47, so the 180 s wait gave up while the shell was still
+        # coming up and the ESP-only round stopped at exit=3 with nothing written. 420 s now, and PIANO_MAINT_SHELL_WAIT
+        # shortens it for a host where the link is quicker.
+        if seconds is None:
+            seconds = int(self.env.get('PIANO_MAINT_SHELL_WAIT', '420'))
         host = self.env.get('PIANO_MAINT_HOST', '<PIANO_MAINT_HOST>')
         self.log(f'  host  wait up to {seconds} s for the maintenance shell (PIANO_MAINT_HOST port 2323)')
         if not self.execute:
