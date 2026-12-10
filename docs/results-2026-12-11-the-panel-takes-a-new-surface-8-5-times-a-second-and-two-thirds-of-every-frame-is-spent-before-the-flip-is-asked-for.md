@@ -1,4 +1,6 @@
 # 2026-12-11 - the panel's own record: a new surface 8.5 times a second, and two thirds of every frame is spent before the flip is asked for
+> Correction (same day): the paragraph \"The CPU picture, with the stray \\log show\\ readers killed\\ says \"sample\" cannot run on this boot. It can - run as root with \"-file\" it wrote two full samples. See \"docs/results-2026-12-11-nothing-in-the-driver-is-late-so-the-30-hz-the-clients-see-is-the-tick-we-stop-when-nothing-moves.md\".
+
 
 Read on `ul227-fencewhy` (ESP `210b9d4275cbc29e`, KC `cf92dac00a727679`, head `0d111997`), one boot, no rebuild beyond the probe tool.
 
