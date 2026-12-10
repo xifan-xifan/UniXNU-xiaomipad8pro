@@ -1,0 +1,42 @@
+diff --git a/bsd/vfs/vfs_lookup.c b/bsd/vfs/vfs_lookup.c
+--- a/bsd/vfs/vfs_lookup.c
++++ b/bsd/vfs/vfs_lookup.c
+@@ -920,6 +920,7 @@
+ piano_union_compound_refused(vnode_t dp)
+ {
+ 	int enabled = 0;
++	static int refused_notes = 0;
+ 	mount_t mp;
+ 
+ 	/*
+@@ -931,7 +932,29 @@
+ 		return 0;
+ 	}
+ 	mp = vnode_mount(dp);
+-	return virt_union_top(mp) != mp;
++	if (mp == NULL) {
++		return 0;
++	}
++	/*
++	 * 0143: 0142 refused only where virt_union_top() answered something other than the directory's own mount, but the
++	 * covering member of the union at "/" is its own top, so every name of the covering volume - /usr/bin/grep included -
++	 * kept the combined open. MNT_UNION marks that covering member, so refuse on either side of a union.
++	 */
++	if ((mp->mnt_flag & MNT_UNION) == 0 && virt_union_top(mp) == mp) {
++		return 0;
++	}
++	if (piano_union_tracing() && refused_notes < 40) {
++		char path[256];
++		int length = sizeof(path);
++
++		path[0] = '\0';
++		refused_notes++;
++		if (vn_getpath(dp, path, &length) != 0) {
++			strlcpy(path, "<unknown>", sizeof(path));
++		}
++		printf("piano-union: compound refused dir=%s mount=%s\n", path, mp->mnt_vfsstat.f_mntfromname);
++	}
++	return 1;
+ }
+ 
+ void
