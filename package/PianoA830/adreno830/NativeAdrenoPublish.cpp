@@ -2990,12 +2990,33 @@ public:
 
     bool effective(const PianoDpuDirectRequest *r) const
     {
+        /* The same short-circuit order, one term per condition, so the display's one `dpu-fence` refusal can be attributed
+         * without a second build: the identity row is the one that would say the frame in front of the flip is not the frame
+         * the lease was taken for. */
         if(r && (r->flip.surface!=surface_ || r->flip.memory!=memory_ || r->seed!=seed_ ||
                  r->producer.reset!=producer_.reset || r->producer.producer!=producer_.producer ||
-                 r->producer.issued!=producer_.issued))return false;
+                 r->producer.issued!=producer_.issued)) {
+            leaseTermHit(adrenodisplay::termCurIdentity);
+            return false;
+        }
+        if(!bo_ || !bo_->displayLease().effective()) {
+            leaseTermHit(adrenodisplay::termCurRetiring);
+            return false;
+        }
+        if(!current()) {
+            leaseTermHit(adrenodisplay::termCurNotCurrent);
+            return false;
+        }
         pianodisplay::Fence now;
-        return bo_ && bo_->displayLease().effective() && current() &&
-            native_adreno_display_fence(&now) && now.covers(producer_);
+        if(!native_adreno_display_fence(&now)) {
+            leaseTermHit(adrenodisplay::termCurNoFence);
+            return false;
+        }
+        if(!now.covers(producer_)) {
+            leaseTermHit(adrenodisplay::termCurNotCover);
+            return false;
+        }
+        return true;
     }
 };
 OSDefineMetaClassAndStructors(NativeAdrenoDisplayLease,OSObject)

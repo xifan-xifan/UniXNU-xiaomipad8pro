@@ -40,13 +40,19 @@ enum Term : uint32_t {
     /* What the display was offered. Six rounds of hits=0 with lease= in the thousands were read as the producer's proof refusing,
      * while the A830's terms stayed at zero: the offer never reached the proof. These rows say what the offer was missing. */
     termReqVersion, termReqSize, termReqNoSurface, termReqNoMemory, termReqNoSeed, termReqProducer, termReqHeld, termReqNoSlots,
+    /* A held lease can still refuse the frame it is asked about, and today the display's single `dpu-fence` term cannot say which
+     * of the five said no. ul224 refused it 11,954 times against 1,452 maps in one boot, which places the refusal at the pre-map
+     * check DpuFlip.h:1702, and about 85 % of the frames of a live animation are copies behind exactly that refusal. These rows
+     * are the difference between "the frame is not the frame the lease was taken for" and "the fence no longer covers it". */
+    termCurIdentity, termCurRetiring, termCurNotCurrent, termCurNoFence, termCurNotCover,
     termCount
 };
 
 constexpr const char *const kTermNames[termCount] = {"ok","no-fence","now-not-fresh","target-not-fresh","reset","producer",
     "issued-behind","completed-behind","order","ring-not-drained","vm","backing","late","acquired",
     "req-version","req-size","req-no-surface","req-no-memory","req-no-seed","req-producer-not-fresh","req-lease-held",
-    "req-no-active-slot"};
+    "req-no-active-slot",
+    "cur-identity","cur-retiring","cur-not-current","cur-no-fence","cur-not-cover"};
 
 /* The first reason the acquisition cannot proceed, 0 for canAcquire. The order is covers()'s, term for term, and the drain
  * proof's extra term comes last so a sample that drain refuses is attributed to the ring rather than to a term owner shares. */

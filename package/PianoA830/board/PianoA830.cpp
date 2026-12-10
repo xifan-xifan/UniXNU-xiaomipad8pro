@@ -1494,7 +1494,9 @@ extern "C" const char *native_adreno_display_lease_term_name(unsigned index);
 int sysctlGpuDisplayLeaseTerms(struct sysctl_oid *,void *,int,struct sysctl_req *req)
 {
   if(req->newptr)return EPERM;
-  char report[512];
+  // 512 was already full on ul224, and the five `cur-` rows would have been dropped by the loop's own break - a silent
+  // instrumentation loss, where the terms are counted and the sysctl never shows them.
+  char report[1024];
   int n=snprintf(report,sizeof report,"proof=%u ",int(native_adreno_display_lease_owner()));
   if(n<0 || unsigned(n)>=sizeof report)return EINVAL;
   unsigned used=unsigned(n);
