@@ -18,17 +18,7 @@ because a console `reset` reaches the board through `piano-halt: console-restart
 churn, and the network item, which has a stall to explain.
 
 The question now
-The ceiling has a number and a place. One boot, the DPU flip ring and its own cadence line: a 60 s frame source hands the panel 474 new surfaces (7.896 Hz),
-p50 83.336 ms - exactly ten 8.333 ms periods, 0 off-grid - and the DPU says `arrive p50 67171 us` against `work p50 10500`. Two thirds of every frame is spent
-before the flip is asked for, and WindowServer sits at 1.9 % of a core while it happens, so it is a wait rather than a backlog. Retired with evidence: the
-copied-frame story (`flips=24584 lossless=21519 copies=4`) and the parked-GPU story (`mhz=734` mid-window against `mhz=160` idle). The lease A/B, 60 s a stage,
-same source: drain proof +640 hits and +644 `ring-not-drained`; owner proof +828 hits, zero lease refusals, +2717 leases acquired and +4071 `cur-retiring`, so
-the owner proof lets the offer through and loses the frame one step later, when the client asks to write into the surface being leased
-(`NativeAdrenoVm.cpp:833`, `:1173` answer `kIOReturnBusy`). Requests reaching the DPU per 60 s: 1944 drain, 1414 owner.
-Also measured, still unexplained: the client display link fires 30.5 times a second on a panel whose mode, preferred range and `IOMFBDisplayRefresh` all say 120
-(both proof stages, the same number), and every submitted frame returns `presentedTime` 0 (`zero_presented_time: 1828` of 1828) - which is why `piano-frametime`
-can only be graded through the flip ring. A quiet desktop holds Finder at 98.8 % of a core with no log lines at all and kernel_task at 52 %.
-Write-up with the tables: `docs/results-2026-12-11-the-panel-takes-a-new-surface-8-5-times-a-second-and-two-thirds-of-every-frame-is-spent-before-the-flip-is-asked-for.md`.
+The chain has a bottleneck with a length. One 10 s period of a running frame source on the installed set: 219 swaps submitted (21.6 Hz), programmed in 1.8-4.2 ms, then held a mean of 25.4 ms (max 32.3) before being completed, because `native-gop-display-defer=2` waits for the copy thread to report the job - in the same period in which the driver made no copies at all (3472 flips, 3 copies, `0 copies mean 0 us`). The app's display link reads 22.18 Hz against a 120 Hz target, which is the present *completion* rate: the client is paced by completions, not starved of a tick. 27.3 recycles a CoreAnimation page only when the swap *after* it finishes (`docs/drivers/m120-throughput.md:167`), so the tax is paid twice over, and 1/45 ms is the 22 Hz both ends of the chain report. The panel takes 9.493 new surfaces a second (854 in 90 s, p50 83.335 ms) and every frame still returns `presentedTime` 0, so the flip ring is the only present count. Write-up, with the period quoted in full and the A/B pre-registered: `docs/results-2026-12-11-the-present-round-trip-is-45-ms-and-25-of-those-milliseconds-are-a-swap-waiting-for-a-copy-thread-that-never-copies.md`.
 Secondary: the cold3 boot lost all TCP (~15 min in, ICMP alive, Wi-Fi counters moving) and came back only on a reset; the 55 s
 ICMP+TCP probe writes `logs/ul224-net-probe.log` and stops after three misses, which also happens while the board is in Android.
 Owner-visible faults still open: white controls invisible until hovered, and the three blank desktop plates.
@@ -43,14 +33,8 @@ marker flags; `cold-boot-round.ps1 -Marker X -Name X -Mode console`. Measurement
 `ps %cpu` averages over process lifetime. `note()` truncates at 480 bytes. Audio only 09:00-22:00 unless the owner is at the tablet.
 
 ## Then, in order
-1. Get `sample`/`spindump` readable on the board (the rescue bin holds six names today), then 10 s of WindowServer with a frame
-   source running and 10 s of Finder on a quiet desktop. The first names the 67 ms wait; the second names what Finder repeats
-   without logging it.
-2. The coupling, not the argument (`docs/results-2026-12-11-the-stopped-tick-really-was-the-30-hz-cap-and-freeing-it-collapses-presentation-to-three-a-second.md`):
-   with `native-gop-display-vbl=1` clients reach 119.93 Hz and the panel falls to 2.974 new surfaces/s with `clean: shown` frozen at
-   2184 across a 35 s window. Find the code that lets a composed frame become a presentation only while the tick is idle-stopped
-   (`gopcompose::vblIdleStops`, `NativeGopDisplay.cpp:3114`, and the damage path under it), graded on client cadence plus
-   `clean: shown` moving together.
+1. `sample` runs as root with `-file` (the 06:1x claim that it cannot is corrected in `docs/results-2026-12-11-nothing-in-the-driver-is-late-so-the-30-hz-the-clients-see-is-the-tick-we-stop-when-nothing-moves.md`). Use it on WindowServer during the defer A/B only if the A/B leaves the 25 ms unexplained.
+2. Grade `ul229-defer0` (`ea921a45…`, the installed set plus `native-gop-display-defer=0`) on the same 90 s frame source against 22.18 Hz of link, 219 swaps per 10 s and 9.493 Hz of new surfaces. If it moves, the fix belongs to the flip route: a flipped swap should complete on its own latch rather than on the copy serial (`NativeGopDisplay.cpp:4153`, `:3764`). If it does not, the fence watch's 606 safety timeouts against 195 ready are next.
 3. The direct lease: a leased surface must stop being one the client wants to write, or the retire-and-Busy round trip has to
    end the lease instead of holding it. `cur-retiring` says which of the two it is, and it is now countable.
 4. The owner-visible faults: the ink ladder with the bilibili control family, the chronod plates, and the blank desktop widgets.
