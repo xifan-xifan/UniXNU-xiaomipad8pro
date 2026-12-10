@@ -1,4 +1,6 @@
 # 2026-12-11 - nothing in the driver is late, so the 30 Hz the clients see is the tick we stop when nothing moves
+> Void as an explanation (same day, 06:3x): the A/B this file pre-registered came back the wrong way round - the installed set also reads 119.90 Hz at the client on a fresh boot. See the Correction at the end of docs/results-2026-12-11-the-stopped-tick-really-was-the-30-hz-cap-and-freeing-it-collapses-presentation-to-three-a-second.md.
+
 
 Read on `ul227-fencewhy` after the morning's present measurement (`docs/results-2026-12-11-the-panel-takes-a-new-surface-8-5-times-a-second-and-two-thirds-of-every-frame-is-spent-before-the-flip-is-asked-for.md`), which left 67 ms of every 83 ms unaccounted for.
 

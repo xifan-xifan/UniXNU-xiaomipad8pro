@@ -46,8 +46,11 @@ marker flags; `cold-boot-round.ps1 -Marker X -Name X -Mode console`. Measurement
 1. Get `sample`/`spindump` readable on the board (the rescue bin holds six names today), then 10 s of WindowServer with a frame
    source running and 10 s of Finder on a quiet desktop. The first names the 67 ms wait; the second names what Finder repeats
    without logging it.
-2. The pacing question: what tick rate reaches CoreAnimation with a frontmost window, and whether `fVBL`'s leash or the DPU's
-   vsync feeds it. 30.5 Hz at the display link would cap every client regardless of what the panel can do.
+2. The coupling, not the argument (`docs/results-2026-12-11-the-stopped-tick-really-was-the-30-hz-cap-and-freeing-it-collapses-presentation-to-three-a-second.md`):
+   with `native-gop-display-vbl=1` clients reach 119.93 Hz and the panel falls to 2.974 new surfaces/s with `clean: shown` frozen at
+   2184 across a 35 s window. Find the code that lets a composed frame become a presentation only while the tick is idle-stopped
+   (`gopcompose::vblIdleStops`, `NativeGopDisplay.cpp:3114`, and the damage path under it), graded on client cadence plus
+   `clean: shown` moving together.
 3. The direct lease: a leased surface must stop being one the client wants to write, or the retire-and-Busy round trip has to
    end the lease instead of holding it. `cur-retiring` says which of the two it is, and it is now countable.
 4. The owner-visible faults: the ink ladder with the bilibili control family, the chronod plates, and the blank desktop widgets.
