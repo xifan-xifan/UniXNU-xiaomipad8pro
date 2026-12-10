@@ -1,4 +1,4 @@
-﻿# One unattended cold-boot round on the installed daily set: marker, reboot, own console capture, read-back.
+# One unattended cold-boot round on the installed daily set: marker, reboot, own console capture, read-back.
 #   tooling/native/cold-boot-round.ps1 -Marker ul14-cold2 -Mode shutdown -Name ul14-cold2
 # Modes: shutdown (ssh /sbin/shutdown -r +1), shell (the same line typed at the USB console's root shell, so sshd is not the one
 # being torn down while it asks), detached (the same request handed to launchd with launchctl submit, so the requester
@@ -105,6 +105,31 @@ $preEpoch = [int64]([regex]::Match($m.text,'(\d{10})\s*$').Groups[1].Value)
 # the same second, and the verdict was a false negative).
 $capture = StartCapture $CaptureSeconds
 "capture pid=$($capture.Id) -> $log $(Get-Date -Format HH:mm:ss)"
+# The capture has to own COM5 before the trigger is asked of the board: the port has one owner, and between rounds the
+# resident capture holds it. ul224-cold1 (2026-12-11 03:10) started its capture, never got the port off that resident, and
+# the reset landed while its own log was still printing open failed - a board back in twenty seconds graded NOT-STARTED,
+# because nothing in front of the trigger had been recorded. So wait for the marker this capture writes to advertise a port
+# it really opened, and refuse to trigger rather than grade a blind window.
+$mark = Join-Path (Split-Path $log) '.busy'
+$opened = $false
+$until = (Get-Date).AddSeconds(90)
+while ((Get-Date) -lt $until) {
+  $line = ''
+  if (Test-Path $mark) { $line = (@((Get-Content $mark -TotalCount 1 -ErrorAction SilentlyContinue)) | Select-Object -First 1) + '' }
+  if ($line -match ('^' + $capture.Id + ' ') -and $line -match 'ports=([1-9])') { $opened = $true; break }
+  if ($capture.HasExited) { break }
+  Start-Sleep -Seconds 2
+}
+if (-not $opened) {
+  'capture: COM5 never came open within 90 s, so this capture holds nothing and the trigger is not asked of the board'
+  StopCapture $capture
+  exit 4
+}
+if (-not $opened) {
+  'capture: COM5 never came open within 90 s, so the capture holds nothing and the trigger is not asked of the board'
+  StopCapture $capture
+  exit 4
+}
 # What the console answered the trigger with, kept in its own file: the capture owns $log and would write straight over
 # anything appended there, and the capture is off the port while piano-console.ps1 holds it.
 $trigger = Join-Path (Split-Path $log) (($Name -replace '[^A-Za-z0-9._-]', '-') + '-trigger.txt')
