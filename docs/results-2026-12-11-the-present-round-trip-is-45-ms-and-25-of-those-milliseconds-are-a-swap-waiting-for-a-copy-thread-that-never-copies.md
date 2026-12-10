@@ -107,3 +107,45 @@ The fix to try is a map cache: a flip of a surface the driver mapped before reus
 with the existing repair and eviction counters as the guard (`gopgpu::needsRepair`, `maps`, `evictions` in
 `machdep.piano_dpu_snapshot`). Graded on this probe alone: `work_ms` p50 from 10.325 toward under 1 ms, and the display
 link's cadence from 22.36 Hz toward the 120 Hz it is asked for.
+
+## 07:4x The 10 ms has a name: the windows thrash, so a client surface is mapped again every other flip
+
+Same board, same image, 60 s of the same frame source, reading `machdep.piano_dpu_snapshot`'s clean line before and after:
+
+| counter | before | after | delta over 60 s |
+| --- | --- | --- | --- |
+| `shown` (flips latched) | 4279 | 5746 | 1467 |
+| `maps` (and `passes`, `init`) | 896 | 1618 | **722 - a map every two flips** |
+| `evictions` | 2733 | 4208 | **1475 - one per flip** |
+| `to-boot` | 1504 | 2244 | **740 - back to the boot framebuffer twelve times a second** |
+| `pixel-us` | 6654544 | 12308094 | 5653550 us / 1467 = 3.85 ms a flip |
+| `check-us` | 943458 | 1349517 | 0.28 ms a flip |
+| `skip`, `forced`, `handoff`, `attrs`, `backing`, `failed` | - | - | 6, 0, 0, 0, 0, 0 |
+
+The clean policy is not refusing (every fallback reason is 0), so the 10 ms of `workUs` is the window work: with the boot
+log's `B1b: serving flips ... 4 windows` and a frame source that holds 3 backing surfaces, the four keys that have to live
+in four windows are the three client surfaces plus the boot base - and the direct route asks for a window without looking
+for one it already owns. `flipDirect` (`package/PianoDpu/DpuFlip.h:1737-1760`) tests only `slots.shown`:
+
+```cpp
+const int old = slots.shown;
+if (old >= 0 && (slots.slot[old].key == r.surface || slots.slot[old].key2 == r.memory))
+  return r.result = kPianoDpuFlipStale;
+const int s = slots.victim();          // never asks slots.find(r.surface, r.memory)
+...
+if (slots.slot[index].key && !evict(index)) ...
+```
+
+so a base whose window exists in a slot other than `shown` evicts whatever `victim()` picks and maps its 6672 pages again.
+Twelve base changes a second therefore cost twelve evictions, six full maps, and the 3.85 ms pixel-clean that follows a
+fresh window (`cleanEpochs[s] = {}` on every map, `:1070`).
+
+## The change to make, and its grade
+
+1. Ask for the window before taking one: in `flipDirect`, `const int have = slots.find(r.surface, r.memory)`, reuse it when
+   it is not `shown` or `pending` (skip `surfaceMap`/`mapPages`/`slots.take`, and keep the epoch only when the backing
+   changed), and fall back to `victim()` when there is no window. This is the map the ring measured, so the grade is
+   direct: `maps` per 60 s from 722 toward 0, `evictions` from 1475 toward ~0, `work_ms` p50 from 10.325 toward under 1 ms,
+   and the display link from 22.36 Hz upward. Host test: `package/PianoDpu/tests/dpu_flip_host.cpp` covers the slot table.
+2. If `to-boot` twelve times a second survives that, the base handoff itself is the next subject - the panel should not be
+   asked for the boot framebuffer while a client window is flipping.
