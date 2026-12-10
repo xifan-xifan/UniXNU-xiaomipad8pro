@@ -882,3 +882,11 @@
   retry to 6). `-FromAbl` skips the pre marker, which is why ul221 still owes the cross-boot read-back.
 - Not yet explained: the maintenance image's `piano-maint fastboot` left the board in macOS rather than ABL, so `maint-exit`
   stopped at "not back in ABL fastboot" after 120 s. Reproduce before leaning on it.
+
+## 2026-12-11 02:1x ul222 is quiet, the pre marker crossed a boot, and the direct base still takes almost nothing
+- `ul222-quietconsole.img` (`3dfae6e2...`) = ul221 with `piano-union-trace=1` dropped, written 01:53:17 through the fastboot door, `live args: MATCH`, and its build record copied back beside the image so the touch-flip gate reads the set instead of refusing it.
+- First graded cross-boot Data read-back on this line: `ul222-pre.txt` written 01:53:07 (`5858ce23...`), same md5 read at 01:55:15. Two boots of ul221 before it, plus this one, all reached the login window and then the desktop.
+- The quiet console says nothing about the refusals: 0 union trace lines, and no swap-shape, crossbar, RGB-scaler, closed or still-closed note, while `dpu-plan` sat at 14 and `dpu-off` at 3,573 with `hits` 3 and `fallbacks` 3,886. The route has not been closed on this boot (`toBoot` 8, no hold), so `dpu-off` is the state test in front of `requestDirect()` or the display not asking at all - `fallbacks` against `hits` says it is barely asking.
+- Content animation without a hand on the glass (`caffeinate -u -t 30`, then `kill -9 Dock`): 11 offers, 11 flips, 0 copies, 0 GPU-presenter frames, `hits` unmoved, `PianoA830 GPU SLP submitted=0` through the window. The panel runs 120 Hz live and the DPU flipped 1,712 times in one idle 60 s window, so frames that arrive are zero-copy; the shortage is in how often WindowServer hands one over, with 105 fence waits of 3 ms or more logged by `NativeGopDisplay: late boost`.
+- Bookkeeping correction: the retry budget falls one per macOS boot (6-5-4-3) and `erase esp` + `flash esp` does *not* refill it (post 4 this round); the refill seen on ul221 was `--set-active=a`. `slot-rearm.ps1` is running for `slot-success-crc` with the 420 s maintenance shell wait.
+- Full write-up: `docs/results-2026-12-11-a-quiet-console-still-names-no-plan-refusal-and-the-marker-crossed-a-boot-for-the-first-time.md`.

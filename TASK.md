@@ -1,43 +1,41 @@
-# TASK.md - current state (2026-12-10 07:3x)
+# TASK.md - current state (2026-12-11 02:1x)
 
-Goal: native macOS 27.3 on the Xiaomi Pad 8 Pro next to HyperOS 3.0.309, with unattended Android<->macOS switching
-(no button presses, no new confirmations, no new backups). Running log: HANDOFF.md, newest entries at the end.
+Goal: native macOS 27.3 on the Xiaomi Pad 8 Pro next to HyperOS 3.0.309, unattended Android<->macOS switching (no button presses, no
+new confirmations, no new backups). Running log: HANDOFF.md, newest entries at the end. Line: `ul222-quietconsole` (kc `kc-ul220.bin`
+`63edba25...`, `k27-volgrp-ids=0`, no union trace), three boots deep.
 
 ## Acceptance (measured on the tablet, not asserted)
-normal-restart self-heal; 3 cold boots; 2 rounds Android->macOS->Android; write/read-back after reboot; hard-reset
-self-heal; desktop and full-screen video without churn; input (both touch axes and the cover touchpad, including
-pointer cadence and axis direction); network; audio; Data persistence.
+normal-restart self-heal; 3 cold boots; 2 rounds Android->macOS->Android; write/read-back after reboot; hard-reset self-heal; desktop
+and full-screen video without churn; input (both touch axes and the cover touchpad, pointer cadence and axis direction); network;
+audio; Data persistence. Graded so far: write/read-back across a reboot (ul222, `5858ce23...` both sides) and two cold boots that
+reached the desktop. The rest is still zero.
 
-## The one bug that explains most of the rest
-Open fails by link count alone on the k27 union at `/`: nlink 1 opens fine (`/usr/bin/login`, `/sbin/launchd`,
-`/usr/bin/true`, `/bin/sh`), nlink >= 2 answers ENOENT (`/usr/bin/grep` nlink 5, `/usr/sbin/appleh13camerad` nlink 2).
-Caught live: launchd logs `Missing executable detected. Job: com.apple.appleh13camerad` every 5 s. Best explanation for
-the blank vibrancy and empty desktop widgets, the failed auto-login, and a third of the probes needing the rescue bin.
-Detail: docs/results-2026-12-10-every-multi-linked-file-on-the-root-volume-answers-enoent.md, and the 06:4x HANDOFF entry.
+## The bug now
+Frames reach the panel zero-copy (`copies=0`, 1,712 flips in one idle 60 s window, panel 120 Hz live), but WindowServer hands over
+almost nothing: a Dock relaunch produced 11 frames in 12 s, `hits` 3 against `fallbacks` 3,886 all boot, and `PianoA830` shows
+`GPU SLP submitted=0` through the same window. `NativeGopDisplay: late boost` counts 105 fence waits of 3,000 us or more. The refusal
+counters do not name themselves: `dpu-off=3573`, `dpu-plan=14` with no note from `requestDirect()` and the route never closed
+(`toBoot` 8, no hold). Read `docs/results-2026-12-11-a-quiet-console-still-names-no-plan-refusal-and-the-marker-crossed-a-boot-for-the-first-time.md`.
 
-## Blocked on a kernel build, which is blocked on the patch series
-`--top` is `base_series_top`, a split point (`tooling/repro/k27-inputs.py:159`): always `--top 89` for the k273 line.
-A clean stage (`mac-lan:~/Codex/series-wc89`) stops at **116 of 135, k27/0131**, refusing in `bsd/kern/kern_shutdown.c:284`
-and `osfmk/arm64/piano_pm.h:79`. Five patches (0131-0135, the restart-failover line) need re-anchoring; 0134 needs symbols
-0131 introduces. Tool: `tooling/native/k27-series-apply.py` (`--retry` after a fix, `--show` for position).
+## Board and habit notes that still hold
+Board: macOS at the desktop, ssh through `mac-lan:~/Codex/pb.sh` (rescue bin on PATH) and `~/Codex/board-run.sh <script>`; LAN
+192.168.31.98:2222, link-local address per boot from `tooling/native/board-address.ps1`. Exactly one COM5 owner at a time; a
+foreground `capture-com.ps1` silences the resident through `logs\usb-console\.busy`. Wake the panel (`caffeinate -u -t 30`) before
+sampling counters, or the DPU answers from a blanked panel. Content animation without a hand on the glass: `kill -9 Dock`; HID from
+Windows is `tooling/native/win-hid-input.py` (`key cmd+r` into Safari is the other candidate). Audio only 09:00-22:00 unless the
+owner is at the tablet.
 
-## Where the board stands
-Running macOS at the login window, no session (console root, loginwindow up, no SecurityAgent process this boot although
-the console proves it runs on a boot). ACM is present and in software mode (`acm_fastsim = 0x1`). Login config restored
-(`autoLoginUser=piano`, `autoLoginUserScreenLocked=0`). `com.apple.appleh13camerad` and the h16 twin are disabled through
-launchctl (Data-side, survives reboot) to stop the console flood. Pointer over the HID gadget is 1:1
-(84 reports -> cursor plane moves 79, swaps 81, copies 0), so pointer lag is not that lane; no physical input reached macOS
-in 32 min of sampling (`piano_keyboard_pointer reports=0`, `piano_touch_native reports=0`).
-
-## Habits that saved time
-`-Resident` console captures open every advertised port: always pass `-ExcludePorts COM6,COM7`, or COM7 (HID input) answers
-Access denied. Do not pipe a board probe through `tr -d \015` - BSD tr deletes NUL, `1` and `5`. Board probes go over
-`mac-lan:~/Codex/pb.sh` (rescue bin first on PATH) and `mac-lan:~/Codex/board-run.sh <body>`; the screen is captured by the
-arm64 `gop-shot` (`~/Codex/shot-run.sh`), whose `source=flip` surface is stale while direct scanout owns the panel.
-Reboot from ssh (`/sbin/shutdown -r now`), not from COM5: in macOS COM5 is kernel-console only and swallows typed lines.
+## Slot bookkeeping
+`slot-successful:a no` spends one `slot-retry-count:a` per macOS boot; ABL parks in fastboot at zero and then refuses every
+`fastboot boot` with Load Error. Flashing the ESP does not refill the budget; `--set-active=a` does. `slot-rearm.ps1`
+(`slot-success-crc`, 420 s maintenance shell wait) is the fix and its result belongs in the next HANDOFF entry.
 
 ## Then, in order
-1. Re-anchor 0131-0135, build the 135 kernel, and fix the union so a shared APFS record opens; that is the gate to a desktop.
-2. Prove auto-login at boot, then grade the pointer round (both touch axes, the cover, the fullscreen leg) with the sampler.
-3. Make the A slot stay successful from macOS (bit 54 plus both GPT copies) so a plain reboot can never park.
-4. Run the un-run acceptance list: 3 cold boots, 2 Android-macOS-Android rounds, hard-reset self-heal, write/read-back.
+1. Grade `slot-success-crc`: `slot-rearm.ps1 -CheckOnly` must read `slot-successful:a yes` and a plain `shutdown -r now` must come
+   back by itself with the retry count unmoved. That unlocks the self-heal and cold-boot items.
+2. Find why the display barely asks for a direct base (`fallbacks` 3,886 vs `hits` 3) and why `dpu-off` answers with the route open:
+   the state test in `requestDirect()` plus the display's admission in `package/NativeGopDisplay/GopDirectScanout.h`. Host cases first.
+3. Measure the swap cadence against a real content animation (Safari reload over HID + `gop-shot`), then the fence waits over 3 ms.
+4. The two standing owner-visible faults: group alpha drawing nothing (`docs/results-2026-12-06-group-alpha-...`, re-measure the ink
+   ladder now that multi-linked opens work) and the blank desktop plates (`docs/results-2026-12-07-the-three-desktop-plates-are-blocked-in-chronod-...`).
+5. Then the un-run acceptance list: 3 cold boots, 2 Android<->macOS rounds, hard-reset self-heal, pointer round with a hand on the cover.
