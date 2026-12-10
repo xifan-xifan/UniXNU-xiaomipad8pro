@@ -2175,6 +2175,24 @@ static void testDirectCloseReasons()
     CHECK(r.f.requestDirect(qb) != kPianoDpuFlipOff);                          // the wired copy window does not hold it
     CHECK(r.hw.said("direct route reopened after"));
   }
+  {   // the terms that answer off, counted apart: ul222 (2026-12-11 02:2x) answered off 3,573 times with the route open and
+      // nothing on the console, because summary() is truncated at 480 bytes before its state word
+    Rig r;
+    CHECK(r.ready());
+    directCrossbar(r);
+    r.f.cfg.directScanout = true;
+    constexpr uint64_t bytes = kSplashStride * kPanelHeight;
+    FakeSurface a(0x8c3000000ull, bytes);
+    auto qa = directRequest(r, &a);
+    r.f.smmuOn = false;
+    CHECK(r.f.requestDirect(qa) == kPianoDpuFlipOff);
+    CHECK(r.f.directOffTerms[2] == 1 && r.f.directOffTerms[1] == 0 && r.f.directOffTerms[3] == 0);
+    CHECK(r.f.directRequests == 1);
+    r.f.smmuOn = true;
+    CHECK(r.f.requestDirect(qa) == kPianoDpuFlipShown);
+    r.f.summary(true);
+    CHECK(r.hw.said("direct: asks 2, off cfg 0 state 0 smmu 1 closed 0"));
+  }
 }
 
 static void testDirectLeaseHandoff()

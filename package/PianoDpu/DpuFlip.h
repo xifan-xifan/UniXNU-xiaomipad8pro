@@ -369,6 +369,11 @@ class Flipper {
   const char *directCloseWhy = nullptr;  // the term that closed the route, so a closed boot can be read off the console
   uint32_t directReopenRefused = 0;      // one note per reopen refusal term (bit per term below)
   uint32_t directPlanLogged = 0;   // which plan term spoke last (bit 0: the swap shape, bit 1: the crossbar), noted once each
+  // Which term answered kPianoDpuFlipOff, counted apart and printed on a line of their own. The summary line runs past the
+  // 480-byte note() buffer, so everything after "slots 0" - the state word included - never reaches the console, and ul222
+  // (2026-12-11) answered off 3,573 times with nothing on the console naming a term.
+  uint64_t directOffTerms[4] = {};  // 0 no piano-dpu-direct-scanout, 1 state is not ready, 2 the SMMU is off, 3 the closed route
+  uint64_t directRequests = 0;      // how often the display asked for a base at all
   bool directShadowLatched = false;  // retry TLB cleanup without staging another shadow flush
   bool directCounterVerified = false;
   uint32_t directFlush = 0;
@@ -1682,13 +1687,17 @@ class Flipper {
     if (r.size < sizeof(request) || r.version != kPianoDpuDirectVersion) return r.result = kPianoDpuFlipVersionMismatch;
     if (quarantined()) return r.result = kPianoDpuFlipIndeterminate;
     if (needsNativeCopy()) return r.result = kPianoDpuFlipPaused;
-    if (!cfg.directScanout) return r.result = kPianoDpuFlipOff;
+    if (!cfg.directScanout) { ++directOffTerms[0]; return r.result = kPianoDpuFlipOff; }
     // The glyph only has to come down with the surface when no cursor layer is up. With one up, what is latched on the cursor
     // stage belongs there, and erasing it to flip the base is what makes the pointer disappear for a frame.
     if (!(request.activeSlots & 2u) && !clearCursor()) return r.result = kPianoDpuFlipIndeterminate;
     if (!r.surface) return retireDirect(r);
     if (directUncertain) return r.result = kPianoDpuFlipIndeterminate;
-    if (state != State::ready || !smmuOn || !directReopen()) return r.result = kPianoDpuFlipOff;
+    ++directRequests;
+    // The same three terms as before, named: which of them answers off is what a boot that never takes a base turns on.
+    if (state != State::ready) { ++directOffTerms[1]; return r.result = kPianoDpuFlipOff; }
+    if (!smmuOn) { ++directOffTerms[2]; return r.result = kPianoDpuFlipOff; }
+    if (!directReopen()) { ++directOffTerms[3]; return r.result = kPianoDpuFlipOff; }
     if (!request.lease || !hw.surfaceDirectProducer(request)) return r.result = kPianoDpuFlipFence;
     // Quiet here is this driver's own state, not the caller's word: the glyph has to be latched on the cursor stage for a base
     // swap to be allowed with slot 1 active, and a cursor layer with nothing staged and nothing visible has nothing to keep.
@@ -1926,6 +1935,12 @@ class Flipper {
             (unsigned long long)(st.flips + st.reshows ? st.copyUs / (st.flips + st.reshows) : 0), (unsigned long long)(st.workUs / 1000),
             (unsigned long long)hw.irqCount(), hw.irqLive() ? "live" : "polled",
             state == State::ready ? "serving" : state == State::failed ? "off for the boot (copies)" : "not serving");
+    // On its own line, because the line above is truncated at 480 bytes and its state word is past that.
+    hw.note("direct: asks %llu, off cfg %llu state %llu smmu %llu closed %llu (state %s, smmu %d, failed %d, holds %u)",
+            (unsigned long long)directRequests, (unsigned long long)directOffTerms[0], (unsigned long long)directOffTerms[1],
+            (unsigned long long)directOffTerms[2], (unsigned long long)directOffTerms[3],
+            state == State::ready ? "ready" : state == State::failed ? "failed" : "off", smmuOn ? 1 : 0,
+            directFailed ? 1 : 0, directHolds);
     st.formatClean([&](auto... args) { hw.note(args...); });
     st.windowStartUs = now;
     st.windowFlips = st.windowRefused = 0;
