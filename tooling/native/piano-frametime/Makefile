@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 CC = xcrun --sdk macosx clang
-SDK = macosx27.3
+SDK ?= $(shell xcrun --sdk macosx27.3 --show-sdk-path >/dev/null 2>&1 && echo macosx27.3 || echo macosx)   # whichever this Xcode has
 MACOS_SDK ?= $(shell xcrun --sdk $(SDK) --show-sdk-path)
 OUT = ../../../out/piano-frametime
 CFLAGS = -O2 -Wall -Wextra -Werror
