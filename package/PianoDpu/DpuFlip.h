@@ -364,6 +364,7 @@ class Flipper {
   // Why the route is closed, so a timing miss can be told from a broken panel: the holds in a row, when the last one closed
   // it, and whether the hardware itself spoke (a fault or an underrun seen with a surface on the panel: never reopened).
   uint32_t directHolds = 0;
+  uint32_t directProducerRaces = 0;  // a producer verdict read 0 after a latched flush, kept rather than held, in a row
   uint64_t directClosedUs = 0;
   bool directFaulted = false;
   const char *directCloseWhy = nullptr;  // the term that closed the route, so a closed boot can be read off the console
@@ -1780,6 +1781,17 @@ class Flipper {
     else if ((faults = fsr() & smmu::kFsrFaults)) bad = 2;
     else if ((late = underruns())) bad = 4;
     else if (!(producer = hw.surfaceDirectProducer(request))) bad = 8;
+    // A producer verdict of 0 after the flush, with the base latched and no fault and no underrun with it, says the producer
+    // moved on rather than that the panel spoke: the same check passed microseconds before the flush, the flush latched, and
+    // every boot since ul202 has died this way - four of them and the direct route stays closed for the rest of the boot,
+    // which on ul223 (2026-12-11 02:3x) cost 197 closed-route refusals inside three minutes and put a 120 Hz panel on the
+    // boot path. What makes a latched frame ours is its backing and its seed, so that is what decides: still ours, keep it;
+    // anything else holds and reverts exactly as before.
+    if (bad == 8 && hw.surfaceDirectCurrent(r, request.seed)) {
+      if (++directProducerRaces == 1)
+        hw.note("direct flip latched with the producer verdict reading 0: kept, the base is still ours (backing and seed verified)");
+      bad = 0;
+    }
     if (bad) {
       if (!(directPlanLogged & 0x100u)) {
         directPlanLogged |= 0x100u;
@@ -1793,6 +1805,7 @@ class Flipper {
     slots.pending = -1;
     directShown = true;
     directHolds = 0;   // a base taken cleanly ends the streak of holds
+    if (producer) directProducerRaces = 0;   // the producer answered: the kept-race streak starts over
     if (old >= 0 && !evict(unsigned(old))) return holdDirect(r, false, "the previous base would not come unwired");
     ++st.flips;
     return r.result = kPianoDpuFlipShown;
@@ -1936,11 +1949,11 @@ class Flipper {
             (unsigned long long)hw.irqCount(), hw.irqLive() ? "live" : "polled",
             state == State::ready ? "serving" : state == State::failed ? "off for the boot (copies)" : "not serving");
     // On its own line, because the line above is truncated at 480 bytes and its state word is past that.
-    hw.note("direct: asks %llu, off cfg %llu state %llu smmu %llu closed %llu (state %s, smmu %d, failed %d, holds %u)",
+    hw.note("direct: asks %llu, off cfg %llu state %llu smmu %llu closed %llu (state %s, smmu %d, failed %d, holds %u, kept producer races %u)",
             (unsigned long long)directRequests, (unsigned long long)directOffTerms[0], (unsigned long long)directOffTerms[1],
             (unsigned long long)directOffTerms[2], (unsigned long long)directOffTerms[3],
             state == State::ready ? "ready" : state == State::failed ? "failed" : "off", smmuOn ? 1 : 0,
-            directFailed ? 1 : 0, directHolds);
+            directFailed ? 1 : 0, directHolds, directProducerRaces);
     st.formatClean([&](auto... args) { hw.note(args...); });
     st.windowStartUs = now;
     st.windowFlips = st.windowRefused = 0;

@@ -2211,8 +2211,8 @@ static void testDirectLeaseHandoff()
     CHECK(a.lease.references == 1 && b.lease.references == 1);
     b.lease.effective = false;
   };
-  CHECK(r.f.requestDirect(next) == kPianoDpuFlipIndeterminate);
-  CHECK(a.lease.references == 1 && b.lease.references == 1 && !a.lease.drops && !b.lease.drops);
+  CHECK(r.f.requestDirect(next) == kPianoDpuFlipShown);   // the lease went away during the latch, the base is latched and still ours
+  CHECK(a.lease.references == 0 && a.lease.drops == 1 && b.lease.references == 1 && !b.lease.drops);
   r.hw.beforeFrame = {};
   CHECK(r.f.requestDirect(shadow) == kPianoDpuFlipShown);
   CHECK(!a.lease.references && !b.lease.references && a.lease.drops == 1 && b.lease.drops == 1);
@@ -2237,9 +2237,17 @@ static void testDirectTimeoutAndReset()
     if (failure == rightLink) r.dpu.rightStalled = true;               // CTL/left progress alone
     if (failure == reset) r.hw.beforeFrame = [&] { r.hw.producer.reset = 4; };  // reset during latch
     if (failure == restart) r.hw.beforeFrame = [&] { r.hw.producer.producer += 1ull << 32; };  // producer restart
-    CHECK(r.f.requestDirect(qb) == kPianoDpuFlipIndeterminate);
+    const uint32_t verdict = r.f.requestDirect(qb);
     r.hw.beforeFrame = {};
-    CHECK(a.refs == 1 && b.refs == 1 && a.lease.references == 1 && b.lease.references == 1 && r.f.directBusy());
+    if (failure == reset || failure == restart) {
+      // The base latched and its backing and seed are still the ones this driver wired: kept, with the previous base
+      // unwired as on any shown frame, and the route open (ul223: four of these closed it for the boot).
+      CHECK(verdict == kPianoDpuFlipShown && r.f.directHolds == 0 && !r.f.directFailed);
+      CHECK(b.refs == 1 && b.lease.references == 1 && !a.refs && !a.lease.references && r.f.directBusy());
+    } else {
+      CHECK(verdict == kPianoDpuFlipIndeterminate);
+      CHECK(a.refs == 1 && b.refs == 1 && a.lease.references == 1 && b.lease.references == 1 && r.f.directBusy());
+    }
     if (failure == mapTlb || failure == retirementTlb) {
       if (failure == retirementTlb)
         CHECK(shown >= 0 && r.f.slots.slot[shown].quarantined);
@@ -2264,6 +2272,37 @@ static void testDirectTimeoutAndReset()
     CHECK(!r.f.directBusy() && !a.refs && !b.refs && !a.lease.references && !b.lease.references && !r.hw.liveCookies);
     CHECK(r.dpu.lastFetch.front() == kSplash);
   }
+}
+
+static void testDirectProducerRaceKept()
+{
+  // A producer verdict reading 0 after a clean latch is kept when the wired backing and seed are still the ones on the panel.
+  // Four of these holds closed the direct route for the whole boot on ul223 (2026-12-11 02:3x), and the boot path that follows
+  // is the presentation the owner calls jank. A surface that moved with the producer is not ours and still holds.
+  const uint64_t bytes = kSplashStride * kPanelHeight;
+  Rig r;
+  CHECK(r.ready());
+  directCrossbar(r);
+  r.f.cfg.directScanout = true;
+  FakeSurface a(0x8c3000000ull, bytes), b(0x8d3000000ull, bytes), c(0x8e3000000ull, bytes);
+  auto qa = directRequest(r, &a);
+  auto race = [&](FakeSurface &s, bool moveSeed) {
+    auto q = directRequest(r, &s);
+    r.hw.beforeFrame = [&] { r.hw.producer.reset += 1; if (moveSeed) ++s.seed; };
+    const uint32_t got = r.f.requestDirect(q);
+    r.hw.beforeFrame = {};
+    return got;
+  };
+  CHECK(r.f.requestDirect(qa) == kPianoDpuFlipShown);
+  CHECK(race(b, false) == kPianoDpuFlipShown);
+  CHECK(r.f.directHolds == 0 && !r.f.directFailed && r.f.directProducerRaces == 1);
+  CHECK(race(c, false) == kPianoDpuFlipShown);   // kept every time the base is still ours, not just the first few
+  CHECK(r.f.directProducerRaces == 2 && r.f.directHolds == 0);
+  CHECK(r.hw.said("direct flip latched with the producer verdict reading 0: kept, the base is still ours"));
+  FakeSurface d(0x8f3000000ull, bytes);
+  CHECK(race(d, true) == kPianoDpuFlipIndeterminate);   // the seed moved with the producer: hold and revert
+  CHECK(r.f.directHolds == 1 && r.f.directFailed);
+  CHECK(r.hw.said("direct route closed by the producer verdict reading 0"));
 }
 
 static void testModeQuarantineHoldsScanout()
@@ -2763,6 +2802,7 @@ int main(int argc, char **argv)
   testDirectCloseReasons();
   testDirectLeaseHandoff();
   testDirectTimeoutAndReset();
+  testDirectProducerRaceKept();
   testModeQuarantineHoldsScanout();
   testSharedBankPrimaryRecovery();
   testCursorGeometry();
