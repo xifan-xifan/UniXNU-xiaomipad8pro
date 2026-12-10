@@ -35,8 +35,11 @@ marker flags; `cold-boot-round.ps1 -Marker X -Name X -Mode console`. Measurement
 ## Then, in order
 1. `sample` runs as root with `-file` (the 06:1x claim that it cannot is corrected in `docs/results-2026-12-11-nothing-in-the-driver-is-late-so-the-30-hz-the-clients-see-is-the-tick-we-stop-when-nothing-moves.md`). Use it on WindowServer during the defer A/B only if the A/B leaves the 25 ms unexplained.
 2. The 25 ms, without a boot argument (that channel cannot carry one any more): a flipped swap's completion travels submit to the copy worker, then `fJobDone` to the work loop, and while the direct lease is held the worker's idle wait is a 16 ms deadline sleep rather than an uninterruptible one (`NativeGopDisplay.cpp:5189-5198`) - a mean of 22-25 ms with a max of 32 ms is that rhythm, not a 25 ms of work. Instrument it with a runtime sysctl, which is the channel that does reach a driver: time from `fDeferStart` to the worker taking the job and from there to `jobDoneAction`, and count the jobs settled with no copy. Then decide whether a flipped swap should settle its serial on its own latch instead of round-tripping through a polling worker.
-3. The direct lease: a leased surface must stop being one the client wants to write, or the retire-and-Busy round trip has to
-   end the lease instead of holding it. `cur-retiring` says which of the two it is, and it is now countable.
+3. The map, not the clean: `workUs` (the flip thread before the flush) measures 10.325 ms p50 per flip while `clean_skip=1`
+   has already taken pixel-clean to ~1 us, the run holds 3 backing surfaces, and the report reads `surface maps: 0 prepared
+   read-only`. Make a repeated flip reuse its mapping (a small map cache keyed by surface, bounded by `machdep.piano_dpu_snapshot`'s
+   `maps`/`evictions` and `gopgpu::needsRepair`), graded on `piano-frametime`'s new `work_ms` p50 (10.325 ms now) and the
+   link cadence (22.36 Hz now, `/Users/Shared/piano-frametime-work` on the board, build in `out/piano-frametime/` on the Mac).
 4. The owner-visible faults: the ink ladder with the bilibili control family, the chronod plates, and the blank desktop widgets.
 5. The list that needs a hand: touch axes and the cover touchpad (the axis flip is a gate in `esp-write-round.ps1`), pointer cadence
    and direction, audio in the allowed window, full-screen video without churn - and the network stall, which the probe may catch

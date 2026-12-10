@@ -83,3 +83,27 @@ argument, and so does the pacing claim: this boot's frame source read 22.18 Hz o
 Why the word cannot arrive, and the gate that now refuses such a round, is
 `docs/results-2026-12-11-the-boot-argument-tail-past-byte-1024-reaches-no-driver-and-forty-two-recorded-words-have-been-living-in-it.md`.
 The next step is therefore a code change on the flip route, graded by a runtime sysctl of its own, not a boot argument.
+
+## Measured at 07:2x, without any argument: the 10 ms is the per-flip surface map
+
+The probe now reads the ring's own `workUs` (the flip thread's cost before the flush), so the present decomposes without a
+boot argument:
+
+```
+flip-thread work before the flush mean/p50/p95/max 10.026/10.325/11.353/12.114 ms, 860 wakes by vsync
+latch mean 6.496 ms max 8.156 ms; panel new-surface flips 9.554 Hz
+display link cadence 22.36 Hz, p50 57.248 ms; counts.submitted 2012 of 2013 callbacks; backing_surfaces 3
+219 copies waited for the GPU's fence, mean 4160 us        (the same window's fence term)
+```
+
+So a present is about 10 ms of map-plus-clean, 6.5 ms of latch and 4 ms of fence, serialized in one worker, and 1/(10+6.5+4+queue) is
+the 22 Hz the client is paced to. The clean is not the cost: `machdep.piano_dpu_clean_skip` is already 1, which is the policy
+that took pixel-clean from 3864 us to 0.95 us per shown flip (`docs/drivers/m120-swap-frameinfo-analysis.md:305`). What is
+left in those 10 ms is the map - and the driver's own report says the prepared fast path is unused: `surface maps: 0
+prepared read-only, 0 failed`, while the probe counts only 3 backing surfaces in the whole run. Re-mapping the same three
+client surfaces 860 times, at ~10 ms each, is the choppiness.
+
+The fix to try is a map cache: a flip of a surface the driver mapped before reuses that mapping instead of tearing it down,
+with the existing repair and eviction counters as the guard (`gopgpu::needsRepair`, `maps`, `evictions` in
+`machdep.piano_dpu_snapshot`). Graded on this probe alone: `work_ms` p50 from 10.325 toward under 1 ms, and the display
+link's cadence from 22.36 Hz toward the 120 Hz it is asked for.
