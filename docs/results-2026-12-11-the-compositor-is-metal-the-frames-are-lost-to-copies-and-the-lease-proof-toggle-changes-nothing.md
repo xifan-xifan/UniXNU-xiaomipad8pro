@@ -1,3 +1,6 @@
+> Superseded on the same morning by docs/results-2026-12-11-the-lease-is-refused-before-the-dpu-ever-sees-it-and-the-copied-frames-are-not-the-ceiling.md:
+> the measurements here stand, the causal claim does not - a later window copied every frame and fed the panel faster.
+
 # The compositor is Metal, the frames are lost to copies, and the lease-proof toggle changes nothing (2026-12-11)
 
 Measured on the running ul224-keeprace between 04:27 and 05:40, from the sysctl counters, the kernel log over ssh, and the
