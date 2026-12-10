@@ -2111,6 +2111,52 @@ static void testDirectScanout()
   CHECK(r.f.requestDirect(qb) == kPianoDpuFlipOff);
 }
 
+// Only the panel speaking keeps the direct route closed for the rest of the boot. An underrun seen while the handoff back to
+// the boot framebuffer latches is this round's timing: ul219 (2026-12-10) closed the route on one such miss, answered off
+// 17,153 more frames, and never reopened, because nothing said which term held it closed.
+static void testDirectCloseReasons()
+{
+  {   // the shadow handoff underruns: held, closed, named, and open again once the shadow base latches and the cool-down passes
+    Rig r;
+    CHECK(r.ready());
+    directCrossbar(r);
+    r.f.cfg.directScanout = true;
+    constexpr uint64_t bytes = kSplashStride * kPanelHeight;
+    FakeSurface a(0x8c3000000ull, bytes), b(0x8d3000000ull, bytes);
+    auto qa = directRequest(r, &a), qb = directRequest(r, &b), shadow = directRequest(r, nullptr);
+    CHECK(r.f.requestDirect(qa) == kPianoDpuFlipShown && !r.hw.said("direct route closed by"));
+    r.dpu.underrunNext = true;
+    CHECK(r.f.requestDirect(shadow) == kPianoDpuFlipIndeterminate);
+    CHECK(r.hw.said("direct route closed by an underrun on the shadow handoff"));
+    CHECK(r.f.requestDirect(qb) == kPianoDpuFlipIndeterminate);   // the round is still uncertain until the shadow base latches
+    CHECK(r.f.requestDirect(shadow) == kPianoDpuFlipShown);
+    CHECK(r.f.requestDirect(qb) == kPianoDpuFlipOff);             // closed, and the cool-down is what says so
+    CHECK(r.hw.said("direct route still closed by the cool-down has not passed"));
+    r.hw.advance(5100000);
+    CHECK(r.f.requestDirect(qb) == kPianoDpuFlipShown);           // reopened rather than lost for the boot
+    CHECK(r.hw.said("direct route reopened after"));
+  }
+  {   // an SMMU fault seen with a direct surface on the panel is the hardware speaking: the cool-down never brings it back
+    Rig r;
+    CHECK(r.ready());
+    directCrossbar(r);
+    r.f.cfg.directScanout = true;
+    constexpr uint64_t bytes = kSplashStride * kPanelHeight;
+    FakeSurface a(0x8c3000000ull, bytes), b(0x8d3000000ull, bytes);
+    auto qa = directRequest(r, &a), qb = directRequest(r, &b), shadow = directRequest(r, nullptr);
+    CHECK(r.f.requestDirect(qa) == kPianoDpuFlipShown);
+    r.smmu.faultAfter = 1;
+    r.smmu.tlb.clear();
+    r.hw.advance(9000);
+    r.f.watch();
+    CHECK(r.hw.said("direct route closed by the watch seeing an SMMU fault with a direct surface on the panel"));
+    CHECK(r.f.requestDirect(shadow) == kPianoDpuFlipShown);       // the panel is provably back on the boot framebuffer
+    r.hw.advance(60000000);
+    CHECK(r.f.requestDirect(qb) == kPianoDpuFlipOff);
+    CHECK(r.hw.said("direct route still closed by the hardware spoke with a direct surface on the panel"));
+  }
+}
+
 static void testDirectLeaseHandoff()
 {
   Rig r;
@@ -2676,6 +2722,7 @@ int main(int argc, char **argv)
   testLatchTimer();
   testRgbScaler();
   testDirectScanout();
+  testDirectCloseReasons();
   testDirectLeaseHandoff();
   testDirectTimeoutAndReset();
   testModeQuarantineHoldsScanout();

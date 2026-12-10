@@ -366,6 +366,8 @@ class Flipper {
   uint32_t directHolds = 0;
   uint64_t directClosedUs = 0;
   bool directFaulted = false;
+  const char *directCloseWhy = nullptr;  // the term that closed the route, so a closed boot can be read off the console
+  uint32_t directReopenRefused = 0;      // one note per reopen refusal term (bit per term below)
   uint32_t directPlanLogged = 0;   // which plan term spoke last (bit 0: the swap shape, bit 1: the crossbar), noted once each
   bool directShadowLatched = false;  // retry TLB cleanup without staging another shadow flush
   bool directCounterVerified = false;
@@ -1460,13 +1462,16 @@ class Flipper {
       const Latch l = flushTo(Target{}, directFlush);
       r.latchUs = l.us;
       const uint32_t shadowFaults = fsr() & smmu::kFsrFaults, shadowLate = underruns();
-      if (!l.ok || shadowFaults || shadowLate) return holdDirect(r, shadowFaults || shadowLate != 0);
+      if (!l.ok || shadowFaults || shadowLate)
+        return holdDirect(r, shadowFaults != 0,
+                          shadowFaults ? "an SMMU fault on the shadow handoff"
+                                       : (!l.ok ? "a shadow handoff that did not latch" : "an underrun on the shadow handoff"));
       directShadowLatched = true;
     }
     const int shown = slots.shown, pending = slots.pending;
     for (unsigned i = 0; i < smmu::kSlots; ++i) {
       if (!slots.slot[i].key || (int(i) != shown && int(i) != pending && !slots.slot[i].quarantined)) continue;
-      if (!evict(i)) return holdDirect(r);
+      if (!evict(i)) return holdDirect(r, false, "the outgoing window's TLB invalidation timed out");
     }
     slots.shown = slots.pending = -1;
     directShadowLatched = directShown = directUncertain = false;
@@ -1478,21 +1483,25 @@ class Flipper {
   // closed round is safe; what it must not be is final. `faulted` is the hardware speaking (a fault or an underrun seen while
   // a surface was on the panel), which closes the route for the boot; anything else is this round's timing, and directReopen()
   // may offer the route again once the cool-down passed on a clean shadow base.
-  void closeDirect(bool faulted)
+  void closeDirect(bool faulted, const char *why)
   {
     const bool first = !directFailed;
     directUncertain = directFailed = true;
     directFaulted = directFaulted || faulted;
+    directCloseWhy = why;
     if (first) ++directHolds;
     directClosedUs = hw.nowUs();
+    if (first)
+      hw.note("direct route closed by %s%s: hold %u, %u ms of cool-down before another base, %u holds close it for the boot",
+              why, directFaulted ? " with the hardware speaking" : "", directHolds, cfg.directReopenMs, cfg.directReopens);
     if (directHolds == cfg.directReopens + 1 && !directFaulted && cfg.directReopenMs) {
       hw.note("direct route stays closed for the boot: %u holds in a row", directHolds);
     }
   }
 
-  uint32_t holdDirect(PianoDpuFlipRequest &r, bool faulted = false)
+  uint32_t holdDirect(PianoDpuFlipRequest &r, bool faulted = false, const char *why = "a round that could not be retired")
   {
-    closeDirect(faulted);
+    closeDirect(faulted, why);
     return r.result = kPianoDpuFlipIndeterminate;
   }
 
@@ -1627,13 +1636,40 @@ class Flipper {
   bool directReopen()
   {
     if (!directFailed) return true;
-    if (directFaulted || cfg.directReopenMs == 0 || directHolds > cfg.directReopens) return false;
-    if (directBusy() || slots.shown >= 0 || slots.pending >= 0) return false;
-    if (hw.nowUs() - directClosedUs < uint64_t(cfg.directReopenMs) * 1000ull) return false;
+    unsigned term = 0;
+    if (directFaulted) term = 1;
+    else if (cfg.directReopenMs == 0) term = 2;
+    else if (directHolds > cfg.directReopens) term = 3;
+    else if (directBusy() || slots.shown >= 0 || slots.pending >= 0) term = 4;
+    else if (hw.nowUs() - directClosedUs < uint64_t(cfg.directReopenMs) * 1000ull) term = 5;
+    if (term) {
+      static const char *const terms[] = { "", "the hardware spoke with a direct surface on the panel",
+                                           "piano-dpu-direct-reopen-ms=0", "the holds in a row are spent",
+                                           "a window is still wired", "the cool-down has not passed" };
+      if (!(directReopenRefused & (1u << term))) {
+        directReopenRefused |= 1u << term;
+        hw.note("direct route still closed by %s (closed by %s): holds %u, shown %d, pending %d, %llu ms of the %u ms cool-down",
+                terms[term], directCloseWhy ? directCloseWhy : "an older round", directHolds, slots.shown, slots.pending,
+                (unsigned long long)((hw.nowUs() - directClosedUs) / 1000ull), cfg.directReopenMs);
+      }
+      return false;
+    }
     directFailed = false;
+    directReopenRefused = 0;
     hw.note("direct route reopened after %u hold(s), %llu ms on the boot framebuffer", directHolds,
             (unsigned long long)((hw.nowUs() - directClosedUs) / 1000));
     return true;
+  }
+
+  // What the post-flush check saw, so the console names the term that closed the route instead of leaving 8 to be decoded.
+  static const char *directHoldName(uint32_t bad)
+  {
+    switch (bad) {
+      case 1: return "a direct flip that did not latch";
+      case 2: return "an SMMU fault after the direct flush";
+      case 4: return "an underrun after the direct flush";
+      default: return "the producer verdict reading 0";
+    }
   }
 
   uint32_t requestDirect(PianoDpuDirectRequest &request)
@@ -1695,7 +1731,7 @@ class Flipper {
     const auto index = unsigned(s);
     directFlush = overlay::transition({}, base).flush;
     directStage = base.baseStage;
-    if (slots.slot[index].key && !evict(index)) return holdDirect(r);
+    if (slots.slot[index].key && !evict(index)) return holdDirect(r, false, "a stale window that would not come unwired");
     unsigned count = 0;
     void *cookie = nullptr;
     const char *why = nullptr;
@@ -1707,7 +1743,7 @@ class Flipper {
     }
     slots.take(index, r.surface, r.memory, cookie, count);
     if (!mapPages(index, count, &why)) {
-      if (slots.slot[index].quarantined) return holdDirect(r);
+      if (slots.slot[index].quarantined) return holdDirect(r, false, "the slot came back quarantined from the map");
       releaseSlot(index);
       return r.result = kPianoDpuFlipMemory;
     }
@@ -1738,14 +1774,14 @@ class Flipper {
         hw.note("direct flip held: bad %u flush %08x after %u us, fsr faults %08x, underrun %08x, producer %d, slot %d, shown %d",
                 bad, l.flush, l.us, faults, late, producer ? 1 : 0, s, directShown ? 1 : 0);
       }
-      return holdDirect(r);
+      return holdDirect(r, bad == 2, directHoldName(bad));
     }
 
     slots.shown = s;
     slots.pending = -1;
     directShown = true;
     directHolds = 0;   // a base taken cleanly ends the streak of holds
-    if (old >= 0 && !evict(unsigned(old))) return holdDirect(r);
+    if (old >= 0 && !evict(unsigned(old))) return holdDirect(r, false, "the previous base would not come unwired");
     ++st.flips;
     return r.result = kPianoDpuFlipShown;
   }
@@ -1759,11 +1795,11 @@ class Flipper {
       if (f & smmu::kFsrFaults) {
         hw.note("watch: SMMU fault: fsr %08x far %08x%08x fsynr0 %08x", f, hw.smmuRd(plan.cb + smmu::kFarHi), hw.smmuRd(plan.cb + smmu::kFarLo),
                 hw.smmuRd(plan.cb + smmu::kFsynr0));
-        if (directShown) closeDirect(true);
+        if (directShown) closeDirect(true, "the watch seeing an SMMU fault with a direct surface on the panel");
         else watchRevert("an SMMU fault while a surface was shown");
       } else if (cfg.underrun && u) {
         hw.note("watch: underrun %08x while a surface was shown", u);
-        if (directShown) closeDirect(true);
+        if (directShown) closeDirect(true, "the watch seeing an underrun with a direct surface on the panel");
         else watchRevert("an underrun while a surface was shown");
       }
     }
