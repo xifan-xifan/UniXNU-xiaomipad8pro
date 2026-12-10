@@ -18,14 +18,14 @@ because a console `reset` reaches the board through `piano-halt: console-restart
 churn, and the network item, which has a stall to explain.
 
 ## The question now
-13 frames a second, with a stack: `sample WindowServer 6 2 -file /tmp/ws-anim2.txt` during a running WebKit animation puts
-`CA::OGL::ImagingNode::render`, `CA::OGL::render_layers`, `CA::OGL::LayerNode::apply` at the top - CoreAnimation's software
-renderer holding about one core, consistent with `gpu presenter offered=0 gpu_frames=0`. The console says what the device claims:
-`Metal accelerator AGXAccelerator on NativeAdrenoGpu (MetalPluginName NativeAdrenoMetal, CGL publication off (piano-gpu-gl=0))`,
-and `machdep.piano_adreno_display_lease: 0` with every term at zero, so the zero-copy GPU-to-display lease has never proved. Both
-leadings are upstream-owned (the Metal plugin) or gated on the GPU allocation pool, and `docs/drivers/soft-metal.md` explains the
-compositor choice (the first device's `-acceleratorPort`; 0 means SkyLight composites in software). Next evidence wanted: what
-`NativeAdrenoMetal` answers for that selector on this build, and what has to be true for the lease's `proof` term to go nonzero.
+The copied frames are the cost, and the refusal that tracks them is named: over three 25 s animation stages the panel took
+30-44 frames/s with about 85 % of them copied, `dpu-fence` moved with the copies, and `machdep.piano_adreno_display_lease=1` cut the
+lease term from 239 to 6 without moving the rate. Boot-wide `dpu-fence` is 11,954 against 1,452 maps, so the refusal is
+`package/PianoDpu/DpuFlip.h:1702` - the pre-map lease check, whose four conditions are inside
+`NativeAdrenoDisplayLease::effective()` and are not named anywhere today. Step one is a build that names which condition refuses
+(one `hw.note()` per kind), and the hypothesis it tests is a shadow lease acquired for the frame before the one that reaches the
+flip. Two things no longer need chasing: the compositor is `CompositorMetal` (the sample's tree), and the lease proofs are not where
+these frames go. Still open besides: the `a shadow handoff that did not latch` closes, `mask-image` not applied
 Secondary: the cold3 boot lost all TCP (~15 min in, ICMP alive, Wi-Fi counters moving) and came back only on a reset; the 55 s
 ICMP+TCP probe writes `logs/ul224-net-probe.log` and stops after three misses, which also happens while the board is in Android.
 Owner-visible faults still open: white controls invisible until hovered, and the three blank desktop plates.
