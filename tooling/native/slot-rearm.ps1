@@ -105,7 +105,15 @@ if (-not $env:PIANO_V110)          { $env:PIANO_V110 = Join-Path $D 'out\inputs\
 if (-not $env:PIANO_UNIT_PROFILE)  { $env:PIANO_UNIT_PROFILE = Join-Path $D 'out\unit-profile\piano-7ccdd855-shim.json' }
 if (-not $env:PIANO_BACKUP_DIR)    { $env:PIANO_BACKUP_DIR = Join-Path $D 'retained\backups' }
 if (-not $env:PIANO_PERSIST_OUT)   { $env:PIANO_PERSIST_OUT = Join-Path $D 'out\persistent' }
+# The maintenance image answers on this unit's own USB-link address, and prepared.json beside the prepared image says which one
+# its rewritten initramfs baked in. The reference machine's 192.168.88.2 is only a last resort: on this machine the baked address is
+# 10.80.216.86, and the hardcoded default is why maint-session sat 420 s on a live shell and stopped at exit=3 (2026-12-11 02:08).
+if (-not $env:PIANO_MAINT_HOST) {
+  $mj = Join-Path $D 'out\persistent\maint\prepared.json'
+  if (Test-Path $mj) { $env:PIANO_MAINT_HOST = (Get-Content $mj -Raw | ConvertFrom-Json).identity.device_ip }
+}
 if (-not $env:PIANO_MAINT_HOST)    { $env:PIANO_MAINT_HOST = '192.168.88.2' }
+Log ('maint host ' + $env:PIANO_MAINT_HOST)
 if (-not $env:PIANO_SERIAL)        { $env:PIANO_SERIAL = $Id }
 Log 'writing bit 54 of boot_a in both GPT copies (slot-success-crc)'
 python tooling\persist\maint-session.py maint-boot map backup slot-success-crc check maint-exit --new-backup *>> $Log
