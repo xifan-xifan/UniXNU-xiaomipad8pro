@@ -94,9 +94,21 @@ $echo    = 'piano-restart-failover: a restart that is still here 120 s later res
 Check 'a budget the watchdog ended' (Grade-Restart (Lines @($began, $stall, $torn, $flags, $opt0, $armLine, $hold, $overrun, $bite))).State 'BITTEN'
 Check 'the bite outranks the park it ends' (Grade-Restart (Lines @($opt0, $bite))).State 'BITTEN'
 Check 'the handler still outranks the bite' (Grade-Restart (Lines @($opt0, $bite, $handler))).State 'RESET'
+# ul224-cold1, 2026-12-11 03:10:37: the trigger file carries the halt line the board itself printed, and a grader that cannot
+# read it calls a board that was back in twenty seconds a restart that was never asked for, and then sits out its
+# whole healthy window waiting for a boot that already happened.
+$consoleRestart = 'piano-halt: console-restart'
+Check 'the console reset is a reset' (Grade-Restart (Lines @('reset', 'restarting', $consoleRestart))).State 'CONSOLE-RESET'
+Check 'the PSCI handler still outranks the console reset' (Grade-Restart (Lines @($consoleRestart, $handler))).State 'RESET'
+
 Check 'an armed budget is reported' (Grade-Restart (Lines @($began, $armLine))).Armed $true
 Check 'the boot echo is the budget being read' (Grade-Restart $echo).Armed $true
 Check 'a budget the kernel never read is unarmed' (Grade-Restart (Lines @($began, $opt0))).Armed $false
+# The trigger has to land inside a window the round's own capture owns: COM5 has one owner, and ul224-cold1 (2026-12-11)
+# reset the board while its capture was still failing to open the port, then graded a 20-second reboot as never asked for.
+if ($cbr -notmatch 'ports=\(\[1-9\]\)') { Write-Output '  FAIL the cold round triggers without waiting for its capture to own COM5'; $fail++ }
+else { Write-Output '  ok   the cold round waits for its capture to own COM5 before the trigger' }
+
 if ($cbr -notmatch 'restart budget: ') { Write-Output '  FAIL the cold round never says whether the budget reached the kernel'; $fail++ }
 else { Write-Output '  ok   the cold round says whether the budget reached the kernel' }
 if ($cbr -notmatch 'piano-restart-failover: \(armed for the|a restart that is still here') { Write-Output '  FAIL the cold round does not look for the kernel''s own budget line'; $fail++ }

@@ -26,6 +26,7 @@ function Grade-Restart([string]$text) {
   $armed = ($t -match 'piano-restart-failover: (armed for the|a restart that is still here)')
   $bitten = ($t -match 'piano-restart-failover: PSCI SYSTEM_RESET|32 s bite ends this restart')
   $began = ($t -match 'shutdown DOMAIN_DEACTIVATE|System shutdown message')
+  $console = ($t -match 'piano-halt: console-restart')   # the USB console asks for its own halt, with no launchd teardown in front of it
   $why = ''
   $state = ''
   if (-not $t.Trim()) {
@@ -34,6 +35,8 @@ function Grade-Restart([string]$text) {
     $state = 'RESET'; $why = 'the restart reached the platform handler, which is the line that precedes PSCI SYSTEM_RESET'
   } elseif ($bitten) {
     $state = 'BITTEN'; $why = 'the budgeted restart did not finish and the watchdog ended it: the board comes back on its own, but this is the safety net rather than the restart that was asked for'
+  } elseif ($console) {
+    $state = 'CONSOLE-RESET'; $why = 'the USB console asked for it and the board took it through its own halt path (piano-halt: console-restart): a hard reset, with no userspace teardown to grade'
   } elseif ($opt0) {
     $state = 'PARK'; $why = 'launchd forced reboot(2) with opts 0 and it returned 0: a sync, not a restart, so the board stays alive without userspace until someone power-cycles it'
   } elseif ($stall) {
