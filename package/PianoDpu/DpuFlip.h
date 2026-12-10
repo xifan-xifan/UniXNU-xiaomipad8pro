@@ -1631,8 +1631,11 @@ class Flipper {
 
   // Whether a closed direct route may be offered a base again. One held flip closed it for the rest of the boot on ul202: a
   // producer verdict read 0, dpu-off climbed past 7,500, and every frame after it was copied by CPU (the pointer path among
-  // them). Reopening needs the panel provably back on the boot framebuffer, the cool-down spent, no hardware fault ever seen
-  // with a surface up, and the holds not run out in a row.
+  // them). Reopening needs this round retired (no direct surface on the panel, no flush pending), the cool-down spent, no
+  // hardware fault ever seen with a surface up, and the holds not run out in a row. A window wired by the flip path is
+  // not a term: in flip mode every frame latches one, so slots.shown stays >= 0 for the whole boot, and that gate kept
+  // the route closed for 480,825 frames on ul220 (hits 2) while the panel sat on a window this driver owns and
+  // requestDirect() unwires as the previous base anyway (old = slots.shown, evicted once the new base latches).
   bool directReopen()
   {
     if (!directFailed) return true;
@@ -1640,12 +1643,12 @@ class Flipper {
     if (directFaulted) term = 1;
     else if (cfg.directReopenMs == 0) term = 2;
     else if (directHolds > cfg.directReopens) term = 3;
-    else if (directBusy() || slots.shown >= 0 || slots.pending >= 0) term = 4;
+    else if (directBusy() || slots.pending >= 0) term = 4;
     else if (hw.nowUs() - directClosedUs < uint64_t(cfg.directReopenMs) * 1000ull) term = 5;
     if (term) {
       static const char *const terms[] = { "", "the hardware spoke with a direct surface on the panel",
                                            "piano-dpu-direct-reopen-ms=0", "the holds in a row are spent",
-                                           "a window is still wired", "the cool-down has not passed" };
+                                           "a direct round is still on the panel", "the cool-down has not passed" };
       if (!(directReopenRefused & (1u << term))) {
         directReopenRefused |= 1u << term;
         hw.note("direct route still closed by %s (closed by %s): holds %u, shown %d, pending %d, %llu ms of the %u ms cool-down",

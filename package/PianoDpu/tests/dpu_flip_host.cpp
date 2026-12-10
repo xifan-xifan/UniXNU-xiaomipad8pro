@@ -2155,6 +2155,26 @@ static void testDirectCloseReasons()
     CHECK(r.f.requestDirect(qb) == kPianoDpuFlipOff);
     CHECK(r.hw.said("direct route still closed by the hardware spoke with a direct surface on the panel"));
   }
+  {   // a window wired by the flip path is the previous base, not a verdict: ul220 (2026-12-11) answered off 480,825
+      // frames after one hold because term 4 read slots.shown, and in flip mode every frame latches a window
+    Rig r;
+    CHECK(r.ready());
+    directCrossbar(r);
+    r.f.cfg.directScanout = true;
+    constexpr uint64_t bytes = kSplashStride * kPanelHeight;
+    FakeSurface a(0x8c3000000ull, bytes), b(0x8d3000000ull, bytes), copied(0x8e3000000ull, bytes);
+    auto qa = directRequest(r, &a), qb = directRequest(r, &b), shadow = directRequest(r, nullptr);
+    auto frame = req(&copied);
+    CHECK(r.f.requestDirect(qa) == kPianoDpuFlipShown);
+    r.dpu.underrunNext = true;
+    CHECK(r.f.requestDirect(shadow) == kPianoDpuFlipIndeterminate);
+    CHECK(r.f.requestDirect(shadow) == kPianoDpuFlipShown);
+    CHECK(r.f.request(frame) == kPianoDpuFlipShown && r.f.slots.shown >= 0);   // the panel sits on this driver's window
+    CHECK(r.f.requestDirect(qb) == kPianoDpuFlipOff);                          // closed, cool-down pending
+    r.hw.advance(5100000);
+    CHECK(r.f.requestDirect(qb) != kPianoDpuFlipOff);                          // the wired copy window does not hold it
+    CHECK(r.hw.said("direct route reopened after"));
+  }
 }
 
 static void testDirectLeaseHandoff()
