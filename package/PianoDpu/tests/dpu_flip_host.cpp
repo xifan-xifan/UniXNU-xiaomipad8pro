@@ -662,6 +662,7 @@ struct Rig {
     dpu.writes.clear();
     f.cfg.holdMs = 100;
     f.cfg.minuteMs = 1000;
+    f.cfg.cleanInitVerify = false;   // these rigs grade the clean-first epoch; the proof-first path has its own rig
   }
   bool ready(bool identity = false)
   {
@@ -1281,6 +1282,47 @@ static void testConditionalClean()
   c.cacheMode = kSurfaceWriteCombined;
   CHECK(show(c) == kPianoDpuFlipLatch && r.f.st.cleanInits == 11 && r.f.st.cleanSkips == 14 && r.f.st.cleanFull == 5);
   CHECK(r.f.st.flips + r.f.st.reshows == r.f.st.cleanInits + r.f.st.cleanSkips + r.f.st.cleanFull);
+}
+
+// An epoch that proves its backing write-combined opens without touching a pixel. The clean it used to run first is the
+// 7.9 ms that 935 epochs of an idle desktop each paid and were then called eligible anyway (2026-12-11, ul232 and
+// ul233 counted it: 935 whole-backing cleans, 7.87 ms each, inside a flip whose work p50 is 10.26 ms).
+static void testEpochOpensOnTheProof()
+{
+  constexpr uint64_t allocation = 2136ull * 12800 + 8192;
+  FakeSurface a(0x8d0000000ull, allocation), b(0x8e0000000ull, allocation);
+  for (auto *surface : {&a, &b}) surface->cacheMode = kSurfaceWriteCombined;
+  Rig r;
+  r.f.cfg.cleanSkip = true;
+  r.f.cfg.cleanInitVerify = true;   // the rig default keeps every other rig on the clean-first path
+  CHECK(r.ready());
+  r.hw.traceClean = true;
+  const auto show = [&](FakeSurface &surface, bool complete = true) {
+    auto q = req(&surface);
+    return r.f.request(q, complete);
+  };
+
+  r.hw.cleanEvents.clear();
+  CHECK(show(a) == kPianoDpuFlipShown);
+  const auto &events = r.hw.cleanEvents;
+  const auto check = std::find(events.begin(), events.end(), "check");
+  const auto clean = std::find(events.begin(), events.end(), "clean");
+  const auto flush = std::find(events.begin(), events.end(), "flush");
+  CHECK(check < flush && flush != events.end());
+  CHECK(clean == events.end());   // the proof answered the question the clean was asked to answer
+  CHECK(r.f.st.cleanVerified == 1 && r.f.st.cleanInits == 0 && r.f.st.cleans == 0);
+  CHECK(a.refs == 1);
+
+  CHECK(show(a) == kPianoDpuFlipShown && r.f.st.cleanVerified == 1 && r.f.st.cleanSkips == 1 && r.f.st.cleans == 0);
+  CHECK(show(b) == kPianoDpuFlipShown && r.f.st.cleanVerified == 2 && r.f.st.cleanInits == 0 && r.f.st.cleans == 0);
+
+  // The full-clean control still cleans: machdep.piano_dpu_clean_skip has to be able to reproduce the old boot.
+  r.f.cfg.forceFullClean = true;
+  r.hw.cleanEvents.clear();
+  CHECK(show(a) == kPianoDpuFlipShown);
+  CHECK(std::find(r.hw.cleanEvents.begin(), r.hw.cleanEvents.end(), "clean") != r.hw.cleanEvents.end());
+  CHECK(r.f.st.cleanFull == 1 && r.f.st.cleans == 1 && r.ram.cleans >= 1);
+  r.f.cfg.forceFullClean = false;
 }
 
 static void testBackingChangesDuringClean()
@@ -2819,6 +2861,7 @@ int main(int argc, char **argv)
   testService();
   testClean();
   testConditionalClean();
+  testEpochOpensOnTheProof();
   testBackingChangesDuringClean();
   testVariants();
   testSafety();

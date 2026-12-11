@@ -978,3 +978,26 @@
 - Next round is an argument only, same binary: `--arg piano-dpu-direct-clean=0` (the knob and the split timers are already installed), graded on `direct-us clean`, `work_ms` p50, panel Hz, `gop-shot` pixels and the fault/underrun counters.
 - This boot parked at the login panel and it was not autologin: `WindowServer-2026-12-11-081651.ips` is an EXC_BAD_ACCESS at 51 s in `tu_cs_alloc` under `CmdPushDescriptorSetKHR` in the metal2vulkan recorder, and the seed has no SecurityAgent, so a parked loginwindow has no unattended way in. `autoLoginUser=piano` plus `kcpassword` are right (`dscl -authonly piano 123456` = 0) and `shutdown -r now` recovered to a logged-in desktop by itself. The bridge crash is now its own daily-blocker item.
 - `sysadminctl -autologin set` answers `SACSetAutoLoginPassword error:22` on this build, so the plist route is the one that works here.
+
+## 2026-12-11 09:4x the 10 ms had two accounts: the epoch's opening clean was the 10 ms, and the panel is at 14.259 Hz now
+
+- `ul234-initverify` (`266e39dc12d83dc2...`, kc `kc-ul234.bin` `514ff73694e0b108`, `DpuFlip.o` `fc68accfb21fabf5`) written unattended
+  at 09:18: pre marker `3c8339a0a0f00461...` read back, `live args: MATCH` with the merged line at 1895 chars, boot_b untouched,
+  ledger published (`logs/ul234-flash.log`). No new word on the tail: `piano-dpu-clean-init` defaults to the new path, and `=0` or
+  `machdep.piano_dpu_clean_skip=0` reproduces the old boot.
+- Why three rounds chased the wrong term: the probe's `flip-thread work` is fed only at `DpuFlip.h:1166`, the mapped zero-copy path,
+  while `direct-us wire/attr/clean` belong to `flipDirect`. Turning the direct clean off could not move that histogram, so
+  `docs/results-2026-12-11-the-pixel-clean-of-a-direct-flip-is-the-whole-10-ms-...` is superseded - its measurements stand, its
+  attribution did not.
+- The change: `CleanEpoch::prepare` takes `verifyFirst`, and an epoch whose pages are all write-combined opens on the proof alone
+  (counted as `clean: ... verified N`); a window that does not prove out still takes the whole-backing clean, then the subrange
+  clean. The three rigs that grade the clean-first path pass `verifyFirst=false`; the slice rig now expects the proof;
+  `dpu_flip_host` gained `testEpochOpensOnTheProof`. All PianoDpu host tests green on the mac.
+- Graded on the tablet, same 90 s probe and load: panel `14.259 Hz` (1284 flips, 0 lost) against `ul232` 10.527 and `ul233` 10.348;
+  interval p50/p95/p99/max `75.003/91.668/100.002/158.335 ms` against `75.001/191.666/408.340/825.012`; `clean: pixel-us` did not
+  move during the run; `init 0 verified 416 skip 1478`; the summary reads `0 cleans` and `1442 ms of flip work`.
+- Pixels checked rather than assumed: `/Users/Shared/v234.png` after the probe shows the desktop, Dock, Finder, Safari tabs and the
+  calendar plate with no ghosting, and the boot reported no fault, no underrun, `failed 0 alias-failed 0 without 0`.
+- Next, in order: gate `surfaceDirectClean`'s pixel pass on the per-wiring proof (7.3 ms per wiring against 228 us of proof); then
+  `presentedTime` (the HOLD experiment `3fcf74f4`), the `tu_cs_alloc` WindowServer crash that parks a boot at the login panel, and
+  the hand list (both touch axes and the touchpad, pointer cadence, audio, full-screen video).

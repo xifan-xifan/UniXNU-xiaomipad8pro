@@ -479,7 +479,8 @@ void nightShiftAndCleanEpochs()
   using Action = flip::CleanEpoch::Action;
   unsigned cleans = 0, verifications = 0, barriers = 0;
   auto prepare = [&](unsigned slot) {
-    return flipper.cleanEpochs[slot].prepare(flip::CleanReason::eligible, [&](bool whole) {
+    // verifyFirst=false: this rig grades what an invalidation does to an opened epoch, so it opens one the old way.
+    return flipper.cleanEpochs[slot].prepare(flip::CleanReason::eligible, false, [&](bool whole) {
       CHECK(whole);
       ++cleans;
       return true;

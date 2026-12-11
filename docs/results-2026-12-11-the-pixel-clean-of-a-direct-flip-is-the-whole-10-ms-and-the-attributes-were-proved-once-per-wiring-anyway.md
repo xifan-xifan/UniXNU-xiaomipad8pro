@@ -1,5 +1,8 @@
 # The pixel clean of a direct flip is the whole 10 ms, and the attributes were proved once per wiring anyway
 
+> Superseded 2026-12-11 09:4x by [a new epoch proves its backing rather than cleaning it](results-2026-12-11-a-new-epoch-proves-its-backing-rather-than-cleaning-it-and-the-panel-goes-from-10-3-to-14-3-hz.md): the direct path's clean is real, but the flip's 10 ms is the mapped path's epoch opening clean, so `ul233`'s control could not move the work histogram. The measurements below stand; the attribution below does not.
+
+
 `ul232-attronce` (`0d27d94e8592d284...`, kc `kc-ul232.bin`, `DpuFlip.o` `9d14c36191eafbf1`), written unattended at 08:15
 (`logs/ul232attronce-flash.log`: marker `4f8d1a9a07a3d6e111609e5a53e4ca13` read back, `live args: MATCH`, ledger published).
 This build splits `surfaceDirectClean` into `attr` and `clean`, adds `fence`, and proves a window's page attributes once at

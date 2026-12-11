@@ -41,9 +41,9 @@ int main()
     assert(!init || !epoch.initialized);
     return init ? !failInit : !failFallback;
   };
-  const auto prepare = [&](CleanReason reason) {
+  const auto prepare = [&](CleanReason reason, bool verifyFirst = false) {
     events.clear();
-    return epoch.prepare(reason, clean, verify, [&] { events.push_back(dsb); });
+    return epoch.prepare(reason, verifyFirst, clean, verify, [&] { events.push_back(dsb); });
   };
   assert(prepare(CleanReason::eligible).action == Action::initialized && epoch.initialized);
   assert((events == std::vector<Event>{fullBacking, check}));
@@ -69,5 +69,19 @@ int main()
   assert(prepare(CleanReason::handoff).action == Action::refused && events == std::vector<Event>{scanout});
   failInit = failFallback = false;
   assert(prepare(CleanReason::eligible).action == Action::initialized);
+
+  // verifyFirst: a window whose pages are all write-combined opens its epoch on the proof alone, with no clean at all.
+  assert(prepare(CleanReason::mode).action == Action::fallback && !epoch.initialized);
+  const auto proved = prepare(CleanReason::eligible, true);
+  assert(proved.action == Action::verified && proved.reason == CleanReason::eligible && epoch.initialized);
+  assert(events == std::vector<Event>{check});
+  assert(prepare(CleanReason::eligible, true).action == Action::skipped && events == std::vector<Event>{dsb});
+  // A window that does not prove out still pays the whole-backing clean, then the subrange clean it paid before.
+  attrs.back() = 1;
+  assert(prepare(CleanReason::mode).action == Action::fallback && !epoch.initialized);
+  const auto unproved = prepare(CleanReason::eligible, true);
+  assert(unproved.action == Action::fallback && unproved.reason == CleanReason::attributes && !epoch.initialized);
+  assert((events == std::vector<Event>{check, fullBacking, check, scanout}));
+  attrs.back() = wc;
   std::puts("PianoDpu conditional clean host tests: all passed");
 }

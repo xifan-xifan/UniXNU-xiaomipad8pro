@@ -57,23 +57,33 @@ inline CleanReason cleanEligibility(uint32_t mode, const CleanPages &pages)
   return pages.allWriteCombined() ? CleanReason::eligible : CleanReason::attributes;
 }
 
-// One epoch per retained, wired slot. A whole-backing clean covers any later valid subrange.
+// One epoch per retained, wired slot. A whole-backing clean covers any later valid subrange, and an epoch whose
+// pages are proved write-combined from the start needs neither (prepare's verifyFirst).
 struct CleanEpoch {
   bool initialized = false;
 
-  enum class Action { initialized, skipped, fallback, refused };
+  enum class Action { initialized, verified, skipped, fallback, refused };
   struct Result {
     Action action;
     CleanReason reason;
   };
 
   template<class Clean, class Verify, class Barrier>
-  Result prepare(CleanReason reason, Clean clean, Verify verify, Barrier barrier)
+  Result prepare(CleanReason reason, bool verifyFirst, Clean clean, Verify verify, Barrier barrier)
   {
     if (reason == CleanReason::eligible) {
       if (initialized) {
         barrier();
         return {Action::skipped, reason};
+      }
+      // Ask the attribute question before cleaning when the caller allows it. The clean below ends with this same
+      // verify, and a window whose pages are all write-combined has no dirty CPU line left to write back, so for such
+      // a window the clean answers a question already answered: 935 epochs of an idle desktop's 90 s each cleaned their
+      // 26 MB backing and were then called eligible, 7.9 ms of the 10 ms a flip costs (2026-12-11). A window that does
+      // not prove out still takes the whole-backing clean path below, unchanged.
+      if (verifyFirst && verify() == CleanReason::eligible) {
+        initialized = true;
+        return {Action::verified, reason};
       }
       if (clean(true)) {
         reason = verify();

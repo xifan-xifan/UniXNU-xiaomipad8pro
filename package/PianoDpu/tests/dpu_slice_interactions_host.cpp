@@ -446,7 +446,8 @@ void testInterleavedSlices()
   unsigned cleans = 0, barriers = 0;
   const auto prepare = [&](unsigned slot) {
     const auto verifiedWc = [] { return flip::cleanEligibility(flip::kSurfaceWriteCombined, {4, 0, 0}); };
-    return flipper.cleanEpochs[slot].prepare(verifiedWc(), [&](bool whole) {
+    // verifyFirst=false: this rig opens an epoch the old way so that the mode switch's invalidation is what it grades.
+    return flipper.cleanEpochs[slot].prepare(verifiedWc(), false, [&](bool whole) {
       CHECK(whole);
       ++cleans;
       return true;
@@ -662,7 +663,8 @@ void testDailyCombo(unsigned hz, bool switchFrom60, bool failReadback)
     }
   };
   show(0, kSplashStride, 0, true);  // Eligible epoch on the source timing.
-  CHECK(flipper.st.cleanInits == 1 && hw.tlbSyncs == 1);
+  // The shipping default opens an eligible epoch on its proof, so no whole-backing clean is owed on this flip.
+  CHECK(flipper.st.cleanVerified == 1 && flipper.st.cleanInits == 0 && hw.tlbSyncs == 1);
   CHECK(!hw.events.empty() && hw.events.front() == FlipEvent::tableClean);
   const auto originalTarget = flipper.current;
   const auto originalPipes = hw.active;
@@ -697,8 +699,11 @@ void testDailyCombo(unsigned hz, bool switchFrom60, bool failReadback)
   CHECK(goprefresh::nextDeadline(period, 2 * period + 10, period) == 3 * period);
   show(0, kSplashStride, 0, true);  // A re-show after timing writes must initialize again.
   using Event = FlipEvent;
-  const std::vector<Event> cleanedBacking{Event::backingClean, Event::barrier}, skippedReshow{Event::barrier};
-  CHECK(hw.events == (invalidations ? cleanedBacking : skippedReshow) && hw.tlbSyncs == 1);
+  const std::vector<Event> reopened{}, skippedReshow{Event::barrier};
+  // An epoch the mode switch invalidated opens again on its own proof, which speaks no register write and no clean; the
+  // re-show that needed neither records only the barrier the skip path takes.
+  CHECK(hw.events == (invalidations ? reopened : skippedReshow) && hw.tlbSyncs == 1);
+  CHECK(flipper.cleanEpochs[flipper.slots.shown].initialized);
   if (failReadback) {
     CHECK(io.pccActive[0][kPccCoef[0][0] / 4] == 0x4000);
     CHECK(io.pccActive[1][kPccCoef[0][0] / 4] == 0x4000);
@@ -734,7 +739,9 @@ void testDailyCombo(unsigned hz, bool switchFrom60, bool failReadback)
   show(1, kSplashStride + 64, 64, false);
   CHECK((hw.events == std::vector<Event>{Event::scanoutClean, Event::barrier}) && flipper.st.cleanFull == 1);
   show(1, kSplashStride + 64, 64, true);
-  CHECK(hw.events == cleanedBacking);
+  // An epoch reopened after a handoff's subrange clean opens on its proof alone: those pages are write-combined, so a
+  // whole-backing clean carries no dirty CPU line out (piano-dpu-clean-init=0 restores the clean that used to be here).
+  CHECK(hw.events.empty() && flipper.cleanEpochs[flipper.slots.shown].initialized);
 
   state.setCorrection(pcc::kOne / 2);
   apply(false);
@@ -767,7 +774,8 @@ void testDailyCombo(unsigned hz, bool switchFrom60, bool failReadback)
   CHECK(hw.events == skippedReshow);
   CHECK(io.dcs.size() == dcsBeforeWake && (hz == 144 || io.dcs.size() == beforeDcs));
   CHECK(hw.tlbSyncs == 2 && !flipper.st.toBoot && !flipper.st.cleanFailures && !flipper.st.cleanUnderruns);
-  CHECK(flipper.st.cleanInits + flipper.st.cleanSkips + flipper.st.cleanFull == flipper.st.flips + flipper.st.reshows);
+  CHECK(flipper.st.cleanVerified + flipper.st.cleanInits + flipper.st.cleanSkips + flipper.st.cleanFull ==
+        flipper.st.flips + flipper.st.reshows);
   timingFor(hz);
   if (hz == 120) {
     // The opt-in engine-stop path must come back at the same fixed mode. In
@@ -784,7 +792,9 @@ void testDailyCombo(unsigned hz, bool switchFrom60, bool failReadback)
     CHECK(io.pccActive[0][0] == 1 && io.pccActive[1][0] == 1);
     timingFor(120);
     show(1, kSplashStride + 64, 64, true);
-    CHECK(flip::sameTarget(flipper.current, target) && hw.events == cleanedBacking && hw.tlbSyncs == 2);
+    // The wake's flip keeps the same base and re-proves its epoch: an invalidation costs a TLB sync, and write-combined
+    // pages owe no whole-backing clean (piano-dpu-clean-init=0 brings the clean back for this case as well).
+    CHECK(flip::sameTarget(flipper.current, target) && hw.events.empty() && hw.tlbSyncs == 2);
   }
   CHECK(io.refused.empty() && !io.glitches && !io.desync && !io.modeUnderruns());
 }

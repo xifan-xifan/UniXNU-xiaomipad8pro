@@ -232,6 +232,7 @@ struct Config {
   bool latch2Stage = false;   // piano-dpu-latch-2stage=1: adaptive polling when the vsync IRQ is unavailable
   bool tlbiAll = true;        // piano-dpu-tlbi=0: one invalidation command per page instead of one bank-wide TLBIALL per window change
   bool directClean = true;    // piano-dpu-direct-clean=0: leave a verified backing's pixels alone
+  bool cleanInitVerify = true;  // piano-dpu-clean-init=0: clean a new epoch's backing before asking whether it needs it
   // The DP scanout's pipe query (dp::dpScanoutHoldsPipe, DpuDpKernel.h; null on the host model): the cursor plane refuses a pipe
   // a DP lease routes. The DP lease in turn never chooses the cursor plane's pipe while that plane is enabled (DpuDpKernel.cpp).
   bool (*dpHoldsPipe)(unsigned) = nullptr;
@@ -269,7 +270,7 @@ struct Stats {
   uint64_t directAttrUs = 0, directCleanUs = 0, directFenceUs = 0;
   uint64_t refused[kPianoDpuFlipResults] = {};
   uint64_t windowStartUs = 0, windowFlips = 0, windowRefused = 0;
-  uint64_t cleanSkips = 0, cleanInits = 0, cleanFailures = 0, aliasFailures = 0, cleanCheckUs = 0;
+  uint64_t cleanSkips = 0, cleanInits = 0, cleanVerified = 0, cleanFailures = 0, aliasFailures = 0, cleanCheckUs = 0;
   uint64_t cleanFull = 0, cleanPolicyWrites = 0, cleanUnderruns = 0;
   uint64_t cleanReasons[unsigned(CleanReason::count)] = {};
 
@@ -277,6 +278,7 @@ struct Stats {
   {
     if (action == CleanEpoch::Action::skipped) ++cleanSkips;
     else if (action == CleanEpoch::Action::initialized) ++cleanInits;
+    else if (action == CleanEpoch::Action::verified) ++cleanVerified;
     else if (action == CleanEpoch::Action::fallback) ++cleanFull;
   }
 
@@ -284,8 +286,9 @@ struct Stats {
   void formatClean(Line line) const
   {
     const auto n = [](uint64_t value) { return static_cast<unsigned long long>(value); };
-    line("clean: shown %llu maps %llu evictions %llu passes %llu init %llu skip %llu failed %llu alias-failed %llu without %llu",
-         n(flips + reshows), n(maps), n(evictions), n(cleans), n(cleanInits), n(cleanSkips), n(cleanFailures), n(aliasFailures), n(uncleaned));
+    line("clean: shown %llu maps %llu evictions %llu passes %llu init %llu verified %llu skip %llu failed %llu alias-failed %llu without %llu",
+         n(flips + reshows), n(maps), n(evictions), n(cleans), n(cleanInits), n(cleanVerified), n(cleanSkips), n(cleanFailures),
+         n(aliasFailures), n(uncleaned));
     const auto reason = [&](CleanReason r) { return n(cleanReasons[unsigned(r)]); };
     line("clean: fallback forced %llu handoff %llu unknown-mode %llu mode %llu attrs %llu backing %llu init-clean %llu",
          reason(CleanReason::forced), reason(CleanReason::handoff), reason(CleanReason::unknownMode), reason(CleanReason::mode),
@@ -2107,13 +2110,14 @@ class Flipper {
       else ++st.cleanFailures;
       return ok;
     };
-    const auto result = cleanEpochs[s].prepare(reason, clean, verify, [&] { hw.barrier(); });
+    const auto result = cleanEpochs[s].prepare(reason, cfg.cleanInitVerify, clean, verify, [&] { hw.barrier(); });
     if (result.reason != CleanReason::eligible) ++st.cleanReasons[unsigned(result.reason)];
     if (reportMap)
       hw.note("clean map %llu: span %u off %u row %u mode %#x WC/other/unknown %u/%u/%u -> %u/%u/%u init %u reason %s",
               static_cast<unsigned long long>(st.maps), unsigned(backingBytes[s]), unsigned(r.offset), unsigned(r.rowBytes), mode,
               before->wc, before->other, before->unknown, mappedAttributes.wc, mappedAttributes.other, mappedAttributes.unknown,
-              result.action == CleanEpoch::Action::initialized, cleanReasonName(result.reason));
+              result.action == CleanEpoch::Action::initialized || result.action == CleanEpoch::Action::verified,
+              cleanReasonName(result.reason));
     return result.action;
   }
 
