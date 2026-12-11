@@ -1120,3 +1120,29 @@ capture measurement; the desktop's second widget plate is an empty shell carryin
 `WeatherWidget` alive (a timeline/content question after `-Fix` took seservice 0 to 1); the 100 ms window in
 `NativeGopDisplay.cpp`; `k27-volgrp-ids` middle setting; three cold-boot rounds with the fixed grader; and the
 `slot-retry-count:a` limit, which `slot-success-crc` exists to settle and which needs a trip to ABL.
+
+
+## 2026-12-12 06:05 - the unit is parked at ABL and the next turn starts there
+
+State as measured, not inferred: after the two cold-boot attempts the board stopped answering ssh on the gadget address,
+`board-address.ps1` shows en1 `status: active` with no inet, and the console tail carries an ABL prompt
+(`printf "` with terminal escapes), so the machine is in the ABL user-pipe shell rather than macOS. `fastboot devices`
+without `-s` and `fastboot getvar` both hung past 75 s and neither listed a device, so the fastboot interface is not up -
+the door that answers is the serial user pipe on COM5.
+
+This is the documented shape, not a new failure: `burn-retries-to-abl.ps1` records that `slot-successful:a` is `no` on
+this unit, so every native macOS boot spends one `slot-retry-count:a` (7 to 6 measured across one boot after
+`--set-active=a`), and at zero ABL gives up on slot A and waits for a host. Two rounds plus today's boots is enough to
+spend it, and `cold-boot-round.ps1 -Mode shell` was the wrong trigger from a running macOS (that mode types into the
+ABL shell), which is what put a line at a prompt that was not expecting one.
+
+Next turn, in this order, all of it unattended:
+1. `out\pt33\platform-tools\fastboot.exe -s 7ccdd855 getvar current-slot` with `-s` given and a short timeout - the
+   serial is mandatory in every tool here, and a bare `fastboot devices` hang is not evidence about the door.
+2. If it answers: `--set-active=a` (re-arms the retry budget, the documented remedy in `Refresh-Slot`) and
+   `fastboot reboot`; then read `slot-retry-count:a` / `slot-unbootable:a` before and after, which is the number the
+   switch acceptance has been missing.
+3. If it does not answer: drive the user pipe on COM5 with `capture-com.ps1` resident plus its `.send` box, ask ABL for
+   the same three variables, and restart from there.
+4. Re-run the cold-boot round with `-Mode detached` or `-Mode shutdown` - never `shell` from a booted machine - and
+   then the three rounds the acceptance needs.
