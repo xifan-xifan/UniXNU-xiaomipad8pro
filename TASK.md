@@ -213,3 +213,24 @@ CVDisplayLink buckets (0 next to 32 on a 120 Hz panel). Redo the measurement fro
 Details and the two real findings (23.3 ms mean copy wait at defer=2 with a `pool=0/0M` GPU copy pool; idle shift
 permanently `refused` under direct scanout) are in
 `docs/results-2026-12-12-neither-the-swap-rule-nor-the-gpu-clock-moves-the-transition-gap.md`.
+
+## 2026-12-12 06:30 the retry budget had one boot left, and the rounds' address came from the neighbour table
+
+`slot-retry-count:a` read **1** with `slot-successful:a = no`: every macOS boot since the switch leg landed was spending a
+retry of Android slot A, and at 0 ABL refuses the slot and waits in fastboot - the park shape. One unattended
+`slot-rearm.ps1` pass refilled the budget with `--set-active=a` (1 -> 7) and wrote bit 54 of boot_a in both LUN 4 GPT
+copies: 9 bytes computed to differ (entry 13's attributes plus the two CRCs, protective MBR untouched), three writes each
+read back equal, `sgdisk -v` "No problems found", final `boot_a attributes 0x7f000000000000: bit 54 set`, rollback
+`maint-session.py rollback slot-success-crc`. No image written; board back in macOS 06:30:33. Write-up:
+`docs/results-2026-12-12-the-retry-budget-was-one-boot-from-refusing-the-slot-and-every-macos-boot-was-spending-it.md`.
+
+Acceptance queue (3 cold boots, then two Android<->macOS rounds) runs as queue2: cold1 PASS 06:44:45
+(`logs/ul242-cold1.log:43`, marker `f5e35eda...` read back, healthy console). Two tooling faults ate the first two
+attempts, both fixed and pushed: the root-pipe helper opened COM6 with no marker handshake (d80e61c5), and a capture
+killed by `Stop-Process` left `.busy` naming a dead pid, so the resident capture kept the ports by its own staleness rule
+(6ba2080b adds the neighbour-table route - MAC `02-50-49-41-4E-*`, no port handover at all).
+
+`gop-flip-sampler` now samples `machdep.piano_dpu_idle_state`'s cumulative `frames=` beside the driver's flips
+(f1e47102): that is the DPU's own shown-frame count, so the transition gap can be measured against what the panel
+presented instead of the harness's display link. Still open, unchanged from the last handoff: capture-vs-glass for
+white-on-translucent, the GPU copy pool (`pool=0/0M`), and the idle shift stuck at `refused` under direct scanout.
