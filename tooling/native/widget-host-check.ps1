@@ -43,13 +43,34 @@ $svc = ((SH 'launchctl print gui/501/com.apple.seserviced 2>/dev/null') -join "`
 $svcState = if ($svc -match '(?m)^\s*state = (.+)$') { $Matches[1].Trim() } else { 'not registered' }
 L ('supply: ' + ((SH 'ls -l /usr/libexec/seserviced 2>&1 | head -1') -join ' ').Trim() + '; launchd state=' + $svcState)
 if ($Fix) {
-  L ('supply: asked launchd for it: ' + (((SH 'launchctl kickstart gui/501/com.apple.seserviced 2>&1 | head -2; sleep 2') -join ' ').Trim() + ' | ' + (Hosts).Trim()))
+  $askedHosts = (Hosts)
+  $cal0 = 0
+  if ($askedHosts -match 'calendar=\s*(\d+)') { $cal0 = [int]$Matches[1] }
+  L ('supply: asked launchd for it: ' + (((SH 'launchctl kickstart gui/501/com.apple.seserviced 2>&1 | head -2; sleep 2') -join ' ').Trim() + ' | ' + $askedHosts.Trim()))
   $mach = ((SH 'launchctl print gui/501/com.apple.seserviced 2>/dev/null | grep -i -A2 mach') -join ' ') -replace '\s+', ' '
   if ($mach.Length -gt 220) { $mach = $mach.Substring(0, 220) }
   L ('supply: the job advertises:' + $mach)
-  L ('supply: gave chronod a reason to retry: ' + (((SH 'pkill -x chronod; sleep 3') -join ' ').Trim() + ' | ' + (Hosts).Trim()))
-  L ('supply: waiting ' + $WaitS + ' s for a timeline, an extension, and a repaint')
-  Start-Sleep -Seconds $WaitS
+  if ($cal0 -gt 0) {
+    # The extension was already running when the fix was asked for, which means the chain that feeds the plate is alive.
+    # Restarting chronod then takes the extension with it and nothing brings it back on its own: ul237-wh (2026-12-12
+    # 02:59:04) went from calendar=1 to calendar=0 on the pkill, and nine minutes later it was still 0, so the leg that was
+    # meant to measure a plate ended up unable to. A fix does not get to destroy the thing it is grading.
+    L ('supply: the content host is already up (' + $askedHosts.Trim() + '), so chronod is left alone and the plate is graded as it stands')
+  } else {
+    L ('supply: gave chronod a reason to retry: ' + (((SH 'pkill -x chronod; sleep 3') -join ' ').Trim() + ' | ' + (Hosts).Trim()))
+    L ('supply: waiting up to ' + $WaitS + ' s for the extension to come back before anything is graded from the panel')
+    $until = (Get-Date).AddSeconds($WaitS)
+    $cal1 = 0; $waited = 0
+    while ((Get-Date) -lt $until) {
+      Start-Sleep -Seconds 10; $waited += 10
+      $probe = (Hosts)
+      $cal1 = 0
+      if ($probe -match 'calendar=\s*(\d+)') { $cal1 = [int]$Matches[1] }
+      if ($cal1 -gt 0) { break }
+    }
+    if ($cal1 -gt 0) { L ('supply: the extension is back after ' + $waited + ' s, so the plate can be graded') }
+    else { L ('supply: the extension has not returned in ' + $waited + ' s, so a placeholder measurement is all this leg can offer') }
+  }
   L ('hosts after the fix: ' + (Hosts).Trim())
   $hosts = (Hosts)
 } else { $hosts = (Hosts) }
