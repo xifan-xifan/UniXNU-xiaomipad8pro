@@ -118,3 +118,16 @@ marker flags; `cold-boot-round.ps1 -Marker X -Name X -Mode console`. Measurement
 Superseded above by `docs/results-2026-12-11-the-display-link-runs-at-119-8-hz-...md`: the pace is not a driver wait at all.
 A quiet desktop reads 119.6-119.8 Hz on the display link, so the 26-28 Hz figures in the section above were the desktop
 recomposing itself continuously (Finder relaying out 285 icons, 62 failing `CryptexApplicationsNode` lookups per second).
+
+## 2026-12-11 afternoon (owner-visible faults, three beliefs corrected)
+
+See `docs/results-2026-12-11-reduce-transparency-does-not-move-the-100-ms-gap-and-a-quiet-panel-still-runs-the-120-hz-plan.md`.
+Short form: the glass A/B moved the animation but not the gap (one 100 ms no-frame window in both arms), so vibrancy is out as
+the cause of both the hitch and the invisible controls; the c17.8 Metal bridge is already installed on the board
+(`CDHash=1b91e2af...`), so nothing is pending there; and a missing `WidgetRenderer` binary is Apple's layout, not our hole
+(the control Mac has none either). Idle load measured with `top -l 2`: `duetexpertd` 71.6% with ~53 CPU-minutes in 82
+minutes of life, `WindowServer` 53.9%, `kernel_task` 94.3%; the panel is genuinely still at idle (`latched` 0/s) yet the
+120 Hz plan keeps running because `machdep.piano_dpu_idle_state` reports `state=refused armed=0 content_frames=0`.
+Next: (1) find what `gop-shot` watches, since it refuses every shot while a page is open at 0 latches/s - the ink-ladder
+retest of `mask-image` depends on it; (2) then re-grade the primitive family on the installed line; (3) the idle down-shift
+that never arms; (4) `duetexpertd` as standing idle load, with a recorded policy file before any launchd change.
