@@ -86,6 +86,7 @@ $log = "logs\$Tag-fsleg.log"
 function L([string]$m) { $line = (Get-Date -Format 'HH:mm:ss') + ' | ' + $m; Add-Content -Path $log -Value $line; $line }
 function Str($b) { ($b | ForEach-Object { "$_" }) -join ' ' }
 function Board([string]$c) { (Str (& ssh -n -p $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$UKH -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=15 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "root@$Board" $c 2>&1)) }
+function BoardStdin([string]$s) { (Str ($s | & ssh -p $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$UKH -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=15 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "root@$Board" "sh -s" 2>&1)) }
 function BoardFile([string]$src, [string]$dst) { (& scp -P $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$UKH -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=15 $src "root@${Board}:$dst" 2>&1) -join ' ' }
 function PullFile([string]$src, [string]$dst) { (& scp -P $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$UKH -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=20 "root@${Board}:$src" $dst 2>&1) -join ' ' }
 function LedgerText { (Board 'sysctl -n machdep.piano_audio_ledger 2>&1 | tail -130') }
@@ -243,7 +244,7 @@ L ('harness on the board: ' + $haveSha + $(if ($haveSha -eq $HarnessSha) { ' (th
 L ('staged page: ' + (BoardFile 'tooling\native\assets\video-overlay-repro.html' '/Users/Shared/video-overlay-repro.html'))
 $words = ('one, two, three, four, five, six, seven, eight, nine, ten. ' * 12).Trim()
 L ('audio sample: ' + (Board ('say -r 90 -o /tmp/along.aiff "' + $words + '" 2>&1 | head -1; afconvert -f m4af -d aac /tmp/along.aiff /Users/Shared/piano-long.m4a 2>&1 | head -1; ls -l /Users/Shared/piano-long.m4a | tail -1')))
-L ('clearing stray players: ' + (Board 'pkill -f piano-fs-loop 2>/dev/null; pkill -f afplay 2>/dev/null; sleep 6; echo cleared'))
+L ('clearing stray players: ' + (Board ('pkill -f piano-fs-loop 2>/dev/null; pkill -f afplay 2>/dev/null; launchctl remove ' + $fsLabel + ' 2>/dev/null; sleep 6; echo cleared')))
 # The teardown of a previous round's stream lands in the ledger a few seconds after the kill, so the baseline is taken once
 # the wire is quiet: a start record after it is this round's audio, and only a stop after that start is a real regression.
 Start-Sleep -Seconds 6
@@ -264,7 +265,7 @@ if ($FenceMode -ge 0) {
   $read = ((Board 'sysctl -n machdep.native_gop_fence_deadline 2>&1') -join ' ')
   if ($read.Trim() -notmatch '^[01]$') {
     L ('fence arm refused: ' + (($read -replace '\s+', ' ').Trim()) + ' - this boot has no deadline control, so the two arms would be one measurement twice')
-    Board 'pkill -f ''[p]iano-fs-loop'' 2>/dev/null; echo stopped' | Out-Null
+    Board ('pkill -f ''[p]iano-fs-loop'' 2>/dev/null; launchctl remove ' + $fsLabel + ' 2>/dev/null; echo stopped') | Out-Null
     exit 1
   }
   $fenceBefore = $read.Trim()
@@ -273,7 +274,7 @@ if ($FenceMode -ge 0) {
   L ('fence arm: was ' + $fenceBefore + ', wrote ' + $FenceMode + ' (' + (($wrote -replace '\s+', ' ').Trim()) + '), reads back ' + $back)
   if ($back -ne [string]$FenceMode) {
     L ('fence arm refused: the sysctl still reads ' + $back + ' after writing ' + $FenceMode + ', so nothing was armed')
-    Board 'pkill -f ''[p]iano-fs-loop'' 2>/dev/null; echo stopped' | Out-Null
+    Board ('pkill -f ''[p]iano-fs-loop'' 2>/dev/null; launchctl remove ' + $fsLabel + ' 2>/dev/null; echo stopped') | Out-Null
     exit 1
   }
 }
@@ -299,7 +300,11 @@ if ($PageUrl) {
   L ('element fullscreen: this leg can churn window fullscreen here; a page taking the Space needs the injection set (package/PianoTouch/TouchInject.h), see docs/host-checklist.md')
 }
 $started = Get-Date
-L ('starting: ' + (Board ("cd /tmp; rm -f /Users/Shared/$Tag-fs.txt; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-fs.txt -w ""$url"" $harnessArgs </dev/null > /Users/Shared/$Tag-fs.txt 2>&1 &)' ; echo started") + ' (as the console user, so the window belongs to WindowServer; cd /tmp first, so sudo does not inherit a home the console user cannot read)'))
+$fsLabel = 'piano.fsl.' + ($Tag -replace '[^A-Za-z0-9.-]', '-')
+$fsFile = '/Users/Shared/' + $Tag + '-fs.txt'
+$launchSh = (@('#!/bin/sh', 'rm -f FFILE', 'launchctl remove LLABEL 2>/dev/null', 'launchctl asuser 501 launchctl submit -l LLABEL -o FFILE -e FFILE -- /bin/sh -c ' + [char]39 + 'cd /Users/Shared && exec /Users/Shared/piano-fs-loop -o FFILE -w "UURL" AARGS' + [char]39, 'sleep 2', 'echo submitted') -join [string][char]10)
+$launchSh = $launchSh.Replace('FFILE', $fsFile).Replace('LLABEL', $fsLabel).Replace('UURL', $url).Replace('AARGS', $harnessArgs)
+L ('starting: ' + (BoardStdin $launchSh) + ' (handed to launchd in the console user domain, so the window belongs to WindowServer and the ssh call returns at once)')
 $shotTaken = $false; $shot = Join-Path $OutDir "$Tag-fs-fullscreen.png"; $verdict = 'PENDING'
 $gpuSamples = @()   # age, the level line, and whether a transition was in flight when it was read
 $stopsSeen = 0; $startsSeen = 0; $dl = @(); $marks = ''
@@ -311,8 +316,8 @@ $lastAg = $null
 $sawStart = $false
 for ($w = 1; $w -le 8 -and -not $sawStart; $w++) {
   Start-Sleep -Seconds 2
-  $h0 = (Board "tail -3 /Users/Shared/$Tag-fs.txt 2>/dev/null") -replace '\s+', ' '
-  if ($h0 -match 'fs: start') { $sawStart = $true }
+  $h0 = (Board "grep -c \"fs: start\" /Users/Shared/$Tag-fs.txt 2>/dev/null") -replace '\s+', ' '
+  if ($h0 -match '^[1-9]') { $sawStart = $true }
 }
 L ('proof of life: ' + $(if ($sawStart) { 'fs: start in the file after ' + (2 * $w) + ' s' } else { 'no fs: start after 16 s, so the harness never started and nothing in the ledger belongs to this round' }))
 $feed0 = AudioFeed (LiveText)

@@ -60,3 +60,31 @@ HANDOFF 已经在两次独立观察里记过"安静桌面 Finder 占 98.8% 核"�
    `fsgetpath` 在 3 s 里出现 28 次。
 4. 触摸本轮一帧都没有（`frames=0`、`downs=0`、`irq_events=0`），要从启动日志重查；顺带纠正交接里的误读：
    `irq_storm=%u` 打印的是 `piano-touch-irq-storm` 这个开关（`PianoTouch.cpp:2109` 的 `gArgs.irqStorm`），不是故障位。
+
+## 五、健康桌面上跑 `fullscreen-leg`（`logs/fs1211a-fsleg.log`，12:01-12:03）
+
+桌面清空、Finder 重启之后跑机主那条腿（`-Toggles 6 -PeriodMs 6000`）。这是机主报的现象本体，不是代理指标：
+
+| 切换 | 时长 | 动画帧 |
+| --- | --- | --- |
+| 进全屏 | 1072 ms | 129 / 129 |
+| 退全屏 | 1008 ms | 121 / 121 |
+| 进全屏 | 1321 ms | 159 / 158 |
+| 退全屏 | 940 ms | 113 / 113 |
+| 进全屏 | 1012 ms | 121 / 121 |
+| 退全屏 | 873 ms | 105 / 105 |
+
+六次切换每次都是 873-1321 ms、105-159 帧，也就是动画期间约 120 帧/秒且不掉帧；切换之间的 `dl=` 读 120，动画途中最低 86。
+声音这一腿 `sound: PASS (1 start and 1 stop, in that order)`，六次切换后没有哑掉——机主 12-04 报的"切几次之后没声音"
+在健康桌面上不复现。
+
+同一条腿里三根坏仪器，本轮修了两根：
+
+* `proof of life` 假阴性：拉起用的 `nohup ... &` 并没有真正脱离 ssh，`starting:` 那次调用一直阻塞到整轮跑完，
+  于是探测循环只在结束后执行，而它只看 `tail -3`，`fs: start` 早就滚出窗口了。改成把任务交给 launchd
+  （`launchctl asuser 501 launchctl submit -l piano.fsl.<tag>`，脚本走 `sh -s` 的标准输入，绕开引号），
+  判活改成 `grep -c 'fs: start'` 全文；清理时一并 `launchctl remove`。这条不修的话每次腿都在盲测。
+* `audio feed: FAIL (the driver fed 0 periods with sound)` 与 `sound: PASS` 自相矛盾：`AudioFeed` 读的是
+  `ioreg` 里 `piano-audio-live` 的"N periods, M with sound"，而功放上限之后走的是 passthrough 图，
+  这条计数不涨（见归档记录）。先记下为仪器不覆盖 passthrough，不据此判音频坏。
+* `holders at the start: sysctl: unknown oid 'machdep.piano_gpu_opens'`——这个 oid 在当前构建上不存在，腿里的 holder 采样是空的。
