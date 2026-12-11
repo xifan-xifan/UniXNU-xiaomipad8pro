@@ -1,4 +1,4 @@
-# Reduce Transparency as an arm that has to prove it moved something.
+﻿# Reduce Transparency as an arm that has to prove it moved something.
 #
 # Four legs flip the system's translucency to answer the owner's guess that the invisible white controls are the glass
 # effect. `defaults write` changes what the preference says; whether the process that composites the page ever looks at it
@@ -67,3 +67,12 @@ function GlassLandingLine([string]$before, [string]$after, $diff) {
 
 
 
+
+# An A/B has two arms, and the second arm reads the value the first one wrote: restoring that reads an override back as if the
+# owner had set it, and the desktop keeps Reduce Transparency on after the experiment. The pair ends by clearing it.
+function GlassPrefClear([string]$BoardIp, [int]$Port = 2222) {
+  $key = 'retained\\backups\\usb-dev-key\\dev2'; $ukh = Join-Path $env:TEMP 'piano-known-hosts'
+  $cmd = 'launchctl asuser 501 sudo -u piano defaults delete ' + $script:GlassPrefDomain + ' ' + $script:GlassPrefKey + ' 2>&1 | tail -1'
+  $out = ((& ssh -n -p $Port -i $key -o StrictHostKeyChecking=no -o UserKnownHostsFile=$ukh -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=15 ('root@' + $BoardIp) $cmd 2>&1) -join ' ').Trim()
+  return @('glass: override cleared for the next reader (' + $out + ')')
+}
