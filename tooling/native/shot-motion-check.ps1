@@ -32,7 +32,7 @@ L ('plain shot: ' + ($plain -replace '\s+', ' '))
 function Grab([string]$remote, [string]$local) {
   for ($i = 1; $i -le $Tries; $i++) {
     $r = ((SH ('cd /Users/Shared && rm -f ' + $remote + ' && /usr/local/bin/gop-shot --motion ' + $remote + ' 2>&1 | head -1; stat -f%z ' + $remote + ' 2>/dev/null || echo 0')) -join ' ')
-    if ($r -match 'source=(\w+).*\s([0-9]{6,})\s*$') {
+    if ($r -match 'source=(\w+).*\s([0-9]{6,})\s*$' -and $r -notmatch 'allzero=1') {
       & scp -i $Key -P $SshPort -o StrictHostKeyChecking=no $UKH -o LogLevel=ERROR ('root@' + $Board + ':/Users/Shared/' + $remote) $local 2>&1 | Out-Null
       $bytes = (Get-Item $local -EA SilentlyContinue).Length
       L ('shot ' + $remote + ': source=' + $Matches[1] + ' remote bytes=' + $Matches[2] + ' local=' + $bytes) | Out-Null

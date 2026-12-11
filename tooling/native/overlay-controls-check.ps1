@@ -1,4 +1,4 @@
-﻿# Does a page's own chrome survive a playing clip? The owner's bilibili report of 2026-12-04: the white controls
+# Does a page's own chrome survive a playing clip? The owner's bilibili report of 2026-12-04: the white controls
 # (play, volume, fullscreen, wide) stay invisible until the pointer is moved onto them, which is what a control bar looks
 # like when the layer it belongs to never reaches the panel. This round needs nobody at the glass: it stages the repro
 # page, lets it pause itself so the scanout settles (gop-shot refuses a moving one), captures the panel and grades the two
@@ -78,8 +78,12 @@ function Take-Shot([string]$name, [string]$remote) {
   $local = Join-Path $OutDir ($name + '.png')
   for ($i = 1; $i -le 60; $i++) {
     Board ('rm -f ' + $remote) | Out-Null
-    $r = Board (($Motion ? '--motion ' : '') + '/usr/local/bin/gop-shot ' + $remote + ' 2>&1 | tail -1; stat -f%z ' + $remote + ' 2>/dev/null || echo 0')
-    if ($r -match '\s([0-9]{6,})\s*$') {
+    # Not a ternary: these checks run under Windows PowerShell 5.1, where `a ? b : c` is a parse error and cost the whole round
+    # before it reached the board (caught 2026-12-12 05:31 on the way to the first frame).
+    $motionFlag = ''
+    if ($Motion) { $motionFlag = '--motion ' }
+    $r = Board ('/usr/local/bin/gop-shot ' + $motionFlag + $remote + ' 2>&1 | tail -1; stat -f%z ' + $remote + ' 2>/dev/null || echo 0')
+    if ($r -match '\s([0-9]{6,})\s*$' -and $r -notmatch 'allzero=1') {
       # Every word this function writes to the pipeline is part of its return value, and the callers hand that value straight
       # to python as an argument: a log line that escapes here arrives there as "unrecognized arguments" and the grade is lost.
       L ($name + ': ' + ($r -replace '\s+', ' ')) | Out-Null

@@ -88,7 +88,8 @@ for ($try = 1; $try -le $ShotTries; $try++) {
   $out = ((SH ('caffeinate -u -t 3 >/dev/null 2>&1; /usr/local/bin/gop-shot ' + $motionFlag + $remote + ' 2>&1 | head -1')) -join ' ')
   $idle = ((SH ('sysctl -n machdep.piano_dpu_idle_state 2>&1 | tr -s "\n" " "')) -join '').Trim()
   L ('shot try ' + $try + ': ' + $out + ' idle=' + $idle)
-  if ($out -match 'source=(flip|torn)') { $live = $true; break }
+  # allzero=1 is a torn read of a page nobody has written: it is a black frame, and the ink count would blame the widget for it.
+  if ($out -match 'source=(flip|torn)' -and $out -notmatch 'allzero=1') { $live = $true; break }
   Start-Sleep -Seconds 2
 }
 if (-not $live) { L ('FAIL: the panel never showed the compositor - no live flip target in ' + $ShotTries + ' tries, so the plate is ungraded rather than blank'); exit 7 }
