@@ -140,7 +140,14 @@ int main(int argc, char **argv)
         free(frame);
         return 1;
     }
-    CFDataRef png = encode_png((const uint8_t *)(frame + 1));
+    /* A torn read can land on a page that is all zero, and a PNG of it is indistinguishable from a screen that really went
+       dark: 14 of the 44 frames of the ul240-ctl4 burst at 05:21 were exactly that, and a grader that only asks whether the
+       pixels moved happily graded them. Say it in the status line, the only thing a caller keeps. */
+    const uint8_t *pixels = (const uint8_t *)(frame + 1);
+    int all_zero = 1;
+    for (size_t i = 0; all_zero && i < GOP_SHOT_BYTES - sizeof(GopShotHeader); i++)
+        all_zero = pixels[i] == 0;
+    CFDataRef png = encode_png(pixels);
     const uint32_t source = frame->source, format = frame->format;
     free(frame);
     if (!png) {
@@ -153,9 +160,9 @@ int main(int argc, char **argv)
         fprintf(stderr, "gop-shot: cannot write output: %s\n", strerror(write_error));
         return 1;
     }
-    fprintf(to_stdout ? stderr : stdout, "source=%s format=%c%c%c%c layout=%s\n",
+    fprintf(to_stdout ? stderr : stdout, "source=%s format=%c%c%c%c layout=%s allzero=%d\n",
             source == GOP_SHOT_TORN ? "torn" : source == GOP_SHOT_FLIP ? "flip" : "boot",
             (uint8_t)(format >> 24), (uint8_t)(format >> 16),
-            (uint8_t)(format >> 8), (uint8_t)format, layout == GOP_SHOT_LAYOUT_PACKED10 ? "10-bit" : "8-bit");
+            (uint8_t)(format >> 8), (uint8_t)format, layout == GOP_SHOT_LAYOUT_PACKED10 ? "10-bit" : "8-bit", all_zero);
     return 0;
 }
