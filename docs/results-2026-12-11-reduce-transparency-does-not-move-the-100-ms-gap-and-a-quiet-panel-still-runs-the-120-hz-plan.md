@@ -111,3 +111,29 @@ enough to shoot is a scanout no longer served by a readable flip target. `machde
 from the other side: `state=refused ... armed=0 content_frames=0`, so nothing hands the idle panel a readable target.
 `mask-image` therefore still has no number on the installed line, but the reason is now precise and instrumented: capture
 during a live flip target, or teach the capture path to read the panel while the target is the boot frame.
+
+## Evening of the same day: three cold-boot rounds, and one of them parked
+
+The cross-boot marker moved to `~/Piano-marks` has to earn its keep across real power-offs, so `cold-boot-round.ps1` ran with
+`-Mode shutdown`, which asks the board to shut down and then waits for the unattended power-on.
+
+Round `m1211c1` was clean end to end with nobody near the tablet: shutdown accepted at 13:06:22, the board powered itself back
+on and its new `kern.boottime` is 13:06:48, the marker `m1211c1.txt` read back with the same MD5
+(`d3e3dde93b426b096ae94a7458ccc065`) from the new path, the Data store came up `state 2 (resumed)` on the same seed
+`b2583ea5`, the 180 s health line read `healthy; restart reason normal` with the watchdog on and 23 pings (longest gap 10.0 s),
+and the harness leak stayed shut: `harness=0 jobs=0` on the far side of the reboot. The link-local address moved
+(169.254.204.159 to 169.254.2.26), which the round follows and an ad-hoc ssh does not.
+
+Round `m1211c2` found a real fault in the restart path: after a 7232 ms userspace teardown, launchd's forced `reboot(2)`
+returned with **opts 0** - a sync that reports success without restarting - and the console confirmed PARK, so the board sat
+alive with no userspace. Its own `piano-restart-failover` ended that without a hand: by 13:17 the tablet answered ssh again
+on a new address (169.254.193.22). The round still graded the round as PARK because its wait watches console lines only, and
+this boot's console lines never reached the transcript. One PARK in two rounds is the number worth carrying; the wait and the
+verdict now both read the board's own boot epoch against the epoch recorded before the request (`8c523350`, `13465686`), so a
+board that restarts itself is credited instead of condemned, and a board that really sits parked still exits 3.
+
+One correction against the midday note: `duetexpertd` at 71.6% was not standing idle load. On the round's fresh boot
+`top -l 2` has no `duetexpertd` in its top five and `kernel_task` sits at 36% while the boot settles, and
+`/private/var/db/piano-userland/idle-quiet-policy` is on the receipt list with `duetexpertd` among the suppressed buckets
+(`docs/userland.md` section 6d). The number was sampled while the fullscreen legs were churning windows, so it measures the
+instruments, not the tablet.

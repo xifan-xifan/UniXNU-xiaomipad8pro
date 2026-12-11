@@ -131,3 +131,7 @@ minutes of life, `WindowServer` 53.9%, `kernel_task` 94.3%; the panel is genuine
 Next: (1) find what `gop-shot` watches, since it refuses every shot while a page is open at 0 latches/s - the ink-ladder
 retest of `mask-image` depends on it; (2) then re-grade the primitive family on the installed line; (3) the idle down-shift
 that never arms; (4) `duetexpertd` as standing idle load, with a recorded policy file before any launchd change.
+
+Cold-boot rounds 2026-12-11: m1211c1 clean (auto power-on, marker read back, store resumed); m1211c2 PARKed once (launchd
+reboot opt 0) and its own failover recovered it. Restart verdict and park wait now also read the board's boot epoch
+(8c523350, 13465686). duetexpertd 71.6% was instrument churn, not idle load - do not chase it.
