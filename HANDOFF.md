@@ -1101,3 +1101,22 @@ because the build record (`ul238-motion.json`) stayed on mac-lan, so the touch-f
 copy the json back with the image; and `kernel-writer-door` and `console-reset-door` have been reported MISSING on every
 image since at least ul229, so those two carrier expectations are stale rather than a regression. The write itself is the
 slow part: the ESP streams over the user pipe in 256 KiB jobs, about 12 per cent in seven minutes.
+
+
+## 2026-12-12 05:40 - the motion rounds could not read a page; five tool fixes later, two of them could
+
+Read `docs/results-2026-12-12-the-panel-checks-could-read-the-page-all-along-they-were-not-waiting-for-it.md`
+before trusting any `control-on-panel` or `overlay-controls` result older than this entry: `-E` had never fired, so
+no round had the page's own rectangles, and the harness log was being written by two offsets at once.
+
+Fixed, pushed, verified on ul241: eval as a timer (2ef1e874), one writer per log file (d42f2752), `allzero=` in the
+`gop-shot` status line and the tools that refuse such a frame (88ce3953, cd526600), the layout pass polls instead of
+sleeping (41bc4643), and `overlay-controls-check -Motion` runs under 5.1 at all (cd526600). Its `-Mse` leg now
+reports PASS on the live panel: bars 16112 / 16960 solid px, glyphs 23310 / 22201, and 23277 / 22159 over the same
+bytes served through MediaSource.
+
+Still open, in order: the white-on-translucent question needs a capture-vs-glass comparison rather than another
+capture measurement; the desktop's second widget plate is an empty shell carrying a 处理完 label with
+`WeatherWidget` alive (a timeline/content question after `-Fix` took seservice 0 to 1); the 100 ms window in
+`NativeGopDisplay.cpp`; `k27-volgrp-ids` middle setting; three cold-boot rounds with the fixed grader; and the
+`slot-retry-count:a` limit, which `slot-success-crc` exists to settle and which needs a trip to ABL.

@@ -187,3 +187,18 @@ switch-round.ps1 -To macos brought it back (marker written, PASS, logs/switch-ro
 `slot-retry-count:a` read 7 after that write - Android slot A is not being marked successful by these macOS boots and the
 firmware's own limit has to be checked before the switch acceptance can be called safe. Upstream lenzhang/main is at
 db63836a and fully merged, nothing to take.
+
+## 2026-12-12 05:40 the round tools were blind, and fixing them changed two verdicts
+
+`piano-fs-loop -E` never fired (`performSelector:afterDelay:` is inert here), so no round had ever read a page's
+own control rects; the harness log had two writers on one path; `control-on-panel-check` read its layout file
+18 s after a launch whose first timer fires at ~17 s; `overlay-controls-check` does not parse under 5.1 and passed
+its motion flag where ssh would eat it. Fixed and pushed (2ef1e874, d42f2752, 88ce3953, 41bc4643, cd526600).
+With those fixed, on ul241: `overlay-controls-check -Mse -Motion` PASS (bars 16112/16960 solid, glyphs 23310/22201,
+MSE 23277/22159); `widget-host-check -Motion` PASS for the calendar plate, whose dates are on the panel - the stale
+baseline 2367 is now 4285 and the grader should be re-baselined against a shot where the plate is covered.
+The plate under it is an empty shell with a 处理完 label, `WeatherWidget`/`CalendarWidgetExtension` alive,
+`-Fix` took seservice 0->1 with no change in three minutes: that is a content/timeline question, not a drawing one.
+`gop-shot` now prints `allzero=1` for a torn read of an unwritten page (14 of 44 frames in ul240-ctl4).
+Open: capture-vs-glass for white-on-translucent - the capture says drawn, the owner's eye says invisible; see
+docs/results-2026-12-12-the-panel-checks-could-read-the-page-all-along-they-were-not-waiting-for-it.md.
