@@ -8,10 +8,17 @@
 // a 120 Hz panel. This reads machdep.native_gop_cursor, whose flips counter is what the driver programmed into the DPU, so
 // a gap here is a gap on the panel and a gap there alone is a gap in one client's bookkeeping.
 //
+// The second column of truth is machdep.piano_dpu_idle_state, whose `frames=` is the DPU's own count of frames shown since
+// boot: NativeGopDisplay's `flips` is what the driver programmed, and this is what the panel actually presented, so a
+// difference between the two is a programmed flip that never reached the panel. Sampling it gives a per-window frame rate
+// without a rebuilt kext; `dpu_delta` is the frames between two rows, so at interval-ms 5 a 120 Hz panel reads 1 and a
+// stopped one reads 0.
+//
 // One row per sample, on stdout, tab separated:
-//   uptime_ns  epoch_ms  flips  swaps  copies
+//   uptime_ns  epoch_ms  flips  swaps  copies  dpu_frames  dpu_delta
 // The epoch column exists so the harness's `fs: toggle N issued at <ms>` / `epoch=` lines land next to these rows without
-// anybody converting time bases by hand.
+// anybody converting time bases by hand. An absent second oid (an image without the idle refresh) reads -1 / -1 and the
+// sampler keeps running, because the first three columns are still worth having.
 
 #include <errno.h>
 #include <stdio.h>
@@ -22,6 +29,7 @@
 #include <sys/sysctl.h>
 
 #define OID_NAME "machdep.native_gop_cursor"
+#define DPU_OID "machdep.piano_dpu_idle_state"
 
 // Pull one unsigned field out of the row: "flips=32031". Returns -1 when the word is absent, so a renamed field reads as
 // missing rather than as a counter that stopped - which is exactly the difference a round has to be able to tell.
@@ -60,6 +68,18 @@ static int selftest(void)
         fprintf(stderr, "gop-flip-sampler: a repeated field did not take the first\n");
         bad++;
     }
+    // The idle refresh's row carries both content_frames= (swaps in the last second) and frames= (shown since boot), and the
+    // sampler wants the cumulative one: a match on the shorter name through the longer one would be a rate, not a count.
+    const char *idle = "state=on bits=8 hz=120 target=60 idle_hz=60 dark_hz=30 idle_ms=1100 deep_ms=0 display=on armed=1 "
+                       "initial_window_retries=0 content_frames=12 dark_idle=0 transitions=3 frames=4321 inputs=88 ms_at_120=900";
+    struct { const char *name; long long want; } idle_want[] = { { "frames", 4321 }, { "content_frames", 12 } };
+    for (unsigned i = 0; i < sizeof(idle_want) / sizeof(idle_want[0]); i++) {
+        long long got = field(idle, idle_want[i].name);
+        if (got != idle_want[i].want) {
+            fprintf(stderr, "gop-flip-sampler: idle %s read %lld of \"%s\"\n", idle_want[i].name, got, idle);
+            bad++;
+        }
+    }
     printf("gop-flip-sampler: row parsing %s\n", bad ? "FAILED" : "passed");
     return bad ? 1 : 0;
 }
@@ -82,7 +102,9 @@ int main(int argc, char *argv[])
     const long long stop_ns = (long long)(seconds * 1e9);
     long long first = 0;
     char row[1024];
-    printf("uptime_ns\tepoch_ms\tflips\tswaps\tcopies\n");
+    char idle[2048];
+    long long prev_frames = -1;
+    printf("uptime_ns\tepoch_ms\tflips\tswaps\tcopies\tdpu_frames\tdpu_delta\n");
     for (;;) {
         size_t len = sizeof(row) - 1;
         if (sysctlbyname(OID_NAME, row, &len, NULL, 0) != 0) {
@@ -90,14 +112,22 @@ int main(int argc, char *argv[])
             return 1;
         }
         row[len > 0 ? len : 0] = 0;
+        size_t ilen = sizeof(idle) - 1;
+        long long frames = -1, delta = -1;
+        if (sysctlbyname(DPU_OID, idle, &ilen, NULL, 0) == 0) {
+            idle[ilen > 0 ? ilen : 0] = 0;
+            frames = field(idle, "frames");
+            if (frames >= 0 && prev_frames >= 0) delta = frames - prev_frames;
+            if (frames >= 0) prev_frames = frames;
+        }
         long long t = 0;
         struct timespec ts;
         if (clock_gettime(CLOCK_UPTIME_RAW, &ts) == 0)
             t = (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec;
         if (!first)
             first = t;
-        printf("%lld\t%lld\t%lld\t%lld\t%lld\n", t - first, (long long)(time(NULL) * 1000),
-               field(row, "flips"), field(row, "swaps"), field(row, "cursor-copies"));
+        printf("%lld\t%lld\t%lld\t%lld\t%lld\t%lld\t%lld\n", t - first, (long long)(time(NULL) * 1000),
+               field(row, "flips"), field(row, "swaps"), field(row, "cursor-copies"), frames, delta);
         fflush(stdout);
         if (t - first >= stop_ns)
             break;
