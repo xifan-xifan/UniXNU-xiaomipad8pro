@@ -180,7 +180,7 @@ if (Test-Path $rec) {
   & python tooling\k273\live-args-match.py $rec $liveFile 2>&1 | ForEach-Object { L ('live args: ' + $_) }
 }
 L 'phase 5: diagnostics'
-if ($Diag -contains 'dpu-snapshot') { L ('dpu snapshot: ' + (Board 'sysctl -n machdep.piano_dpu_snapshot 2>&1 | head -30' -replace "`r?`n",' // ')) }
+if ($Diag -contains 'dpu-snapshot') { L ('dpu snapshot: ' + (Board 'sysctl -n machdep.piano_dpu_snapshot 2>&1 | head -45' -replace "`r?`n",' // ')) }
 if ($Diag -contains 'shot') {
   # A shot taken while the panel is off reads the boot framebuffer, which is the same 89-90 kB black frame every time;
   # a fresh `caffeinate -u` wake is what makes the DPU flip window readable.

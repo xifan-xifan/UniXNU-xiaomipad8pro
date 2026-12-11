@@ -1,8 +1,8 @@
-# TASK.md - current state (2026-12-11 06:1x)
+# TASK.md - current state (2026-12-11 08:2x)
 
 Goal: native macOS 27.3 on the Xiaomi Pad 8 Pro next to HyperOS 3.0.309, unattended Android<->macOS switching (no button presses, no
-new confirmations, no new backups). Running log: HANDOFF.md, newest entries at the end. Line: `ul224-keeprace` (ESP `b4a5c039...`,
-kc `kc-ul224.bin` `905b4e5c...`), on the tablet and booted into a logged-in desktop; boot_a holds the selector
+new confirmations, no new backups). Running log: HANDOFF.md, newest entries at the end. Line: `ul231-tlbi` (ESP `34f75773...`,
+kc `kc-ul231.bin` `0b713e7c...`), on the tablet and booted into a logged-in desktop; boot_a holds the selector
 `ul145-selector-sealed.img` (`a3dd49b0`), so macOS is the default boot and HyperOS boots on the one-shot flag.
 
 ## Acceptance (measured on the tablet, not asserted)
@@ -35,11 +35,13 @@ marker flags; `cold-boot-round.ps1 -Marker X -Name X -Mode console`. Measurement
 ## Then, in order
 1. `sample` runs as root with `-file` (the 06:1x claim that it cannot is corrected in `docs/results-2026-12-11-nothing-in-the-driver-is-late-so-the-30-hz-the-clients-see-is-the-tick-we-stop-when-nothing-moves.md`). Use it on WindowServer during the defer A/B only if the A/B leaves the 25 ms unexplained.
 2. The 25 ms, without a boot argument (that channel cannot carry one any more): a flipped swap's completion travels submit to the copy worker, then `fJobDone` to the work loop, and while the direct lease is held the worker's idle wait is a 16 ms deadline sleep rather than an uninterruptible one (`NativeGopDisplay.cpp:5189-5198`) - a mean of 22-25 ms with a max of 32 ms is that rhythm, not a 25 ms of work. Instrument it with a runtime sysctl, which is the channel that does reach a driver: time from `fDeferStart` to the worker taking the job and from there to `jobDoneAction`, and count the jobs settled with no copy. Then decide whether a flipped swap should settle its serial on its own latch instead of round-tripping through a polling worker.
-3. Reuse the window the direct route already owns (`package/PianoDpu/DpuFlip.h:1737-1760`): `flipDirect` asks `slots.victim()`
-   without ever calling `slots.find(r.surface, r.memory)`, so twelve boot-base changes a second cost 722 maps and 1475
-   evictions per 60 s (measured, table in the results file). Reuse a window that is neither `shown` nor `pending`, map only
-   when there is none, and keep `cleanEpochs[s]` unless the backing changed. Grade on `maps`/`evictions` in
-   `machdep.piano_dpu_snapshot` and on `piano-frametime`'s `work_ms` p50 (10.325 ms) and link cadence (22.36 Hz).
+3. The 10 ms is named now: `direct-us check` is 9.8 ms of a 10.3 ms flip, and the window's own cost is 1.04 ms (the
+   invalidation inside it is 8.7 us - `piano-dpu-tlbi` is installed). Split `surfaceDirectClean` into its attribute loop and
+   its physical clean (`package/PianoDpu/DpuFlip.cpp:581-592`), prove the attributes once when a window is wired instead of
+   6672 times a flip, then A/B the whole-frame clean against the verified-WC skip the non-direct path already uses. The
+   window-reuse idea was tried (ul230-windowkeep), measured worse (panel 6.542 Hz, evictions +2145) and reverted as
+   `3468f437`: every frame arrives as a different IOSurface, so `find` legitimately fails. Write-up:
+   `docs/results-2026-12-11-a-direct-flip-spends-9-8-ms-in-the-pixel-clean-and-9-us-in-the-invalidation.md`.
 4. The owner-visible faults: the ink ladder with the bilibili control family, the chronod plates, and the blank desktop widgets.
 5. The list that needs a hand: touch axes and the cover touchpad (the axis flip is a gate in `esp-write-round.ps1`), pointer cadence
    and direction, audio in the allowed window, full-screen video without churn - and the network stall, which the probe may catch
