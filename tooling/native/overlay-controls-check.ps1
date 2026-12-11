@@ -13,7 +13,7 @@
 # The pair is only a pair if the setting actually reached the panel, so the round says that in its own line too
 # (tooling/native/glass-arm.ps1): two identical frames means the arm never landed, not that the glass is innocent.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'overlay', [int]$PauseMs = 9000,
-       [int]$SettleS = 14, [switch]$GlassOff, [switch]$Fullscreen, [switch]$Backdrop, [switch]$Mse, [string]$OutDir = 'out\shots')  # -PauseMs 0 leaves the clip playing, which is the case the owner reports
+       [int]$SettleS = 14, [switch]$GlassOff, [switch]$Fullscreen, [switch]$Backdrop, [switch]$Mse, [switch]$Motion, [string]$OutDir = 'out\shots')  # -PauseMs 0 leaves the clip playing, which is the case the owner reports
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 . (Join-Path $PSScriptRoot 'glass-arm.ps1')
@@ -78,7 +78,7 @@ function Take-Shot([string]$name, [string]$remote) {
   $local = Join-Path $OutDir ($name + '.png')
   for ($i = 1; $i -le 60; $i++) {
     Board ('rm -f ' + $remote) | Out-Null
-    $r = Board ('/usr/local/bin/gop-shot ' + $remote + ' 2>&1 | tail -1; stat -f%z ' + $remote + ' 2>/dev/null || echo 0')
+    $r = Board (($Motion ? '--motion ' : '') + '/usr/local/bin/gop-shot ' + $remote + ' 2>&1 | tail -1; stat -f%z ' + $remote + ' 2>/dev/null || echo 0')
     if ($r -match '\s([0-9]{6,})\s*$') {
       # Every word this function writes to the pipeline is part of its return value, and the callers hand that value straight
       # to python as an argument: a log line that escapes here arrives there as "unrecognized arguments" and the grade is lost.
