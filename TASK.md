@@ -88,3 +88,33 @@ marker flags; `cold-boot-round.ps1 -Marker X -Name X -Mode console`. Measurement
      parks a boot at the login panel.
 
 
+
+## 2026-12-11 midday: the pace is a wait, and Finder has a name
+
+- The three GPU arms graded with the same-boot three-run median (the run log is `logs/gpu-ab.log`): installed default
+  28.17 Hz target / 26.88 Hz shown, `piano_gpu_fence_event=1` 26.86/25.25, `piano_gpu_ac_floor=900` 25.45/24.04,
+  `ac_floor=900` plus `native_gop_late_boost=1100` 28.54/26.75. None of them beats the default, so GPU clocks, the fence
+  wait and the late boost are not what paces the display link. The default stays.
+- The CPU ceiling is not the pacer either: at the same virtual skin (46.6-48.0 C) `machdep.piano_cpufreq_skin_policy=0`
+  lifts c0 from the envelope emergency rung 384 MHz to 960 MHz and moves the median only 26.33/24.75 to 28.67/27.40 Hz
+  (`logs/thermal-ab.log`, `logs/thermal-ceiling.log`). The envelope stays as shipped; a 2.5x CPU clock buys 9%.
+- The panel itself is at 121 Hz while the content updates at 29 Hz: `machdep.piano_dpu_snapshot` intf counters read
+  196796 frames in 1621 s (period 0x144d80 = htotal 576 x vtotal 2310), and its `shown` counter moves 352 in 12 s.
+- `sample` on the Finder that HANDOFF reported twice at 98.8% (unexplained then): 44/44 samples on the main thread inside a
+  SkyLight datagram callback -> `DockCallback` -> `-[NSView layoutSubtreeIfNeeded]` -> `DesktopServicesPriv`
+  `TGlobalNodes::CryptexApplicationsNode()` -> `TFSInfo::FetchProperties` -> `TCFURLInfo::TranslateCFError`, and 23 of the 44
+  samples are inside that error path, in `PaddedBacktrace`/`SplitFrame`/`std::regex_match` (`logs/finder.sample.txt`).
+  `fs_usage -w -f pathname -t 3 <pid>` shows the failing lookup: `getattrlist [2] /System/Volumes/Data/System/Volumes`,
+  about 62 calls/s walking `Preboot/Cryptexes -> App -> System -> Applications` (`logs/finder-fsusage.txt`,
+  `logs/finder-pathname.txt`). A real Mac (mac-lan, 27.2.1) has the same missing `/System/Volumes/Data/System/Volumes` and
+  the same `/System/Cryptexes/App` symlink, so the ENOENT is normal and the per-message re-walk is the anomaly. The owner's
+  desktop carried 285 icon files, which multiplies every relayout.
+- Tools worth keeping in mind: `/usr/bin/sample` and `/usr/bin/fs_usage` exist on the board (`fs_usage` takes the pid
+  positionally, not `-p`; `spindump` does not exist). `/bin/ps -M <pid>` gives per-thread CPU. `rg` needs a directory plus
+  `--glob`, never a wildcarded path (PowerShell passes the glob through and rg reports os error 123).
+- The desktop icons were copied off the board first (`logs/desktop-board-20261211/desktop-20261211.tar`, 287 entries) and
+  moved to `/Users/piano/Desktop-stash` for the bare-desktop arm, then restored.
+
+Superseded above by `docs/results-2026-12-11-the-display-link-runs-at-119-8-hz-...md`: the pace is not a driver wait at all.
+A quiet desktop reads 119.6-119.8 Hz on the display link, so the 26-28 Hz figures in the section above were the desktop
+recomposing itself continuously (Finder relaying out 285 icons, 62 failing `CryptexApplicationsNode` lookups per second).
