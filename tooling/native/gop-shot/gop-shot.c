@@ -83,7 +83,7 @@ static int read_frame(GopShotHeader *frame, GopShotLayout override_layout, GopSh
 
 static int set_motion(int on)
 {
-    const int value = on;
+    int value = on;
     return sysctlbyname(GOP_SHOT_MOTION_SYSCTL, NULL, NULL, &value, sizeof value);
 }
 
