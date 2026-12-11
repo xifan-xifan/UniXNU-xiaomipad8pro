@@ -1057,3 +1057,23 @@ docs/results-2026-12-12-the-opt-0-line-is-not-a-park-the-console-dies-before-psc
 Consequence for acceptance: m1211c2 never did its read-back because the round ended on the false park, so the three cold boots
 on ul237 are two graded clean plus one restart that was mislabelled. Re-running three cold rounds with the fixed grader is the
 next leg; then mask-image, the 100 ms fullscreen gap, the widget content host, and the Finder relayout.
+
+## 03:15 the primitives are cleared, the cold doors are four deep, and the widget answer is subtler
+
+Restart grader: the opt-0 PARK was a harness artefact (the CDC-ACM console dies before PSCI SYSTEM_RESET, so PE_halt_restart
+can never reach it); states RESETTING/RESTARTED added, park wait measured in bytes, real captures re-graded, both rigs green
+(60f884ae, docs/results-2026-12-12-the-opt-0-line-is-not-a-park-...). The shell door was typing /sbin/shutdown at the kernel
+monitor on COM5; it uses the user-pipe root shell now (c444f36c) and passed as m1212c4. Cold rounds tonight: c1 shutdown,
+c2 detached, c4 shell, c5 shutdown all PASS with read-back; c3 died on that broken door.
+
+Shot path: a settled page hands the panel back to the boot framebuffer, which is why every ladder leg reported unreadable.
+Pages now keep painting (#live) and the legs mark the machine user-active and retry to source=flip, with exit 4 when the
+panel was never live (f49aab3b, e8a5107d). Result: all 15 ink primitives and all 12 bilibili control mechanisms reach the
+panel, mask-image included (ink 8448 with the gradient fade). The invisible-control cause is therefore not the paint path;
+next is the control layer over the hardware video plane via overlay-controls-check.ps1.
+
+Widget: CalendarWidgetExtension runs at login and the calendar plate really does show this month (out/shots/plate-alive-wide.png),
+but ink cannot separate rendered content from the cached snapshot (4323 alive vs 4285 dead, mean plate diff 0.93/255), and the
+neighbouring plate is an empty rect with a 处理完 label - that is the host to identify next. -Fix was killing a live chain
+(pkill -x chronod dropped calendar=1 to 0 for good), now guarded (8cf22079). Write-up:
+docs/results-2026-12-12-every-ink-primitive-reaches-the-panel-and-the-quiet-page-was-hiding-them.md.
