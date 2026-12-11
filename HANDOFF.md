@@ -1199,3 +1199,11 @@ killed by `Stop-Process` left `.busy` naming a dead pid, so the resident capture
 (f1e47102): that is the DPU's own shown-frame count, so the transition gap can be measured against what the panel
 presented instead of the harness's display link. Still open, unchanged from the last handoff: capture-vs-glass for
 white-on-translucent, the GPU copy pool (`pool=0/0M`), and the idle shift stuck at `refused` under direct scanout.
+
+## 2026-12-12 07:16 the acceptance legs finally ran clean: 3 cold boots, 2 full Android<->macOS round trips
+
+Table in `docs/results-2026-12-12-three-cold-boots-and-two-android-macos-rounds-passed-and-the-retry-budget-stayed-put.md`.
+Short version: cold1/2/3 PASS (shell, detached, shutdown) with the markers read back; android/macos/android/macos all PASS
+with HyperOS `OS3.0.309.0.WPYCNXM` on `_a` and `sys.boot_completed=1`; the three cold markers unchanged after both round
+trips; `slot a` retry 6 -> 6 across two macOS boots (the drain is gone). Person-required items unchanged: hard-reset
+recovery, the in-tablet menu, touch polarity, white-on-translucent controls.
