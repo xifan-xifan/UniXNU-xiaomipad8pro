@@ -202,3 +202,14 @@ The plate under it is an empty shell with a 处理完 label, `WeatherWidget`/`Ca
 `gop-shot` now prints `allzero=1` for a torn read of an unwritten page (14 of 44 frames in ul240-ctl4).
 Open: capture-vs-glass for white-on-translucent - the capture says drawn, the owner's eye says invisible; see
 docs/results-2026-12-12-the-panel-checks-could-read-the-page-all-along-they-were-not-waiting-for-it.md.
+
+## 2026-12-12 05:50 the transition gap is not the swap rule and not the GPU clock, and the reporter is suspect
+
+Three runtime arms on ul241 (no rebuild, knobs restored): defer=2 / defer=1 / dcvs_display_bound=0. GPU went 160 MHz
+to 832 MHz in the third arm and the transition got longer (966 ms against 883 ms); under defer=1 the deferred-swap
+counter did not move at all. The 100 ms blank bucket survived all three, and it comes from the harness's own
+CVDisplayLink buckets (0 next to 32 on a 120 Hz panel). Redo the measurement from the driver's counters
+(`machdep.native_gop_cursor`, `piano_dpu_idle_state frames`) before touching `NativeGopDisplay.cpp` again.
+Details and the two real findings (23.3 ms mean copy wait at defer=2 with a `pool=0/0M` GPU copy pool; idle shift
+permanently `refused` under direct scanout) are in
+`docs/results-2026-12-12-neither-the-swap-rule-nor-the-gpu-clock-moves-the-transition-gap.md`.
