@@ -1224,3 +1224,14 @@ harness never asks the page for its fullscreen state, and without `-P` there is 
 what is being graded). Silent is possible: the harness's own audio is `-s` (opt in), the repro page's `<video>` is
 `muted`, and its `new Audio` only appears with the `audio=` query parameter - so a page URL without `audio=` and no `-s`
 plays nothing, which is what quiet hours need.
+
+## 2026-12-12 07:37 `piano-touch-flip=0` never reached PianoTouch: it sits at 1062 of a 1101-byte ADT tail whose clip is 1023
+
+`kern.bootargs` answers 1016 bytes ending at `piano-thermal=1`, and `grep -c 'touch-flip|dpu-snapshot|restart-failover'` over
+it answers 0 - the three ADT arguments past the clip are inert, so this unit runs **flip=auto** (panel-detected), which is
+exactly the shape of the 上下反了 reports. `touch-presence-check.ps1` now prints `flip=0 (at 1062 of 1101, kext clip 1023)
+effective=auto`, so a round catches the difference between an ADT that looks pinned and a driver that is not pinned.
+Write-up: `docs/results-2026-12-12-the-flip-and-the-snapshot-args-sit-past-the-1023-byte-clip-so-they-never-reached-a-kext.md`.
+The same edit is where `piano-dpu-flip-ring=1` has to go, and `tooling/native/gop-flip-ring/` is ready for it. Next: one ADT
+edit that (a) moves the load-bearing args inside the clip and (b) adds the flip pin the owner accepts plus the flip ring,
+then the ESP write with marker read-back.
