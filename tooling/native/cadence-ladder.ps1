@@ -44,7 +44,7 @@ foreach ($st in $stages) {
   if ($Churn) {
     $cf = '/Users/Shared/' + $Tag + '-' + $st.n.Substring(0, 2) + '-churn.txt'
     $dead = [int](($Toggles * $PeriodMs / 1000.0) + 15)
-    [void](Board ("cd /tmp; pkill -f piano-fs-loop 2>/dev/null; sleep 4; rm -f $cf; " + $GUI + "sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o $cf -w ""file:///Users/Shared/video-overlay-repro.html?pause=2000"" -n $Toggles -p $PeriodMs -d $dead -P </dev/null > $cf 2>&1 &)' ; echo started"))
+    [void](Board ("cd /tmp; pkill -f piano-fs-loop 2>/dev/null; sleep 4; rm -f $cf $cf.out; " + $GUI + "sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o $cf -w ""file:///Users/Shared/video-overlay-repro.html?pause=2000"" -n $Toggles -p $PeriodMs -d $dead -P </dev/null > $cf.out 2>&1 &)' ; echo started"))
     # Two things had to change here. The local shared its name with the [switch] -Churn parameter (PowerShell names
 # are case-insensitive), so the string assignment threw a conversion
 # error and left the read-back empty. And the loop runs detached, so the stage has to sit out its own

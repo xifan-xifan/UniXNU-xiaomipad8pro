@@ -16,7 +16,7 @@ function Board([string]$c) {
         -o ConnectTimeout=15 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "root@$Board" $c 2>&1) | ForEach-Object { "$_" }) -join ' '
 }
 Write-Output ("console " + (Split-Path $Console -Leaf) + " at " + $len0 + " bytes, last write " + (Get-Item $Console).LastWriteTime + "; " + $Toggles + " toggles every " + $PeriodMs + " ms")
-[void](Board ("cd /tmp; pkill -f piano-fs-loop 2>/dev/null; sleep 3; rm -f $cf; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o $cf -w ""file:///Users/Shared/video-overlay-repro.html?pause=2000"" -n $Toggles -p $PeriodMs -d $dead -P </dev/null > $cf 2>&1 &)' ; echo started"))
+[void](Board ("cd /tmp; pkill -f piano-fs-loop 2>/dev/null; sleep 3; rm -f $cf $cf.out; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o $cf -w ""file:///Users/Shared/video-overlay-repro.html?pause=2000"" -n $Toggles -p $PeriodMs -d $dead -P </dev/null > $cf.out 2>&1 &)' ; echo started"))
 Start-Sleep -Seconds ([int](($Toggles * $PeriodMs / 1000.0) + 8))
 $churn = ((Board "cat $cf 2>/dev/null") -join " ")
 Write-Output ("churn entered=" + ([regex]::Matches($churn, "entered fullscreen")).Count + " exited=" + ([regex]::Matches($churn, "exited fullscreen")).Count)

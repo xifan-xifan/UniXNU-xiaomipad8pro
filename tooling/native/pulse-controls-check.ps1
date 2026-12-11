@@ -1,4 +1,4 @@
-﻿# Do the page's controls reach the panel while the page is holding them up? The owner's report of 2026-12-04: bilibili's
+# Do the page's controls reach the panel while the page is holding them up? The owner's report of 2026-12-04: bilibili's
 # white controls (play, volume, fullscreen, wide) are invisible until the pointer is moved onto them, and the glass effect
 # was the suggested suspect. A single screenshot cannot settle it, so the repro page pulses three controls over a playing
 # clip and lights a cyan anchor for exactly as long as they are shown; tooling/native/pulse-controls.py then folds a burst
@@ -62,7 +62,7 @@ if ($Ramp) { $url = 'file:///Users/Shared/video-overlay-repro.html?ramp=1' } els
 # ul127acc 2026-12-05 22:08 ran this leg with the old default 0 and every one of the 12 shots used all 25 tries (~26 s a shot,
 # 5.5 min of burst), so the window -d 120 had already closed and the reader found no anchor in the 7 shots it did pull.
 if ($PauseMs -gt 0) { $url += '#pause=' + $PauseMs }
-L ('starting: ' + (Board ("cd /tmp; rm -f /Users/Shared/$Tag-pulse.txt; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-pulse.txt -w ""$url"" $hold -n $toggles -p $period -d $deadline > /Users/Shared/$Tag-pulse.txt 2>&1 &)'; echo launched") + ' (as the console user, so the window belongs to WindowServer; the ( ... &) form lets the launch return at once)'))
+L ('starting: ' + (Board ("cd /tmp; rm -f /Users/Shared/$Tag-pulse.txt /Users/Shared/$Tag-pulse.out; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-pulse.txt -w ""$url"" $hold -n $toggles -p $period -d $deadline > /Users/Shared/$Tag-pulse.out 2>&1 &)'; echo launched") + ' (as the console user, so the window belongs to WindowServer; the ( ... &) form lets the launch return at once)'))
 $started = Get-Date
 if ($Fullscreen) {
   while (((Get-Date) - $started).TotalSeconds -lt 40) {

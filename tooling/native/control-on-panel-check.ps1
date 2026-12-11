@@ -90,7 +90,11 @@ L ('staged probe: ' + (BoardFile 'tooling\native\assets\control-rect-probe.js' '
 L ('clearing strays: ' + (Board ('mkdir -p ' + $dir + '; pkill -f ''[p]iano-fs-loop'' 2>/dev/null; sleep 3; echo cleared')))
 
 # The layout pass answers what the round cannot assume: where the page's controls sit, and where the harness's own view sits.
-$layoutTxt = Board ("cd /tmp; rm -f /Users/Shared/$Tag-layout.txt; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-layout.txt -w ""$Url"" -n 0 -p 100000 -d " + ($LayoutWaitS + 40) + " -T $LayoutWaitS -E @/Users/Shared/control-rect-probe.js > /Users/Shared/$Tag-layout.txt 2>&1 &)'; echo launched")
+# One writer per file: say() writes -o in append mode *and* stdout, so pointing the shell redirect at the -o path put a second
+# offset at 0 and every stdout line rewrote over the lines already landed by the appender - measured on ul240 05:08, where the
+# layout file lost its s: view backing and s: eval lines and the round graded a page it had actually read. stderr now
+# lands beside it in .out, which is also where a dyld or Objective-C complaint will show up instead of being eaten.
+$layoutTxt = Board ("cd /tmp; rm -f /Users/Shared/$Tag-layout.txt /Users/Shared/$Tag-layout.out; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-layout.txt -w ""$Url"" -n 0 -p 100000 -d " + ($LayoutWaitS + 40) + " -T $LayoutWaitS -E @/Users/Shared/control-rect-probe.js > /Users/Shared/$Tag-layout.out 2>&1 &)'; echo launched")
 L ('layout pass: ' + $layoutTxt)
 Start-Sleep -Seconds ($LayoutWaitS + 6)
 $lay = Board "cat /Users/Shared/$Tag-layout.txt 2>/dev/null"
@@ -145,7 +149,7 @@ $remoteBurst = '(caffeinate -u -t ' + [int]($shots * ($gap + 2) + 20) + ' >/dev/
 $keyAbs = [IO.Path]::GetFullPath((Join-Path (Get-Location) $KEY))
 $burstJob = Start-Job -ArgumentList @($Board, $keyAbs, $UKH, $SshPort, $remoteBurst) -ScriptBlock { param($b, $k, $ukh, $port, $cmd) ((& ssh -n -p $port -i $k -o StrictHostKeyChecking=no -o UserKnownHostsFile=$ukh -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=15 -o ServerAliveInterval=5 -o ServerAliveCountMax=6 "root@$b" $cmd 2>&1) -join [char]10) }
 Board 'pkill -f ''[p]iano-fs-loop'' 2>/dev/null; sleep 2; echo cleared' | Out-Null
-L ('starting the graded pass: ' + (Board ("cd /tmp; rm -f /Users/Shared/$Tag-run.txt; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-run.txt -w ""$Url"" $hold -n $launchN -p $period -d $deadline -C $target -T 12 -E @/Users/Shared/control-rect-probe.js > /Users/Shared/$Tag-run.txt 2>&1 &)'; echo launched")))
+L ('starting the graded pass: ' + (Board ("cd /tmp; rm -f /Users/Shared/$Tag-run.txt /Users/Shared/$Tag-run.out; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-run.txt -w ""$Url"" $hold -n $launchN -p $period -d $deadline -C $target -T 12 -E @/Users/Shared/control-rect-probe.js > /Users/Shared/$Tag-run.out 2>&1 &)'; echo launched")))
 Start-Sleep -Seconds $settle
 Wait-Job $burstJob -Timeout ([int]($shots * ($gap + 2) + 150)) | Out-Null
 $burst = ((Receive-Job $burstJob) -join "`n")
