@@ -135,3 +135,4 @@ that never arms; (4) `duetexpertd` as standing idle load, with a recorded policy
 Cold-boot rounds 2026-12-11: m1211c1 clean (auto power-on, marker read back, store resumed); m1211c2 PARKed once (launchd
 reboot opt 0) and its own failover recovered it. Restart verdict and park wait now also read the board's boot epoch
 (8c523350, 13465686). duetexpertd 71.6% was instrument churn, not idle load - do not chase it.
+Round m1211c3 was still running when this turn ended: collect logs/m1211c3.log and logs/cold1211-r23.out.txt before claiming three cold boots; the PARK rate so far is 1 in 2.
