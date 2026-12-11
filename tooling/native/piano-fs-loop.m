@@ -101,7 +101,8 @@ static CVReturn linkCallback(CVDisplayLinkRef link, const CVTimeStamp *now, cons
 @property double markMs;         // the ask; the pair below it turns the animation into frames-per-second and duration
 @property long markFrames;
 @property(copy) NSString *markKind;
-@property(strong) NSArray *evalTasks;   // -E js with its -T delay, in the order given
+@property(strong) NSArray *evalTasks;
+@property(strong) NSMutableArray *evalTimers;   // holding them keeps the one-shot evals alive until they fire   // -E js with its -T delay, in the order given
 @property bool pollFull;                // -F: watch the page's own fullscreen element
 @property(strong) NSTimer *fullPoll;
 @property(copy) NSString *fullState;
@@ -149,9 +150,9 @@ static CVReturn linkCallback(CVDisplayLinkRef link, const CVTimeStamp *now, cons
 // window's own screen rect, its backing scale and the main screen's height in device pixels are known too, and the
 // fullscreen transition changes all three, so this is printed next to every eval rather than once at start-up.
 - (void)printViewFrame {
-  if (!self.web) return;
+  if (!self.web) { say(@"fs: view frame at %.0f skipped: no web view", nowMs()); return; }
   NSWindow *win = self.web.window;
-  if (!win) return;
+  if (!win) { say(@"fs: view frame at %.0f skipped: web view has no window", nowMs()); return; }
   NSRect scr = [win convertRectToScreen:self.web.frame];
   NSScreen *main = [NSScreen screens].firstObject;
   NSRect mainBack = main ? [main convertRectToBacking:main.frame] : NSMakeRect(0, 0, 1, 1);
@@ -250,9 +251,13 @@ static CVReturn linkCallback(CVDisplayLinkRef link, const CVTimeStamp *now, cons
   }];
 }
 - (void)evalTask:(id)obj {
-  NSDictionary *task = obj;
+  // Called from the one-shot timer, whose argument is the timer itself; the dictionary rides along as its userInfo.
+  NSDictionary *task = [obj isKindOfClass:[NSDictionary class]] ? obj : ((NSTimer *)obj).userInfo;
   NSString *js = task[@"js"];
-  if (!self.web || !js.length) return;
+  if (!self.web || !js.length) {
+    say(@"fs: eval at %.0f skipped: web=%@ js=%ld characters", nowMs(), self.web ? @"present" : @"nil", (long)js.length);
+    return;
+  }
   [self printViewFrame];
   [self.web evaluateJavaScript:js completionHandler:^(id result, NSError *error) {
     say(@"fs: eval at %.0f -> %@%@", nowMs(), result ? result : @"(nil)",
@@ -411,9 +416,17 @@ int main(int argc, const char *argv[]) {
       [NSTimer scheduledTimerWithTimeInterval:deadline target:loop selector:@selector(stop:)
                                      userInfo:nil repeats:NO];
     }
+    // Scheduled the same way as every other timer in this process, and counted out loud. performSelector:withObject:afterDelay:
+    // was the earlier form, and on the board it silently never fired: the whole window from exec to the first beat belongs to
+    // AppKit waiting on the session, and a -E leg that reaches the graded pass without a `fs: eval` line has nothing to show for
+    // itself, which is how control-on-panel-check graded a page it had actually read (ul240, 2026-12-12 05:08 and again 05:15).
+    loop.evalTimers = [NSMutableArray array];
     for (NSDictionary *task in evals) {
-      [loop performSelector:@selector(evalTask:) withObject:task afterDelay:[task[@"delay"] doubleValue]];
+      double delay = [task[@"delay"] doubleValue];
+      [loop.evalTimers addObject:[NSTimer scheduledTimerWithTimeInterval:delay target:loop
+                                                                selector:@selector(evalTask:) userInfo:task repeats:NO]];
     }
+    say(@"fs: %ld eval task(s) scheduled at +%ld s", (long)evals.count, (long)(evals.count ? [evals[0][@"delay"] doubleValue] : 0));
     [NSApp run];
     [loop stopLink];
   }
