@@ -5510,7 +5510,7 @@ int NativeGopDisplay::shotRead(void *context, const OSObject *surface, IOMemoryM
         // Unlocked under motion: the caller asked for pixels that may span two composed states, so a
         // write in flight is copied rather than waited for, and the only thing that can stop us is a
         // mapping that is gone.
-        error = display->shotCheckLocked(read->epoch, read->motion && !locked);
+        error = display->shotCheckLocked(read->epoch, read->motion);
         if (!error) {
             if (cached)
                 invalidateForRead(bytes + at, count);
