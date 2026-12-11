@@ -151,3 +151,4 @@ Switch leg to Android: tooling/native/switch-round.ps1 -To android -ReadMarker u
 detour, which also covered the four ESP writes (ul234-237) and the three cold boots in between, so /data survived all of it.
 The ESP was untouched by this leg, so the way back is switch-round.ps1 -To macos with the ul145 selector boot_a: that pair is exactly
 what booted ul237 all afternoon.
+Correction 2026-12-12 02:50: the m1211c2 PARK was a harness false positive (the console's USB dies before PSCI SYSTEM_RESET, so the handler line never arrives). See docs/results-2026-12-12-the-opt-0-line-is-not-a-park-the-console-dies-before-psci-system-reset.md. Cold-boot acceptance on ul237 is 2 graded clean + 1 mislabelled; re-run three rounds with the fixed grader.

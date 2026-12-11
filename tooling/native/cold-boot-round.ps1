@@ -214,14 +214,17 @@ if($Mode -notin @('abl','door')){
   # macOS eleven seconds later with its marker intact. Re-read after a window a reset cannot fit in: a parked board stays
   # silent, a restarting one has printed its ABL or boot lines by then.
   if($rv.State -eq 'PARK' -and (Test-Path $log)){
-    $parkLines = @((Get-Content $log -Tail 3000 -ErrorAction SilentlyContinue) | Where-Object { $_ -notmatch '^### ' }).Count
+    # Bytes in the capture file, not a line count out of the tail window: that window holds 3000 lines, the boot after a
+    # reset replays the retained log into it, and a saturated window reads as frozen - which is how m1211c2 (2026-12-11 13:12)
+    # was confirmed parked while its next boot banner had already been written 20 s earlier.
+    $parkLines = [int64](Get-Item $log -ErrorAction SilentlyContinue).Length
     Start-Sleep -Seconds 90
     $rtext2 = ((Get-Content $log -Tail 3000 -ErrorAction SilentlyContinue) -join "`n")
     if(Test-Path $trigger){ $rtext2 += "`n" + ((Get-Content $trigger -Tail 300 -ErrorAction SilentlyContinue) -join "`n") }
     $rv2 = Grade-Restart $rtext2
-    $parkLines2 = @((Get-Content $log -Tail 3000 -ErrorAction SilentlyContinue) | Where-Object { $_ -notmatch '^### ' }).Count
+    $parkLines2 = [int64](Get-Item $log -ErrorAction SilentlyContinue).Length
     if($rv2.State -ne 'PARK'){ "park: not confirmed - the console now reads $($rv2.State) ($($rv2.Why)), so the round keeps its own wait"; $rv = $rv2 }
-    elseif($parkLines2 -gt $parkLines){ "park: not confirmed - $($parkLines2 - $parkLines) console lines arrived after the opt-0 line, so the board is not sitting silent" }
+    elseif($parkLines2 -gt $parkLines){ "park: not confirmed - $($parkLines2 - $parkLines) console bytes arrived after the opt-0 line, so the board is not sitting silent" }
     else{ "park: confirmed - 90 s after the opt-0 line the console has gained nothing and still reads PARK" }
   }
   if($rv.State -eq 'PARK'){
@@ -238,7 +241,7 @@ if($Mode -notin @('abl','door')){
     while ((Get-Date) -lt $from.AddSeconds($ParkWait)) {
       Start-Sleep -Seconds 20
       if (Test-Path $log) {
-        $seen = @((Get-Content $log -Tail 3000 -ErrorAction SilentlyContinue) | Where-Object { $_ -notmatch '^### ' }).Count
+        $seen = [int64](Get-Item $log -ErrorAction SilentlyContinue).Length
         if ($seen -gt $seen0) { $back = $true; break }
       }
       # The console can stay silent through a park's own boot when the port had another owner, and then this wait condemns a
@@ -255,7 +258,7 @@ if($Mode -notin @('abl','door')){
       "### round $Name PARK - $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss'); the board is alive without userspace and its failover has not ended it in $ParkWait s"
       exit 3
     }
-    "park: the board ended it by itself - $($seen - $seen0) console lines $([int]((Get-Date) - $from).TotalSeconds) s after the opt-0 line, and no button was asked for; grading the boot that follows"
+    "park: the board ended it by itself - $($seen - $seen0) console bytes $([int]((Get-Date) - $from).TotalSeconds) s after the opt-0 line, and no button was asked for; grading the boot that follows"
   }
   $inbox0 = (((& $fastboot devices 2>&1) | Out-String) -match $Serial)
   if($inbox0 -and $silence){

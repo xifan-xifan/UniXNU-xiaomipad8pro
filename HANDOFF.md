@@ -1041,3 +1041,19 @@ four ESP writes and the three cold boots (logs/switch-rounds/1211-134323-to-andr
 removed - boot_a holds the stock Android image, the ESP still carries ul237-flip0, and -To macos puts the ul145 selector boot_a back.
 Still open from before the switch: mask-image on the installed line (blocked on a gop-shot that only sees the boot framebuffer), the
 100 ms gap in the fullscreen transition, the widget content host, and the Finder relayout.
+
+## 02:50 the PARK that was never a park
+
+Corrects the note above and the one before it: the opt-0 line is what launchd prints for every orderly restart, and this
+board's console loses its USB function before PSCI SYSTEM_RESET, so PE_halt_restart can never reach it. All three 2026-12-11
+cold boots (m1211c1 13:06, m1211c2 13:12, m1211c3 13:33) show CLOSED COM5, port-missing, then a fresh boot banner ~20 s later;
+the genuine park (ul113acc-cold1) kept COM5 open all night and printed 14k lines behind the same opt-0 line. So the PARK rate
+of 1 in 3 - and the 1 in 2 before it - was the harness, and the launchd opt-0 root cause is off the list.
+Changed: tooling/native/restart-evidence.ps1 reads the capture's own port-loss and next-boot markers positionally after the
+ask (states RESETTING and RESTARTED, under RESET/BITTEN/CONSOLE-RESET), and cold-boot-round.ps1 measures the capture in bytes
+for the park wait instead of counting lines out of a 3000-line window that a replayed boot log saturates. Both test rigs are
+green, including fixtures quoted from the real captures; write-up in
+docs/results-2026-12-12-the-opt-0-line-is-not-a-park-the-console-dies-before-psci-system-reset.md.
+Consequence for acceptance: m1211c2 never did its read-back because the round ended on the false park, so the three cold boots
+on ul237 are two graded clean plus one restart that was mislabelled. Re-running three cold rounds with the fixed grader is the
+next leg; then mask-image, the 100 ms fullscreen gap, the widget content host, and the Finder relayout.

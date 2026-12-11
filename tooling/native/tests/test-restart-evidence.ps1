@@ -113,5 +113,27 @@ if ($cbr -notmatch 'restart budget: ') { Write-Output '  FAIL the cold round nev
 else { Write-Output '  ok   the cold round says whether the budget reached the kernel' }
 if ($cbr -notmatch 'piano-restart-failover: \(armed for the|a restart that is still here') { Write-Output '  FAIL the cold round does not look for the kernel''s own budget line'; $fail++ }
 else { Write-Output '  ok   the cold round looks for the kernel''s own budget line' }
+# m1211c1, m1211c2, m1211c3 (2026-12-11 13:06, 13:12, 13:33), quoted from logs/usb-console/m1211c2-com.log: the opt-0 line,
+# then the capture losing COM5, then a fresh boot banner twenty seconds later, and no PE_halt_restart anywhere in the file,
+# because the CDC-ACM console is stopped before PSCI SYSTEM_RESET. A grader that only knows the handler line called all three
+# clean cold boots parks, and the acceptance pass reported a restart fault that never happened.
+$closed  = '### 13:12:17.734 CLOSED COM5'
+$gone    = '### 13:12:17.806 open failed COM5 : port COM5 does not exist'
+$reopen  = '### 13:12:41.328 OPEN COM5'
+$banner  = "PianoDwc3: piano kernel console on USB (piano-usb=2); the retained boot log follows. Type 'help'."
+$reason  = 'reset-reason: previous boot invalid (unknown reset cause)'
+Check 'a boot banner after the ask is a restart' (Grade-Restart (Lines @($began, $torn, $flags, $opt0, $closed, $gone, $reopen, $banner, $reason))).State 'RESTARTED'
+Check 'the lost port alone is not a park' (Grade-Restart (Lines @($began, $torn, $flags, $opt0, $closed, $gone))).State 'RESETTING'
+Check 'a park keeps its port and keeps printing' (Grade-Restart (Lines @($began, $stall, $torn, $flags, $opt0, $idle))).State 'PARK'
+Check 'an earlier boot does not vouch for this restart' (Grade-Restart (Lines @($banner, $reason, $began, $torn, $flags, $opt0, $idle))).State 'PARK'
+Check 'the handler still outranks the boot banner' (Grade-Restart (Lines @($opt0, $closed, $handler, $gone, $reopen, $banner))).State 'RESET'
+Check 'the bite still outranks the boot banner' (Grade-Restart (Lines @($opt0, $bite, $closed, $gone, $reopen, $banner))).State 'BITTEN'
+Check 'the console reset still outranks the boot banner' (Grade-Restart (Lines @($consoleRestart, $closed, $gone, $reopen, $banner))).State 'CONSOLE-RESET'
+# The park wait counted lines out of a window capped at 3000 lines, and the boot after a reset replays the retained log into
+# it, so a restarting board and a parked one both looked frozen. It counts bytes in the file now.
+$cb = [IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot -Parent) 'cold-boot-round.ps1'))
+if ($cb -match 'parkLines2 = @\(\(Get-Content \$log -Tail 3000') { Write-Output '  FAIL the park wait still counts lines out of the capped tail window'; $fail++ }
+else { Write-Output '  ok   the park wait measures the capture itself, so a replayed boot log cannot look frozen' }
+
 if ($fail) { throw ('restart evidence: ' + $fail + ' check(s) failed') }
 Write-Output 'restart evidence: all checks passed'
