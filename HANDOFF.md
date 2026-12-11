@@ -1235,3 +1235,14 @@ Write-up: `docs/results-2026-12-12-the-flip-and-the-snapshot-args-sit-past-the-1
 The same edit is where `piano-dpu-flip-ring=1` has to go, and `tooling/native/gop-flip-ring/` is ready for it. Next: one ADT
 edit that (a) moves the load-bearing args inside the clip and (b) adds the flip pin the owner accepts plus the flip ring,
 then the ESP write with marker read-back.
+
+## 2026-12-12 07:48 correction to the 07:37 note: k27 0066 merges the ADT tail into a 4096-byte buffer, so nothing was past a clip
+
+The driver's own lines say `flip 0 (none)` / `orientation: flip X 0, Y 0 (piano-touch-flip; panel BOE by gpio100)`, and
+`flip ring: piano-dpu-flip-ring=1: machdep.piano_dpu_flip_ring registered (8192 records of 32 bytes)` - the flip is pinned and
+the ring is already live on the installed set. `kern.bootargs` answers 1024 because userland wants a fixed buffer
+(`piano_bootargs_policy.h:129`), which is what misled the morning reading. Write-up:
+`docs/results-2026-12-12-the-arguments-past-1023-do-reach-the-kexts-the-morning-reading-was-wrong.md`. If the owner's finger says Y is
+reversed, the fix is `piano-touch-flip=2` in the same property and it takes effect. First ring numbers: `latch_us` p50 5.1 ms
+/ p99 8.3 ms, latch lands in the same hardware frame (mean frame delta 0.07); an idle desktop presents ~11/s, so the paused-clip
+transition run measured background rather than a stall - redo it with the clip playing and separate log files.

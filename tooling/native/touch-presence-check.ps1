@@ -41,12 +41,12 @@ $native = Board 'sysctl -n machdep.piano_touch_native'
 if ($native -notmatch 'native=') { Say ('touch: nothing readable from machdep.piano_touch_native: ' + $native.Substring(0, [Math]::Min(90, $native.Length))); exit 1 }
 # kern.bootargs is clipped at 1023 bytes on this kernel, and piano-touch-flip sits past the clip on the installed ADT, so an absent value there does not mean auto: read the ADT's own line, decoded, and fall back to kern.bootargs.
 $adtLine = (Board 'ioreg -l -w 0 | grep -m1 piano-boot-args-macos')
-# The kext-visible arguments are the first 1023 bytes of the ADT's piano-boot-args-macos (k27 0066's clip, and 4e5d048a made
-# kern.bootargs take that head), so an argument that sits past byte 1023 of the tail is in the property and nowhere else:
-# piano-touch-flip=0 on the installed set is at offset 1064 of 1105, and piano-dpu-snapshot=1 at 1083 - neither reaches
-# PE_parse_boot_argn, and PianoTouch therefore runs flip=auto even though the ADT looks pinned (2026-12-12, docs/results-
-# 2026-12-12-the-flip-and-the-snapshot-args-sit-past-the-1023-byte-clip-so-they-never-reached-a-kext.md). Report both.
-$clip = 1023
+# The ADT's tail is not clipped: k27 0066 appends /chosen/piano-boot-args-NAME to DarwinBoot's line into a 4096-byte merged
+# buffer (PIANO_BOOT_ARGS_SIZE in tooling/k27/piano-bootargs/piano_bootargs_policy.h) and every PE_parse_boot_argn sees both,
+# while kern.bootargs deliberately answers only BOOT_LINE_LENGTH (1024). Verified on the unit at 07:40: the driver's own start
+# line reads `PianoTouch: start: ... flip 0 (none)` and `orientation: flip X 0, Y 0 (piano-touch-flip; panel BOE by gpio100)`,
+# so the tail's piano-touch-flip=0 is in force and the panel is pinned with no flip.
+$clip = 0
 $tail = ''
 if ($adtLine -match 'piano-boot-args-macos" = <"(?<t>.*?)">') { $tail = $Matches['t'] }   # ioreg prints a NUL-terminated string as <"...">; a greedy match on plain quotes truncates it
 if (-not $tail) { $tail = (Board 'sysctl -n kern.bootargs') }
@@ -58,7 +58,6 @@ if ($at -ge 0) {
   elseif ($tail.Substring($at) -match '^piano-touch-flip=([a-z0-9]+)') { $flip = $Matches[1] }
 }
 $effective = $flip
-if ($flipAt -ge $clip) { $effective = 'auto (the ADT value is past the clip)' }
 $mt = Board 'sysctl -n machdep.piano_touch_mt'
 $mtFrames = -1
 if ($mt -match 'frames=([0-9]+)') { $mtFrames = [int]$Matches[1] }
@@ -77,7 +76,7 @@ $reports = Num 'reports'
 Say ('touch: published=' + $published + ' on=' + $on + ' driver=' + $driver + ' axes=' + $axes +
      ' reports=' + $reports + ' errors=' + $errors + ' republishes=' + $republishes +
      ' mtFrames=' + $mtFrames + ' mtErrors=' + $mtErrors +
-     ' flip=' + $flip + ' (at ' + $flipAt + ' of ' + $tail.Length + ', kext clip ' + $clip + ') effective=' + $effective +
+     ' flip=' + $flip + ' (ADT tail at ' + $flipAt + ' of ' + $tail.Length + ') effective=' + $effective +
      ' at ' + $Board)
 $bad = @()
 if ($published -ne 1) { $bad += 'not published' }
@@ -88,11 +87,11 @@ if ($bad.Count) {
   Say ('touch: FAIL - ' + ($bad -join ', ') + '; full line: ' + $native.Substring(0, [Math]::Min(220, $native.Length)))
   exit 1
 }
-$accept = if ($flipAt -ge $clip) { 'auto' } else { $flip }
+$accept = $flip
 if ($ExpectFlip -ge 0 -and $accept -ne [string]$ExpectFlip) {
-  Say ('touch: FAIL - the driver runs flip=' + $accept + ' (ADT says ' + $flip + ' at ' + $flipAt + '), this unit was accepted at ' + $ExpectFlip)
+  Say ('touch: FAIL - the driver runs flip=' + $accept + ' (ADT tail at ' + $flipAt + '), this unit was accepted at ' + $ExpectFlip)
   exit 3
 }
-Say ('touch: published and answering; the axis direction still needs a finger, and this ADT says flip=' +
+Say ('touch: published and answering; the axis direction still needs a finger, and the driver is pinned at flip=' +
      $flip + ' (0 none, 1 X, 2 Y, 3 both, auto by panel)')
 exit 0
