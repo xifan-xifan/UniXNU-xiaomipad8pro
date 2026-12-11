@@ -241,6 +241,15 @@ if($Mode -notin @('abl','door')){
         $seen = @((Get-Content $log -Tail 3000 -ErrorAction SilentlyContinue) | Where-Object { $_ -notmatch '^### ' }).Count
         if ($seen -gt $seen0) { $back = $true; break }
       }
+      # The console can stay silent through a park's own boot when the port had another owner, and then this wait condemns a
+      # board that came back by itself: m1211c2 (2026-12-11 13:12) was reset by its failover and answered ssh at 13:17 while
+      # this loop saw nothing. The board's clock is the second witness, and it is the same witness the restart verdict uses.
+      if (-not $back) {
+        $pb = SshRemote 'sysctl -n kern.boottime' 1 8
+        if ($pb.ok -and ($pb.text -match 'sec = ([0-9]+)') -and ([int64]$Matches[1] -gt $preEpoch)) {
+          $back = $true; "park: the board's own clock says it restarted at $($Matches[1]), after the $preEpoch epoch read before the request, though the console caught nothing"; break
+        }
+      }
     }
     if (-not $back) {
       "### round $Name PARK - $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss'); the board is alive without userspace and its failover has not ended it in $ParkWait s"
