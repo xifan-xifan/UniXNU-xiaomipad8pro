@@ -896,10 +896,12 @@ IOReturn scanoutRead(PianoDpuScanoutRequest *request, PianoDpuScanoutDiagnostics
     if (diagnostics) diagnostics->busy = PianoDpuScanoutBusy::finalLock;
     return kIOReturnBusy;
   }
-  // Quiet is what makes the bytes we just copied bytes that were on the panel. Unchanged is what
-  // makes them one presentation. A motion capture gives up the second and keeps the first.
-  const bool quiet = !gPanelPaused && !gFlipper.needsNativeCopy() && panelEpoch == gPanelEpoch && !flipPresentationQuarantined() &&
-                     gFlipper.slots.pending < 0 && !gFlipper.directUncertain && state == gFlipper.state;
+  // Sound is what makes the bytes we just copied bytes that were on the panel: nothing took the panel away, rewired it or
+  // lost track of what it shows while we copied. Quiet adds the slot being at rest, which is what makes the pixels one
+  // presentation. A page that is presenting keeps a slot pending, so a motion capture gives quiet up and keeps sound.
+  const bool sound = !gPanelPaused && !gFlipper.needsNativeCopy() && panelEpoch == gPanelEpoch && !flipPresentationQuarantined() &&
+                     !gFlipper.directUncertain && state == gFlipper.state;
+  const bool quiet = sound && gFlipper.slots.pending < 0;
   const bool changed = !quiet || before != generation() || !flip::sameTarget(target, gFlipper.current);
   if (diagnostics) {
     diagnostics->after = sample();
@@ -907,7 +909,7 @@ IOReturn scanoutRead(PianoDpuScanoutRequest *request, PianoDpuScanoutDiagnostics
   }
   IOLockUnlock(lock);
   if (!changed) return kIOReturnSuccess;
-  return request->allowTorn && quiet ? kIOReturnSuccess : kIOReturnBusy;
+  return request->allowTorn && sound ? kIOReturnSuccess : kIOReturnBusy;
 }
 
 // The flip and slice workers share CTL_FLUSH. Hold this lock from staging through the latch.
