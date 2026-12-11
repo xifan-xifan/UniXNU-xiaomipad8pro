@@ -1031,3 +1031,13 @@
 - Corrected: `irq_storm=1` in `machdep.piano_touch_native` is the `piano-touch-irq-storm` switch (`PianoTouch.cpp:2109` prints `gArgs.irqStorm`), not a fault bit - the earlier "irq_storm=1 with irq_events=0" reading meant nothing. Touch this boot decoded zero frames, which needs the boot log.
 - Next, in order: measure `shown` during Bilibili fullscreen playback and the fullscreen transition on this healthy boot (that is the lag the owner feels); then the widget host (`pgrep -x WidgetRenderer` is 0 while `NotificationCenter` 1292 runs, same subsystem as the 11-29 cross-fade loop, and the owner's blank calendar/weather and invisible white controls); then touch from the boot log.
 - Tools on the board worth remembering: `/usr/bin/sample`, `/usr/bin/fs_usage` (pid is positional), `/bin/ps -M <pid>` for per-thread CPU. No `spindump`.
+
+## 13:44 the three cold boots are on the record and the tablet is on HyperOS
+
+m1211c3 passed, so cold boots 3/3 are complete on ul237 (m1211c1 clean, m1211c2 PARK + self-recovered, m1211c3 clean); the opt-0 PARK
+rate is 1 in 3 and its root cause is still open. Then the tablet was switched back to Android with the PC-side boot_a leg and passed:
+HyperOS OS3.0.309.0.WPYCNXM on slot _a in 23 s, and the Android marker written at 03:53 read back intact through the macOS detour, the
+four ESP writes and the three cold boots (logs/switch-rounds/1211-134323-to-android-ul237-sw1-android.md). Nothing on the macOS side was
+removed - boot_a holds the stock Android image, the ESP still carries ul237-flip0, and -To macos puts the ul145 selector boot_a back.
+Still open from before the switch: mask-image on the installed line (blocked on a gop-shot that only sees the boot framebuffer), the
+100 ms gap in the fullscreen transition, the widget content host, and the Finder relayout.

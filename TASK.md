@@ -136,3 +136,18 @@ Cold-boot rounds 2026-12-11: m1211c1 clean (auto power-on, marker read back, sto
 reboot opt 0) and its own failover recovered it. Restart verdict and park wait now also read the board's boot epoch
 (8c523350, 13465686). duetexpertd 71.6% was instrument churn, not idle load - do not chase it.
 Round m1211c3 was still running when this turn ended: collect logs/m1211c3.log and logs/cold1211-r23.out.txt before claiming three cold boots; the PARK rate so far is 1 in 2.
+
+## 2026-12-11 13:44 three cold boots complete, then the tablet went back to HyperOS
+
+Round m1211c3 PASSED at 13:38 (logs/m1211c3.log, logs/cold1211-r23.out.txt): marker 118b5eea250a3a82d67321b911b238be read back, boot epoch
+1796967350 after 1796967114, store state 2 resumed, Dock running, Wi-Fi joined. With m1211c1 clean and m1211c2 PARKed-then-self-recovered,
+the three-cold-boot acceptance is met on ul237, and the launchd opt-0 PARK rate stands at 1 in 3 (the board's own restart failover ended
+that one, nothing was asked of the owner).
+
+Switch leg to Android: tooling/native/switch-round.ps1 -To android -ReadMarker ul224-sw3-android -WriteMarker ul237-sw1-android, PASS at
+13:44:01 (logs/switch-rounds/1211-134323-to-android-ul237-sw1-android.md). The console reset took macOS to ABL after a clean flush
+(dirty=0), slot A needed --set-active=a (retry had fallen to 1), boot_a took the pinned stock image
+(7c444a2d...), and HyperOS OS3.0.309.0.WPYCNXM came up on slot _a in 23 s. The 03:53 marker read back byte-identical through the macOS
+detour, which also covered the four ESP writes (ul234-237) and the three cold boots in between, so /data survived all of it.
+The ESP was untouched by this leg, so the way back is switch-round.ps1 -To macos with the ul145 selector boot_a: that pair is exactly
+what booted ul237 all afternoon.
