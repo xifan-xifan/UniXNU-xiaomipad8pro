@@ -1077,3 +1077,27 @@ but ink cannot separate rendered content from the cached snapshot (4323 alive vs
 neighbouring plate is an empty rect with a 处理完 label - that is the host to identify next. -Fix was killing a live chain
 (pkill -x chronod dropped calendar=1 to 0 for good), now guarded (8cf22079). Write-up:
 docs/results-2026-12-12-every-ink-primitive-reaches-the-panel-and-the-quiet-page-was-hiding-them.md.
+
+## 2026-12-12 04:05 - the panel can now be photographed while it is presenting
+
+Two beliefs fell before the build. `out/shots/ink-ref-mac.png` and `out/shots/icon-ref-mac.png` are the same two probe pages
+rendered by WebKit on the reference Mac (tooling/native/mac-ink-reference.swift, 5dbe9bd9), and they score the same cells the
+board scores - the composite bilibili icon is max 204 / ink 586 on both - so the paint path is the same software, and
+`/System/Library/PrivateFrameworks/WidgetRenderer.framework/WidgetRenderer` is on the board at the Mac's own path, which
+retires 2026-12-11's missing-renderer note. What is left of the invisible controls is not paint: with a clip playing, both
+control bars and their glyphs reach the panel (red 16112, green 16960 sampled px), and only an MSE page cannot be
+photographed, refusing 60 shots in a row because `scanoutRead` asked for an unchanged generation across a 27 MB read.
+
+f79ce07f separates quiet from unchanged in `DpuFlip.cpp:scanoutRead`, adds `machdep.native_gop_display_shot_motion` (the shot
+is on by default, so no boot argument is needed), and reports such a frame as `source=torn`; `gop-shot --motion`,
+`overlay-controls-check.ps1 -Motion`, `control-on-panel-check.ps1 -Motion` and `widget-host-check.ps1 -Motion` use it, and
+`gop-shot` refuses to run in motion mode against an older driver instead of returning nothing. Host tests green on mac-lan:
+the gop-shot CLI suite plus every NativeGopDisplay host test, including the shot model.
+
+ul238-motion.img (13c577fcfff48cdcb0431300e40fea9e8f44bb3c3e56d40eaae7501f88c637ba, kc-ul238.bin 74aaad1d..., ul237 base,
+same arguments) went through the android door unattended: flag armed 225, HyperOS OS3.0.309.0.WPYCNXM up on adb at 03:56:22,
+`adb reboot bootloader` and into ABL at 03:56:32. Two notes for the next round: `esp-write-round.ps1` refused it at 03:56:35
+because the build record (`ul238-motion.json`) stayed on mac-lan, so the touch-flip gate could not see `piano-touch-flip=0` -
+copy the json back with the image; and `kernel-writer-door` and `console-reset-door` have been reported MISSING on every
+image since at least ul229, so those two carrier expectations are stale rather than a regression. The write itself is the
+slow part: the ESP streams over the user pipe in 256 KiB jobs, about 12 per cent in seven minutes.

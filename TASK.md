@@ -153,3 +153,37 @@ The ESP was untouched by this leg, so the way back is switch-round.ps1 -To macos
 what booted ul237 all afternoon.
 Correction 2026-12-12 02:50: the m1211c2 PARK was a harness false positive (the console's USB dies before PSCI SYSTEM_RESET, so the handler line never arrives). See docs/results-2026-12-12-the-opt-0-line-is-not-a-park-the-console-dies-before-psci-system-reset.md. Cold-boot acceptance on ul237 is 2 graded clean + 1 mislabelled; re-run three rounds with the fixed grader.
 2026-12-12 03:15: primitives cleared on the installed line (15/15 ink, 12/12 icon, mask-image fine); shot path fixed (live flip target + exit 4); cold doors c1/c2/c4/c5 PASS; widget plate shows a cached snapshot so ink proves nothing - identify the plate whose content never arrives, then the control layer over the video plane, then the 100 ms fullscreen gap.
+
+## 2026-12-12 04:00 motion capture built; the Mac reference closed two beliefs
+
+Mac WebKit reference (5dbe9bd9, out/shots/{ink,icon}-ref-mac.png) matches the board cell for cell, bili full max=204 ink=586 on
+both, so WebKit painting is out for the invisible controls. Correction: /System/Library/PrivateFrameworks/WidgetRenderer.framework/
+WidgetRenderer exists on the board at the Mac's own path, so the empty plates are not a missing renderer (12-11 was wrong).
+Controls plus glyphs do reach the panel over a playing clip (red 16112 / green 16960 sampled px), but an MSE page refused all 60
+shots because scanoutRead demanded flips unchanged across a 27 MB read. f79ce07f splits quiet from unchanged and adds
+machdep.native_gop_display_shot_motion (gop-shot --motion, overlay-controls-check.ps1 -Motion, widget-host-check.ps1 -Motion,
+source=torn); host tests green on mac-lan (gop-shot CLI + all NativeGopDisplay host tests). ul238-motion.img
+13c577fcfff48cdcb0431300e40fea9e8f44bb3c3e56d40eaae7501f88c637ba from kc-ul238.bin (74aaad1d...) on the ul237 base; being installed
+through the android door (logs/ul238-door.log). Next: -Motion on the MSE leg, then the plate host, then the 100 ms window.
+
+## 2026-12-12 04:40 motion capture, three rounds deep, and what the driver said each time
+
+ul238 (13c577fc, motion knob + source=torn) booted 04:05 with the arguments matching the record, and motion mode still
+refused; so did the tool on the board until /usr/local/bin/gop-shot was replaced with the new build (the ESP never carried
+it - it lives on the data volume, which also means it survives an ESP write). ul239 (0ae37b2f, DpuFlip split into sound and
+quiet, plus piano-dpu-snapshot=1) was written by the maintenance fetch path in 3.5 min and hashed back byte-identical, and
+motion mode still refused - but with the diagnostics on the driver named the reason, and it was never the DPU:
+
+    reason=odd-epoch  count=51 epoch=5983/5983 bytes=0            the composed state was mid-write before the read started
+    reason=final-epoch count=53 epoch=6000/6001 bytes=983040       it moved during the copy; target=boot ... flips=1665
+
+So NativeGopDisplay's own capture epoch was the blocker, not the flip engine: a desktop that composes continuously never lets
+fCapture.epoch sit still, and the shot asked it to. 3b86634d makes the motion path keep only the test that what it reads
+exists (ENXIO), ignore odd/moved epochs, and copy an in-flight chunk instead of losing the frame; the DPU keeps its sound
+rule. ul240-motion (base ul239, same args) is building on mac-lan as kbuild-240.log.
+
+Side observations: the board came back on HyperOS after the ul239 write because the once-android flag was still armed, and
+switch-round.ps1 -To macos brought it back (marker written, PASS, logs/switch-rounds/1212-043041-to-macos-ul239-sw1-macos.md);
+`slot-retry-count:a` read 7 after that write - Android slot A is not being marked successful by these macOS boots and the
+firmware's own limit has to be checked before the switch acceptance can be called safe. Upstream lenzhang/main is at
+db63836a and fully merged, nothing to take.
