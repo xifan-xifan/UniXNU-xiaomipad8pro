@@ -5,7 +5,7 @@
 # -Audio picks the two legs that make sound; the owner's quiet hours still hold them. -NowAudio is the owner saying out loud
 # that sound is fine right now, and it is the only way to run them outside 09:00-22:00.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'daily', [switch]$Audio, [switch]$NowAudio,
-      [switch]$Fullscreen, [switch]$Pulse, [switch]$Ramp, [switch]$Controls, [switch]$FlipAB, [switch]$FlipRate, [switch]$GlassAB, [switch]$Backdrop, [switch]$Mse, [switch]$FenceAB, [int]$Toggles = 6)
+      [switch]$Fullscreen, [switch]$Pulse, [switch]$Ramp, [switch]$Controls, [switch]$FlipAB, [switch]$FlipRate, [switch]$GlassAB, [switch]$Backdrop, [switch]$Mse, [switch]$FenceAB, [int]$CadenceReps = 3, [int]$CadenceSeconds = 60, [int]$Toggles = 6)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
@@ -335,65 +335,69 @@ if ($probe -notmatch 'PROBE_PRESENT' -and (Test-Path 'out\native-tools\piano-fra
 }
 $probe = (Board 'test -x /Users/Shared/piano-frametime && echo PROBE_PRESENT || echo PROBE_ABSENT')
 if ($probe -match 'PROBE_PRESENT') {
-  # What WindowServer is spending decides how a cadence reading should be read, so it is sampled around the probe run (docs/results-2026-12-02-the-desktop-composes-at-119-hz-and-only-web-content-drops-it-to-58.md).
+  # One run cannot settle a cadence question: on 2026-12-11 three runs of one unchanged configuration inside one boot read
+  # 17.3, 11.2 and 14.4 Hz (docs/results-2026-12-11-a-new-epoch-proves-its-backing-rather-than-cleaning-it-and-the-panel-goes-from-10-3-to-14-3-hz.md).
+  # The leg therefore repeats inside the boot, prints every run, and grades the median; a spread wider than a quarter of that
+  # median is named as an unsteady boot instead of being smoothed into one number. -CadenceReps 1 is the old single run.
   $wspre = (Board 'ps -Ao pcpu,comm | awk ''/WindowServer/{print $1; exit}''')
-  # A web process is a different machine to measure on: two leftover Safari tabs left WebKit.GPU at 451 % with WindowServer at
-  # 120 % and the same probe reading 27.91 Hz (docs/results-2026-12-03-the-display-thread-waits-in-our-own-commit-and-nothing-on-the-dpu-side-is-late.md),
-  # so the leg names what is actually running and says out loud when the number is not the desktop's own.
   $hogs = (Board "ps -Ao pcpu,comm | sort -rn | head -3 | tr '\n' ';'") -replace '\s+',' '
   L ('busiest: ' + $hogs)
   if ($hogs -match '([0-9.]+)\s+.*(WebKit\.GPU|WebKit\.WebContent)' -and [double]$Matches[1] -gt 150) { L ('WARN cadence leg graded with a web process at ' + $Matches[1] + ' %: quit the browser before reading a rate') }
   $gpu0 = (Board 'sysctl -n machdep.piano_gpu_state') -replace '^(.{0,64}).*','$1'
-  # A cadence number only means something with a hold on it if a hold was actually taken: ul75 read 0 tickets for a whole
-  # boot because the frontend's gate wanted a process called backboardd, and the leg would have graded the serial commit
-  # path as if the hold had been measured (docs/results-2026-12-03-the-frontend-asked-for-the-hold-only-of-a-process-called-backboardd.md).
   $hold0 = (Board 'sysctl -n machdep.piano_gpu_hold 2>/dev/null')
-  # The probe counts its own display-link callbacks, which keep ticking at the compositor's rate even when nothing reaches the
-  # glass, so the leg also counts what the DPU actually latched over the same window: that is the frame rate the owner sees.
-  $lat0 = 0; $dpu0 = Board 'sysctl -n machdep.piano_dpu_snapshot'
-  if ($dpu0 -match 'clean: shown (\d+)') { $lat0 = [int64] $Matches[1] }
-  $latClock = [diagnostics.stopwatch]::StartNew()
-  $ft = Board ("cd /Users/Shared; launchctl asuser 501 sudo -u piano /Users/Shared/piano-frametime --fps 120 --seconds 60 --load 16 >/tmp/ft-" + $Tag + ".json 2>/tmp/ft-" + $Tag + ".err; grep -E '^presented' /tmp/ft-" + $Tag + ".err | tail -1")
-  $latS = $latClock.Elapsed.TotalSeconds
-  $dpu1 = Board 'sysctl -n machdep.piano_dpu_snapshot'
-  # `clean: shown` is flips plus reshows - every presentation the display driver accepted. The snapshot's
-  L ('gpu after the leg: ' + ((Board 'sysctl -n machdep.piano_gpu_state') -replace '^(.{0,64}).*','$1') + ' (before: ' + $gpu0 + ')')
+  $cads = @(); $glassHz = @()
+  for ($rep = 1; $rep -le $CadenceReps; $rep++) {
+    $ftTag = $Tag + '-' + $rep
+    $dpu0 = Board 'sysctl -n machdep.piano_dpu_snapshot'
+    $shown0 = 0; if ($dpu0 -match 'clean: shown (\d+)') { $shown0 = [int64] $Matches[1] }
+    $clock = [diagnostics.stopwatch]::StartNew()
+    $ft = Board ("cd /Users/Shared; launchctl asuser 501 sudo -u piano /Users/Shared/piano-frametime --fps 120 --seconds " + $CadenceSeconds + " --load 16 >/tmp/ft-" + $ftTag + ".json 2>/tmp/ft-" + $ftTag + ".err; grep -E '^presented' /tmp/ft-" + $ftTag + ".err | tail -1")
+    $ran = $clock.Elapsed.TotalSeconds
+    $dpu1 = Board 'sysctl -n machdep.piano_dpu_snapshot'
+    $hz = 0.0
+    if ($dpu1 -match 'clean: shown (\d+)') { $hz = (([int64] $Matches[1] - $shown0) / $ran) }
+    $glassHz += $hz
+    $ftj = Join-Path (Get-Location) ('logs\ft-' + $ftTag + '.json')
+    (Str (& scp -P $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR `
+          -o ConnectTimeout=15 ("root@" + $Board + ":/tmp/ft-" + $ftTag + ".json") $ftj 2>&1)) | Out-Null
+    $oj = $null; if (Test-Path $ftj) { try { $oj = Get-Content $ftj -Raw | ConvertFrom-Json } catch { } }
+    $cad = $null
+    if ($oj -and $oj.display_link_target) { $cad = [double] $oj.display_link_target.cadence_hz }
+    $cads += $cad
+    $one = 'run ' + $rep + '/' + $CadenceReps + ': glass ' + [math]::Round($hz, 2) + ' Hz'
+    if ($null -ne $cad) {
+      $one += ', display-link target ' + [math]::Round($cad, 2) + ' Hz (p50 ' + [math]::Round([double] $oj.display_link_target.p50_ms, 2) + ' ms, ' + $oj.display_link_target.intervals + ' intervals, missed ' + $oj.display_link_target.missed_vsync + ')'
+    } elseif ($oj) {
+      $one += ', no display-link target (presentedTime zero on ' + $oj.counts.zero_presented_time + ' of ' + $oj.counts.submitted + ' frames: the documented HOLD, docs/drivers/presented-time.md)'
+    } else { $one += ', the probe json never came back' }
+    if ($ft.Trim()) { $one += '; ' + $ft.Trim() }
+    L $one
+  }
+  $ws = (Board 'ps -Ao pcpu,comm | awk ''/WindowServer/{print $1; exit}''')
+  L ('cadence context: WindowServer CPU ' + $wspre + ' % before the runs, ' + $ws + ' % after; gpu after: ' + ((Board 'sysctl -n machdep.piano_gpu_state') -replace '^(.{0,64}).*','$1') + ' (before: ' + $gpu0 + ')')
   $hold1 = (Board 'sysctl -n machdep.piano_gpu_hold 2>/dev/null')
   L ('hold after the leg: ' + $hold1 + ' (before: ' + $hold0 + ')')
   if ($hold1 -match 'display hold on' -and $hold1 -notmatch '[1-9][0-9]* tickets') { L 'WARN this line enables display holds and none was taken during the leg, so the rate below is the serial commit path, not the hold' }
-  # `m2 ... latched` field is cleanFull under that label and counts cleans, not presentations.
-  if ($dpu1 -match 'clean: shown (\d+)') { L ('glass shown ' + ([int64] $Matches[1] - $lat0) + ' presentations in ' + [math]::Round($latS, 1) + ' s = ' + [math]::Round(([int64] $Matches[1] - $lat0) / $latS, 2) + ' Hz at the glass') }
-  L ('presented cadence: ' + $(if ($ft.Trim()) { $ft } else { 'none reported by the probe' }))
-  # Every frame arrives with presentedTime == 0 until the driver sets it (HOLD in docs/drivers/presented-time.md), so the probe's
-  # own line cannot be counted on. Its JSON carries the display-link target timestamps for the same window and the same submitted
-  # drawables, so the leg pulls the file and counts those: one number that moves when the panel stops keeping up.
-  $ftj = Join-Path (Get-Location) ('logs\ft-' + $Tag + '.json')
-  (Str (& scp -P $SshPort -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR `
-        -o ConnectTimeout=15 ("root@" + $Board + ":/tmp/ft-" + $Tag + ".json") $ftj 2>&1)) | Out-Null
-  $oj = $null; if (Test-Path $ftj) { try { $oj = Get-Content $ftj -Raw | ConvertFrom-Json } catch { } }
-  if ($oj) {
-    if ($oj.presented -and $oj.presented.intervals) {
-      L ('drawable presentedTime cadence: ' + [math]::Round([double] $oj.presented.cadence_hz, 2) + ' Hz, ' + $oj.presented.unique + ' distinct intervals')
-    } else {
-      L ('drawable presentedTime cadence: not reported - zero on ' + $oj.counts.zero_presented_time + ' of ' + $oj.counts.submitted + ' frames, the documented HOLD, not a regression')
-    }
-    if ($oj.display_link_target) {
-      $tc = [math]::Round([double] $oj.display_link_target.cadence_hz, 2)
-      $dlt = $oj.display_link_target
-      $cad = 'display-link target cadence: {0} Hz over {1} intervals, p50/p99 {2}/{3} ms, {4} off the vsync grid, {5} missed vsyncs, {6} duplicates' -f $tc, $dlt.intervals, [math]::Round([double] $dlt.p50_ms, 2), [math]::Round([double] $dlt.p99_ms, 2), $dlt.off_grid_intervals, $dlt.missed_vsync, $dlt.duplicates
-      L $cad
-      $ws = (Board 'ps -Ao pcpu,comm | awk ''/WindowServer/{print $1; exit}''')
-      L ('cadence context: WindowServer CPU ' + $wspre + ' % before the probe, ' + $ws + ' % after')
-      if ($tc -lt 110) {
-        if ($ws -match '^[0-9.]+$' -and [double]$ws -ge 50) {
-          L ('cadence: ' + $tc + ' Hz while WindowServer sits at ' + $ws + ' % CPU - the swap path saturates under continuous full-screen content, the open perf item in docs/results-2026-12-02-the-desktop-composes-at-119-hz-and-only-web-content-drops-it-to-58.md, not a panel-rate change')
-        } else {
-          L ('cadence: FAIL - ' + $tc + ' Hz with WindowServer at ' + $ws + ' % CPU; the machine-measured desktop baseline is 120 Hz with p50 and p99 both on the 8.333 ms grid and nothing animating')
-        }
+  $ok = @($cads | Where-Object { $null -ne $_ } | ForEach-Object { [double] $_ })
+  if ($ok.Count -ge 1) {
+    $sorted = @($ok | Sort-Object)
+    $med = [double] $sorted[[int][math]::Floor(($sorted.Count - 1) / 2)]
+    if ($sorted.Count -ge 2 -and $med -gt 0) {
+      $spread = [double] $sorted[-1] - [double] $sorted[0]
+      if (($spread / $med) -gt 0.25) {
+        L ('cadence spread across ' + $sorted.Count + ' runs in one boot: ' + [math]::Round([double] $sorted[0], 2) + '-' + [math]::Round([double] $sorted[-1], 2) + ' Hz, ' + [math]::Round(100 * $spread / $med, 0) + ' % of the median: this boot is not steady, so nothing is concluded from a single arm of it')
       }
-    } else { L 'display-link target cadence: absent from the json' }
-  } else { L ('display-link target cadence: ' + $ftj + ' could not be pulled from the unit') }
-  L ('presented json: ' + (Board ("ls -l /tmp/ft-" + $Tag + ".json 2>&1 | tail -1")))
+    }
+    $gs = @($glassHz | Sort-Object); $gmed = [double] $gs[[int][math]::Floor(($gs.Count - 1) / 2)]
+    L ('cadence median over ' + $sorted.Count + ' runs: ' + [math]::Round($med, 2) + ' Hz at the display link, ' + [math]::Round($gmed, 2) + ' Hz of surfaces actually shown at the glass')
+    if ($med -lt 110) {
+      if ($ws -match '^[0-9.]+$' -and [double]$ws -ge 50) {
+        L ('cadence: ' + [math]::Round($med, 2) + ' Hz while WindowServer sits at ' + $ws + ' % CPU - the swap path saturates under continuous full-screen content, the open perf item in docs/results-2026-12-02-the-desktop-composes-at-119-hz-and-only-web-content-drops-it-to-58.md, not a panel-rate change')
+      } else {
+        L ('cadence: FAIL - ' + [math]::Round($med, 2) + ' Hz with WindowServer at ' + $ws + ' % CPU; the machine-measured desktop baseline is 120 Hz with p50 and p99 both on the 8.333 ms grid and nothing animating')
+      }
+    }
+  } else { L 'cadence: no run reported a display-link target cadence' }
 } else {
   L ('presented cadence: no probe on the unit (' + $probe + '); build tooling/native/piano-frametime on the Mac and copy it to /Users/Shared')
 }
