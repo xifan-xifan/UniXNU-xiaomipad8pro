@@ -13,7 +13,7 @@
 #   tooling/native/widget-host-check.ps1 -Rect 60,160,180,240 -InkFloor 4000
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Key = 'retained\backups\usb-dev-key\dev2',
       [string]$Tag = 'widgethost', [string]$Rect = '60,160,180,240', [int]$InkFloor = 4000,
-      [string]$OutDir = 'out\shots', [string]$Log = '', [switch]$Fix, [int]$WaitS = 75)
+      [string]$OutDir = 'out\shots', [string]$Log = '', [switch]$Fix, [int]$WaitS = 75, [int]$ShotTries = 6)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $UKH = '-oUserKnownHostsFile=' + $env:TEMP + '\piano-known-hosts'
@@ -57,7 +57,19 @@ if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory -Path $OutDir | Out
 $shot = Join-Path $OutDir ($Tag + '-desktop.png')
 if (Test-Path $shot) { Remove-Item $shot -Force }
 $remote = '/tmp/' + $Tag + '.png'
-L ('shot: ' + ((SH ('/usr/local/bin/gop-shot ' + $remote + ' 2>&1 | head -1')) -join ' '))
+# The plate has to be on the panel at the moment of the shot. A quiet desktop hands the panel back to the boot framebuffer
+# between latches, gop-shot answers source=boot, and the ink count then measures a black frame and says the content never
+# arrived. Marking the machine user-active (the same trick control-on-panel-check.ps1 uses for its burst) and retrying gives
+# the compositor a reason to latch, and a panel that was never live stops the leg with its own verdict.
+$live = $false
+for ($try = 1; $try -le $ShotTries; $try++) {
+  $out = ((SH ('caffeinate -u -t 3 >/dev/null 2>&1; /usr/local/bin/gop-shot ' + $remote + ' 2>&1 | head -1')) -join ' ')
+  $idle = ((SH ('sysctl -n machdep.piano_dpu_idle_state 2>&1 | tr -s "\n" " "')) -join '').Trim()
+  L ('shot try ' + $try + ': ' + $out + ' idle=' + $idle)
+  if ($out -match 'source=flip') { $live = $true; break }
+  Start-Sleep -Seconds 2
+}
+if (-not $live) { L ('FAIL: the panel never showed the compositor - no live flip target in ' + $ShotTries + ' tries, so the plate is ungraded rather than blank'); exit 7 }
 & scp -i $Key -P $SshPort -o StrictHostKeyChecking=no -oUserKnownHostsFile=$KH -o LogLevel=ERROR ('root@' + $Board + ':' + $remote) $shot 2>&1 | Out-Null
 if (-not (Test-Path $shot)) { L 'FAIL: no panel shot'; exit 5 }
 # What a plate with no content measured on this unit: the placeholder's own dashed grid scored ink 2367 in the default rectangle

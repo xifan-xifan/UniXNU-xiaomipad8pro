@@ -47,7 +47,7 @@ $remote = '/tmp/' + $Tag + '-' + $stamp + '.png'
 # keeps frames latching, and a boot-sourced shot now stops the leg with its own verdict instead of borrowing the grader's.
 $sourced = ''
 for ($try = 1; $try -le $ShotTries; $try++) {
-  $out = ((SH ('/usr/local/bin/gop-shot ' + $remote)) -join ' ')
+  $out = ((SH ('caffeinate -u -t 3 >/dev/null 2>&1; /usr/local/bin/gop-shot ' + $remote + ' 2>&1 | head -1')) -join ' ')
   $idle = ((SH ('sysctl -n machdep.piano_dpu_idle_state 2>&1 | tr -s "\n" " "')) -join '').Trim()
   L ('shot try ' + $try + ': ' + $out + ' idle=' + $idle)
   if ($out -match 'source=flip') { $sourced = 'flip'; break }
