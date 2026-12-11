@@ -8,11 +8,11 @@
 // a 120 Hz panel. This reads machdep.native_gop_cursor, whose flips counter is what the driver programmed into the DPU, so
 // a gap here is a gap on the panel and a gap there alone is a gap in one client's bookkeeping.
 //
-// The second column of truth is machdep.piano_dpu_idle_state, whose `frames=` is the DPU's own count of frames shown since
-// boot: NativeGopDisplay's `flips` is what the driver programmed, and this is what the panel actually presented, so a
-// difference between the two is a programmed flip that never reached the panel. Sampling it gives a per-window frame rate
-// without a rebuilt kext; `dpu_delta` is the frames between two rows, so at interval-ms 5 a 120 Hz panel reads 1 and a
-// stopped one reads 0.
+// The second reader was a hypothesis, and it failed on the device: machdep.piano_dpu_idle_state's `frames=` is the idle
+// refresh's own frame events, and it sat at 0 across six fullscreen toggles with the clip playing (07:35, 1609 samples,
+// flips 1690 -> 2199), because the idle refresh is not armed on this install. Kept because a non-zero `dpu_delta` is still a
+// positive signal that the idle refresh is presenting frames; for the presented-frame rate use gop-flip-ring, which reads the
+// DPU's per-latch records.
 //
 // One row per sample, on stdout, tab separated:
 //   uptime_ns  epoch_ms  flips  swaps  copies  dpu_frames  dpu_delta
