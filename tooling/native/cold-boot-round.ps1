@@ -1,4 +1,4 @@
-# One unattended cold-boot round on the installed daily set: marker, reboot, own console capture, read-back.
+﻿# One unattended cold-boot round on the installed daily set: marker, reboot, own console capture, read-back.
 #   tooling/native/cold-boot-round.ps1 -Marker ul14-cold2 -Mode shutdown -Name ul14-cold2
 # Modes: shutdown (ssh /sbin/shutdown -r +1), shell (the same line typed at the USB console's root shell, so sshd is not the one
 # being torn down while it asks), detached (the same request handed to launchd with launchctl submit, so the requester
@@ -198,6 +198,17 @@ if($Mode -notin @('abl','door')){
   if(Test-Path $trigger){ $rtext += "`n" + ((Get-Content $trigger -Tail 300 -ErrorAction SilentlyContinue) -join "`n") }
   $rv = Grade-Restart $rtext
   "restart: $($rv.State) - $($rv.Why)" + $(if($rv.TeardownMs){ "; userspace teardown took $($rv.TeardownMs) ms" } else { "" })
+  if($rv.State -eq 'NOT-STARTED' -or $rv.State -eq 'BLIND'){
+    # The console can miss a teardown whole: the shutdown notice comes back over the ssh channel and this capture only finds an
+    # owner again once the board is up, so m1211c1 (2026-12-11 13:06) graded a real cold boot NOT-STARTED. The board's own
+    # clock settles it: a boot epoch newer than the one read before the request can only be the boot this round asked for.
+    $be = SshRemote 'sysctl -n kern.boottime' 2 12
+    if($be.ok -and $be.text -match 'sec = ([0-9]+)'){
+      $beEpoch = [int64]$Matches[1]
+      if($beEpoch -gt $preEpoch){ $rv.State = 'CLOCK-PROVEN'; $rv.Why = "this boot began at $beEpoch, after the $preEpoch epoch read before the request, so the restart happened whatever the console caught"; "restart: CLOCK-PROVEN - $($rv.Why)" }
+      else { "restart: the board answers with boot epoch $beEpoch, no newer than the pre-request $preEpoch, so the console verdict stands" }
+    } else { 'restart: the board does not answer, so the console verdict stands' }
+  }
   # A PARK ends the round, so it gets one confirmation first: the opt-0 line alone has already condemned a board that did
   # restart. ul175acc-cold1 (2026-12-08 10:50:45) read "opt 0" with no handler line, exited 3, and the board was back in
   # macOS eleven seconds later with its marker intact. Re-read after a window a reset cannot fit in: a parked board stays
