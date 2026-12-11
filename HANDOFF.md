@@ -1207,3 +1207,20 @@ Short version: cold1/2/3 PASS (shell, detached, shutdown) with the markers read 
 with HyperOS `OS3.0.309.0.WPYCNXM` on `_a` and `sys.boot_completed=1`; the three cold markers unchanged after both round
 trips; `slot a` retry 6 -> 6 across two macOS boots (the drain is gone). Person-required items unchanged: hard-reset
 recovery, the in-tablet menu, touch polarity, white-on-translucent controls.
+
+## 2026-12-12 07:30 silent transition probe: what does not work, so the next attempt starts from here
+
+The DPU counter question (`machdep.piano_dpu_idle_state frames=` on a static desktop reads `frames=0` while
+`native_gop_cursor` reads `flips=1037 swaps=130`) is still open: on an idle desktop that counter does not move, so whether
+it is an idle-refresh counter or a general presented-frame counter can only be settled during motion.
+`/tmp/gop-flip-sampler` (the f1e47102 build, selftest passes on the unit) is the instrument.
+
+Tried at 07:26 without the owner present and without sound: `nohup` will not start the sampler over ssh
+(`nohup: can't detach from console: No such process`), so the sampler needs its own ssh session held open (or `ssh -f` from
+the host) while the harness runs in another. And `piano-fs-loop -w file:///Users/Shared/video-overlay-repro.html?pause=9000
+-n 6 -p 6000 -d 60 -o ...` came back `fs: done toggles=6 entered=0 exited=0` with `gpu=?` and `pos=-1.00`: without `-F` the
+harness never asks the page for its fullscreen state, and without `-P` there is no bucket scope, so nothing was measured.
+`fullscreen-leg.ps1:293` is the invocation to copy (`-n N -p MS -d SEC -P -F`, plus `-C fx,fy` when element fullscreen is
+what is being graded). Silent is possible: the harness's own audio is `-s` (opt in), the repro page's `<video>` is
+`muted`, and its `new Audio` only appears with the `audio=` query parameter - so a page URL without `audio=` and no `-s`
+plays nothing, which is what quiet hours need.
