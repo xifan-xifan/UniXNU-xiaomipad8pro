@@ -580,16 +580,19 @@ class KernelHw {
                             }, VM_WIMG_MASK, VM_WIMG_WCOMB);
   }
   bool surfaceDirectClean(const uint64_t *ptes, unsigned count, uint64_t bytes, uint64_t offset = 0,
-                          const bool verifyAttrs = true, const bool cleanPixels = true)
+                          const bool verifyAttrs = true, const bool cleanPixels = true, bool *allWriteCombined = nullptr)
   {
     const uint64_t a0 = nowUs();
     if (verifyAttrs) {
+      bool allWc = count;   // a window with no pages proves nothing
       for (unsigned i = 0; i < count; ++i) {
         const uint64_t pa = ptes[i] & smmu::kOutMask;
         if (!aperturePage(pa)) return false;
         const unsigned mode = pmap_cache_attributes(ppnum_t(pa >> 12)) & VM_WIMG_MASK;
         if (mode != VM_WIMG_COPYBACK && mode != VM_WIMG_WCOMB) return false;
+        allWc = allWc && mode == VM_WIMG_WCOMB;
       }
+      if (allWriteCombined) *allWriteCombined = allWc;
     }
     const uint64_t a1 = nowUs();
     if (cleanPixels && !surfaceCleanPhysical(ptes, offset, bytes)) return false;
@@ -1418,6 +1421,39 @@ void registerFlipRing()
        unsigned(sizeof(Entry)));
 }
 
+// machdep.piano_dpu_direct_prove: the direct path's clean gate at run time, so one boot can compare a proved write-combined
+// window left alone against the same window cleaned (piano-dpu-direct-prove seeds it; =0 is the control, and
+// piano-dpu-direct-clean=0 remains the blunt one that leaves every direct window's pixels alone).
+int directProveSysctl(struct sysctl_oid *oid, void *, int, struct sysctl_req *req)
+{
+  if (!kauth_cred_issuser(kauth_cred_get())) return EPERM;
+  IOLock *lock = __atomic_load_n(&gLock, __ATOMIC_ACQUIRE);
+  IOLockLock(lock);
+  int value = gFlipper.cfg.directProveClean ? 1 : 0;
+  IOLockUnlock(lock);
+  const int err = sysctl_handle_int(oid, &value, 0, req);
+  if (err || !req->newptr) return err;
+  if (value != 0 && value != 1) return EINVAL;
+  IOLockLock(lock);
+  gFlipper.cfg.directProveClean = value != 0;
+  IOLockUnlock(lock);
+  return 0;
+}
+
+void registerDirectProveSysctl()
+{
+  static struct sysctl_oid oid;
+  oid.oid_parent = &sysctl__machdep_children;
+  oid.oid_number = OID_AUTO;
+  oid.oid_kind = int(CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_OID2);
+  oid.oid_name = "piano_dpu_direct_prove";
+  oid.oid_handler = directProveSysctl;
+  oid.oid_fmt = "I";
+  oid.oid_descr = "PianoDpu direct flip: leave a window proved write-combined uncleaned (0 clean it anyway, 1 skip)";
+  oid.oid_version = SYSCTL_OID_VERSION;
+  sysctl_register_oid(&oid);
+}
+
 void registerCleanSkipSysctl()
 {
   static struct sysctl_oid oid;
@@ -1463,6 +1499,7 @@ void flipRun(IOService *owner, const Survey &s, const SmmuSurvey &m, uint32_t sm
   cfg.tlbiAll = bootArg("piano-dpu-tlbi", 1) != 0;   // installed: bank-wide; =0 restores one command per page
   cfg.directClean = bootArg("piano-dpu-direct-clean", 1) != 0;   // installed: clean the pixels; =0 leaves a verified backing alone
   cfg.cleanInitVerify = bootArg("piano-dpu-clean-init", 1) != 0;  // installed: prove the backing first, clean only when it asks
+  cfg.directProveClean = bootArg("piano-dpu-direct-prove", 1) != 0;  // installed: a proved WC direct window is not cleaned
   cfg.watchS = bootArg("piano-dpu-watch", 10);
   if (cfg.watchS > 3600) cfg.watchS = 3600;
   cfg.directReopenMs = bootArg("piano-dpu-direct-reopen-ms", 5000);
@@ -1479,8 +1516,9 @@ void flipRun(IOService *owner, const Survey &s, const SmmuSurvey &m, uint32_t sm
   gHw.cleanPolicy = cfg.clean;
   gHw.cleanSkip = cfg.cleanSkip;
   gHw.cleanThreads = cfg.cleanThreads;
-  note("flip: TLB invalidation %s a window change, direct pixel clean %s, a new epoch %s",
+  note("flip: TLB invalidation %s a window change, direct pixel clean %s%s, a new epoch %s",
        cfg.tlbiAll ? "bank-wide for" : "one command per page for", cfg.directClean ? "on" : "off",
+       cfg.directClean && cfg.directProveClean ? " except where the window proves WC" : "",
        cfg.cleanInitVerify ? "proves its backing instead of cleaning it" : "cleans its backing to open");
   if (cfg.level >= 4) registerCleanThreadsSysctl(&gHw.cleanThreads, &cfg.cleanThreads);
   if (cfg.level >= 4 && bootArg("piano-dpu-flip-ring", 1) == 1) registerFlipRing();   // installed; explicit 0 still keeps it off
@@ -1533,7 +1571,9 @@ void flipRun(IOService *owner, const Survey &s, const SmmuSurvey &m, uint32_t sm
   __atomic_store_n(&gSymbol, symbol, __ATOMIC_RELEASE);
   if (cfg.cleanSkip) {
     registerCleanSkipSysctl();
-    note("piano-dpu-clean-skip=1: strict WC policy; machdep.piano_dpu_clean_skip selects the full-clean control");
+    registerDirectProveSysctl();
+    note("piano-dpu-clean-skip=1: strict WC policy; machdep.piano_dpu_clean_skip selects the full-clean control and "
+         "machdep.piano_dpu_direct_prove the direct path's");
   }
   gFlipper.pages = static_cast<uint64_t *>(IOMalloc(smmu::kSlotPages * sizeof(uint64_t)));   // kept for the boot
   stage(7, cfg.level == 1 ? "B1b step 1: the boot framebuffer's addresses flushed again"

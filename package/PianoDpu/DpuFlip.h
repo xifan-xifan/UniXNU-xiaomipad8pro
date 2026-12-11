@@ -232,6 +232,7 @@ struct Config {
   bool latch2Stage = false;   // piano-dpu-latch-2stage=1: adaptive polling when the vsync IRQ is unavailable
   bool tlbiAll = true;        // piano-dpu-tlbi=0: one invalidation command per page instead of one bank-wide TLBIALL per window change
   bool directClean = true;    // piano-dpu-direct-clean=0: leave a verified backing's pixels alone
+  bool directProveClean = true;  // piano-dpu-direct-prove=0: clean a direct window's pixels even when its proof says WC
   bool cleanInitVerify = true;  // piano-dpu-clean-init=0: clean a new epoch's backing before asking whether it needs it
   // The DP scanout's pipe query (dp::dpScanoutHoldsPipe, DpuDpKernel.h; null on the host model): the cursor plane refuses a pipe
   // a DP lease routes. The DP lease in turn never chooses the cursor plane's pipe while that plane is enabled (DpuDpKernel.cpp).
@@ -268,6 +269,7 @@ struct Stats {
   uint64_t latchUs = 0, latchMaxUs = 0, mapUs = 0, cleanUs = 0, workUs = 0, copyUs = 0;
   uint64_t mapPteUs = 0, mapWalkUs = 0, mapTlbiUs = 0, directWireUs = 0, directCheckUs = 0;
   uint64_t directAttrUs = 0, directCleanUs = 0, directFenceUs = 0;
+  uint64_t directCleanSkips = 0;   // direct flips whose window proved write-combined, so the pixels were left alone
   uint64_t refused[kPianoDpuFlipResults] = {};
   uint64_t windowStartUs = 0, windowFlips = 0, windowRefused = 0;
   uint64_t cleanSkips = 0, cleanInits = 0, cleanVerified = 0, cleanFailures = 0, aliasFailures = 0, cleanCheckUs = 0;
@@ -370,7 +372,9 @@ class Flipper {
   flipring::Ring ring;        // piano-dpu-flip-ring=1: one record per latched new surface (DpuFlipRing.h); off without slots
   CleanEpoch cleanEpochs[smmu::kSlots];
   uint64_t backingBytes[smmu::kSlots] = {};
-  bool directAttrs[smmu::kSlots] = {};   // a wired window's pages had their cache attributes proved once for this backing
+  // A direct window's attribute proof, once per wiring: 0 unproved, 1 proved with a cached page, 2 proved all write-combined.
+  enum DirectProof : unsigned char { unproved = 0, provedCached = 1, provedWriteCombined = 2 };
+  unsigned char directProof[smmu::kSlots] = {};
   bool directShown = false, directUncertain = false, directFailed = false;
   // Why the route is closed, so a timing miss can be told from a broken panel: the holds in a row, when the last one closed
   // it, and whether the hardware itself spoke (a fault or an underrun seen with a surface on the panel: never reopened).
@@ -1784,16 +1788,27 @@ class Flipper {
       return r.result = kPianoDpuFlipMemory;
     }
     backingBytes[index] = length;
-    directAttrs[index] = false;   // a fresh wiring: the attributes get proved again on this window's first flip
+    directProof[index] = unproved;   // a fresh wiring: the attributes get proved again on this window's first flip
     st.directWireUs += hw.nowUs() - wire0;
     const uint64_t check0 = hw.nowUs();
     // The attributes of a window's pages belong to the wiring, not to the frame: proving them again 6672 times a flip
     // answers a question nobody asked again. piano-dpu-direct-clean=0 leaves the pixels alone as well, which is the case a
     // verified write-combined backing is in, and is the control the next round runs against.
     const uint64_t attrBefore = hw.directAttrUs, cleanBefore = hw.directCleanUs;
-    if (!hw.surfaceDirectClean(tables.slotL3(index), count, length, 0, !directAttrs[index], cfg.directClean))
+    // The attributes belong to the wiring; the pixels belong to what the attributes said. A window whose pages are all
+    // write-combined has no dirty CPU line for a clean to carry out - the argument the epoch's skip path already trusts for
+    // every flip after its first - so on such a window the whole-frame clean stops being asked at all (counted as
+    // `direct: ... clean skipped N`). piano-dpu-direct-prove=0 asks it anyway; piano-dpu-direct-clean=0 leaves the pixels
+    // alone whatever the proof says, which is the blunt control ul233 ran.
+    const bool prove = directProof[index] == unproved;
+    bool allWriteCombined = false;
+    if (prove && !hw.surfaceDirectClean(tables.slotL3(index), count, length, 0, true, false, &allWriteCombined))
       return rejectDirect(r, index, kPianoDpuFlipClean);
-    directAttrs[index] = true;
+    if (prove) directProof[index] = allWriteCombined ? provedWriteCombined : provedCached;
+    const bool skipClean = cfg.directProveClean && directProof[index] == provedWriteCombined;
+    if (cfg.directClean && skipClean) ++st.directCleanSkips;
+    else if (cfg.directClean && !hw.surfaceDirectClean(tables.slotL3(index), count, length, 0, false, true))
+      return rejectDirect(r, index, kPianoDpuFlipClean);
     st.directAttrUs += hw.directAttrUs - attrBefore;
     st.directCleanUs += hw.directCleanUs - cleanBefore;
     const uint64_t fence0 = hw.nowUs();
@@ -1985,9 +2000,10 @@ class Flipper {
             (unsigned long long)hw.irqCount(), hw.irqLive() ? "live" : "polled",
             state == State::ready ? "serving" : state == State::failed ? "off for the boot (copies)" : "not serving");
     // On its own line, because the line above is truncated at 480 bytes and its state word is past that.
-    hw.note("direct: asks %llu, off cfg %llu state %llu smmu %llu closed %llu (state %s, smmu %d, failed %d, holds %u, kept producer races %u)",
+    hw.note("direct: asks %llu, off cfg %llu state %llu smmu %llu closed %llu, clean skipped %llu (state %s, smmu %d, failed %d, holds %u, kept producer races %u)",
             (unsigned long long)directRequests, (unsigned long long)directOffTerms[0], (unsigned long long)directOffTerms[1],
             (unsigned long long)directOffTerms[2], (unsigned long long)directOffTerms[3],
+            (unsigned long long)st.directCleanSkips,
             state == State::ready ? "ready" : state == State::failed ? "failed" : "off", smmuOn ? 1 : 0,
             directFailed ? 1 : 0, directHolds, directProducerRaces);
     st.formatClean([&](auto... args) { hw.note(args...); });

@@ -583,9 +583,14 @@ struct HostHw {
     return failCleanBytes != bytes && failCleanBytes != UINT64_MAX;
   }
   uint64_t directAttrUs = 0, directCleanUs = 0;   // the host model spends no time, but the flip path reads these
-  bool surfaceDirectClean(const uint64_t *ptes, unsigned, uint64_t bytes, uint64_t offset = 0, const bool = true,
-                          const bool = true)
+  bool directAllWriteCombined = false;   // what the host's attribute proof answers; a scattered model answers false
+  uint64_t directPixelCleans = 0;        // whole-frame cleans the direct path asked the host to carry out
+  bool surfaceDirectClean(const uint64_t *ptes, unsigned, uint64_t bytes, uint64_t offset = 0, const bool verifyAttrs = true,
+                          const bool cleanPixels = true, bool *allWriteCombined = nullptr)
   {
+    if (verifyAttrs && allWriteCombined) *allWriteCombined = directAllWriteCombined;
+    if (!cleanPixels) return true;   // the proof alone: no clean asked, nothing recorded
+    ++directPixelCleans;
     return surfaceCleanPhysical(ptes, offset, bytes);
   }
   bool surfaceDirectProducer(const PianoDpuDirectRequest &r)
@@ -1283,6 +1288,7 @@ static void testConditionalClean()
   CHECK(show(c) == kPianoDpuFlipLatch && r.f.st.cleanInits == 11 && r.f.st.cleanSkips == 14 && r.f.st.cleanFull == 5);
   CHECK(r.f.st.flips + r.f.st.reshows == r.f.st.cleanInits + r.f.st.cleanSkips + r.f.st.cleanFull);
 }
+
 
 // An epoch that proves its backing write-combined opens without touching a pixel. The clean it used to run first is the
 // 7.9 ms that 935 epochs of an idle desktop each paid and were then called eligible anyway (2026-12-11, ul232 and
@@ -2026,6 +2032,29 @@ static PianoDpuDirectRequest directRequest(Rig &r, FakeSurface *target)
   return q;
 }
 
+// A direct window that proves write-combined is not cleaned, on the very flip that proves it: the proof belongs to the
+// wiring and a write-combined page keeps no dirty CPU line, so the whole-frame clean has nothing to carry out. The two
+// controls stay live: piano-dpu-direct-prove=0 (cfg.directProveClean) cleans anyway, piano-dpu-direct-clean=0 leaves the
+// pixels alone whatever the proof says.
+static void testDirectProofSparesThePixels()
+{
+  const uint64_t bytes = kSplashStride * kPanelHeight;
+  Rig r;
+  CHECK(r.ready());
+  directCrossbar(r);
+  r.hw.directAllWriteCombined = true;
+  FakeSurface a(0x8c3000000ull, bytes), b(0x8d3000000ull, bytes), c(0x8e3000000ull, bytes);
+  auto qa = directRequest(r, &a), qb = directRequest(r, &b), qc = directRequest(r, &c);
+  r.f.cfg.directScanout = true;
+
+  CHECK(r.f.requestDirect(qa) == kPianoDpuFlipShown);
+  CHECK(r.f.st.directCleanSkips == 1 && r.hw.directPixelCleans == 0);   // proved write-combined: the pixels stay alone
+  CHECK(r.f.requestDirect(qb) == kPianoDpuFlipShown);
+  CHECK(r.f.st.directCleanSkips == 2 && r.hw.directPixelCleans == 0);
+  r.f.cfg.directProveClean = false;   // piano-dpu-direct-prove=0: the proof is not trusted, so the clean runs
+  CHECK(r.f.requestDirect(qc) == kPianoDpuFlipShown);
+  CHECK(r.f.st.directCleanSkips == 2 && r.hw.directPixelCleans == 1);
+}
 static void testDirectScanout()
 {
   const uint64_t bytes = kSplashStride * kPanelHeight;
@@ -2862,6 +2891,7 @@ int main(int argc, char **argv)
   testClean();
   testConditionalClean();
   testEpochOpensOnTheProof();
+  testDirectProofSparesThePixels();
   testBackingChangesDuringClean();
   testVariants();
   testSafety();

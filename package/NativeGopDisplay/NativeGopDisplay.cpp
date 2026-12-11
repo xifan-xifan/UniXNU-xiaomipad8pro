@@ -584,6 +584,7 @@ private:
     bool fPipeline = false;
     uint32_t fPipelineUse = 0;
     struct sysctl_oid fPipelineOid = {};
+    struct sysctl_oid fDeferOid = {};
     void observeTickets();
     uint64_t fSubmitMatches, fSubmitMisses, fSubmitNs, fSubmitMaxNs;
     uint64_t fLastFrameTime, fSecondStart, fSecondFrames, fPeakFps;
@@ -1089,6 +1090,24 @@ static int gpuFenceDeadlineSysctl(struct sysctl_oid *oid, void *arg, int, struct
     if (value != 0 && value != 1)
         return EINVAL;
     __atomic_store_n(mode, value == 1 ? gopfence::Deadline : gopfence::Legacy, __ATOMIC_RELEASE);
+    return 0;
+}
+
+// machdep.native_gop_display_defer: the boot argument at run time. A word for a driver that reads the legacy clip cannot reach it
+// from the ADT tail (docs/boot-args-length.md: kern.bootargs stops at 1016 bytes and the daily tail is longer), and the wait this
+// selects is the one a round has to measure on the running board: 0 a swap completes when it is programmed, 1 when no copy is
+// reading the surface it retires, 2 (the default) when its own copy job is done. The next swap takes the new rule; one already
+// waiting keeps the rule it was queued under, and machdep.piano_dpu_pipeline is not re-derived (it is enabled on the defer mode).
+static int deferSysctl(struct sysctl_oid *oid, void *arg, int, struct sysctl_req *req)
+{
+    auto *mode = static_cast<uint32_t *>(arg);
+    int value = int(__atomic_load_n(mode, __ATOMIC_ACQUIRE));
+    const int err = sysctl_handle_int(oid, &value, 0, req);
+    if (err || !req->newptr)
+        return err;
+    if (value < 0 || value > int(gopcompose::kDeferAlways))
+        return EINVAL;
+    __atomic_store_n(mode, uint32_t(value), __ATOMIC_RELEASE);
     return 0;
 }
 
@@ -1987,6 +2006,20 @@ bool NativeGopDisplay::startOnce(IOService *provider)
         __atomic_store_n(&fPipelineUse, 1u, __ATOMIC_RELEASE);
         sysctl_register_oid(&oid);
     }
+    {   // the defer rule, because the boot argument for it is a word the legacy clip hides
+        auto &oid = fDeferOid;
+        oid.oid_parent = &sysctl__machdep_children;
+        oid.oid_number = OID_AUTO;
+        oid.oid_kind = static_cast<int>(CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_OID2);
+        oid.oid_arg1 = &fDefer;
+        oid.oid_name = "native_gop_display_defer";
+        oid.oid_handler = deferSysctl;
+        oid.oid_fmt = "I";
+        oid.oid_descr = "NativeGopDisplay when a swap completes: 0 programmed, 1 unless a copy reads the retired surface, 2 its own copy job done";
+        oid.oid_version = SYSCTL_OID_VERSION;
+        sysctl_register_oid(&oid);
+        GOPLOG("swap completion: machdep.native_gop_display_defer=%u (root writes 0/1/2)\n", fDefer);
+    }
     if (pipeline)
         GOPLOG("pipeline: piano-dpu-pipeline=%u: %s\n", pipeline, fPipeline
                ? "on, machdep.piano_dpu_pipeline=1 (root writes 0/1): a queued swap's GPU sequence is read when it is queued"
@@ -2087,6 +2120,10 @@ void NativeGopDisplay::stop(IOService *provider)
     if (fPipelineOid.oid_name) {
         sysctl_unregister_oid(&fPipelineOid);
         fPipelineOid = {};
+    }
+    if (fDeferOid.oid_name) {
+        sysctl_unregister_oid(&fDeferOid);
+        fDeferOid = {};
     }
     if (fFrameInfoRegistered) {
         sysctl_unregister_oid(&fFrameInfoSendOid);
