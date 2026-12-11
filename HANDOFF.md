@@ -1146,3 +1146,35 @@ Next turn, in this order, all of it unattended:
    the same three variables, and restart from there.
 4. Re-run the cold-boot round with `-Mode detached` or `-Mode shutdown` - never `shell` from a booted machine - and
    then the three rounds the acceptance needs.
+
+
+## 2026-12-12 06:15 - the board came back by itself, booted, and then had no way to be reached
+
+The ABL park released on its own: `uptime`-equivalent evidence from the console plus `kern.boottime 1797026365`
+(05:59:25) and `piano-dpu-snapshot=1` in the boot arguments show the intended set running, GPU idle in SLP, load normal.
+Cold-boot round `ul241-cold3` (mode `shutdown`) then got its marker written - MD5 2a697f561954548bad7d19f12fdc9740 at
+06:02:50 - and the board rebooted and came back. What it could not do is answer:
+
+    PianoWifi: level 3: FAILED at step -300 (the DDR floor was not applied), power-down confirmed
+    PianoWifi: restart 1 (a level failed) did not bring Wi-Fi back: pass 2 ended at level 3 (it failed)
+    PianoDwc3: net: link up, en1 up; to the Mac 90 frames 16289 bytes (79 NTBs), from the Mac 214 frames 14906 bytes
+
+so the Wi-Fi ladder never lit the radio, and the gadget link is up on both sides but has no working IPv4 pair: the Mac
+side is APIPA 169.254.142.124, ARP for the last known board address 169.254.175.161 went Incomplete then Unreachable,
+and two pings timed out. The boot is therefore good and the *round* is unfinished for a transport reason, which is not
+the same result and should not be recorded as a cold-boot pass or as a cold-boot failure of the set.
+
+COM5 on this boot is the driver monitor, not a shell: macOS commands come back `unknown command ... (help lists them)`,
+and `help` shows `log`, `live on|off`, `echo on|off`, `usb`, `usb cold [sim M]`, `spmi`, `ioreg [depth]` with the rest
+lost under interleaved driver lines. The `root@Xiaomi-Pad-8-Pro ~ #` shell prompt from `pianousb-shell` was on the same
+console at 06:00 (ul241-cold2-com.log), so a shell is reachable - through a verb of that monitor or another port.
+
+Next, in this order, all unattended:
+1. `live off`, then `help`, and read the whole verb list without spam; look for the verb that opens the shell.
+2. Through the shell: `ifconfig -a` (which interface the gadget owns and whether it self-assigned), and the Wi-Fi ladder
+   state; `ipconfig`/`ifconfig ... autoconf` on the gadget interface, and let the Wi-Fi ladder finish its passes.
+3. If the gadget keeps no address, `usb` for controller and channel state, then `usb cold` as the documented
+   `piano-usb-cold` recovery, and re-check ARP from the Mac side.
+4. Only then re-run `cold-boot-round.ps1 -Mode shutdown` (that mode did reboot the board; `detached` reported
+   NOT-STARTED because the `launchctl submit` reply is unreadable, and `shell` is for a board already sitting in ABL).
+   The marker from ul241-cold3 is still on disk and can be re-verified by the next round instead of rewritten.
