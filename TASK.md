@@ -43,6 +43,10 @@ marker flags; `cold-boot-round.ps1 -Marker X -Name X -Mode console`. Measurement
    `3468f437`: every frame arrives as a different IOSurface, so `find` legitimately fails. Write-up:
    `docs/results-2026-12-11-a-direct-flip-spends-9-8-ms-in-the-pixel-clean-and-9-us-in-the-invalidation.md`.
 4. The owner-visible faults: the ink ladder with the bilibili control family, the chronod plates, and the blank desktop widgets.
+3b. The soft-GPU bridge crash that parks a boot at the login panel: `tu_cs_alloc` under `vk_common_CmdPushDescriptorSetKHR`
+   (`WindowServer-2026-12-11-081651.ips`). A boot that loses WindowServer before auto-login lands has no unattended route back
+   on this seed (no SecurityAgent), so this is an availability item, not a GPU nicety.
+4b. The pixels: `piano-dpu-direct-clean=0` against `ul232`'s numbers, then the damage-rectangle clean if pixels go stale.
 5. The list that needs a hand: touch axes and the cover touchpad (the axis flip is a gate in `esp-write-round.ps1`), pointer cadence
    and direction, audio in the allowed window, full-screen video without churn - and the network stall, which the probe may catch
    on its own timeline.
