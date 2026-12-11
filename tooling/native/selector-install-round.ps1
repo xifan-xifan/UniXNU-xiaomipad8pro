@@ -39,7 +39,7 @@ if ($FromAbl) {
 L 'phase 1: the board in macOS, the pre marker, the store flushed'
 if (-not (Wait-Board 300)) { L 'FAIL-1 board not reachable'; exit 1 }
 L ('pre boottime: ' + (Board 'sysctl -n kern.boottime'))
-L ('pre marker: ' + (Board ('printf "PIANO-' + $Tag + '-pre\n" > /Users/piano/Desktop/' + $Tag + '-pre.txt; sync; md5 -q /Users/piano/Desktop/' + $Tag + '-pre.txt')))
+L ('pre marker: ' + (Board ('mkdir -p /Users/piano/Piano-marks; printf "PIANO-' + $Tag + '-pre\n" > /Users/piano/Piano-marks/' + $Tag + '-pre.txt; sync; md5 -q /Users/piano/Piano-marks/' + $Tag + '-pre.txt')))
 $clean = $false
 for ($i = 1; $i -le 6; $i++) {
   $r = Str (& ssh -n -p 2222 -i $KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=$env:TEMP\piano-known-hosts -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=10 root@$Board 'sync; sysctl -n machdep.piano_data_io 2>&1 | tr -s "\n" " "' 2>&1)
@@ -81,7 +81,7 @@ Start-Sleep 3
 & $F -s $ID reboot 2>&1 | Out-Null
 if (-not (Wait-Board 700)) { L 'FAIL-4 board did not come back'; exit 4 }
 L ('post boottime: ' + (Board 'sysctl -n kern.boottime'))
-L ('pre marker read back: ' + (Board ('md5 -q /Users/piano/Desktop/' + $Tag + '-pre.txt')))
+L ('pre marker read back: ' + (Board ('md5 -q /Users/piano/Piano-marks/' + $Tag + '-pre.txt')))
 L ('bootflag: ' + (Board 'sysctl -n machdep.piano_bootflag 2>&1'))
 L ('guard: ' + (Board 'sysctl -n machdep.piano_boot_guard 2>&1'))
 # The flip the driver actually applied is on the console (PianoTouch: ... orientation: flip X n, Y n); the boot-arg tail is not

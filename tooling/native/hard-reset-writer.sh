@@ -1,4 +1,5 @@
-D=/Users/piano/Desktop
+D=/Users/piano/Piano-marks
+mkdir -p "$D"
 BT=$(sysctl -n kern.boottime | cut -d= -f2 | cut -d, -f1 | tr -d " ")
 END=$((BT + 895))
 i=0

@@ -38,7 +38,7 @@ if(-not (Alive)){ L 'FAIL-0 no macOS shell before the reset'
   # the next leg should do, so record it instead of leaving the round at one word.
   L (& (Join-Path $D 'tooling\native\host-view.ps1') -Fastboot $F -Port $Port -Board $Board -SshPort $SshPort); exit 1 }
 $pre = "PIANO-$Marker"
-L ('pre: ' + (SH ("printf '" + $pre + " %s\n' `$(date +%s) > /Users/piano/Desktop/" + $Marker + ".txt; sync; md5 -q /Users/piano/Desktop/" + $Marker + ".txt; sysctl -n kern.boottime")))
+L ('pre: ' + (SH ("mkdir -p /Users/piano/Piano-marks; printf '" + $pre + " %s\n' `$(date +%s) > /Users/piano/Piano-marks/" + $Marker + ".txt; sync; md5 -q /Users/piano/Piano-marks/" + $Marker + ".txt; sysctl -n kern.boottime")))
 if($Dirty){
   # A writer that never stops: the reset lands mid-write, so the file's tail is the store's resume proof.
   L ('writer: ' + (SH 'rm -f /private/var/tmp/dirty.txt; (i=0; while :; do i=$((i+1)); echo "line $i $(date +%s)" >> /private/var/tmp/dirty.txt; done) >/dev/null 2>&1 & echo started'))
@@ -65,11 +65,11 @@ if(-not $back){
 if(-not $back){ L 'FAIL-3 no macOS after the reset'; exit 3 }
 L ('post: ' + (SH 'sysctl -n kern.boottime machdep.piano_boot_guard; uptime'))
 L ('restart reason: ' + (SH 'sysctl -n machdep.piano_bootflag 2>/dev/null | head -1'))
-$check = "cd /Users/piano/Desktop; for f in *.txt; do printf '%s %s\n' `$f `$(md5 -q `$f); done"
+$check = "cd /Users/piano/Piano-marks; for f in *.txt; do printf '%s %s\n' `$f `$(md5 -q `$f); done"
 L ('markers: ' + ((SH $check) -replace "`r?`n",'; '))
 if($Dirty){ L ('writer after reset: ' + (SH 'wc -l < /private/var/tmp/dirty.txt; tail -1 /private/var/tmp/dirty.txt')) }
 foreach($e in $Expect){
-  $pair = $e.Split('='); $want = (SH ("md5 -q /Users/piano/Desktop/" + $pair[0]))
+  $pair = $e.Split('='); $want = (SH ("md5 -q /Users/piano/Piano-marks/" + $pair[0]))
   if($want -eq $pair[1]){ L ("intact " + $pair[0]) } else { L ("MISMATCH " + $pair[0] + " got=" + $want + " want=" + $pair[1]); exit 4 }
 }
 L 'DONE-HARDRESET'

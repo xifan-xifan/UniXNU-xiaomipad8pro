@@ -98,7 +98,7 @@ if ($FromAbl) {
   L 'phase 1: the board in macOS, the pre marker'
   if (-not (Wait-Board 300)) { L 'FAIL-1 board not reachable'; exit 1 }
   L ('pre boottime: ' + (Board 'sysctl -n kern.boottime'))
-  L ('pre marker: ' + (Board ('printf "PIANO-' + $Tag + '-pre\n" > /Users/piano/Desktop/' + $Tag + '-pre.txt; sync; md5 -q /Users/piano/Desktop/' + $Tag + '-pre.txt')))
+  L ('pre marker: ' + (Board ('mkdir -p /Users/piano/Piano-marks; printf "PIANO-' + $Tag + '-pre\n" > /Users/piano/Piano-marks/' + $Tag + '-pre.txt; sync; md5 -q /Users/piano/Piano-marks/' + $Tag + '-pre.txt')))
   L 'phase 2: into ABL over the console'
   & tooling\native\piano-console.ps1 -Port COM5 -Line 'reset fastboot' -WaitSeconds 5 -OutFile (Join-Path 'logs' ($Tag + '-door-com.log')) | Out-Null
   $ok = $false; $e = (Get-Date).AddSeconds(180); while ((Get-Date) -lt $e) { if (Fb) { $ok = $true; break }; Start-Sleep 3 }
@@ -175,9 +175,9 @@ if ($FromAbl) {
   # Nothing wrote <Tag>-pre.txt: the round started in ABL, where no ssh session exists to write one, and claiming a
   # read-back of a marker that was never written would grade the Data volume on a file that does not exist (ul130 exited 1
   # on exactly that). The cross-boot read-back belongs to the restart legs; here the marker is written and simply named.
-  L ('marker written after the boot, not read back across it: ' + (Board ('printf "PIANO-' + $Tag + '-post\n" > /Users/piano/Desktop/' + $Tag + '-post.txt; sync; md5 -q /Users/piano/Desktop/' + $Tag + '-post.txt')))
+  L ('marker written after the boot, not read back across it: ' + (Board ('mkdir -p /Users/piano/Piano-marks; printf "PIANO-' + $Tag + '-post\n" > /Users/piano/Piano-marks/' + $Tag + '-post.txt; sync; md5 -q /Users/piano/Piano-marks/' + $Tag + '-post.txt')))
 } else {
-  L ('pre marker read back: ' + (Board ('md5 -q /Users/piano/Desktop/' + $Tag + '-pre.txt')))
+  L ('pre marker read back: ' + (Board ('md5 -q /Users/piano/Piano-marks/' + $Tag + '-pre.txt')))
 }
 # A hash proves the bytes that went out. Only the running kernel proves which ESP answered, so compare its argument
 # line with the record that was just built: an inherited entry and a write that did not land look identical from here.

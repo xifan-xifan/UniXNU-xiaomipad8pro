@@ -109,7 +109,7 @@ foreach ($pair in $pairs) {
   $checked++
   if ($pair -notmatch "^(.+)=([0-9a-f]{32})$") { Say ("SKIP bad expectation: " + $pair); continue }
   $name = $Matches[1]; $want = $Matches[2]
-  $c = SshRemote $ip ("md5 -q /Users/piano/Desktop/" + $name) 2 12
+  $c = SshRemote $ip ("md5 -q /Users/piano/Piano-marks/" + $name) 2 12
   $got = ""
   foreach ($l in ($c.text -split "\r?\n")) { if ($l -match "^[0-9a-f]{32}") { $got = $l.Trim(); break } }
   if ($got -eq $want) { Say ("intact: " + $name + " " + $got) }
@@ -118,7 +118,7 @@ foreach ($pair in $pairs) {
 
 $sq = [char]39
 $line = "PIANO-" + $Marker + " host=WIN01 wifi=" + $ip + " boottime=" + $boot + " " + $Note
-$w = SshRemote $ip ("printf " + $sq + "%s\n" + $sq + " " + $sq + $line + $sq + " > /Users/piano/Desktop/" + $Marker + ".txt; sync; md5 -q /Users/piano/Desktop/" + $Marker + ".txt; cat /Users/piano/Desktop/" + $Marker + ".txt") 2 15
+$w = SshRemote $ip ("mkdir -p /Users/piano/Piano-marks; printf " + $sq + "%s\n" + $sq + " " + $sq + $line + $sq + " > /Users/piano/Piano-marks/" + $Marker + ".txt; sync; md5 -q /Users/piano/Piano-marks/" + $Marker + ".txt; cat /Users/piano/Piano-marks/" + $Marker + ".txt") 2 15
 Say ("marker written: " + (Flat $w.text))
 Dump
 if ($ExpectMd5.Count -gt 0 -and $checked -eq 0) { $bad++; Say ("no expectation was parseable: " + ($ExpectMd5 -join ' |')) }

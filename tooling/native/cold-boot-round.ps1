@@ -86,7 +86,7 @@ if ($bt.ok) {
     if ($left -gt 0) { "guard window: $left s of the 200 s healthy window left on this boot, waiting it out"; Start-Sleep -Seconds ([int]$left + 5) }
   }
 }
-$m = SshRemote "printf 'PIANO-$Marker-20261128 host=WIN01\n' > /Users/piano/Desktop/$Marker.txt; sync; md5 /Users/piano/Desktop/$Marker.txt; date '+%F %T'; sysctl kern.boottime; uptime; date +%s"
+$m = SshRemote "mkdir -p /Users/piano/Piano-marks; printf 'PIANO-$Marker-20261128 host=WIN01\n' > /Users/piano/Piano-marks/$Marker.txt; sync; md5 /Users/piano/Piano-marks/$Marker.txt; date '+%F %T'; sysctl kern.boottime; uptime; date +%s"
 if(-not $m.ok){ "MARKER FAILED: $($m.text.Trim())"; exit 1 }
 "M wrote: $($m.text.Trim() -replace '\s+',' ')"
 # What the round has to see again to call itself a pass: the marker's md5, and the board's own clock at the moment
@@ -311,7 +311,7 @@ if ($budget) {
 "launchd: $launchd"
 "restart budget: $budgetNote"
 "healthy: $(if($healthy){$healthy}else{'MISSING'})"
-$r = SshRemote "date '+%F %T'; sysctl kern.boottime; sysctl -n machdep.piano_boot_guard; uptime; cd /Users/piano/Desktop; md5 $Marker.txt; ls | wc -l" 12
+$r = SshRemote "date '+%F %T'; sysctl kern.boottime; sysctl -n machdep.piano_boot_guard; uptime; cd /Users/piano/Piano-marks; md5 $Marker.txt; ls | wc -l" 12
 if(-not $r.ok){ "READBACK FAILED after retries: $($r.text.Trim())"; "### round $Name FAIL no ssh read-back $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"; exit 1 }
 "READBACK at $(Get-Date -Format HH:mm:ss)`n$($r.text)"
 # The join is part of a cold boot now: airportd stays off the interface (tooling/native/piano-wifi-airportd.ps1), the

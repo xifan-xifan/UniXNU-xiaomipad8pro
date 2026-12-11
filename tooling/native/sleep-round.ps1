@@ -17,8 +17,8 @@ $SSH = @('-i',$K,'-p',"$SshPort",'-o','StrictHostKeyChecking=no',"-o","UserKnown
 function SH([string]$c){ return ((& ssh @SSH $c 2>&1 | Out-String).Trim()) }
 function Alive(){ if(-not (Test-NetConnection -ComputerName $Board -Port $SshPort -InformationLevel Quiet -WarningAction SilentlyContinue)){ return $false }; return ((SH 'echo PONG') -match 'PONG') }
 function SleepState(){ return (SH 'sysctl -n machdep.piano_sleep 2>&1 | head -2') }
-function MarkerPut([string]$name,[string]$text){ SH ("printf '%s\n' '" + $text + "' > /Users/piano/Desktop/" + $name + '; sync; md5 -q /Users/piano/Desktop/' + $name) }
-function MarkerGet([string]$name){ SH ("sync; md5 -q /Users/piano/Desktop/" + $name + ' 2>&1') }
+function MarkerPut([string]$name,[string]$text){ SH ("mkdir -p /Users/piano/Piano-marks; printf '%s\n' '" + $text + "' > /Users/piano/Piano-marks/" + $name + '; sync; md5 -q /Users/piano/Piano-marks/' + $name) }
+function MarkerGet([string]$name){ SH ("sync; md5 -q /Users/piano/Piano-marks/" + $name + ' 2>&1') }
 # Watch the board for SECONDS, logging every liveness transition with its timestamp. Returns the transition list.
 function Watch([int]$seconds,[string]$why){
   $t = @(); $was = $true; $end = (Get-Date).AddSeconds($seconds)

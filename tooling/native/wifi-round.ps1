@@ -58,12 +58,12 @@ Say ("before: " + (Flat $pre.text))
 
 $sq = [char]39
 $line = "PIANO-" + $Marker + " 2026-11-28 host=WIN01 wifi=" + $ip + " prev-boot=" + $preBoot + " " + $Note
-$w = SshRemote $ip ("printf " + $sq + "%s\n" + $sq + " " + $sq + $line + $sq + " > /Users/piano/Desktop/" + $Marker + ".txt; sync; md5 -q /Users/piano/Desktop/" + $Marker + ".txt")
+$w = SshRemote $ip ("mkdir -p /Users/piano/Piano-marks; printf " + $sq + "%s\n" + $sq + " " + $sq + $line + $sq + " > /Users/piano/Piano-marks/" + $Marker + ".txt; sync; md5 -q /Users/piano/Piano-marks/" + $Marker + ".txt")
 if (-not $w.ok) { Say ("ABORT: marker write failed: " + (Flat $w.text)); Dump; exit 1 }
 $md5 = ""
 foreach ($l in ($w.text -split "\r?\n")) { if ($l -match "^[0-9a-f]{32}") { $md5 = $l.Trim(); break } }
 if (-not $md5) { Say ("ABORT: no md5 back from the marker write: " + (Flat $w.text)); Dump; exit 1 }
-Say ("marker /Users/piano/Desktop/" + $Marker + ".txt md5=" + $md5)
+Say ("marker /Users/piano/Piano-marks/" + $Marker + ".txt md5=" + $md5)
 if ($DryRun) { Say "dry run: marker written, no reboot issued"; Dump; exit 0 }
 
 $r = SshRemote $ip "/sbin/shutdown -r +1"
@@ -85,11 +85,11 @@ if (-not $ip2) { Say ("FAIL: no root shell " + $BootMinutes + " minutes after th
 Set-Content -LiteralPath $ipfile -Value $ip2 -NoNewline
 Say ("back at " + $ip2)
 
-$back = SshRemote $ip2 ("sysctl -n kern.boottime; date +%s; uptime; md5 -q /Users/piano/Desktop/" + $Marker + ".txt; cat /Users/piano/Desktop/" + $Marker + ".txt")
+$back = SshRemote $ip2 ("sysctl -n kern.boottime; date +%s; uptime; md5 -q /Users/piano/Piano-marks/" + $Marker + ".txt; cat /Users/piano/Piano-marks/" + $Marker + ".txt")
 Say ("after: " + (Flat $back.text))
 $sq = [char]39
 $afterLine = "written-after-boot host=WIN01 marker=" + $Marker
-$post = SshRemote $ip2 ("printf " + $sq + "%s\n" + $sq + " " + $sq + $afterLine + $sq + " > /Users/piano/Desktop/" + $Marker + "-after.txt; sync; md5 -q /Users/piano/Desktop/" + $Marker + "-after.txt")
+$post = SshRemote $ip2 ("mkdir -p /Users/piano/Piano-marks; printf " + $sq + "%s\n" + $sq + " " + $sq + $afterLine + $sq + " > /Users/piano/Piano-marks/" + $Marker + "-after.txt; sync; md5 -q /Users/piano/Piano-marks/" + $Marker + "-after.txt")
 Say ("post-boot write: " + (Flat $post.text))
 
 $backBoot = ""

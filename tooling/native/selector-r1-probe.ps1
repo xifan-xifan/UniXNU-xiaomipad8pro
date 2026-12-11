@@ -59,7 +59,7 @@ L ("image: $have (matches the write plan)")
 if (-not (WaitBoard 120)) { L 'FAIL: the board does not answer ssh, so there is no macOS to leave and no marker to carry'; exit 3 }
 $before = (Board 'sysctl -n kern.boottime; sysctl -n machdep.piano_bootflag 2>&1; sysctl -n kern.bootargs') -replace '\s+', ' '
 L ("before: $before")
-$mk = (Board "printf 'PIANO-$Tag-r1-20261206\n' > /Users/piano/Desktop/$Tag-r1.txt; sync; md5 -q /Users/piano/Desktop/$Tag-r1.txt; date +%s")
+$mk = (Board "mkdir -p /Users/piano/Piano-marks; printf 'PIANO-$Tag-r1-20261206\n' > /Users/piano/Piano-marks/$Tag-r1.txt; sync; md5 -q /Users/piano/Piano-marks/$Tag-r1.txt; date +%s")
 # Board() joins the remote lines with spaces, so the marker read arrives as one line: the md5 and the epoch have to be
 # picked out of it by shape, not by position in a split that never happens.
 $want = [regex]::Match($mk, '([0-9a-f]{32})').Groups[1].Value
@@ -80,7 +80,7 @@ if ($landed -ne 'macos') {
   L 'r1: FAIL'
   exit 5
 }
-$after = (Board "date '+%F %T'; sysctl -n kern.boottime; sysctl -n machdep.piano_bootflag 2>&1; md5 -q /Users/piano/Desktop/$Tag-r1.txt; sysctl -n kern.bootargs") -replace '\s+', ' '
+$after = (Board "date '+%F %T'; sysctl -n kern.boottime; sysctl -n machdep.piano_bootflag 2>&1; md5 -q /Users/piano/Piano-marks/$Tag-r1.txt; sysctl -n kern.bootargs") -replace '\s+', ' '
 L ("after: $after")
 $ok = $true
 $bt = [regex]::Match($after, 'sec = (\d+)').Groups[1].Value
