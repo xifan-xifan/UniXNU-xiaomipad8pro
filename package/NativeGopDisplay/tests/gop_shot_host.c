@@ -46,6 +46,7 @@ static void check_replies(void)
     check_reply(reply, GOP_SHOT_FLIP, 0x6c313072u, GOP_SHOT_LAYOUT_AUTO, GOP_SHOT_LAYOUT_PACKED10);
     check_reply(reply, GOP_SHOT_FLIP, 0x26424741u, GOP_SHOT_LAYOUT_PACKED10, GOP_SHOT_LAYOUT_PACKED10);
     check_reply(reply, GOP_SHOT_FLIP, 0x6c313072u, GOP_SHOT_LAYOUT_BGRA8, GOP_SHOT_LAYOUT_BGRA8);
+    check_reply(reply, GOP_SHOT_TORN, 0x26424741u, GOP_SHOT_LAYOUT_AUTO, GOP_SHOT_LAYOUT_BGRA8);
 
     GopShotLayout layout;
     assert(gop_shot_decode_reply(NULL, 0, GOP_SHOT_LAYOUT_AUTO, &layout) == EPROTO);
@@ -65,6 +66,8 @@ static void check_replies(void)
     reply->version = 1;
     reply->source = GOP_SHOT_BOOT;
     assert(gop_shot_decode_reply(reply, GOP_SHOT_BYTES, GOP_SHOT_LAYOUT_BGRA8, &layout) == EPROTO);
+    reply->source = GOP_SHOT_TORN + 1;   // a source nobody emits is a protocol error, not a retry
+    assert(gop_shot_decode_reply(reply, GOP_SHOT_BYTES, GOP_SHOT_LAYOUT_AUTO, &layout) == EPROTO);
     reply->source = GOP_SHOT_FLIP;
     reply->format = 0;
     assert(gop_shot_decode_reply(reply, GOP_SHOT_BYTES, GOP_SHOT_LAYOUT_PACKED10, &layout) == EPROTO);

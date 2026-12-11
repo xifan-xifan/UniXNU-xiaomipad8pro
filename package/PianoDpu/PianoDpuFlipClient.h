@@ -41,6 +41,7 @@ struct PianoDpuScanoutRequest {
   int (*read)(void *context, const OSObject *surface, IOMemoryMap *map, uint64_t offset, uint32_t stride);
   void *context;
   int error;                  // callback result
+  bool allowTorn = false;     // keep the pixels even though the panel moved while they were read
 };
 // Optional second argument to PianoDpuScanout for the boot-gated snapshot diagnostic.
 // A sample is available only when the corresponding try-lock succeeded.

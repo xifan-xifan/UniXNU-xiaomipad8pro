@@ -13,10 +13,22 @@ static uid_t fixture_euid(void) { return 0; }
 #undef main
 
 static size_t reply_bytes;
-static unsigned calls, busy;
+static unsigned calls, busy, motionWrites, motionLast;
+static uint32_t reply_source = GOP_SHOT_FLIP;
+static int motionAbsent;
 
 static int fixture_sysctl(const char *name, void *reply, size_t *size, void *input, size_t input_size)
 {
+    if (!strcmp(name, GOP_SHOT_MOTION_SYSCTL)) {
+        assert(!reply && !size && input && input_size == sizeof(int));
+        if (motionAbsent) {
+            errno = ENOENT;
+            return -1;
+        }
+        motionLast = *(const int *)input;
+        ++motionWrites;
+        return 0;
+    }
     assert(!strcmp(name, GOP_SHOT_SYSCTL) && *size == GOP_SHOT_BYTES && !input && !input_size);
     ++calls;
     if (calls <= busy) {
@@ -26,7 +38,7 @@ static int fixture_sysctl(const char *name, void *reply, size_t *size, void *inp
     *size = reply_bytes;
     if (reply_bytes == GOP_SHOT_BYTES) {
         GopShotHeader *header = reply;
-        *header = (GopShotHeader){GOP_SHOT_VERSION, GOP_SHOT_WIDTH, GOP_SHOT_HEIGHT, GOP_SHOT_BGA, GOP_SHOT_FLIP};
+        *header = (GopShotHeader){GOP_SHOT_VERSION, GOP_SHOT_WIDTH, GOP_SHOT_HEIGHT, GOP_SHOT_BGA, reply_source};
         memset(header + 1, 0, GOP_SHOT_BYTES - sizeof *header);
         memcpy(header + 1, (uint8_t[]){0, 1, 0xf8, 0x1f}, 4);
     }
@@ -58,6 +70,23 @@ int main(int argc, char **argv)
     CGDataProviderRelease(provider);
     assert(gop_shot_main(3, args) == 1); // Existing file must survive.
     assert(!unlink(argv[1]));
-    puts("gop-shot CLI: short replies, busy retry, PNG decode and exclusive output passed");
+
+    // --motion asks the driver to keep pixels it moved under, and puts the knob back at 0.
+    char *moving[] = {"gop-shot", "--motion", "--10bit", argv[1], NULL};
+    calls = 0; busy = 0; motionWrites = 0; reply_bytes = GOP_SHOT_BYTES; reply_source = GOP_SHOT_TORN;
+    assert(gop_shot_main(4, moving) == 0 && calls == 1 && motionWrites == 2 && motionLast == 0);
+    assert(!unlink(argv[1]));
+
+    // A driver without the knob says so instead of photographing nothing.
+    motionAbsent = 1; motionWrites = 0; calls = 0; reply_source = GOP_SHOT_FLIP;
+    assert(gop_shot_main(4, moving) == 1 && !motionWrites && !calls);
+    assert(access(argv[1], F_OK) == -1 && errno == ENOENT);
+    motionAbsent = 0;
+
+    // Two names are neither a flag nor an output.
+    char *twice[] = {"gop-shot", argv[1], argv[1], NULL};
+    assert(gop_shot_main(3, twice) == 2);
+    assert(access(argv[1], F_OK) == -1 && errno == ENOENT);
+    puts("gop-shot CLI: short replies, busy retry, PNG decode, exclusive output and motion mode passed");
     return 0;
 }

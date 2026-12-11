@@ -896,15 +896,18 @@ IOReturn scanoutRead(PianoDpuScanoutRequest *request, PianoDpuScanoutDiagnostics
     if (diagnostics) diagnostics->busy = PianoDpuScanoutBusy::finalLock;
     return kIOReturnBusy;
   }
-  const bool stable = !gPanelPaused && !gFlipper.needsNativeCopy() && panelEpoch == gPanelEpoch && !flipPresentationQuarantined() &&
-                      gFlipper.slots.pending < 0 && !gFlipper.directUncertain && state == gFlipper.state &&
-                      before == generation() && flip::sameTarget(target, gFlipper.current);
+  // Quiet is what makes the bytes we just copied bytes that were on the panel. Unchanged is what
+  // makes them one presentation. A motion capture gives up the second and keeps the first.
+  const bool quiet = !gPanelPaused && !gFlipper.needsNativeCopy() && panelEpoch == gPanelEpoch && !flipPresentationQuarantined() &&
+                     gFlipper.slots.pending < 0 && !gFlipper.directUncertain && state == gFlipper.state;
+  const bool changed = !quiet || before != generation() || !flip::sameTarget(target, gFlipper.current);
   if (diagnostics) {
     diagnostics->after = sample();
-    if (!stable) diagnostics->busy = PianoDpuScanoutBusy::changed;
+    if (changed) diagnostics->busy = PianoDpuScanoutBusy::changed;
   }
   IOLockUnlock(lock);
-  return stable ? kIOReturnSuccess : kIOReturnBusy;
+  if (!changed) return kIOReturnSuccess;
+  return request->allowTorn && quiet ? kIOReturnSuccess : kIOReturnBusy;
 }
 
 // The flip and slice workers share CTL_FLUSH. Hold this lock from staging through the latch.

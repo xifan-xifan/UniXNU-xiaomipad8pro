@@ -524,6 +524,8 @@ private:
     gopshot::CaptureState fCapture;   // fCopyLock
     gopshot::BusyCounts fShotBusy;
     struct sysctl_oid fShotOid;
+    struct sysctl_oid fShotMotionOid;
+    uint32_t fShotMotion;   // 1: a snapshot may span two presentations
     void registerShot();
     static int shotSysctl(struct sysctl_oid *, void *, int, struct sysctl_req *);
     static int shotRead(void *, const OSObject *, IOMemoryMap *, uint64_t, uint32_t);
@@ -1920,6 +1922,7 @@ bool NativeGopDisplay::startOnce(IOService *provider)
     fShotDiagnostics = fShotEnabled && PE_parse_boot_argn("piano-dpu-snapshot", &snapshot, sizeof snapshot) && snapshot == 1;
     fShotRegistered = false;
     fShotBusy = {};
+    fShotMotion = 0;
     fCopyLock = IOLockAlloc();
     thread_t copier = nullptr;
     if (!fCopyLock || kernel_thread_start(copyThreadMain, this, &copier) != KERN_SUCCESS) {
@@ -2144,6 +2147,10 @@ void NativeGopDisplay::stop(IOService *provider)
         __atomic_store_n(&gGpuFenceWatch, 0u, __ATOMIC_RELEASE);
     }
     if (fShotRegistered) {
+        if (fShotMotionOid.oid_name) {
+            sysctl_unregister_oid(&fShotMotionOid);
+            fShotMotionOid = {};
+        }
         sysctl_unregister_oid(&fShotOid);   // drains active handlers before the boot mapping is released
         fShotRegistered = false;
     }
@@ -5454,6 +5461,7 @@ struct GopShotRead {
     uint64_t epoch;
     uint8_t *chunk;
     size_t pixelBytes = 0;
+    bool motion = false;
 };
 
 int NativeGopDisplay::shotCheckLocked(uint64_t epoch) const
@@ -5485,8 +5493,8 @@ int NativeGopDisplay::shotRead(void *context, const OSObject *surface, IOMemoryM
         return bounds;
     const auto *bytes = reinterpret_cast<const uint8_t *>(address) + offset;
     const bool cached = surface && (map->getMapOptions() & kIOMapCacheMask) == kIOMapCopybackCache;
-    const GopShotHeader header{GOP_SHOT_VERSION, GOP_SHOT_WIDTH, GOP_SHOT_HEIGHT, format,
-                               surface ? GOP_SHOT_FLIP : GOP_SHOT_BOOT};
+    const uint32_t source = !surface ? GOP_SHOT_BOOT : read->motion ? GOP_SHOT_TORN : GOP_SHOT_FLIP;
+    const GopShotHeader header{GOP_SHOT_VERSION, GOP_SHOT_WIDTH, GOP_SHOT_HEIGHT, format, source};
     int error = SYSCTL_OUT(read->req, &header, sizeof header);
     while (!error) {
         uint64_t at = 0;
@@ -5530,6 +5538,7 @@ int NativeGopDisplay::shotSysctl(struct sysctl_oid *, void *arg, int, struct sys
         return ns / 1000;
     };
     const bool diagnose = display->fShotDiagnostics;
+    const bool motion = __atomic_load_n(&display->fShotMotion, __ATOMIC_ACQUIRE) != 0;
     const uint64_t startUs = diagnose ? nowUs() : 0;
     uint64_t epoch = 0;
     PianoDpuScanoutDiagnostics dpuDiagnostics;
@@ -5562,8 +5571,9 @@ int NativeGopDisplay::shotSysctl(struct sysctl_oid *, void *arg, int, struct sys
     auto *chunk = static_cast<uint8_t *>(IOMallocData(GOP_SHOT_CHUNK_BYTES));
     if (!chunk)
         return ENOMEM;
-    GopShotRead read{display, req, epoch, chunk};
+    GopShotRead read{display, req, epoch, chunk, 0, motion};
     PianoDpuScanoutRequest request{shotRead, &read, 0};
+    request.allowTorn = motion;
     OSDictionary *match = IOService::serviceMatching(kPianoDpuServiceClass);
     IOService *dpu = match ? IOService::copyMatchingService(match) : nullptr;
     OSSafeReleaseNULL(match);
@@ -5588,7 +5598,9 @@ int NativeGopDisplay::shotSysctl(struct sysctl_oid *, void *arg, int, struct sys
     IOLockUnlock(display->fCopyLock);
     if (stable == ENXIO || stable == ENOTSUP)
         return stable;
-    if (stable || request.error)
+    if (request.error)
+        return busy(gopshot::BusyReason::finalEpoch, endEpoch);
+    if (stable && !motion)   // the copy straddled a write to the captured state, which motion mode accepts
         return busy(gopshot::BusyReason::finalEpoch, endEpoch);
     return 0;
 }
@@ -5606,6 +5618,18 @@ void NativeGopDisplay::registerShot()
     fShotOid.oid_descr = "Root-only native panel scanout debugging";
     fShotOid.oid_version = SYSCTL_OID_VERSION;
     sysctl_register_oid(&fShotOid);
+    bzero(&fShotMotionOid, sizeof fShotMotionOid);
+    fShotMotionOid.oid_parent = &sysctl__machdep_children;
+    fShotMotionOid.oid_number = OID_AUTO;
+    fShotMotionOid.oid_kind = int(CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_OID2);
+    fShotMotionOid.oid_arg1 = &fShotMotion;
+    fShotMotionOid.oid_name = "native_gop_display_shot_motion";
+    fShotMotionOid.oid_handler = flagSysctl;
+    fShotMotionOid.oid_fmt = "I";
+    fShotMotionOid.oid_descr = "NativeGopDisplay panel snapshot: 1 keeps pixels that span two presentations, 0 refuses them";
+    fShotMotionOid.oid_version = SYSCTL_OID_VERSION;
+    sysctl_register_oid(&fShotMotionOid);
+    GOPLOG("panel snapshot motion: machdep.native_gop_display_shot_motion=0 (root writes 0/1)\n");
     fShotRegistered = true;
 }
 

@@ -13,7 +13,7 @@
 #   tooling/native/widget-host-check.ps1 -Rect 60,160,180,240 -InkFloor 4000
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Key = 'retained\backups\usb-dev-key\dev2',
       [string]$Tag = 'widgethost', [string]$Rect = '60,160,180,240', [int]$InkFloor = 4000,
-      [string]$OutDir = 'out\shots', [string]$Log = '', [switch]$Fix, [int]$WaitS = 75, [int]$ShotTries = 6)
+      [string]$OutDir = 'out\shots', [string]$Log = '', [switch]$Fix, [switch]$Motion, [int]$WaitS = 75, [int]$ShotTries = 6)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $UKH = '-oUserKnownHostsFile=' + $env:TEMP + '\piano-known-hosts'
@@ -82,12 +82,13 @@ $remote = '/tmp/' + $Tag + '.png'
 # between latches, gop-shot answers source=boot, and the ink count then measures a black frame and says the content never
 # arrived. Marking the machine user-active (the same trick control-on-panel-check.ps1 uses for its burst) and retrying gives
 # the compositor a reason to latch, and a panel that was never live stops the leg with its own verdict.
+$motionFlag = if ($Motion) { '--motion ' } else { '' }
 $live = $false
 for ($try = 1; $try -le $ShotTries; $try++) {
-  $out = ((SH ('caffeinate -u -t 3 >/dev/null 2>&1; /usr/local/bin/gop-shot ' + $remote + ' 2>&1 | head -1')) -join ' ')
+  $out = ((SH ('caffeinate -u -t 3 >/dev/null 2>&1; /usr/local/bin/gop-shot ' + $motionFlag + $remote + ' 2>&1 | head -1')) -join ' ')
   $idle = ((SH ('sysctl -n machdep.piano_dpu_idle_state 2>&1 | tr -s "\n" " "')) -join '').Trim()
   L ('shot try ' + $try + ': ' + $out + ' idle=' + $idle)
-  if ($out -match 'source=flip') { $live = $true; break }
+  if ($out -match 'source=(flip|torn)') { $live = $true; break }
   Start-Sleep -Seconds 2
 }
 if (-not $live) { L ('FAIL: the panel never showed the compositor - no live flip target in ' + $ShotTries + ' tries, so the plate is ungraded rather than blank'); exit 7 }

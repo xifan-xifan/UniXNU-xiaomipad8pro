@@ -18,7 +18,7 @@
 # ordinary window, which is the control condition.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'ctlpanel',
       [string]$Url = 'https://www.bilibili.com/video/BV1GJ411x7h7/', [string]$Control = 'volume',
-      [switch]$Fullscreen, [int]$Cycles = 4, [int]$PeriodMs = 8000, [int]$ShotGapMs = 800, [int]$SettleS = 16,
+      [switch]$Fullscreen, [switch]$Motion, [int]$Cycles = 4, [int]$PeriodMs = 8000, [int]$ShotGapMs = 800, [int]$SettleS = 16,
       [int]$LayoutWaitS = 12, [string]$HarnessSha = '', [string]$OutDir = 'out\shots',
       [int]$FlipLossless = -1)
 $ErrorActionPreference = 'Continue'
@@ -139,7 +139,8 @@ $gap = [Math]::Round($ShotGapMs / 1000.0, 2)
 $shots = [int]([Math]::Ceiling(($Cycles * $period / 1000.0) / $gap)) + 4
 $attemptsFile = $dir + '/attempts-' + $Tag + '.txt'
 $burstOut = Board ('rm -f ' + $dir + '/' + $Tag + '-*.png ' + $attemptsFile + ' ' + $dir + '/attempts.txt; echo cleared-round')
-$remoteBurst = '(caffeinate -u -t ' + [int]($shots * ($gap + 2) + 20) + ' >/dev/null 2>&1 &); for k in $(seq 1 ' + $shots + '); do t=1; while [ $t -le 25 ]; do /usr/local/bin/gop-shot ' + $dir + '/' + $Tag + '-$k.png >/dev/null 2>&1 && break; t=$(($t+1)); sleep 0.1; done; echo shot-$k-' + '$(date +%s) >> ' + $attemptsFile + '; sleep ' + $gap + '; done; cat ' + $attemptsFile + ' '
+$motionFlag = if ($Motion) { '--motion ' } else { '' }
+$remoteBurst = '(caffeinate -u -t ' + [int]($shots * ($gap + 2) + 20) + ' >/dev/null 2>&1 &); for k in $(seq 1 ' + $shots + '); do t=1; while [ $t -le 25 ]; do /usr/local/bin/gop-shot ' + $motionFlag + $dir + '/' + $Tag + '-$k.png >/dev/null 2>&1 && break; t=$(($t+1)); sleep 0.1; done; echo shot-$k-' + '$(date +%s) >> ' + $attemptsFile + '; sleep ' + $gap + '; done; cat ' + $attemptsFile + ' '
 # The job is a separate process and starts in the user profile, so the relative key path the rest of this script uses has no meaning there`n# (ul149-ctlw at 09:09: "Identity file retained\backups\usb-dev-key\dev2 not accessible", then Permission denied).
 $keyAbs = [IO.Path]::GetFullPath((Join-Path (Get-Location) $KEY))
 $burstJob = Start-Job -ArgumentList @($Board, $keyAbs, $UKH, $SshPort, $remoteBurst) -ScriptBlock { param($b, $k, $ukh, $port, $cmd) ((& ssh -n -p $port -i $k -o StrictHostKeyChecking=no -o UserKnownHostsFile=$ukh -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=15 -o ServerAliveInterval=5 -o ServerAliveCountMax=6 "root@$b" $cmd 2>&1) -join [char]10) }

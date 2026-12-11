@@ -16,7 +16,11 @@
 #define GOP_SHOT_BGA 0x26424741u          // '&BGA', linear plane 0 with BGRA8 pixels
 #define GOP_SHOT_ARGB2101010 0x6c313072u  // 'l10r', full-range little-endian ARGB2101010
 
-enum { GOP_SHOT_BOOT, GOP_SHOT_FLIP };
+enum { GOP_SHOT_BOOT, GOP_SHOT_FLIP, GOP_SHOT_TORN };
+
+// Writing 1 here lets machdep.native_gop_display_shot keep pixels the panel changed under it, which
+// is the only way to photograph a panel that presents continuously. Such a reply says source=torn.
+#define GOP_SHOT_MOTION_SYSCTL "machdep.native_gop_display_shot_motion"
 
 typedef struct {
     uint32_t version, width, height, format, source;

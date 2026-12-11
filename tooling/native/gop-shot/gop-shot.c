@@ -81,18 +81,32 @@ static int read_frame(GopShotHeader *frame, GopShotLayout override_layout, GopSh
     return EBUSY;
 }
 
+static int set_motion(int on)
+{
+    const int value = on;
+    return sysctlbyname(GOP_SHOT_MOTION_SYSCTL, NULL, NULL, &value, sizeof value);
+}
+
 int main(int argc, char **argv)
 {
     GopShotLayout override_layout = GOP_SHOT_LAYOUT_AUTO;
-    if (argc == 3 && strcmp(argv[1], "--bga8") == 0)
-        override_layout = GOP_SHOT_LAYOUT_BGRA8;
-    else if (argc == 3 && strcmp(argv[1], "--10bit") == 0)
-        override_layout = GOP_SHOT_LAYOUT_PACKED10;
-    const char *output = argc > 1 ? argv[argc - 1] : "";
+    const char *output = "";
+    bool motion = false, second = false;
+    for (int i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--bga8") == 0)
+            override_layout = GOP_SHOT_LAYOUT_BGRA8;
+        else if (strcmp(argv[i], "--10bit") == 0)
+            override_layout = GOP_SHOT_LAYOUT_PACKED10;
+        else if (strcmp(argv[i], "--motion") == 0)
+            motion = true;
+        else if (!output[0])
+            output = argv[i];
+        else
+            second = true;
+    }
     const bool to_stdout = strcmp(output, "--stdout") == 0;
-    if ((argc != 2 && override_layout == GOP_SHOT_LAYOUT_AUTO) ||
-        (!to_stdout && output[0] == '-') || !output[0]) {
-        fputs("usage: gop-shot [--bga8|--10bit] {OUTPUT.png|--stdout}\n", stderr);
+    if (!output[0] || second || (!to_stdout && output[0] == '-')) {
+        fputs("usage: gop-shot [--bga8|--10bit] [--motion] {OUTPUT.png|--stdout}\n", stderr);
         return 2;
     }
     if (geteuid() != 0) {
@@ -105,7 +119,15 @@ int main(int argc, char **argv)
         return 1;
     }
     GopShotLayout layout;
+    if (motion && set_motion(1)) {
+        fprintf(stderr, "gop-shot: no motion mode: %s (requires machdep.native_gop_display_shot_motion)\n",
+                strerror(errno));
+        free(frame);
+        return 1;
+    }
     const int read_error = read_frame(frame, override_layout, &layout);
+    if (motion)
+        set_motion(0);
     if (read_error) {
         const char *message = strerror(read_error);
         if (read_error == ENOENT)
@@ -132,7 +154,8 @@ int main(int argc, char **argv)
         return 1;
     }
     fprintf(to_stdout ? stderr : stdout, "source=%s format=%c%c%c%c layout=%s\n",
-            source == GOP_SHOT_FLIP ? "flip" : "boot", (uint8_t)(format >> 24), (uint8_t)(format >> 16),
+            source == GOP_SHOT_TORN ? "torn" : source == GOP_SHOT_FLIP ? "flip" : "boot",
+            (uint8_t)(format >> 24), (uint8_t)(format >> 16),
             (uint8_t)(format >> 8), (uint8_t)format, layout == GOP_SHOT_LAYOUT_PACKED10 ? "10-bit" : "8-bit");
     return 0;
 }
