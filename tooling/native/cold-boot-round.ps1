@@ -1,6 +1,6 @@
-﻿# One unattended cold-boot round on the installed daily set: marker, reboot, own console capture, read-back.
+# One unattended cold-boot round on the installed daily set: marker, reboot, own console capture, read-back.
 #   tooling/native/cold-boot-round.ps1 -Marker ul14-cold2 -Mode shutdown -Name ul14-cold2
-# Modes: shutdown (ssh /sbin/shutdown -r +1), shell (the same line typed at the USB console's root shell, so sshd is not the one
+# Modes: shutdown (ssh /sbin/shutdown -r +1), shell (the same line typed at the user-pipe root shell, so sshd is not the one
 # being torn down while it asks), detached (the same request handed to launchd with launchctl submit, so the requester
 # is not inside the session sshd is tearing down), console (COM5 line 'reset'), abl (COM5 'reset fastboot', then fastboot reboot).
 # Nothing here waits for a person: the console trigger needs COM5 free, so it fires before the capture opens the ports.
@@ -151,7 +151,15 @@ switch($Mode){
     $p2 = SshRemote ('launchctl list ' + $label + ' 2>&1 | tail -2')
     "detached: launchd says $(($p2.text -replace '\s+',' ').Trim())"
   }
-  'shell'   { & (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line ('/sbin/shutdown -r +1 round-' + $Name) -WaitSeconds 6 -OutFile $trigger | Out-Null; "console shell asked for the restart at $(Get-Date -Format HH:mm:ss)" }
+  'shell'   {
+    # The root shell is the user pipe (/dev/pianousb, port 1), and piano-shell.ps1 finds it and refuses to speak to the
+    # kernel monitor. This mode used the round's COM5 through piano-console.ps1, which is that monitor: m1212c3 (2026-12-12
+    # 02:33:06) typed /sbin/shutdown at a port whose command table is log/live/usb/spmi/ioreg, nothing happened, and the
+    # round then sat out its healthy window waiting for a boot nobody had asked for. The pipe answers only with
+    # piano-usb-shell=1, and the reply it gives is written to $trigger so the restart evidence includes it.
+    $asked = ((& (Join-Path $D 'tooling\native\piano-shell.ps1') -Command ('/sbin/shutdown -r +1 round-' + $Name) -WaitSeconds 12 -OutFile $trigger 2>&1) | Out-String) -replace '\s+', ' '
+    "console shell asked for the restart at $(Get-Date -Format HH:mm:ss): " + $asked.Trim()
+  }
   'console' { & (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line 'reset' -WaitSeconds 3 -OutFile $trigger | Out-Null; "console reset sent $(Get-Date -Format HH:mm:ss)" }
   'abl'     { & (Join-Path $D 'tooling\native\piano-console.ps1') -Port $Port -Line 'reset fastboot' -WaitSeconds 25 -OutFile $trigger | Out-Null; "ABL requested $(Get-Date -Format HH:mm:ss)" }
   'door'    { "door: nothing asked of the board; the guard's own bite is the trigger, waiting up to $DoorWait s" }

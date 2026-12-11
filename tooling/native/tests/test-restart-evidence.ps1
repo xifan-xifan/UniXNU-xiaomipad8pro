@@ -135,5 +135,13 @@ $cb = [IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot -Parent) 'cold
 if ($cb -match 'parkLines2 = @\(\(Get-Content \$log -Tail 3000') { Write-Output '  FAIL the park wait still counts lines out of the capped tail window'; $fail++ }
 else { Write-Output '  ok   the park wait measures the capture itself, so a replayed boot log cannot look frozen' }
 
+# The shell door is the one mode that must not use the round's COM5: that port is PianoDwc3's kernel monitor, whose command
+# table has no shutdown, and m1212c3 (2026-12-12 02:33:06) waited its whole healthy window on a restart that had been typed
+# there. The root shell is the user pipe, and piano-shell.ps1 is the tool that finds it.
+$shellDoor = [regex]::Match($cb, "(?s)'shell'\s+\{.*?\r?\n  \}").Value
+# The comment in that branch names the monitor port it no longer uses, so grade the code the branch runs.
+$shellCall = (($shellDoor -split [char]10 | Where-Object { $_.Trim() -notmatch '^#' }) -join [char]10)
+if ($shellCall -notmatch 'piano-shell\.ps1' -or $shellCall -match 'piano-console\.ps1') { Write-Output '  FAIL the shell door still types the shutdown at the kernel monitor'; $fail++ }
+else { Write-Output '  ok   the shell door asks the user-pipe root shell' }
 if ($fail) { throw ('restart evidence: ' + $fail + ' check(s) failed') }
 Write-Output 'restart evidence: all checks passed'
