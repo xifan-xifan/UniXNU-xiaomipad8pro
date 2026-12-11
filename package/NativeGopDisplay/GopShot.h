@@ -79,11 +79,14 @@ struct CaptureState {
     void beginWrite() { ++epoch; }
     void finishWrite() { ++epoch; }
 
-    int check(uint64_t expected, bool available, bool scaled = false) const
+    // A plain capture must sit inside one write of the composed state, so it refuses an odd epoch (a
+    // write in flight) and a moved one. A motion capture was asked for precisely because the composed
+    // state never stands still, so it keeps only the test that the thing it reads is there at all.
+    int check(uint64_t expected, bool available, bool scaled = false, bool ignoreEpoch = false) const
     {
         if (!powered || !available)
             return ENXIO;
-        if ((epoch & 1) || epoch != expected)
+        if (!ignoreEpoch && ((epoch & 1) || epoch != expected))
             return EBUSY;
         return scaled ? ENOTSUP : 0; // v1 describes native physical pixel rows
     }

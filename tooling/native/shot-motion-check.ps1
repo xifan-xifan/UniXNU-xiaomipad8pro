@@ -27,28 +27,31 @@ L ('knob ' + $knob + ', tool: ' + $tool)
 # The refusal itself is the fault being graded, so say what a plain shot does before asking for the motion one.
 $plain = ((SH 'cd /Users/Shared && rm -f sm-plain.png && /usr/local/bin/gop-shot sm-plain.png 2>&1 | head -1') -join ' ')
 L ('plain shot: ' + ($plain -replace '\s+', ' '))
+# Nothing this function logs may reach the pipeline: its return value is the verdict, and the log lines of
+# overlay-controls-check.ps1's own shot function already turned a grade into "unrecognized arguments" once.
 function Grab([string]$remote, [string]$local) {
   for ($i = 1; $i -le $Tries; $i++) {
     $r = ((SH ('cd /Users/Shared && rm -f ' + $remote + ' && /usr/local/bin/gop-shot --motion ' + $remote + ' 2>&1 | head -1; stat -f%z ' + $remote + ' 2>/dev/null || echo 0')) -join ' ')
     if ($r -match 'source=(\w+).*\s([0-9]{6,})\s*$') {
       & scp -i $Key -P $SshPort -o StrictHostKeyChecking=no $UKH -o LogLevel=ERROR ('root@' + $Board + ':/Users/Shared/' + $remote) $local 2>&1 | Out-Null
-      L ('shot ' + $remote + ': source=' + $Matches[1] + ' bytes=' + $Matches[2] + ' local=' + ((Get-Item $local -EA SilentlyContinue).Length))
-      return (Test-Path $local)
+      $bytes = (Get-Item $local -EA SilentlyContinue).Length
+      L ('shot ' + $remote + ': source=' + $Matches[1] + ' remote bytes=' + $Matches[2] + ' local=' + $bytes) | Out-Null
+      return [bool]($bytes -gt 100000)
     }
-    L ('refused attempt ' + $i + ': ' + ($r -replace '\s+', ' '))
+    L ('refused attempt ' + $i + ': ' + ($r -replace '\s+', ' ')) | Out-Null
     Start-Sleep -Seconds 2
   }
   return $false
 }
+function Digest([string]$p) { if (Test-Path $p) { (Get-FileHash $p -Algorithm SHA256).Hash.Substring(0, 16).ToLower() } else { 'none' } }
 $a = Join-Path $OutDir ($Tag + '-a.png'); $b = Join-Path $OutDir ($Tag + '-b.png')
 Remove-Item $a, $b -EA SilentlyContinue
 if (-not (Grab 'sm-a.png' $a)) { L 'verdict: FAIL - motion mode still cannot photograph this panel'; exit 5 }
 Start-Sleep -Seconds 1
-$second = Grab 'sm-b.png' $b
-$sa = (Get-FileHash $a -Algorithm SHA256).Hash.Substring(0, 16).ToLower()
-$sb = if ($second) { (Get-FileHash $b -Algorithm SHA256).Hash.Substring(0, 16).ToLower() } else { 'none' }
+[void](Grab 'sm-b.png' $b)
+$sa = Digest $a; $sb = Digest $b
 $idle = ((SH 'sysctl -n machdep.piano_dpu_idle_state') -join '').Trim()
-L ('frames: a=' + $sa + ' b=' + $sb + ' idle=' + $idle.Substring(0, [Math]::Min(120, $idle.Length)))
-if ($second -and $sa -ne $sb) { L 'verdict: PASS - two motion frames a second apart differ, so the capture is the live panel'; exit 0 }
-if ($second) { L 'verdict: PASS - motion capture landed twice; identical bytes mean the panel really was still'; exit 0 }
-L 'verdict: PASS-single - one motion frame landed, the second was refused'; exit 0
+L ('frames: a=' + $sa + ' b=' + $sb + ' idle=' + $idle.Substring(0, [Math]::Min(110, $idle.Length)))
+if ($sb -eq 'none') { L 'verdict: PASS-single - one motion frame landed, the second was refused'; exit 0 }
+if ($sa -ne $sb) { L 'verdict: PASS - two motion frames a second apart differ, so the capture is the live panel'; exit 0 }
+L 'verdict: PASS - motion capture landed twice; identical bytes mean the panel really was still'; exit 0

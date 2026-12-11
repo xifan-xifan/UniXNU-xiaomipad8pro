@@ -529,7 +529,7 @@ private:
     void registerShot();
     static int shotSysctl(struct sysctl_oid *, void *, int, struct sysctl_req *);
     static int shotRead(void *, const OSObject *, IOMemoryMap *, uint64_t, uint32_t);
-    int shotCheckLocked(uint64_t epoch) const;
+    int shotCheckLocked(uint64_t epoch, bool ignoreEpoch = false) const;
     gopcompose::Tables *fTables;   // the 'RGhA' and 'b3a8' conversions, made with the row buffers
     uint8_t *fRow;            // one source row ('RGhA': 8 bytes a pixel)
     uint32_t *fLine;          // one composed row, written to the scanout at once (it is write-combined)
@@ -5464,11 +5464,11 @@ struct GopShotRead {
     bool motion = false;
 };
 
-int NativeGopDisplay::shotCheckLocked(uint64_t epoch) const
+int NativeGopDisplay::shotCheckLocked(uint64_t epoch, bool ignoreEpoch) const
 {
     const int state = fCapture.check(epoch, presentationOnline() && fPanelPower.canPresent(),
-                                     __atomic_load_n(&fScaledPixels, __ATOMIC_ACQUIRE));
-    return state ? state : fDirectBarrier ? EBUSY : 0;
+                                     __atomic_load_n(&fScaledPixels, __ATOMIC_ACQUIRE), ignoreEpoch);
+    return state ? state : (fDirectBarrier && !ignoreEpoch) ? EBUSY : 0;
 }
 
 int NativeGopDisplay::shotRead(void *context, const OSObject *surface, IOMemoryMap *map, uint64_t offset, uint32_t stride)
@@ -5504,15 +5504,20 @@ int NativeGopDisplay::shotRead(void *context, const OSObject *surface, IOMemoryM
         // A reader never waits for a presentation. The lock covers one
         // kernel copy so the worker can flip or write GOP between chunks.
         // User faults and copyout happen after unlocking.
-        if (!IOLockTryLock(display->fCopyLock))
+        const bool locked = IOLockTryLock(display->fCopyLock);
+        if (!locked && !read->motion)
             return EBUSY;
-        error = display->shotCheckLocked(read->epoch);
+        // Unlocked under motion: the caller asked for pixels that may span two composed states, so a
+        // write in flight is copied rather than waited for, and the only thing that can stop us is a
+        // mapping that is gone.
+        error = display->shotCheckLocked(read->epoch, read->motion && !locked);
         if (!error) {
             if (cached)
                 invalidateForRead(bytes + at, count);
             memcpy(read->chunk, bytes + at, count);
         }
-        IOLockUnlock(display->fCopyLock);
+        if (locked)
+            IOLockUnlock(display->fCopyLock);
         if (!error) {
             error = SYSCTL_OUT(read->req, read->chunk, count);
             if (!error)
@@ -5564,7 +5569,7 @@ int NativeGopDisplay::shotSysctl(struct sysctl_oid *, void *arg, int, struct sys
     if (!IOLockTryLock(display->fCopyLock))
         return busy(gopshot::BusyReason::copyLock, epoch);
     epoch = display->fCapture.epoch;
-    const int ready = display->shotCheckLocked(epoch);
+    const int ready = display->shotCheckLocked(epoch, motion);
     IOLockUnlock(display->fCopyLock);
     if (ready)
         return ready == EBUSY ? busy(gopshot::BusyReason::oddEpoch, epoch) : ready;
@@ -5593,7 +5598,7 @@ int NativeGopDisplay::shotSysctl(struct sysctl_oid *, void *arg, int, struct sys
         return request.error;
     if (!IOLockTryLock(display->fCopyLock))
         return busy(gopshot::BusyReason::copyLock, epoch);
-    const int stable = display->shotCheckLocked(epoch);
+    const int stable = display->shotCheckLocked(epoch, motion);
     const uint64_t endEpoch = display->fCapture.epoch;
     IOLockUnlock(display->fCopyLock);
     if (stable == ENXIO || stable == ENOTSUP)
