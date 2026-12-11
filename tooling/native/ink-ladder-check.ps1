@@ -11,7 +11,7 @@
 #     -Spec "control,div svg36,span svg36,span circle,span css-size,div css-size,span png,span text,span inline,svg inline,span relative,bili full" -Cols 4 -Rows 3 -InkFloor 300
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Key = 'retained\backups\usb-dev-key\dev2',
       [string]$Tag = 'ladder', [int]$WaitSeconds = 10, [string]$OutDir = 'out\shots', [string]$Log = '',
-      [string]$Page = '', [string]$Spec = '', [int]$Cols = 4, [int]$Rows = 3, [int]$InkFloor = 0)
+      [string]$Page = '', [string]$Spec = '', [int]$Cols = 4, [int]$Rows = 3, [int]$InkFloor = 0, [int]$ShotTries = 6)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $UKH = '-oUserKnownHostsFile=' + $env:TEMP + '\piano-known-hosts'
@@ -37,11 +37,23 @@ $asset = if ($Page) { $Page } else { 'tooling\native\assets\ink-ladder.html' }
 & scp -i $Key -P $SshPort -o StrictHostKeyChecking=no -oUserKnownHostsFile=$KH -o BatchMode=yes -o LogLevel=ERROR $asset ('root@' + $Board + ':' + $remotePage) 2>&1 | Out-Null
 L ('page: ' + ((SH ('ls -l ' + $remotePage)) -join ' '))
 $opened = Get-Date
-L ('open: ' + ((SH ("launchctl asuser 501 open -a Safari 'file:///Users/Shared/$leaf'")) -join ' '))
+L ('open: ' + ((SH ("launchctl asuser 501 open -a Safari 'file:///Users/Shared/$leaf#live'")) -join ' '))
 Start-Sleep -Seconds $WaitSeconds
 $shot = Join-Path $OutDir ($Tag + '-' + $stamp + '.png')
 $remote = '/tmp/' + $Tag + '-' + $stamp + '.png'
-L ('shot: ' + ((SH ('/usr/local/bin/gop-shot ' + $remote)) -join ' '))
+# The page has to be painting at the moment of the shot. A quiet page gives the panel back to the boot framebuffer between
+# latches, gop-shot answers source=boot, and the grade reads black whatever the primitives can do (2026-12-11: six legs of
+# the mask-image regrade were lost that way, and the exit code made it look like an unreadable grid). The page's #live bar
+# keeps frames latching, and a boot-sourced shot now stops the leg with its own verdict instead of borrowing the grader's.
+$sourced = ''
+for ($try = 1; $try -le $ShotTries; $try++) {
+  $out = ((SH ('/usr/local/bin/gop-shot ' + $remote)) -join ' ')
+  $idle = ((SH ('sysctl -n machdep.piano_dpu_idle_state 2>&1 | tr -s "\n" " "')) -join '').Trim()
+  L ('shot try ' + $try + ': ' + $out + ' idle=' + $idle)
+  if ($out -match 'source=flip') { $sourced = 'flip'; break }
+  Start-Sleep -Seconds 2
+}
+if ($sourced -ne 'flip') { L ('FAIL: the panel was never on the page - no live flip target in ' + $ShotTries + ' tries, so the primitives are ungraded rather than failed'); exit 4 }
 & scp -i $Key -P $SshPort -o StrictHostKeyChecking=no -oUserKnownHostsFile=$KH -o BatchMode=yes -o LogLevel=ERROR ('root@' + $Board + ':' + $remote) $shot 2>&1 | Out-Null
 SH ("rm -f $remote $remotePage") | Out-Null
 if (-not (Test-Path $shot)) { L 'FAIL: no panel shot'; exit 5 }

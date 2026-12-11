@@ -46,4 +46,19 @@ svg{display:block;color:#fff}
 <div class="cell"><span>13 radial fade</span><div class="p grad"></div></div>
 <div class="cell"><span>14 rgba .6 colour</span><div class="p argb"></div></div>
 <div class="cell"><span>15 blend screen</span><div class="w60"><div class="p screen"></div></div></div>
-</div></body></html>
+</div>
+<div id="live"></div>
+<script>
+/* #live keeps the compositor producing frames while the panel is being shot. A quiet page hands the panel back to the boot
+   framebuffer between latches, gop-shot then answers source=boot and the grader reads black whatever the primitives can do
+   (the mask-image regrade of 2026-12-11 died that way). The bar lives in the 40 px band outside the graded frame, so it is
+   not a probe and the solver never sees it. Open the page with #live. */
+if (location.hash.indexOf('live') >= 0) {
+  const s = document.createElement('style');
+  s.textContent = '@keyframes pianoLive{0%{opacity:.15}50%{opacity:1}100%{opacity:.15}}'
+                + '#live{position:fixed;left:8px;bottom:8px;width:22px;height:22px;background:#fff;'
+                + 'animation:pianoLive 700ms linear infinite}';
+  document.head.appendChild(s);
+}
+</script>
+</body></html>
