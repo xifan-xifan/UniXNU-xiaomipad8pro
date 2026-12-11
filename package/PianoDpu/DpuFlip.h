@@ -231,6 +231,7 @@ struct Config {
   uint32_t cleanThreads = 1;  // piano-dpu-clean-threads=N (1..8, default 1): the clean of a flip split over N threads (DpuFlip.cpp)
   bool latch2Stage = false;   // piano-dpu-latch-2stage=1: adaptive polling when the vsync IRQ is unavailable
   bool tlbiAll = true;        // piano-dpu-tlbi=0: one invalidation command per page instead of one bank-wide TLBIALL per window change
+  bool directClean = true;    // piano-dpu-direct-clean=0: leave a verified backing's pixels alone
   // The DP scanout's pipe query (dp::dpScanoutHoldsPipe, DpuDpKernel.h; null on the host model): the cursor plane refuses a pipe
   // a DP lease routes. The DP lease in turn never chooses the cursor plane's pipe while that plane is enabled (DpuDpKernel.cpp).
   bool (*dpHoldsPipe)(unsigned) = nullptr;
@@ -265,6 +266,7 @@ struct Stats {
   uint64_t flips = 0, reshows = 0, toBoot = 0, maps = 0, evictions = 0, cleans = 0, uncleaned = 0;
   uint64_t latchUs = 0, latchMaxUs = 0, mapUs = 0, cleanUs = 0, workUs = 0, copyUs = 0;
   uint64_t mapPteUs = 0, mapWalkUs = 0, mapTlbiUs = 0, directWireUs = 0, directCheckUs = 0;
+  uint64_t directAttrUs = 0, directCleanUs = 0, directFenceUs = 0;
   uint64_t refused[kPianoDpuFlipResults] = {};
   uint64_t windowStartUs = 0, windowFlips = 0, windowRefused = 0;
   uint64_t cleanSkips = 0, cleanInits = 0, cleanFailures = 0, aliasFailures = 0, cleanCheckUs = 0;
@@ -289,8 +291,9 @@ struct Stats {
          reason(CleanReason::forced), reason(CleanReason::handoff), reason(CleanReason::unknownMode), reason(CleanReason::mode),
          reason(CleanReason::attributes), reason(CleanReason::backing), reason(CleanReason::initialClean));
     line("clean: pixel-us %llu check-us %llu", n(cleanUs), n(cleanCheckUs));
-    line("clean: map-us pte %llu walk %llu tlbi %llu; direct-us wire %llu check %llu",
-         n(mapPteUs), n(mapWalkUs), n(mapTlbiUs), n(directWireUs), n(directCheckUs));
+    line("clean: map-us pte %llu walk %llu tlbi %llu; direct-us wire %llu check %llu attr %llu clean %llu fence %llu",
+         n(mapPteUs), n(mapWalkUs), n(mapTlbiUs), n(directWireUs), n(directCheckUs), n(directAttrUs), n(directCleanUs),
+         n(directFenceUs));
   }
 };
 
@@ -364,6 +367,7 @@ class Flipper {
   flipring::Ring ring;        // piano-dpu-flip-ring=1: one record per latched new surface (DpuFlipRing.h); off without slots
   CleanEpoch cleanEpochs[smmu::kSlots];
   uint64_t backingBytes[smmu::kSlots] = {};
+  bool directAttrs[smmu::kSlots] = {};   // a wired window's pages had their cache attributes proved once for this backing
   bool directShown = false, directUncertain = false, directFailed = false;
   // Why the route is closed, so a timing miss can be told from a broken panel: the holds in a row, when the last one closed
   // it, and whether the hardware itself spoke (a fault or an underrun seen with a surface on the panel: never reopened).
@@ -1777,14 +1781,24 @@ class Flipper {
       return r.result = kPianoDpuFlipMemory;
     }
     backingBytes[index] = length;
+    directAttrs[index] = false;   // a fresh wiring: the attributes get proved again on this window's first flip
     st.directWireUs += hw.nowUs() - wire0;
     const uint64_t check0 = hw.nowUs();
-    if (!hw.surfaceDirectClean(tables.slotL3(index), count, length))
+    // The attributes of a window's pages belong to the wiring, not to the frame: proving them again 6672 times a flip
+    // answers a question nobody asked again. piano-dpu-direct-clean=0 leaves the pixels alone as well, which is the case a
+    // verified write-combined backing is in, and is the control the next round runs against.
+    const uint64_t attrBefore = hw.directAttrUs, cleanBefore = hw.directCleanUs;
+    if (!hw.surfaceDirectClean(tables.slotL3(index), count, length, 0, !directAttrs[index], cfg.directClean))
       return rejectDirect(r, index, kPianoDpuFlipClean);
+    directAttrs[index] = true;
+    st.directAttrUs += hw.directAttrUs - attrBefore;
+    st.directCleanUs += hw.directCleanUs - cleanBefore;
+    const uint64_t fence0 = hw.nowUs();
     if (!hw.surfaceDirectProducer(request))
       return rejectDirect(r, index, kPianoDpuFlipFence);
     if (!hw.surfaceDirectCurrent(r, request.seed))
       return rejectDirect(r, index, kPianoDpuFlipStale);
+    st.directFenceUs += hw.nowUs() - fence0;
     st.directCheckUs += hw.nowUs() - check0;
     slots.pending = s;
     r.workUs = uint32_t(hw.nowUs() - t0);

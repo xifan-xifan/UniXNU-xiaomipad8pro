@@ -341,6 +341,7 @@ class KernelHw {
   bool cleanSkip = false;
   uint32_t cleanThreads = 1;  // piano-dpu-clean-threads
   uint64_t readOnlyPrepares = 0;   // surfaces prepared kIODirectionOut because their own direction was refused
+  uint64_t directAttrUs = 0, directCleanUs = 0;   // the two halves of surfaceDirectClean, read by the flip path
   // The vsync interrupt.
   pianoirq::SpiLine line{};
   pianoirq::Waiter waiter{};
@@ -578,16 +579,24 @@ class KernelHw {
                               return true;
                             }, VM_WIMG_MASK, VM_WIMG_WCOMB);
   }
-  bool surfaceDirectClean(const uint64_t *ptes, unsigned count, uint64_t bytes, uint64_t offset = 0)
+  bool surfaceDirectClean(const uint64_t *ptes, unsigned count, uint64_t bytes, uint64_t offset = 0,
+                          const bool verifyAttrs = true, const bool cleanPixels = true)
   {
-    for (unsigned i = 0; i < count; ++i) {
-      const uint64_t pa = ptes[i] & smmu::kOutMask;
-      if (!aperturePage(pa)) return false;
-      const unsigned mode = pmap_cache_attributes(ppnum_t(pa >> 12)) & VM_WIMG_MASK;
-      if (mode != VM_WIMG_COPYBACK && mode != VM_WIMG_WCOMB) return false;
+    const uint64_t a0 = nowUs();
+    if (verifyAttrs) {
+      for (unsigned i = 0; i < count; ++i) {
+        const uint64_t pa = ptes[i] & smmu::kOutMask;
+        if (!aperturePage(pa)) return false;
+        const unsigned mode = pmap_cache_attributes(ppnum_t(pa >> 12)) & VM_WIMG_MASK;
+        if (mode != VM_WIMG_COPYBACK && mode != VM_WIMG_WCOMB) return false;
+      }
     }
-    if (!surfaceCleanPhysical(ptes, offset, bytes)) return false;
+    const uint64_t a1 = nowUs();
+    if (cleanPixels && !surfaceCleanPhysical(ptes, offset, bytes)) return false;
     barrier();
+    const uint64_t a2 = nowUs();
+    directAttrUs += a1 - a0;
+    directCleanUs += a2 - a1;
     return true;
   }
   bool surfaceDirectProducer(const PianoDpuDirectRequest &r)
@@ -1452,6 +1461,7 @@ void flipRun(IOService *owner, const Survey &s, const SmmuSurvey &m, uint32_t sm
   if (cfg.latchMs > 500) cfg.latchMs = 500;
   cfg.latch2Stage = bootArg("piano-dpu-latch-2stage", 1) == 1;
   cfg.tlbiAll = bootArg("piano-dpu-tlbi", 1) != 0;   // installed: bank-wide; =0 restores one command per page
+  cfg.directClean = bootArg("piano-dpu-direct-clean", 1) != 0;   // installed: clean the pixels; =0 leaves a verified backing alone
   cfg.watchS = bootArg("piano-dpu-watch", 10);
   if (cfg.watchS > 3600) cfg.watchS = 3600;
   cfg.directReopenMs = bootArg("piano-dpu-direct-reopen-ms", 5000);
@@ -1468,7 +1478,8 @@ void flipRun(IOService *owner, const Survey &s, const SmmuSurvey &m, uint32_t sm
   gHw.cleanPolicy = cfg.clean;
   gHw.cleanSkip = cfg.cleanSkip;
   gHw.cleanThreads = cfg.cleanThreads;
-  note("flip: TLB invalidation %s a window change", cfg.tlbiAll ? "bank-wide for" : "one command per page for");
+  note("flip: TLB invalidation %s a window change, direct pixel clean %s", cfg.tlbiAll ? "bank-wide for" : "one command per page for",
+       cfg.directClean ? "on" : "off");
   if (cfg.level >= 4) registerCleanThreadsSysctl(&gHw.cleanThreads, &cfg.cleanThreads);
   if (cfg.level >= 4 && bootArg("piano-dpu-flip-ring", 1) == 1) registerFlipRing();   // installed; explicit 0 still keeps it off
   stage(6, "B1b: zero-copy flips (docs/drivers/dpu.md section 8)");

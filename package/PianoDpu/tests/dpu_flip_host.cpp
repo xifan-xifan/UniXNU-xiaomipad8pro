@@ -582,7 +582,9 @@ struct HostHw {
     barrier();
     return failCleanBytes != bytes && failCleanBytes != UINT64_MAX;
   }
-  bool surfaceDirectClean(const uint64_t *ptes, unsigned, uint64_t bytes, uint64_t offset = 0)
+  uint64_t directAttrUs = 0, directCleanUs = 0;   // the host model spends no time, but the flip path reads these
+  bool surfaceDirectClean(const uint64_t *ptes, unsigned, uint64_t bytes, uint64_t offset = 0, const bool = true,
+                          const bool = true)
   {
     return surfaceCleanPhysical(ptes, offset, bytes);
   }

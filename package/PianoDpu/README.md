@@ -21,6 +21,7 @@ flips, a ladder of four steps (`piano-dpu-flip=1..4`), the last of which serves 
   SMMU fault or underrun puts the boot framebuffer back, the bank as found, and turns flips off for the boot (NativeGopDisplay copies).
 - `piano-dpu-clean-skip=1` opts step 4 into strict clean handling and an acquisition clean for verified write-combined backings.
 - `piano-dpu-tlbi=0` keeps the per-page TLB invalidation of a window change; the default (1) spends one bank-wide `TLBIALL` on a window of 64 pages or more, because a per-page command costs one posted store each.
+- `piano-dpu-direct-clean=0` skips the per-flip pixel clean of a direct window whose page attributes were already proved when it was wired; the attribute proof itself now runs once per wiring rather than once per flip.
   The flip summary and `machdep.piano_dpu_snapshot` report the clean counters. See the [M2 RAM-boot read list](../../docs/drivers/dpu-m2-analysis.md#ram-boot-read-list).
 - Writing slices, each inert without its own argument (and all on top of `piano-dpu` >= 1): `piano-dpu-refresh=plan|60|120|auto`
   (B1c: 120 <-> 60 Hz by the vertical front porch, verified, reverted on an anomaly, an idle policy), `piano-dpu-pcc=1|2` (B1d: Night
