@@ -1001,3 +1001,25 @@
 - Next, in order: gate `surfaceDirectClean`'s pixel pass on the per-wiring proof (7.3 ms per wiring against 228 us of proof); then
   `presentedTime` (the HOLD experiment `3fcf74f4`), the `tu_cs_alloc` WindowServer crash that parks a boot at the login panel, and
   the hand list (both touch axes and the touchpad, pointer cadence, audio, full-screen video).
+
+
+## Late morning of 2026-12-11: the proofs carry both cleans, and the axis record was the wrong line's
+
+- What landed. `flipDirect` takes its whole-frame clean from the per-wiring proof (`DpuFlip.h:1798` onward, `DirectProof` at
+  `DpuFlip.h:375`, counted as `direct: ... clean skipped N`), and `NativeGopDisplay`'s swap rule became the writable
+  `machdep.native_gop_display_defer` because that driver reads `PE_parse_boot_argn` and never saw a tail word (which is what
+  made `ul235` inert). All PianoDpu host rigs green, including `testDirectProofSparesThePixels`.
+- Graded in one boot with the new median rule: installed (`direct_prove=1 defer=2`) 28.20 Hz at the display link and 26.90 Hz
+  shown at the glass; both off 27.59 Hz and 21.49 Hz. The panel moved 25 %, the client link did not, so the pace is upstream.
+- Cadence measurement protocol: `daily-checks.ps1` repeats the cadence leg and grades the median of the runs, and calls out a
+  spread above a quarter of the median; `E:\project\ab-cadence.ps1` does the same around runtime knobs, which is how the GPU
+  arms are being graded.
+- Availability bug found by the round itself: with `slot-retry-count:a: 0` the maintenance image answers `Load Error`, and
+  `esp-write-round.ps1` opened the door only after the write. Fixed; the next round booted the maintenance image with the
+  budget back at 7.
+- Touch axis, hand-verified on `ul237-flip0` and recorded in `logs/touch-axis-ul237-flip0.json`. The reason the reversed Y
+  shipped four times is now concrete: the gate compared against a verdict taken on the v13.1 line, whose panel Y base differs
+  from this native line.
+- Next, in order: the GPU frequency/fence arms above and whichever default they justify; then the touch list to the iPadOS
+  bar (gestures into apps, the freeze path, palm rejection, press-to-pixel latency); then the 4K HDR colour path, whose first
+  step is a baseline while the clip plays with the DSPP state read beside it.

@@ -60,3 +60,31 @@ marker flags; `cold-boot-round.ps1 -Marker X -Name X -Mode console`. Measurement
    and direction, audio in the allowed window, full-screen video without churn - and the network stall, which the probe may catch
    on its own timeline.
 6. Restart the resident serial capture before any round that wants COM5: `logs/usb-console/resident/com-1211-0637.log` has held 0 bytes since 06:37, so nothing was being captured during the ul229 and ul227restore2 rounds (driver reports came over ssh instead, which works: `log show --predicate "sender == \"NativeGopDisplay\""`).
+
+
+
+## 2026-12-11 late morning, `ul236-prove` then `ul237-flip0`
+
+- ul236 is graded (`docs/results-2026-12-11-both-proofs-spare-the-pixels-and-the-panel-goes-from-21-5-to-26-9-hz-inside-one-boot.md`):
+  a proved write-combined direct window keeps its pixels, `clean: pixel-us 0` and `direct-us clean 33 us` after 1528
+  presentations, and the same-boot A/B with the new repeat rule reads 26.90 Hz shown against 21.49 Hz with both switches off.
+  The client's display link moved 28.20 to 27.59 Hz, so the pace is set upstream of the cleans.
+- The round's own bug is fixed: `esp-write-round.ps1` opened the ABL retry budget only after the maintenance session, so a
+  spent budget answered the maintenance image with `Load Error` and the round read as a broken image. `Open-Door` runs before
+  phase 3 now as well.
+- Touch axis: PASS by hand on `ul237-flip0` (`piano-touch-flip=0`, `orientation: flip X 0, Y 0`, owner 触摸正常). The
+  measured-good record is `logs/touch-axis-ul237-flip0.json`, and it supersedes the ul92 record taken on the v13.1 line.
+- Then, in order:
+  1. GPU cadence: the late boost asks for 607 MHz while the AC floor is also 607 MHz, so it cannot help; grade
+     `machdep.piano_gpu_fence_event=1`, `machdep.piano_gpu_ac_floor=900` and `machdep.native_gop_late_boost=1100` with the
+     same-boot three-run median (`E:\project\ab-cadence.ps1`), and install whichever wins as the default.
+  2. Touch to the owner's iPadOS bar: gestures reaching applications (the MT device is attached, `gestures 0`), the
+     freeze-after-minutes path (`irq_storm=1` with `irq_events=0` while frames keep decoding), palm rejection, and the
+     press-to-pixel latency that the cadence arm above feeds.
+  3. bilibili 4K HDR: the panel's colour chain is off end to end (`dspp0: pcc en 00000000`), so PQ/BT.2020 is flattened to
+     SDR today. Take the first HDR baseline (a frame plus the DSPP and colour state during playback), then wire the metadata
+     to the DPU's PA/HKRC and grade tone-mapping against the same clip.
+  4. `presentedTime` (the HOLD experiment in `docs/drivers/presented-time.md`) and the `tu_cs_alloc` WindowServer crash that
+     parks a boot at the login panel.
+
+

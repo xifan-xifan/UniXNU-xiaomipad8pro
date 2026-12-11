@@ -39,6 +39,17 @@ function Wait-Board([int]$lim) { $e = (Get-Date).AddSeconds($lim); $n = 0; while
   $n++; Start-Sleep 10
  }; return $false }
 function Sha([string]$p) { $h = [Security.Cryptography.SHA256]::Create(); $fs = [IO.File]::OpenRead($p); try { ([BitConverter]::ToString($h.ComputeHash($fs)) -replace '-','').ToLower() } finally { $fs.Dispose() } }
+# A spent retry budget makes ABL answer every load with Load Error - a RAM image, a partition, before a write or after
+# one - and the round then reads as a broken image. fastboot --set-active=a writes A/B metadata only, and it is the
+# repair the unit has needed since ul6: see results-2026-11-28-ul8-audio-level-8 and results-2026-12-06-the-abl-door.
+# Every native macOS boot spends one of the seven (tooling/native/burn-retries-to-abl.ps1), so after a day of rounds the
+# budget is spent again, and it has to be opened before anything asks ABL to load - hence the call before phase 3.
+function Open-Door([string]$when) {
+  $door = (Str (& $F -s $ID getvar slot-retry-count:a 2>&1)) -replace ' Finished.*',''
+  L ('door (' + $when + '): ' + $door)
+  if ($door -match 'slot-retry-count:a:\s*0(\s|$)') { L ('the budget is spent, opening the door: ' + (Str (& $F -s $ID --set-active=a 2>&1))) }
+}
+
 L ("phase 0: $ESP")
 if (-not (Test-Path "out\persistent\$ESP")) { L "FAIL-0 $ESP missing"; exit 5 }
 $got = Sha "out\persistent\$ESP"
@@ -130,6 +141,7 @@ if (-not $env:PIANO_MAINT_HOST) {
 if (-not $env:PIANO_MAINT_HOST) { $env:PIANO_MAINT_HOST = '192.168.88.2' }
 L ('maint host ' + $env:PIANO_MAINT_HOST)
 $env:PIANO_SERIAL = $ID
+Open-Door 'before the maintenance image'
 $MS = @("tooling\persist\maint-session.py", "--new-backup", "maint-boot", "map", "backup", "esp-final", "check", "maint-exit", "--esp", $ESP, "--esp-final", $ESP)
 if ($Session) { $MS = @("--session", $Session) + $MS }
 & python @MS *>> $LOG
@@ -142,9 +154,7 @@ foreach ($v in 'slot-retry-count:a', 'slot-successful:a') { L ('post ' + $v + ' 
 # A spent retry budget makes ABL answer every load with Load Error - a RAM image, a partition, before a write or after
 # one - and the round then reads as a broken image. fastboot --set-active=a writes A/B metadata only, and it is the
 # repair the unit has needed since ul6: see results-2026-11-28-ul8-audio-level-8 and results-2026-12-06-the-abl-door.
-$door = (Str (& $F -s $ID getvar slot-retry-count:a 2>&1)) -replace ' Finished.*',''
-L ('door: ' + $door)
-if ($door -match 'slot-retry-count:a:\s*0(\s|$)') { L ('the budget is spent, opening the door: ' + (Str (& $F -s $ID --set-active=a 2>&1))) }
+Open-Door 'after the ESP write'
 L 'phase 4: first boot on the new ESP, console captured'
 # A resident capture holds the CDC ports and lets go only while logs\usb-console\.busy ages, and on 2026-12-08 it kept
 # COM5 across a whole first boot: the round's own capture opened, wrote 0 bytes, and ul164's first boot has no console
