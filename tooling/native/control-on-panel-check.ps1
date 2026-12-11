@@ -19,7 +19,7 @@
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'ctlpanel',
       [string]$Url = 'https://www.bilibili.com/video/BV1GJ411x7h7/', [string]$Control = 'volume',
       [switch]$Fullscreen, [switch]$Motion, [int]$Cycles = 4, [int]$PeriodMs = 8000, [int]$ShotGapMs = 800, [int]$SettleS = 16,
-      [int]$LayoutWaitS = 12, [string]$HarnessSha = '', [string]$OutDir = 'out\shots',
+      [int]$LayoutWaitS = 12, [int]$EvalDelayS = 32, [string]$HarnessSha = '', [string]$OutDir = 'out\shots',
       [int]$FlipLossless = -1)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
@@ -94,12 +94,22 @@ L ('clearing strays: ' + (Board ('mkdir -p ' + $dir + '; pkill -f ''[p]iano-fs-l
 # offset at 0 and every stdout line rewrote over the lines already landed by the appender - measured on ul240 05:08, where the
 # layout file lost its s: view backing and s: eval lines and the round graded a page it had actually read. stderr now
 # lands beside it in .out, which is also where a dyld or Objective-C complaint will show up instead of being eaten.
-$layoutTxt = Board ("cd /tmp; rm -f /Users/Shared/$Tag-layout.txt /Users/Shared/$Tag-layout.out; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-layout.txt -w ""$Url"" -n 0 -p 100000 -d " + ($LayoutWaitS + 40) + " -T $LayoutWaitS -E @/Users/Shared/control-rect-probe.js > /Users/Shared/$Tag-layout.out 2>&1 &)'; echo launched")
+$layoutTxt = Board ("cd /tmp; rm -f /Users/Shared/$Tag-layout.txt /Users/Shared/$Tag-layout.out; launchctl asuser 501 sudo -u piano sh -c 'cd /Users/Shared && (nohup /Users/Shared/piano-fs-loop -o /Users/Shared/$Tag-layout.txt -w ""$Url"" -n 0 -p 100000 -d " + ($EvalDelayS + 70) + " -T $EvalDelayS -E @/Users/Shared/control-rect-probe.js > /Users/Shared/$Tag-layout.out 2>&1 &)'; echo launched")
 L ('layout pass: ' + $layoutTxt)
-Start-Sleep -Seconds ($LayoutWaitS + 6)
-$lay = Board "cat /Users/Shared/$Tag-layout.txt 2>/dev/null"
-$probeLine = (($lay -split "`n") | Where-Object { $_ -match 'BAND ' } | Select-Object -Last 1)
-$viewLine = (($lay -split "`n") | Where-Object { $_ -match 'fs: view backing' } | Select-Object -Last 1)
+# Poll for the two lines rather than sleeping a fixed amount: this userland spends the first quarter-minute of a GUI process
+# inside AppKit waiting for the session (measured on ul240 at 05:17, first beat at 16.9 s and an eval asked for at +2 s landing
+# at 17.1 s), so a wait short enough to be quick is also short enough to read a log that has not reached its eval yet.
+$layWait = (Get-Date)
+$layDeadline = $layWait.AddSeconds($EvalDelayS + 55)
+$probeLine = $null; $viewLine = $null
+while ((Get-Date) -lt $layDeadline) {
+  Start-Sleep -Seconds 4
+  $lay = Board "cat /Users/Shared/$Tag-layout.txt 2>/dev/null"
+  $probeLine = (($lay -split "`n") | Where-Object { $_ -match 'BAND ' } | Select-Object -Last 1)
+  $viewLine = (($lay -split "`n") | Where-Object { $_ -match 'fs: view backing' } | Select-Object -Last 1)
+  if ($probeLine -and $viewLine) { break }
+}
+L ('layout poll: ' + [int]((Get-Date) - $layWait).TotalSeconds + ' s of the ' + ($EvalDelayS + 55) + ' s allowed')
 L ('layout: ' + ($probeLine -replace '\s+', ' '))
 L ('view:   ' + ($viewLine -replace '\s+', ' '))
 if (-not $probeLine -or -not $viewLine) { L 'verdict: FAIL - the layout pass came back without the page controls or without the view line, so nothing can be graded'; Board 'pkill -f ''[p]iano-fs-loop'' 2>/dev/null; echo stopped' | Out-Null; exit 1 }
@@ -144,7 +154,7 @@ $shots = [int]([Math]::Ceiling(($Cycles * $period / 1000.0) / $gap)) + 4
 $attemptsFile = $dir + '/attempts-' + $Tag + '.txt'
 $burstOut = Board ('rm -f ' + $dir + '/' + $Tag + '-*.png ' + $attemptsFile + ' ' + $dir + '/attempts.txt; echo cleared-round')
 $motionFlag = if ($Motion) { '--motion ' } else { '' }
-$remoteBurst = '(caffeinate -u -t ' + [int]($shots * ($gap + 2) + 20) + ' >/dev/null 2>&1 &); for k in $(seq 1 ' + $shots + '); do t=1; while [ $t -le 25 ]; do /usr/local/bin/gop-shot ' + $motionFlag + $dir + '/' + $Tag + '-$k.png >/dev/null 2>&1 && break; t=$(($t+1)); sleep 0.1; done; echo shot-$k-' + '$(date +%s) >> ' + $attemptsFile + '; sleep ' + $gap + '; done; cat ' + $attemptsFile + ' '
+$remoteBurst = '(caffeinate -u -t ' + [int]($shots * ($gap + 2) + 20) + ' >/dev/null 2>&1 &); for k in $(seq 1 ' + $shots + '); do t=1; while [ $t -le 25 ]; do gs=$(/usr/local/bin/gop-shot ' + $motionFlag + $dir + '/' + $Tag + '-$k.png 2>&1); { [ $? -eq 0 ] && [ "${gs#*allzero=1}" = "$gs" ]; } && break; t=$(($t+1)); sleep 0.1; done; echo shot-$k-' + '$(date +%s) >> ' + $attemptsFile + '; sleep ' + $gap + '; done; cat ' + $attemptsFile + ' '
 # The job is a separate process and starts in the user profile, so the relative key path the rest of this script uses has no meaning there`n# (ul149-ctlw at 09:09: "Identity file retained\backups\usb-dev-key\dev2 not accessible", then Permission denied).
 $keyAbs = [IO.Path]::GetFullPath((Join-Path (Get-Location) $KEY))
 $burstJob = Start-Job -ArgumentList @($Board, $keyAbs, $UKH, $SshPort, $remoteBurst) -ScriptBlock { param($b, $k, $ukh, $port, $cmd) ((& ssh -n -p $port -i $k -o StrictHostKeyChecking=no -o UserKnownHostsFile=$ukh -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=15 -o ServerAliveInterval=5 -o ServerAliveCountMax=6 "root@$b" $cmd 2>&1) -join [char]10) }
