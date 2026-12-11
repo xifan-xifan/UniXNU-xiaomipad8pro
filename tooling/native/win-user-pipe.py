@@ -13,25 +13,72 @@ import argparse, os, re, serial, sys, time
 MARK = re.compile(rb"__PIANOPIPE_(\d+)__(\d+)")
 
 
+def pause_path():
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    return os.path.join(root, 'logs', 'usb-console', '.busy')
+
+
+def process_alive(pid):
+    """Is that pid still a process? A marker naming a dead one is not a holder of the ports."""
+    if pid <= 0:
+        return False
+    if sys.platform == 'win32':
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)      # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        kernel32.CloseHandle(handle)
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
 def yield_marker():
-    """Ask a resident console capture to hand the ACM ports over, and return the marker path if we made it.
+    """Ask whoever holds the ACM ports to hand them over, and return the marker path if we made it.
 
     capture-com.ps1 -Resident holds COM5/COM6 for the whole unattended round and stands down only while
     logs/usb-console/.busy exists - the handshake piano-console.ps1, piano-shell.ps1 and board-address.ps1 already make.
-    find-tablet.py calls this helper for its USB fallback and had no handshake at all, so a cold round started while the
-    resident capture was alive read "nothing answered the root pipe or the subnet" on a board that was answering that very
-    pipe (2026-12-12 06:36, ul242-cold1). Whoever created the marker removes it, so a caller that made one first keeps it.
+    find-tablet.py reached this pipe with no handshake at all, so a cold round started while the resident capture was alive
+    read "nothing answered the root pipe or the subnet" on a board answering that very pipe (2026-12-12 06:36,
+    ul242-cold1). Its successor then hit the other half: the marker left by the previous round's capture (Stop-Process gives
+    a PowerShell capture no chance to take it down) names a dead pid, the resident capture keeps the ports by its own
+    staleness rule, and ul242-cold2 stopped 2 minutes in on the same message (06:46:49). So a marker that names a dead pid
+    is cleared here, and a live one is waited out instead of being raced.
     """
-    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    path = os.path.join(root, 'logs', 'usb-console', '.busy')
+    path = pause_path()
     if os.path.exists(path):
+        try:
+            first = open(path, encoding='utf-8', errors='replace').readline()
+        except OSError:
+            first = ''
+        m = re.match(r'\s*(\d+)\b', first)
+        if m and not process_alive(int(m.group(1))):
+            try:
+                os.remove(path)
+                print('marker: cleared %s left by the dead pid %s' % (path, m.group(1)), file=sys.stderr)
+            except OSError:
+                pass
+            time.sleep(1.5)
+            return None
+        for _ in range(8):          # a live holder: give it the beat its own docs promise
+            if not os.path.exists(path):
+                break
+            time.sleep(1.0)
         return None
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         open(path, 'w').close()
     except OSError:
         return None
-    time.sleep(1.5)          # the capture polls the marker and hands the ports back within a second
+    time.sleep(1.5)                 # the capture polls the marker and hands the ports back within a second
     return path
 
 
