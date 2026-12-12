@@ -71,3 +71,16 @@ same direction as the clean pair, and both of those sets carried a present rate 
 Nothing here was measured with a fullscreen transition or a Bilibili clip on either side, and no leg graded sound. The panel-latch
 collapse under the callback is measured, not explained. The 45% of drawables that do get a time are not known to be the same 45% in
 every window, and `piano-frametime` still counts a presented time of 0 as absent whether or not the frame reached the panel.
+
+
+## 6 After the board went back to the control, the range is wider than the first set looked
+
+`ul245-control.img` went back on at 12:24 (`-Tag ul248-control-daily`, first boot `1797049510` 12:25:10, `live args: MATCH`,
+`ioreg -rc NativeGopDisplay` answers 0). Two runs with the desktop idle gave unreal 100.0% both, submitted 1945 and 2000,
+client link 32.43 and 33.33 Hz, panel latches 21.63 and 23.81 Hz.
+
+So across five idle runs of the control the latch count ranges 21.6 to 37.2 Hz, wider than the three-run set in section 2
+suggested, and the seven treatment runs range 5.9 to 13.2 Hz. The two ranges do not overlap and every treatment run sits below
+every control run, so the direction is firm; the size should be read as a range, roughly a halving to a third, not as 35.9 to 11.7.
+The submission and link columns carry the same direction with tighter spread (control 32.4 to 38.7 Hz, treatment 21.0 to 26.1 Hz),
+and the `unreal` column does not move at all: 100.0% on eight control runs, 50 to 72% on seven treatment runs.
