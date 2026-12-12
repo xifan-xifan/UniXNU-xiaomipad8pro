@@ -669,10 +669,10 @@ private:
     goplateboost::State fLateBoost;
     uint64_t fLateBoostSent = 0, fLateBoostRefused = 0, fLateBoostFailed = 0, fLateBoostLogged = 0;
     void lateBoost(IOService *gpu, uint64_t waitedNs, bool retired);
-    // native-gop-display-frame-info=1|2 (default 0: off; GopFrameInfo.h): the frame-info schema and, per new-surface flip, the
-    // time of its latch as the display worker saw it (1: continuous clock, 2: absolute clock), moved by
+    // native-gop-display-frame-info=1|2 (default 1: continuous, set at start_hardware; GopFrameInfo.h): the frame-info schema and, per
+    // new-surface flip, the time of its latch as the display worker saw it (2: absolute clock), moved by
     // machdep.native_gop_frame_info_phase_us, so that WindowServer's heartbeat timers lock to the panel instead of free-running.
-    uint32_t fFrameInfoMode = gopframeinfo::kOff;   // fixed before the service registers
+    uint32_t fFrameInfoMode = gopframeinfo::kOff;   // the decided mode, set in start_hardware before the service registers
     int32_t fFrameInfoPhaseUs = gopframeinfo::kPhaseDefaultUs;   // atomic
     // machdep.native_gop_frame_info_send (0|1, atomic; boot arg native-gop-display-frame-info-send, default 1): 0 sends no time, the
     // heartbeat free-runs as without the arg (the same boot's off-control); GopFrameInfo.h validSend.
