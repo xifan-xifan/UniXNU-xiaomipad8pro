@@ -239,6 +239,18 @@ void refresh()
       out.line("cursor route:  got %08x %08x %08x %08x %08x %08x %08x %08x (sctlr ttbr0lo ttbr0hi tcr tcr2 mair0 s2cr smr)",
                pr.got[0], pr.got[1], pr.got[2], pr.got[3], pr.got[4], pr.got[5], pr.got[6], pr.got[7]);
     }
+    if (cursor.havePipeRegs) {
+      static const char *const kReg[] = {"src-size", "src-xy", "out-size", "out-xy", "src0", "ystride",
+                                         "format", "unpack", "opmode", "ubwc", "fetch", "qos"};
+      for (unsigned p = 0; p < 2; ++p) {
+        out.line("pipe %u %s: %s %08x %s %08x %s %08x %s %08x", cursor.pipeIds[p], p ? "(the frame)" : "(the cursor)", kReg[0],
+                 cursor.pipeReg[p][0], kReg[1], cursor.pipeReg[p][1], kReg[2], cursor.pipeReg[p][2], kReg[3], cursor.pipeReg[p][3]);
+        out.line("pipe %u: %s %08x %s %08x %s %08x %s %08x", cursor.pipeIds[p], kReg[4], cursor.pipeReg[p][4], kReg[5],
+                 cursor.pipeReg[p][5], kReg[6], cursor.pipeReg[p][6], kReg[7], cursor.pipeReg[p][7]);
+        out.line("pipe %u: %s %08x %s %08x %s %08x %s %08x", cursor.pipeIds[p], kReg[8], cursor.pipeReg[p][8], kReg[9],
+                 cursor.pipeReg[p][9], kReg[10], cursor.pipeReg[p][10], kReg[11], cursor.pipeReg[p][11]);
+      }
+    }
     if (cursor.haveMixers) {
       out.line("cursor CTL0: pipe-active %08x fetch-active %08x", cursor.pipeActive, cursor.fetchActive);
       for (unsigned side = 0; side < 2; ++side) {

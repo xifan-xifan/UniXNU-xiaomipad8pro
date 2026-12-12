@@ -65,7 +65,7 @@ constexpr uintptr_t kPianoDpuFlipDirect = 2;
 // composed RGB pixels at the start of the inherited splash region.
 constexpr uintptr_t kPianoDpuScalePrepare = 3, kPianoDpuScalePresent = 4;
 constexpr uintptr_t kPianoDpuFlipCursor = 5;
-constexpr uint32_t kPianoDpuCursorVersion = 1;
+constexpr uint32_t kPianoDpuCursorVersion = 2;
 constexpr char kPianoDpuCursorSwitch[] = "native-gop-display-cursor-plane";
 constexpr uint32_t kPianoDpuScaleVersion = 3;
 constexpr bool pianoDpuScalerEnabled(uint32_t arg) { return arg == 1; }
@@ -256,6 +256,24 @@ struct PianoDpuCursorRequest {
   bool usingBoot = false; // the base has returned to the splash, including after a watchdog revert
   bool newSurface = false, newSeed = false;
   uint32_t cacheMode = 0; // IOSurface's reported mode, 0 when unavailable
+  // Version 2 (2026-12-12). The DMA4 cursor pipe is cold at boot - no boot stage ever programs it, unlike the pipe that shows the
+  // frame - and the pointer comes off the glass sheared inside the plane's own read of the glyph (the composition of the same surface
+  // is one clean arrow). probe says which of the pipe's words to program differently, so the candidates are switched one at a time from
+  // the host instead of one image per guess; the two words after it say whether this job's glyph reached a D-cache clean, because the
+  // flip path's clean counters only ever added up the frame's own cleans and said nothing about the cursor's.
+  uint32_t probe = 0;     // in: kPianoDpuCursorProbe bits, 0 = the shipped programming
+  uint32_t cleanUs = 0;   // out: microseconds the glyph's clean took, 0 when it did not run
+  bool cleaned = false;   // out: the clean ran and reported success
+};
+
+// machdep.native_gop_cursor_probe's bits, handed unchanged in every cursor job. 0 is what every boot before this has run.
+enum PianoDpuCursorProbe : uint32_t {
+  kPianoDpuCursorProbeFormat = 1u << 0,       // SRC_FORMAT with SRCC3_EN cleared, the frame pipe's value
+  kPianoDpuCursorProbeStrideWidth = 1u << 1,  // YSTRIDE0 from the glyph's own width instead of the surface's row pitch
+  kPianoDpuCursorProbeStrideTwice = 1u << 2,  // YSTRIDE0 doubled
+  kPianoDpuCursorProbeNoExt = 1u << 3,        // leave the three 0x100/0x120 words alone
+  kPianoDpuCursorProbePipeRegs = 1u << 4,     // copy UBWC_STATIC, FETCH_CONFIG and QOS_CTRL from the pipe showing the frame
+  kPianoDpuCursorProbeCleanTwice = 1u << 5    // clean the glyph a second time with a barrier between
 };
 
 inline const char *pianoDpuFlipResultName(uint32_t r)

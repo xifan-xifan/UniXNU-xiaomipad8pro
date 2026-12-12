@@ -274,6 +274,7 @@ struct Stats {
   uint64_t windowStartUs = 0, windowFlips = 0, windowRefused = 0;
   uint64_t cleanSkips = 0, cleanInits = 0, cleanVerified = 0, cleanFailures = 0, aliasFailures = 0, cleanCheckUs = 0;
   uint64_t cleanFull = 0, cleanPolicyWrites = 0, cleanUnderruns = 0;
+  uint64_t cursorCleanCalls = 0, cursorCleanFails = 0, cursorCleanUs = 0, cursorCleanBytes = 0;
   uint64_t cleanReasons[unsigned(CleanReason::count)] = {};
 
   void recordCleanShown(CleanEpoch::Action action)
@@ -299,6 +300,10 @@ struct Stats {
     line("clean: map-us pte %llu walk %llu tlbi %llu; direct-us wire %llu check %llu attr %llu clean %llu fence %llu",
          n(mapPteUs), n(mapWalkUs), n(mapTlbiUs), n(directWireUs), n(directCheckUs), n(directAttrUs), n(directCleanUs),
          n(directFenceUs));
+    // The frame path's direct-us counters are taken as deltas around its own calls (see the flip path), so a cursor job's clean never
+    // reached them: 12-12 read "attr 143351 clean 129" across a boot of 1258 cursor jobs and concluded nothing about the cursor.
+    line("clean: cursor glyph calls %llu failed %llu us %llu bytes %llu", n(cursorCleanCalls), n(cursorCleanFails),
+         n(cursorCleanUs), n(cursorCleanBytes));
   }
 };
 
@@ -320,6 +325,9 @@ struct SmmuProof {
 
 struct CursorSnapshot {
   bool haveBank = false, haveMixers = false;
+  bool havePipeRegs = false;         // the cursor pipe and the pipe showing the frame, word for word
+  unsigned pipeIds[2] = {};          // 0: the cursor's, 1: the frame's
+  uint32_t pipeReg[2][12] = {};      // src-size, src-xy, out-size, out-xy, src0, ystride, format, unpack, opmode, ubwc, fetch, qos
   unsigned bank = 0;
   uint32_t sctlr = 0, ttbrLo = 0, ttbrHi = 0, fsr = 0;
   uint32_t pipeActive = 0, fetchActive = 0;
@@ -1366,7 +1374,28 @@ class Flipper {
     // redraws a cursor surface in place (12-12 18:00 boot: 198 pointer jobs, 5 new surfaces, 0 seed changes), the plane reads DRAM,
     // and a row still sitting in a dirty cache line is a row the panel repeats: the pointer came out as parallel diagonal fragments
     // of the arrow. 64 KiB of clean per job, and only while the pipe is being programmed.
-    if (!hw.surfaceDirectClean(tables.windowL3(s), w.pages, bytes, g.offset)) return CursorResult::clean;
+    // What the probe asks of this job, resolved here so the plane's programming is one decision in one place.
+    const uint32_t probe = r.probe;
+    next.probe = probe;
+    if (probe & kPianoDpuCursorProbeFormat) next.format = overlay::kCursorFormat & ~kFormatAlphaEnable;
+    if (probe & kPianoDpuCursorProbeNoExt) next.extRegs = false;
+    if (probe & kPianoDpuCursorProbeStrideWidth) next.stride = uint32_t(g.width) * 4u;
+    else if (probe & kPianoDpuCursorProbeStrideTwice) next.stride = uint32_t(g.rowBytes) * 2u;
+    if (probe & kPianoDpuCursorProbePipeRegs && path.ok && path.count) next.copyFrom = path.pipe[0].pipe;
+    const uint64_t cleanFrom = hw.nowUs();
+    if (!hw.surfaceDirectClean(tables.windowL3(s), w.pages, bytes, g.offset)) {
+      ++st.cursorCleanFails;
+      return CursorResult::clean;
+    }
+    if ((probe & kPianoDpuCursorProbeCleanTwice) && !hw.surfaceDirectClean(tables.windowL3(s), w.pages, bytes, g.offset)) {
+      ++st.cursorCleanFails;
+      return CursorResult::clean;
+    }
+    r.cleanUs = uint32_t(hw.nowUs() - cleanFrom);
+    r.cleaned = true;
+    ++st.cursorCleanCalls;
+    st.cursorCleanUs += r.cleanUs;
+    st.cursorCleanBytes += bytes;
     if (!hw.surfaceDirectCurrent(g, r.glyphSeed)) return CursorResult::mapping;
     const bool sameSurface = cursorShown.visible() && window(unsigned(cursorShown.slot)).key == g.surface;
     r.newSurface = !sameSurface;

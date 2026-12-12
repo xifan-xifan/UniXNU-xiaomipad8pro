@@ -446,6 +446,7 @@ private:
         bool cached;
     };
     bool openSource(IOSurface *, gopcompose::RowSource *, Mapped *, bool base);
+    bool opaqueGlyphBounds(IOSurface *, uint32_t *, uint32_t *lit = nullptr);
     bool ensureBuffers();
     struct ScaledCopy {
         pianodpu::overlay::BaseSize size;
@@ -650,6 +651,9 @@ private:
     uint32_t fGlyphPitch;
     uint32_t fGlyphWords[6];      // copy thread: the last origin-and-extents words, which is what says why they were refused
     uint32_t fGlyphFalls[unsigned(gopcompose::GlyphFall::count)];
+    uint32_t fGlyphBbox[4] = {};      // copy thread: the glyph's own opaque bounds (x, y, right, bottom) when the probe measured them
+    uint64_t fCursorCleanJobs = 0;    // copy thread: cursor jobs whose glyph reached a D-cache clean
+    uint64_t fCursorCleanNone = 0;    // ... and the jobs the plane showed without one
     // The GPU's fence rule (PianoA830, docs/drivers/gpu.md): WindowServer swaps a frame when its command buffer is scheduled, not when
     // the GPU finished it, and the family's IOSurface fences do not see the A830's work. So a swap records the newest fence the GPU
     // had handed out when it was programmed, and its worker first waits until the GPU retired that fence.
@@ -1017,6 +1021,26 @@ int cursorPlaneSysctl(struct sysctl_oid *oid, void *, int, struct sysctl_req *re
     return 0;
 }
 
+// machdep.native_gop_cursor_probe: the cursor plane's experiment mask, held here and handed to every cursor job. DMA4 is the one pipe
+// no boot stage ever programmed, and the pointer's fragments belong to the plane's own read of the glyph rather than to our composition,
+// so the words that could explain it are switched one at a time from the host instead of one image per guess. 0 (the default) is the
+// programming every boot before this has run; the bits are kPianoDpuCursorProbe bits, plus the one below measured here.
+uint32_t gCursorProbe;
+constexpr uint32_t kCursorProbeBbox = 1u << 6;   // draw the glyph's opaque bounds instead of the whole surface
+struct sysctl_oid gCursorProbeOid;
+
+int cursorProbeSysctl(struct sysctl_oid *oid, void *, int, struct sysctl_req *req)
+{
+    if (req->newptr && !kauth_cred_issuser(kauth_cred_get())) return EPERM;
+    int value = int(__atomic_load_n(&gCursorProbe, __ATOMIC_ACQUIRE));
+    const int err = sysctl_handle_int(oid, &value, 0, req);
+    if (err || !req->newptr) return err;
+    if (value < 0 || (unsigned(value) & ~0x7fu) != 0) return EINVAL;
+    __atomic_store_n(&gCursorProbe, uint32_t(value), __ATOMIC_RELEASE);
+    IOLog("NativeGopDisplay: cursor plane probe %#x (0 is the shipped programming)\n", unsigned(value));
+    return 0;
+}
+
 void registerCursorPlaneSysctl()
 {
     if (gCursorPlaneLock) return;
@@ -1035,6 +1059,16 @@ void registerCursorPlaneSysctl()
     o.oid_descr = "NativeGopDisplay DMA4 cursor (1) or software composition (0)";
     o.oid_version = SYSCTL_OID_VERSION;
     sysctl_register_oid(&o);
+    auto &q = gCursorProbeOid;
+    q.oid_parent = &sysctl__machdep_children;
+    q.oid_number = OID_AUTO;
+    q.oid_kind = int(CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_OID2);
+    q.oid_name = "native_gop_cursor_probe";
+    q.oid_handler = cursorProbeSysctl;
+    q.oid_fmt = "I";
+    q.oid_descr = "NativeGopDisplay: DMA4 cursor pipe experiment mask (0 = shipped programming); see machdep.native_gop_cursor";
+    q.oid_version = SYSCTL_OID_VERSION;
+    sysctl_register_oid(&q);
 }
 } // namespace
 
@@ -1444,7 +1478,7 @@ int NativeGopDisplay::readCursorStats(struct sysctl_req *req)
     const size_t n = size_t(snprintf(text, kCap,
                                      "plane=%s shown=%u glyph=%d,%d %dx%d pitch=%u at %d,%d falls=%u,%u,%u,%u words=%u,%u,%u,%u,%u,%u "
                                      "swaps=%llu moves=%llu surface_changes=%llu seed_changes=%llu cache_mode=%#x "
-                                     "refused=%llu %s%s flips=%llu lossless=%llu copies=%llu cursor_forced=%llu",
+                                     "refused=%llu %s%s flips=%llu lossless=%llu copies=%llu cursor_forced=%llu probe=%#x clean=%llu/%llu bbox=%u,%u %ux%u",
                                      cursorPlaneEnabled() ? "on" : "off", unsigned(fCursorPlaneShown ? 1u : 0u),
                                      fGlyphRect.x, fGlyphRect.y, fGlyphRect.w, fGlyphRect.h, fGlyphPitch, fGlyphOriginX, fGlyphOriginY,
                                      __atomic_load_n(&fGlyphFalls[0], __ATOMIC_RELAXED),
@@ -1458,7 +1492,11 @@ int NativeGopDisplay::readCursorStats(struct sysctl_req *req)
                                      static_cast<unsigned long long>(__atomic_load_n(&fPlaneSeedChanges, __ATOMIC_RELAXED)),
                                      __atomic_load_n(&fPlaneCacheMode, __ATOMIC_RELAXED), static_cast<unsigned long long>(total),
                                      names[0] ? names : "none", omitted ? "(names truncated)" : "",
-                                     fFlips, fLosslessFlips, fFlipCopies, fCursorForced));
+                                     fFlips, fLosslessFlips, fFlipCopies, fCursorForced,
+                                     __atomic_load_n(&gCursorProbe, __ATOMIC_RELAXED),
+                                     static_cast<unsigned long long>(__atomic_load_n(&fCursorCleanJobs, __ATOMIC_RELAXED)),
+                                     static_cast<unsigned long long>(__atomic_load_n(&fCursorCleanNone, __ATOMIC_RELAXED)),
+                                     fGlyphBbox[0], fGlyphBbox[1], fGlyphBbox[2] - fGlyphBbox[0], fGlyphBbox[3] - fGlyphBbox[1]));
     const int err = SYSCTL_OUT(req, text, n + 1);
     IOFreeData(names, kNames);
     IOFreeData(text, kCap);
@@ -4396,6 +4434,45 @@ void NativeGopDisplay::noteLayers(const gopcompose::SwapLayers &swap, uint32_t s
     }
 }
 
+// The glyph's own opaque box, from the pixels the composition would blend: macOS 27 answers getImageOriginAndExtents with six zero
+// words, so every job is handed the whole 128x128 surface and the plane is drawn from pixels that are nothing but the pointer's padding.
+// One pixel of slack on every side keeps an antialiased edge whole; the box starts on an even column. False: unreadable, or nothing
+// opaque in it. The surface is read through the same map the copy thread composes from, so this is what the arrow looks like to us.
+bool NativeGopDisplay::opaqueGlyphBounds(IOSurface *surface, uint32_t *box, uint32_t *lit)
+{
+    const uint64_t width = ioSurfaceWidth(surface), height = ioSurfaceHeight(surface), row = ioSurfaceBytesPerRow(surface);
+    const uint64_t offset = ioSurfaceBaseOffset(surface);
+    bool cached = false;
+    const uint8_t *bytes = surfaceBytes(surface, ioSurfaceMemory(surface), &cached);
+    if (!bytes || !width || !height)
+        return false;
+    uint64_t x0 = width, y0 = height, x1 = 0, y1 = 0, opaque = 0;
+    for (uint64_t y = 0; y < height; y++) {
+        const uint8_t *line = bytes + offset + y * row;
+        for (uint64_t x = 0; x < width; x++) {
+            uint32_t pixel;
+            memcpy(&pixel, line + x * 4, sizeof pixel);
+            if (!(pixel >> 24))
+                continue;   // BGRA's alpha, the same byte the blend reads (GopCompose.h)
+            opaque++;
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+        }
+    }
+    if (!opaque || x1 < x0 || y1 < y0)
+        return false;
+    const uint64_t left = (x0 > 0 ? x0 - 1 : 0) & ~1ull, top = y0 > 0 ? y0 - 1 : 0;
+    const uint64_t right = x1 + 2 < width ? x1 + 2 : width, bottom = y1 + 2 < height ? y1 + 2 : height;
+    box[0] = uint32_t(left);
+    box[1] = uint32_t(top);
+    box[2] = uint32_t(right);
+    box[3] = uint32_t(bottom);
+    if (lit) *lit = uint32_t(opaque);
+    return true;
+}
+
 // Layer 1's geometry for a job (the copy thread): its glyph rectangle (IOSurface's origin and extents; the whole surface with
 // native-gop-display-cursor=2 or when the words are not consistent) with the surface's pixel (0, 0) at the layer's origin. False: not
 // drawn (none, the cursor off, not 'BGRA').
@@ -4416,6 +4493,15 @@ bool NativeGopDisplay::overlayOf(IOSurface *surface, int32_t x, int32_t y, gopco
     gopcompose::GlyphFall fall = gopcompose::GlyphFall::none;
     o->glyph = gopcompose::glyphRect(uint32_t(width), uint32_t(height), fCursorMode == 1 ? extents.words : nullptr, &fall);
     if (fCursorMode == 1) __atomic_add_fetch(&fGlyphFalls[unsigned(fall)], 1u, __ATOMIC_RELAXED);
+    uint32_t bbox[4];
+    if (fall == gopcompose::GlyphFall::absent && !extents.words[0] && !extents.words[1] &&
+        (__atomic_load_n(&gCursorProbe, __ATOMIC_ACQUIRE) & kCursorProbeBbox) && opaqueGlyphBounds(surface, bbox)) {
+        fGlyphBbox[0] = bbox[0];
+        fGlyphBbox[1] = bbox[1];
+        fGlyphBbox[2] = bbox[2];
+        fGlyphBbox[3] = bbox[3];
+        o->glyph = gopcompose::makeRect(int64_t(bbox[0]), int64_t(bbox[1]), int64_t(bbox[2]), int64_t(bbox[3]));
+    }
     fGlyphRect = o->glyph;
     fGlyphOriginX = x;
     fGlyphOriginY = y;
@@ -4510,6 +4596,7 @@ bool NativeGopDisplay::runCursorJob(const Job &job, IOSurface *base, IOSurface *
         cursor.x = o.x;
         cursor.y = o.y;
         cursor.glyphSeed = ioSurfaceUnlockSeed(glyph);
+        cursor.probe = __atomic_load_n(&gCursorProbe, __ATOMIC_ACQUIRE);
     }
     bool normalized = false;
     auto *frameMemory = cursor.flipFrame ? fillFlip(base, cursor.frame, normalized) : nullptr;
@@ -4519,6 +4606,8 @@ bool NativeGopDisplay::runCursorJob(const Job &job, IOSurface *base, IOSurface *
     IOLockUnlock(gCursorPlaneLock);
     OSSafeReleaseNULL(frameMemory);
     OSSafeReleaseNULL(glyphMemory);
+    if (shown && glyph)
+        __atomic_add_fetch(cursor.cleaned ? &fCursorCleanJobs : &fCursorCleanNone, 1ull, __ATOMIC_RELAXED);
     if (!shown) {
         if (enabled) cursorRefusal(cursor.result);
         if (cursor.usingBoot && fPanel.flipped)

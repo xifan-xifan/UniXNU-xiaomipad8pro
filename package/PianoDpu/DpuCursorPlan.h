@@ -13,6 +13,13 @@ struct CursorTarget {
   uint32_t addr = 0, stride = 0, seed = 0;
   int slot = -1;
   bool pixelsChanged = false;
+  // What the pipe's own words are programmed from, as the host's probe asked (PianoDpuFlipClient.h). set() checks its register
+  // whatever it writes, so a probe flipped while the plane is shown has to reprogram those words or every later job would be refused
+  // by a readback that no longer matches.
+  uint32_t probe = 0;
+  uint32_t format = kCursorFormat;
+  bool extRegs = true;   // the three words at 0x100, 0x110 and 0x120
+  unsigned copyFrom = kPipeCount;   // another pipe's UBWC_STATIC, FETCH_CONFIG and QOS_CTRL, or none
   bool visible() const { return rect.used(); }
 };
 
@@ -21,6 +28,7 @@ inline uint32_t cursorFlush(const CursorTarget &shown, const CursorTarget &next)
   if (shown.visible() != next.visible()) return kCursorStageFlush;
   if (!next.visible()) return 0;
   return shown.addr != next.addr || shown.stride != next.stride || shown.seed != next.seed || next.pixelsChanged ||
+         shown.probe != next.probe || shown.format != next.format || shown.extRegs != next.extRegs ||
          shown.rect.src != next.rect.src || shown.rect.dst != next.rect.dst ? kCursorFlush : 0;
 }
 
@@ -33,6 +41,7 @@ bool cursorPipe(Io &io, const CursorTarget &shown, const CursorTarget &next)
     return io.rd(pipe + reg) == value;
   };
   const bool start = !shown.visible();
+  const bool again = start || shown.probe != next.probe;   // the probed words, written again when the mask changed
   bool ok = set(kSrc0Addr, next.addr, start || shown.addr != next.addr);
   ok &= set(kSrc1Addr, 0, start);
   ok &= set(kSrc2Addr, 0, start);
@@ -43,15 +52,22 @@ bool cursorPipe(Io &io, const CursorTarget &shown, const CursorTarget &next)
   ok &= set(kSrcXy, next.rect.srcXY(), start || shown.rect.srcXY() != next.rect.srcXY());
   ok &= set(kOutSize, next.rect.outSize(), start || shown.rect.outSize() != next.rect.outSize());
   ok &= set(kOutXy, next.rect.outXY(), start || shown.rect.outXY() != next.rect.outXY());
-  for (uint32_t ext : kCursorPixelExt) {
-    ok &= set(ext, 0, start);
-    ok &= set(ext + 4, 0, start);
-    ok &= set(ext + 8, next.rect.srcSize(), start || shown.rect.srcSize() != next.rect.srcSize());
+  if (next.extRegs)
+    for (uint32_t ext : kCursorPixelExt) {
+      ok &= set(ext, 0, start);
+      ok &= set(ext + 4, 0, start);
+      ok &= set(ext + 8, next.rect.srcSize(), start || shown.rect.srcSize() != next.rect.srcSize());
+    }
+  if (next.copyFrom < kPipeCount) {   // the pipe that shows the frame was left sane by the boot stages; DMA4 never was
+    const uint64_t src = kMdp + kPipes[next.copyFrom].base;
+    ok &= set(kUbwcStatic, io.rd(src + kUbwcStatic), again);
+    ok &= set(kFetchConfig, io.rd(src + kFetchConfig), again);
+    ok &= set(kQosCtrl, io.rd(src + kQosCtrl), again);
   }
   ok &= set(kMultirect, 0, start);
-  ok &= set(kSrcFormat, kCursorFormat, start);
-  ok &= set(kUnpack, kCursorUnpack, start);
-  ok &= set(kOpMode, kCursorOpMode, start);
+  ok &= set(kSrcFormat, next.format, again);
+  ok &= set(kUnpack, kCursorUnpack, again);
+  ok &= set(kOpMode, kCursorOpMode, again);
   return ok;
 }
 

@@ -1325,6 +1325,19 @@ bool flipStatsSnapshot(flip::Stats &stats, flip::CleanQualification &clean, flip
         cursor->base[side] = stage(overlay::kCursorStage - 1);
         cursor->cursor[side] = stage(overlay::kCursorStage);
       }
+      // No boot stage ever programmed DMA4, and the pipe that shows the frame was left in a state that paints the panel correctly.
+      // Their words side by side is the shortlist the sheared pointer has to be explained by: the composition of the same surface is one
+      // clean arrow, so the fragments live in what the plane reads (2026-12-12), and a cold prefetch, a cold QoS or a leftover UBWC
+      // word is exactly the kind of difference that makes a pipe fetch a row in pieces.
+      static constexpr uint32_t kDump[] = {kSrcSize, kSrcXy, kOutSize, kOutXy, kSrc0Addr, kYStride0, kSrcFormat, kUnpack,
+                                           kOpMode, kUbwcStatic, kFetchConfig, kQosCtrl};
+      cursor->pipeIds[0] = overlay::kCursorPipe;
+      cursor->pipeIds[1] = gFlipper.path.pipe[0].pipe;
+      for (unsigned p = 0; p < 2; ++p) {
+        const uint64_t b = kMdp + kPipes[cursor->pipeIds[p]].base;
+        for (unsigned i = 0; i < sizeof kDump / sizeof kDump[0]; ++i) cursor->pipeReg[p][i] = gHw.rd(b + kDump[i]);
+      }
+      cursor->havePipeRegs = true;
     }
   }
   IOLockUnlock(lock);
