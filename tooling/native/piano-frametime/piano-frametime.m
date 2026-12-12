@@ -32,7 +32,7 @@ typedef struct {
 } Options;
 
 typedef struct {
-    double tick, linkTime, target, submit, gpuStart, gpuEnd, completed, presented;
+    double tick, linkTime, target, acquired, submit, gpuStart, gpuEnd, completed, presented;
     MTLCommandBufferStatus gpuStatus;
     bool presentCallback;
 } Frame;
@@ -450,6 +450,9 @@ static NSDictionary *ring_json(const FtRingLog *log, const FtRingReport *r, int 
         }
 
         id<CAMetalDrawable> drawable = [_layer nextDrawable];
+        // The park length: how long the app waited for a drawable it asked for at `tick`. With three backing surfaces this is the
+        // window between WindowServer taking a surface back and handing it out again, and it is what a client feels as jank.
+        _frames[index].acquired = CACurrentMediaTime();
         // Count the distinct IOSurface allocations behind the drawables. A swap chain that recycles its
         // buffers shows a handful for a whole run; one allocation per frame means nothing is being reused,
         // and then every WindowServer composite has to import a surface the GPU has never seen.
@@ -578,7 +581,7 @@ static NSDictionary *ring_json(const FtRingLog *log, const FtRingReport *r, int 
             zeroPresentedTime += f.presentCallback && !(f.presented > 0);
         }
         // Omit device identity and user/session data. Field names are recorded once below.
-        [frames addObject:@[number(f.tick), number(f.linkTime), number(f.target), number(f.submit),
+        [frames addObject:@[number(f.tick), number(f.linkTime), number(f.target), number(f.acquired), number(f.submit),
                             number(f.gpuStart), number(f.gpuEnd), number(f.completed), number(f.presented),
                             @(f.presentCallback), f.completed > 0 ? @(f.gpuStatus) : (id)NSNull.null]];
     }
@@ -602,7 +605,7 @@ static NSDictionary *ring_json(const FtRingLog *log, const FtRingReport *r, int 
     const bool panelValid = ft_ring_valid(&_ring, &panel) && _stopped >= _end && !_overflow && !_visibilityLost &&
         !_modeChanged && _modeBefore.count && !gpuErrors && submitted == completed;
     NSDictionary *report = @{
-        @"schema_version": @2, @"capture_valid": @(valid), @"panel_capture_valid": @(panelValid),
+        @"schema_version": @3, @"capture_valid": @(valid), @"panel_capture_valid": @(panelValid),
         @"panel": ring_json(&_ring, &panel, _ringError, _start, end),
         @"display": display_identity(_display),
         @"config": @{@"preferred_fps": @(_options.fps),
@@ -626,7 +629,8 @@ static NSDictionary *ring_json(const FtRingLog *log, const FtRingReport *r, int 
         @"display_link_target": stats_json(&target, _start, end),
         @"kernel": @{@"scanout": ft_scanout_report(_snapshotBefore, snapshotAfter),
                      @"native_gop_before": _gopBefore, @"native_gop_after": gopAfter},
-        @"frame_columns": @[@"display_link_callback_s", @"display_link_timestamp_s", @"target_timestamp_s", @"cpu_submit_s",
+        @"frame_columns": @[@"display_link_callback_s", @"display_link_timestamp_s", @"target_timestamp_s",
+                             @"drawable_acquired_s", @"cpu_submit_s",
                             @"gpu_start_s", @"gpu_end_s", @"gpu_completion_callback_s", @"presented_s",
                             @"present_callback_seen", @"gpu_command_status"],
         @"frames": frames

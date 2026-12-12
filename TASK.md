@@ -423,3 +423,18 @@ already show the wait as a 45 ms park inside the app between `addPresentedHandle
 2. The 11.2/s of `toBoot` requests (DpuFlip.h:1193) is still unread and is the only driver-side work known to happen while a client draws.
 3. `daily-checks.ps1` still has no band leg, and a cadence regression between two boots is currently invisible to it.
 4. Unchanged owner-present items: touch axis, glass content and transparent widgets, long-press hard reset, in-tablet boot menu.
+
+## 2026-12-12 (later) the park is measured, and the floor is the family's
+
+Item 1 of the list above is done and better than expected: `drawable_acquired_s` (schema 3) puts the median at 22.2 and 23.7 ms of
+park against 0.3 and 0.6 ms of encode, so the wait is entirely `nextDrawable` and the driver completes at the latch, which is the
+earliest safe point. Numbers, the vsync-quantised 58 ms ceiling of the `relbuf` sets, and what is left are in
+`docs/results-2026-12-12-the-app-waits-two-and-three-quarter-vsyncs-for-a-drawable-and-spends-half-a-millisecond-encoding.md`.
+
+1. Read the 11.2/s of `toBoot` requests (DpuFlip.h:1193) inside the same probe window; it is the only driver-side work known to happen
+   while a client draws, and after the park result it is the only driver-side candidate left.
+2. `daily-checks.ps1` still has no band leg. `presentation-band.py` now prints park p50/p95 and encode p50, so the leg can compare on
+   park as well as on link, and park is the less noisy of the two at equal conditions.
+3. Anything further on smoothness needs WindowServer-side evidence, not another knob: the driver path is at its floor, and the two
+   notification levers tried (`relbuf-direct`, `frame_info_send`) both made the cadence worse.
+4. Unchanged owner-present items: touch axis, glass content and transparent widgets, long-press hard reset, in-tablet boot menu.

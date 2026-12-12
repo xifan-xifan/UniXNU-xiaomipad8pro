@@ -1348,3 +1348,9 @@ all restored to 1), `gpu_presenter offered=0` turned out to be the correct state
 `native_gop_frame_info_send` was tested at 0 with no cadence change and is back at 1. Data in `.shots/ft/{noskip,nofenceirq,legacyfence,send0}-band`;
 the write-up is sections 5-7 of today's third-vsync result file. The next probe change is a `nextDrawable` return stamp so the app's
 45 ms park is measured rather than inferred, and the board is still on `ul245-control.img` with no flash needed for it.
+
+The park is measured now, and it is the whole story on the app side: median 22-24 ms for a drawable, 0.3-0.6 ms to encode
+(`.shots/ft/park-band`, schema-3 probe `ed4d55f4` now installed at `/Users/Shared/piano-frametime`, schema-2 kept as
+`piano-frametime-schema2`). The driver completes a flip at the latch, so the 2.4-2.9 vsync floor is WindowServer's, not ours; the two
+notification levers that touch it both cost cadence. Remaining in `TASK.md`: the 11.2/s `toBoot` leg, a band leg inside
+`daily-checks.ps1`, and the four items that need a person at the panel. No flash is needed for any of them.
