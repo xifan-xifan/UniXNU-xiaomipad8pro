@@ -307,3 +307,17 @@ at-the-glass counter called the same pipeline 70-80 Hz, so the two instruments d
 `docs/results-2026-12-12-the-flip-ring-says-fullscreen-presents-about-sixteen-a-second-and-the-transition-buckets-burst.md`.
 Tooling lessons in that file: submit jobs die with `EX_CONFIG` on a root-owned output dir, `submit` respawns the harness,
 and legs must write under `/Users/Shared` because `/private/tmp` does not survive the self-heal reboot.
+
+## 2026-12-12 09:20 the flip-rate question reversed: nothing is submitting, and the submit-load probe is itself broken
+
+The DPU cadence sampler (8.9-19.0/s) and the flip ring (8.96/s) agree over one 45 s leg, so the morning's 16/s is demand,
+not a ceiling; the 61.45 Hz of 2026-11-29 was measured with `piano-frametime` submitting. `piano-frametime` no longer runs:
+it blocks in `-[CAMetalLayer nextDrawable]` → `_dispatch_semaphore_wait_slow` (9/13 samples) with the GPU idle and no crash
+report, so every presentation-rate number of the last two weeks is unreproducible on ul241. The probable shared cause is
+`native-gop-display-frame-info`, default 0 at `NativeGopDisplay.cpp:2243` and absent from the installed ADT: the driver never
+tells CoreAnimation a frame landed (`presentedTime=0` per BACKLOG B1d), and a CAMetalLayer client never gets a drawable back.
+Next round is one argument: `native-gop-display-frame-info=1` through `tooling/adt/boot_args.py` → ESP write → read the
+`frame info:` line → does `nextDrawable` return. Write-up:
+`docs/results-2026-12-12-two-panel-counters-agree-the-low-flip-rate-is-demand-and-the-app-probe-never-gets-a-drawable.md`.
+Also: the session heal fired unasked for the second time (09:11:06, desktop back 09:12), and fullscreen legs are 3-for-3 on
+the WindowServer crash today.
