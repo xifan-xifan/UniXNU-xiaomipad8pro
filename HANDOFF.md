@@ -1360,3 +1360,16 @@ leg 12, `-NoBand` to skip), and it reads `band PASS: link 33.8, 27.5 Hz, park p5
 probe window is visible, so close any fullscreen app before trusting a run. The glass reports measured clean today: the calendar's
 numbers are on the panel and the fullscreen fixture's bars and glyphs pass; the live bilibili bar and the four owner-present items are
 what is left, plus the 11.2/s `toBoot` leg.
+
+## Since that hand-off (same day, later)
+
+The live capture works: `tooling/native/screen-live-shot.ps1` is committed and passed 6 of 6 frames, and the reason it had
+been silent is a `com.apple.quarantine` xattr on the plist `defaults` writes, which launchd refuses with
+"Bootstrap failed: 5: Input/output error". `screencapture` and `gop-shot` agree that the widgets and the dock are composited
+correctly, so the owner's "widgets show nothing" is now a glass-versus-scan-out question, not a rendering one. The pointer
+trail is not in the scanned surface either: a 300-move sweep left that surface byte-identical (`diff=0`) while
+`machdep.native_gop_cursor` counted every move, so the trail is made at the DPU's cursor stage. New tools:
+`tooling/native/cursor-ghost-probe.ps1`, and `piano-pointer hover` for a button-free pass over the dock. The eleven
+"App 后台活动" banners stacked on the right of the desktop are mine, from one agent label per frame; the capture now uses one
+label, but the posted alerts stayed posted and clearing them is open. See
+docs/results-2026-12-12-the-live-capture-works-again-and-the-pointer-trail-is-not-in-the-scan-out-surface.md.
