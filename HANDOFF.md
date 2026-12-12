@@ -1342,3 +1342,9 @@ The board is on `ul245-control.img`, boot `1797051529` 12:58:49, USB address in 
 `kern.piano_bootargs` carries no `native-gop-display-defer`, so the unit is back on the graded behaviour with today's diagnostics in
 the kexts. Still owed, in order, are in `TASK.md`: the `--size` leg that separates a per-byte cost from a fixed swap-to-report round
 trip, the 11.2/s of `toBoot` requests, a band leg inside `daily-checks.ps1`, and the four items that need a person at the panel.
+
+Since that hand-off: the three-knob sweep found nothing (`piano_dpu_clean_skip`, `native_gop_fence_deadline`, `native_gop_fence_watch`,
+all restored to 1), `gpu_presenter offered=0` turned out to be the correct state under flip mode rather than a failed handshake, and
+`native_gop_frame_info_send` was tested at 0 with no cadence change and is back at 1. Data in `.shots/ft/{noskip,nofenceirq,legacyfence,send0}-band`;
+the write-up is sections 5-7 of today's third-vsync result file. The next probe change is a `nextDrawable` return stamp so the app's
+45 ms park is measured rather than inferred, and the board is still on `ul245-control.img` with no flash needed for it.

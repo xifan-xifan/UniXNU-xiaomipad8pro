@@ -51,3 +51,13 @@ unstamped 55% may be faster, slower, or the same. The console evidence comes fro
 `native-gop-display-defer=0`, because that is the boot whose resident capture covers a probe window; the installed set's own capture
 has logged nothing since 13:00 while the desktop sat idle. And the claim that the three vsyncs are WindowServer's release path is an
 inference from the app's blocked `nextDrawable` and the kext's 50 us, not a direct trace of WindowServer.
+
+The knob exists and is free to test, so it was tested: `machdep.native_gop_frame_info_send=0` for two runs of the same daily probe in
+the same boot (`/Users/Shared/send0-band`, 1616 and 1803 submits at `voted 160 MHz`) gives link 26.9 and 30.0 Hz against control's
+32.4 and 33.3, and `zero_presented_time` stays 1616/1616 and 1803/1803 - the app's `presentedTime` was already zero with the sends on,
+so switching the sends off cannot make it worse and does not make the cadence better. Our timestamps are not what paces the app.
+
+That closes the two open questions of section 3 in the same direction: the kext is not waiting, and it is not misleading. What is left
+between the app and 120 Hz is the app's own park in `nextDrawable` - 45 ms, three vsyncs, with three backing surfaces available and
+the panel accepting new surfaces at 21.6 Hz - and the next number worth having is the length of that park measured directly, by
+stamping the moment `nextDrawable` returns separately from the moment the command buffer is committed.

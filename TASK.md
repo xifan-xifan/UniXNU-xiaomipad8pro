@@ -409,3 +409,17 @@ remaining steps are now:
    draws is either the cursor plane or a second client, and either can explain a present costing three vsyncs.
 3. Only then decide the fix, and keep the four owner-present items (touch axis, glass content, hard reset, in-tablet menu) in view;
    the harness change means `daily-checks.ps1` should grow a band leg so a cadence change cannot ship unnoticed.
+
+## 2026-12-12 (late) three of the open items closed, one replacement opened
+
+The no-flash sweep, the presenter question and the presentation-time question are answered in
+`docs/results-2026-12-12-the-display-link-lands-on-the-third-vsync-and-the-kext-is-not-what-waits.md` sections 5-7: no runtime knob
+moved the cadence, `offered=0` is the correct state while flip mode owns the frame, and the app receives no presentation time whether
+the driver sends one or not. Item 1 of the previous list (one swap timed end to end) is therefore superseded: the per-frame columns
+already show the wait as a 45 ms park inside the app between `addPresentedHandler` and the next `nextDrawable`.
+
+1. Replace the inferred park with a measured one: stamp `nextDrawable`'s return separately from the command-buffer commit in
+   `tooling/native/piano-frametime/piano-frametime.m`, keep the existing columns, and add the park length to the band output.
+2. The 11.2/s of `toBoot` requests (DpuFlip.h:1193) is still unread and is the only driver-side work known to happen while a client draws.
+3. `daily-checks.ps1` still has no band leg, and a cadence regression between two boots is currently invisible to it.
+4. Unchanged owner-present items: touch axis, glass content and transparent widgets, long-press hard reset, in-tablet boot menu.
