@@ -1422,3 +1422,13 @@ no Finder, `piano-session-heal` rebooted at `up=2458s` with nobody asked, and th
 now owed rather than assumed: `door-loop.ps1` has to be resident for the unattended claim to hold across a heal, and the WindowServer
 crash under real web content is the daily-use blocker, not the pacer. Write-up:
 `docs/results-2026-12-12-the-fullscreen-churn-holds-on-our-page-and-fails-on-bilibili-and-the-heal-reboots.md`.
+
+## 2026-12-12 17:05 the encode-thread crash has a concrete suspect inside our own tree
+
+Read all 25 WindowServer reports on the unit. Since 12-08 every one names `native-metal-encode`; four fault in freedreno's
+`tu_cs_alloc`, the newest with `tu_emit_input_attachments` as its caller, reached from a Metal `endEncoding` lowered into the next
+Vulkan `CmdBeginRenderPass`. The fault addresses come in two bands, and the seven unaligned ones sit at 0.50-0.56 TB - a base
+address used as a pointer, with the pool concurrently reporting `owned-unmapped=2215M` against `owned-mapped=12M`. The mapping state
+machine is ours (`NativeAdrenoMemory.cpp` 231, 239, 248-251, 1195-1198, 1309); `AdrenoMetal` is pinned. Write-up with the test that
+would confirm it:
+`docs/results-2026-12-12-the-windowserver-crashes-have-two-address-families-and-one-points-at-the-pools-unmapped-backing.md`.
