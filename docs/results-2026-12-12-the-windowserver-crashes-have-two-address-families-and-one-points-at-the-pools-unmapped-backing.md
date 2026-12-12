@@ -54,3 +54,36 @@ crash whose address provably lies inside a mapping that was live at fault time.
 
 Not claimed: that `tu_cs_alloc` is at fault in more than four reports - the other recent crashes name the encode thread without
 reaching that allocator, and those may be a second bug wearing the same clothes.
+
+## 4 Classified: 25 reports, three kinds, and only one of them is still alive
+
+Each report's faulting address, plus whether its crashing thread passes through `_platform_memmove` inside
+`metal2vulkan_runtime::copied::CopiedBuffer`:
+
+| kind | reports | address | frames | last seen |
+| --- | --- | --- | --- | --- |
+| copied-buffer overrun | 5 | page aligned, 4.4-4.9 GB | `_platform_memmove` from `CopiedBuffer` in `command_buffer` | 2026-12-08 20:43 |
+| encode thread, foreign pointer | 7 | unaligned, 0.50-0.56 TB | `tu_cs_alloc`, once from `tu_emit_input_attachments` | 2026-12-12 09:10 |
+| `EXC_CRASH` | 13 | - | an abort, no faulting address | 2026-12-06 06:49 |
+
+The `vmRegionInfo` of one report per kind says the two pointer kinds are not the same failure. The copied-buffer one:
+
+    0x126eae000 is not in any region.  Bytes after previous region: 1  Bytes before following region: 69632
+      Untagged   126ead000-126eae000   [4K] r--/rw- SM=PRV
+      GAP OF 0x11000 BYTES
+      CoreAnimation 126ebf000-126ed7000 [96K] rw-/rw- SM=PRV
+
+one byte past the end of a 4 KB read-only region, with a CoreAnimation buffer just past the gap - a length, not a lifetime. That kind
+stopped after 2026-12-08, so whatever changed that week closed it, and it is worth naming so it cannot come back unnoticed.
+
+The live kind says something else entirely:
+
+    0x81680f8df8 is not in any region.
+      UNUSED SPACE AT START
+      UNUSED SPACE AT END
+
+nothing on either side. That is not a mapping that lapsed in the middle of a populated range; the value never named a mapping this
+process owned. It is still where the pool's unmapped-backing hypothesis is aimed, and the accessor guard around
+`NativeAdrenoMemory.cpp:231` remains the way to settle it, but "stale mmap of a buffer we still hold" is now only one of two readings -
+the other is a GPU-side address reaching a user-space dylib as if it were a CPU pointer. The 13 `EXC_CRASH` reports are a third,
+separate story (twelve of them 30 s apart on 2026-12-02, which is a crash loop, not a fluke) and are not graded here.
