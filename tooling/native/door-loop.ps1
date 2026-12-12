@@ -10,7 +10,8 @@
 #   tooling/native/door-loop.ps1 -SelfTest            # grade the decisions with no wire, no board and no write
 param([int]$Minutes = 720, [string]$Pending = 'logs\door-pending.txt', [string]$Unit = '7ccdd855',
       [string]$Tag = 'doorloop', [int]$PollSeconds = 20, [int]$MinGapSeconds = 90,
-      [string]$Rollback = 'ul113-budget.img', [int]$ComebackMinutes = 12,
+      [string]$Rollback = '', [int]$ComebackMinutes = 12,
+      [string]$Ledger = 'out\persistent\installed.json',
       [string]$SerialDir = 'logs\usb-console\resident', [switch]$SelfTest, [switch]$NoChain)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
@@ -57,6 +58,51 @@ function Select-Comeback([long]$grew, [bool]$onWire, [double]$waitedMin, [int]$l
   return @{ state = 'wait'; why = 'still waiting for the first console output' }
 }
 
+# Which passes own the board while they run. A door that only knows one of them steals the arrival another pass is sitting in:
+# the round's own `reset fastboot` walks into the door as an unqueued arrival, and the door either reboots it out from under the
+# round or writes the queue over the ESP the round is writing. 2026-12-12: the list held only chain-after-write.ps1, so a round
+# started by hand was not visible to a resident door at all. Graded by -SelfTest, because this predicate is the difference between
+# a door that waits and a door that corrupts a round.
+function Get-DoorHolders {
+  return @('chain-after-write\.ps1', 'esp-write-round\.ps1', 'wait-abl-and-write\.ps1', 'flash-on-arrival\.ps1',
+           'burn-retries-to-abl\.ps1', 'slot-rearm\.ps1', 'lease-ab\.ps1', 'chain-damage-ab\.ps1', 'switch-round\.ps1',
+           'device-switch-round\.ps1', 'cold-boot-round\.ps1', 'hard-reset-round\.ps1', 'normal-restart-round\.ps1',
+           'restart-timeline-round\.ps1', 'acceptance-rounds\.ps1', 'daily-checks\.ps1', 'overnight-suite\.ps1')
+}
+
+# The runs are whatever Get-CimInstance said, as objects with ProcessId and CommandLine; self is this loop's own pid.
+function Select-DoorHold {
+  param([object[]]$runs, [int]$self)
+  foreach ($r in @($runs)) {
+    if (-not $r) { continue }
+    if ($r.ProcessId -eq $self) { continue }
+    $cmd = [string]$r.CommandLine
+    if (-not $cmd) { continue }
+    foreach ($h in Get-DoorHolders) {
+      if ($cmd -match $h) {
+        $name = ([regex]::Match($cmd, '([A-Za-z0-9_-]+\.ps1)')).Groups[1].Value
+        return @{ hold = $true; who = ('pid ' + $r.ProcessId + ' ' + $name) }
+      }
+    }
+  }
+  return @{ hold = $false; who = '' }
+}
+
+# What to write back when a written set does not boot. The installed system is the only image whose booting is proven by the fact
+# that the tablet was running it, and out\persistent\installed.json names it, so the rollback is read from there: a pinned default
+# rots (ul113-budget.img was two months of sets stale when a rollback went after it), and a previous install that is the very image
+# about to be tried again would roll back to the same broken thing.
+function Select-DoorRollback {
+  param([string]$installed, [string]$aboutToWrite, [bool]$installedOnDisk, [string]$fallback, [bool]$fallbackOnDisk)
+  if ($installed -and $installed -ne $aboutToWrite -and $installedOnDisk) {
+    return @{ leaf = $installed; why = 'the set the tablet was running before this write' }
+  }
+  if ($installed -and -not $installedOnDisk) { return @{ leaf = ''; why = 'installed.json names ' + $installed + ', which is not under out\persistent' } }
+  if ($fallback -and $fallbackOnDisk) { return @{ leaf = $fallback; why = 'the pinned -Rollback image' } }
+  if ($fallback) { return @{ leaf = ''; why = '-Rollback ' + $fallback + ' is not under out\persistent' } }
+  return @{ leaf = ''; why = 'nothing to fall back to: no previous install in the ledger and no -Rollback pin' }
+}
+
 if ($SelfTest) {
   $sha = ('a' * 64)
   $cases = @(
@@ -85,8 +131,33 @@ if ($SelfTest) {
     $r = Select-Comeback -grew $c.grew -onWire $c.on -waitedMin $c.waited -limitMin 12
     if ($r.state -ne $c.want) { $bad++; Write-Output ('comeback: FAIL wanted ' + $c.want + ', got ' + $r.state) }
   }
+  $mine = 9990
+  $hold = @(
+    @{ runs = @(); self = $mine; want = 'free' },
+    @{ runs = @([pscustomobject]@{ ProcessId = 11; CommandLine = 'powershell -File tooling\native\chain-after-write.ps1 -Tag x' }); self = $mine; want = 'held' },
+    @{ runs = @([pscustomobject]@{ ProcessId = 12; CommandLine = 'powershell -File tooling\native\esp-write-round.ps1 -ESP y.img' }); self = $mine; want = 'held' },
+    @{ runs = @([pscustomobject]@{ ProcessId = $mine; CommandLine = 'powershell -File tooling\native\esp-write-round.ps1 -ESP y.img' }); self = $mine; want = 'free' },
+    @{ runs = @([pscustomobject]@{ ProcessId = 13; CommandLine = 'powershell -File tooling\native\board-pulse.ps1 -Seconds 45' }); self = $mine; want = 'free' },
+    @{ runs = @([pscustomobject]@{ ProcessId = 14; CommandLine = $null }); self = $mine; want = 'free' }
+  )
+  foreach ($c in $hold) {
+    $r = Select-DoorHold -runs $c.runs -self $c.self
+    $got = $(if ($r.hold) { 'held' } else { 'free' })
+    if ($got -ne $c.want) { $bad++; Write-Output ('holder: FAIL wanted ' + $c.want + ', got ' + $got + ' (' + $r.who + ')') }
+  }
+  $rb = @(
+    @{ inst = 'ul253-clean.img'; write = 'ul256-x.img'; on = $true;  fb = '';              fbon = $false; want = 'ul253-clean.img' },
+    @{ inst = 'ul256-x.img';     write = 'ul256-x.img'; on = $true;  fb = 'ul9-pin.img';   fbon = $true;  want = 'ul9-pin.img' },
+    @{ inst = 'ul200-gone.img';  write = 'ul256-x.img'; on = $false; fb = '';              fbon = $false; want = '' },
+    @{ inst = '';                write = 'ul256-x.img'; on = $false; fb = 'ul9-pin.img';   fbon = $true;  want = 'ul9-pin.img' },
+    @{ inst = '';                write = 'ul256-x.img'; on = $false; fb = '';              fbon = $false; want = '' }
+  )
+  foreach ($c in $rb) {
+    $r = Select-DoorRollback -installed $c.inst -aboutToWrite $c.write -installedOnDisk $c.on -fallback $c.fb -fallbackOnDisk $c.fbon
+    if ($r.leaf -ne $c.want) { $bad++; Write-Output ('rollback: FAIL wanted ' + ($c.want | Out-String).Trim() + ', got ' + ($r.leaf | Out-String).Trim() + ' (' + $r.why + ')') }
+  }
   if ($bad) { Write-Output ('selftest: FAIL - ' + $bad + ' wrong verdict(s)'); exit 1 }
-  Write-Output ('selftest: PASS - ' + ($cases.Count + $cb.Count) + ' decisions graded'); exit 0
+  Write-Output ('selftest: PASS - ' + ($cases.Count + $cb.Count + $hold.Count + $rb.Count) + ' decisions graded'); exit 0
 }
 
 function Read-Pending {
@@ -134,7 +205,7 @@ $lastBooted = ''
 # switch round, and the `fastboot reboot` this loop sends to an arrival would stop the pass that is using that arrival.
 $chain = $null
 $chainBeats = 0
-L ('door: watching ' + $Unit + ' in fastboot, budget ' + $Minutes + ' min, queue ' + $Pending + ', rollback ' + $Rollback)
+L ('door: watching ' + $Unit + ' in fastboot, budget ' + $Minutes + ' min, queue ' + $Pending + ', rollback from ' + $Ledger + $(if ($Rollback) { ' (pinned ' + $Rollback + ')' } else { '' }))
 while ((Get-Date) -lt $end) {
   $wire = ''
   try { $wire = (& $F devices 2>&1 | Out-String) } catch { $wire = '' }
@@ -159,12 +230,12 @@ while ((Get-Date) -lt $end) {
   # A pass owns the board while it runs, whether this loop started it or somebody else did: the acceptance suite reboots the
   # tablet through its own legs, and a queue item flashed under it, or a `fastboot reboot` sent to the arrival it is sitting
   # in, both read as a broken set in that pass's own table.
-  $otherChain = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -EA SilentlyContinue |
-                  Where-Object { $_.CommandLine -match 'chain-after-write\.ps1' -and $_.ProcessId -ne $PID })
-  if (($chain -and -not $chain.HasExited) -or $otherChain.Count) {
+  $runs = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='pwsh.exe'" -EA SilentlyContinue)
+  $heldBy = Select-DoorHold -runs $runs -self $PID
+  if ($chain -and -not $chain.HasExited) { $heldBy = @{ hold = $true; who = ('pid ' + $chain.Id + ' chain-after-write.ps1 (mine)') } }
+  if ($heldBy.hold) {
     $chainBeats++
-    $who = $(if ($chain -and -not $chain.HasExited) { 'pid ' + $chain.Id } else { 'pid ' + $otherChain[0].ProcessId + ' (not mine)' })
-    if (($chainBeats % 30) -eq 1) { L ('door: standing by, chain-after-write (' + $who + ') owns the board: the queue is not served') }
+    if (($chainBeats % 30) -eq 1) { L ('door: standing by, ' + $heldBy.who + ' owns the board: the queue is not served') }
     Start-Sleep -Seconds $PollSeconds; continue
   }
   $d = Select-DoorAction -wire $wire -unit $Unit -onWire $onWire -pendingText $pendingText -imageExists $exists -actualSha $sha -dueNow $due
@@ -186,6 +257,13 @@ while ((Get-Date) -lt $end) {
   }
   L ('door: arrival ' + $served + ': ' + $d.why)
   $roundTag = $Tag + ('-' + $served)
+  # Read the ledger before the write, not after: it is the only record of what the tablet was actually running, and it is what a
+  # set that does not boot gets traded back for.
+  $before = ''
+  if (Test-Path $Ledger) {
+    $before = ([regex]::Match((Get-Content $Ledger -Raw), '"image"\s*:\s*"([^"]+)"')).Groups[1].Value
+    L ('  the installed set before this write: ' + $before)
+  }
   Write-Set $leaf $d.sha $roundTag
   # A gate that refuses has written nothing, and the tablet is still sitting in ABL: the comeback below reads that as "the
   # written set did not boot" and asks for the rollback, which on 2026-12-05 18:47 went after ul113-budget.img for an image
@@ -219,15 +297,18 @@ while ((Get-Date) -lt $end) {
     L ('door: round ' + $roundTag + ' booted on a drained queue, handed the pass to chain-after-write (pid ' + $chain.Id + ', log ' + $chainLog + ')')
   }
   if ($state -eq 'abl') {
-    $rb = Join-Path 'out\persistent' $Rollback
-    if (Test-Path $rb) {
-      $rsha = (Get-FileHash -Path $rb -Algorithm SHA256).Hash.ToLower()
-      L ('door: ' + $leaf + ' did not boot: writing the rollback ' + $Rollback)
-      Write-Set $Rollback $rsha ($Tag + ('-' + $served + '-rollback'))
+    $instOn = ($before -ne '') -and (Test-Path (Join-Path 'out\persistent' $before))
+    $fbOn = ($Rollback -ne '') -and (Test-Path (Join-Path 'out\persistent' $Rollback))
+    $pick = Select-DoorRollback -installed $before -aboutToWrite $leaf -installedOnDisk $instOn -fallback $Rollback -fallbackOnDisk $fbOn
+    if (-not $pick.leaf) {
+      L ('door: ' + $leaf + ' did not boot and there is nothing to write back: ' + $pick.why)
+    } else {
+      $rpath = Join-Path 'out\persistent' $pick.leaf
+      $rsha = (Get-FileHash -Path $rpath -Algorithm SHA256).Hash.ToLower()
+      L ('door: ' + $leaf + ' did not boot: writing ' + $pick.leaf + ' (' + $pick.why + ')')
+      Write-Set $pick.leaf $rsha ($Tag + ('-' + $served + '-rollback'))
       $again = Wait-Comeback ($Tag + ('-' + $served + '-rollback'))
       L ('door: rollback came back: ' + $again)
-    } else {
-      L ('door: rollback ' + $Rollback + ' is not under out\persistent: nothing to write back')
     }
   }
   Start-Sleep -Seconds 10
