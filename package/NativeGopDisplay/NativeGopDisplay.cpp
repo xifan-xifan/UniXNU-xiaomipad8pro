@@ -987,7 +987,7 @@ bool cursorPlaneEnabled()
 IOReturn sendCursor(IOService *dpu, PianoDpuCursorRequest &cursor)
 {
     cursor.frame.size = sizeof cursor;
-    cursor.frame.version = kPianoDpuCursorVersion;
+    cursor.frame.version = kPianoDpuFlipVersion;   // the flip part's own version: checkSurface reads this word (PianoDpuFlipClient.h)
     return dpu->callPlatformFunction(kPianoDpuFlipFunction, false, &cursor,
                                      reinterpret_cast<void *>(kPianoDpuFlipCursor), nullptr, nullptr);
 }
@@ -3976,7 +3976,7 @@ bool NativeGopDisplay::callCursor(PianoDpuCursorRequest &cursor)
 {
     if (!findFlipService()) return false;
     cursor.frame.size = sizeof cursor;
-    cursor.frame.version = kPianoDpuCursorVersion;
+    cursor.frame.version = kPianoDpuFlipVersion;   // the flip part's own version: checkSurface reads this word (PianoDpuFlipClient.h)
     const auto status = fDpu->callPlatformFunction(fDpuFlipSymbol, false, &cursor,
                                                   reinterpret_cast<void *>(kPianoDpuFlipCursor), nullptr, nullptr);
     if (status == kIOReturnOffline)

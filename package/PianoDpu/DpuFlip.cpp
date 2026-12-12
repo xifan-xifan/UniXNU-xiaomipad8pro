@@ -1120,7 +1120,7 @@ bool flipFunction(const OSSymbol *name, void *request, void *handoff, IOReturn *
   const bool direct = kind == kPianoDpuFlipDirect;
   const bool scale = kind == kPianoDpuScalePrepare || kind == kPianoDpuScalePresent;
   if (kind == kPianoDpuFlipCursor) {
-    if (!r || r->size < sizeof(PianoDpuCursorRequest) || r->version != kPianoDpuCursorVersion) {
+    if (!r || r->size < sizeof(PianoDpuCursorRequest) || r->cursorVersion != kPianoDpuCursorVersion) {
       *result = kIOReturnBadArgument;
       return true;
     }

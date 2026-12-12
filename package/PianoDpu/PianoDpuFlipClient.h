@@ -66,6 +66,11 @@ constexpr uintptr_t kPianoDpuFlipDirect = 2;
 constexpr uintptr_t kPianoDpuScalePrepare = 3, kPianoDpuScalePresent = 4;
 constexpr uintptr_t kPianoDpuFlipCursor = 5;
 constexpr uint32_t kPianoDpuCursorVersion = 2;
+// PianoDpuCursorRequest used to report its ABI in the version word of the flip request it begins with, and PianoDpu read that word for
+// both: its own entry against kPianoDpuCursorVersion, and the frame part of the job against kPianoDpuFlipVersion through checkSurface.
+// Bumping the cursor's constant therefore refused the *frame* of every cursor job, which is what the first ul254 boot showed on the panel:
+// 3191 cursor jobs refused with frame, the plane never shown once, 3192 frames copied instead of flipped. cursorVersion is the cursor's
+// own word now, so the two versions can move apart; size still says which struct actually arrived.
 constexpr char kPianoDpuCursorSwitch[] = "native-gop-display-cursor-plane";
 constexpr uint32_t kPianoDpuScaleVersion = 3;
 constexpr bool pianoDpuScalerEnabled(uint32_t arg) { return arg == 1; }
@@ -261,6 +266,7 @@ struct PianoDpuCursorRequest {
   // is one clean arrow). probe says which of the pipe's words to program differently, so the candidates are switched one at a time from
   // the host instead of one image per guess; the two words after it say whether this job's glyph reached a D-cache clean, because the
   // flip path's clean counters only ever added up the frame's own cleans and said nothing about the cursor's.
+  uint32_t cursorVersion = kPianoDpuCursorVersion;   // in: the cursor's own ABI word, not the flip request's version above it
   uint32_t probe = 0;     // in: kPianoDpuCursorProbe bits, 0 = the shipped programming
   uint32_t cleanUs = 0;   // out: microseconds the glyph's clean took, 0 when it did not run
   bool cleaned = false;   // out: the clean ran and reported success
