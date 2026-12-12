@@ -223,21 +223,23 @@ void wireParts(IOBufferMemoryDescriptor **parts,IOReturn *results,unsigned count
 
 static bool userUnmapped;
 static uint64_t ownedMapped,ownedUnmapped,importBytes,mappedPeak,backingAllocs,backingFrees;
+/* CPU views handed out, and buffers released while a view was provably still held (NativeAdrenoViewOutstanding). */
+static uint64_t cpuViews,lateViews;
 void NativeAdrenoMemory::setUnmappedUser(bool enabled) {userUnmapped=enabled;}
 bool NativeAdrenoMemory::unmappedUser() {return userUnmapped;}
 #ifndef ADRENO830_HOST_TEST
 IOMemoryDescriptor *NativeAdrenoMemory::retainCpuView()
 {
     if(!unmapped_ || !prepared_ || quarantined_)return nullptr;
-    if(multi_) {multi_->retain();return multi_;}
+    if(multi_) {multi_->retain();__atomic_fetch_add(&cpuViews,1ull,__ATOMIC_RELAXED);return multi_;}
     if(!descriptor_)return nullptr;
-    descriptor_->retain();return descriptor_;
+    descriptor_->retain();__atomic_fetch_add(&cpuViews,1ull,__ATOMIC_RELAXED);return descriptor_;
 }
 #endif
 IOBufferMemoryDescriptor *NativeAdrenoMemory::retainVmCpuDescriptor()
 {
     if(!unmapped_ || !prepared_ || quarantined_ || !descriptor_)return nullptr;
-    descriptor_->retain();return descriptor_;
+    descriptor_->retain();__atomic_fetch_add(&cpuViews,1ull,__ATOMIC_RELAXED);return descriptor_;
 }
 NativeAdrenoBackingTotals NativeAdrenoMemory::backingTotals()
 {
@@ -444,10 +446,11 @@ int NativeAdrenoPoolBypassLine(unsigned row,char *out,size_t size)
         uint32_t pool_mib=0,used_mib=0;
         NativeAdrenoMemory::usage(&pool_mib,&used_mib,nullptr);
         const NativeAdrenoBackingTotals bt=NativeAdrenoMemory::backingTotals();
-        n=snprintf(out,size,"p0b bypass=%u flips=%u clock=%u pool=%u/%uM owned-unmapped=%lluM owned-mapped=%lluM imports=%lluM",
+        n=snprintf(out,size,"p0b bypass=%u flips=%u clock=%u pool=%u/%uM owned-unmapped=%lluM owned-mapped=%lluM imports=%lluM views=%llu late=%llu",
             unsigned(__atomic_load_n(&native_adreno_pool_bypass,__ATOMIC_ACQUIRE)),
             unsigned(__atomic_load_n(&native_adreno_pool_bypass_flips,__ATOMIC_RELAXED)),native_adreno_p0b_now_us?1u:0u,used_mib,pool_mib,
-            u(bt.unmapped>>20),u(bt.mapped>>20),u(bt.imports>>20));
+            u(bt.unmapped>>20),u(bt.mapped>>20),u(bt.imports>>20),
+            u(__atomic_load_n(&cpuViews,__ATOMIC_RELAXED)),u(__atomic_load_n(&lateViews,__ATOMIC_RELAXED)));
     } else if(row<=NativeAdrenoPaths) {
         const unsigned path=row-1;
         char head[96];
@@ -1174,6 +1177,12 @@ IOReturn NativeAdrenoMemory::release()
             prepared_=false;
         }
         native_adreno_trace_stage=33;
+#ifndef ADRENO830_HOST_TEST
+        /* The pool is done with this backing. A view still held means the client's pointer outlives the mapping: count it
+         * on the p0b line instead of waiting for the next wild-address fault to say so.
+         */
+        if(NativeAdrenoViewOutstanding(uint32_t(descriptor_->getRetainCount())))__atomic_fetch_add(&lateViews,1ull,__ATOMIC_RELAXED);
+#endif
         descriptor_->release();descriptor_=nullptr;
         native_adreno_trace_stage=34;
     }

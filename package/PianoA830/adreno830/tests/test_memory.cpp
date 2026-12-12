@@ -562,16 +562,30 @@ static void physicalBatchDispatch()
     std::puts("PASS: scattered import uses legacy physical calls at default and after rollback, and propagates a batch failure when enabled");
 }
 
+/* How many holders still count as a CPU view that outlived the buffer it points into. */
+static unsigned viewLifetime()
+{
+    unsigned checks = 0;
+    if (NativeAdrenoViewOutstanding(0u) 
+
+ NativeAdrenoViewOutstanding(1u)) std::abort(); ++checks;
+    if (!NativeAdrenoViewOutstanding(2u) 
+
+ !NativeAdrenoViewOutstanding(3u)) std::abort(); ++checks;
+    return checks;
+}
+
 int main()
 {
     unmappedBacking();importFailureStages();physicalBatchDispatch();
     auto profiles=successes(),failure_controls=failures(),argument_controls=arguments();reset();
-    const unsigned scanout=scanoutImports(),pool=bestEffortPool(),threaded=poolThreads(),extents=poolExtents(),runs=maintenanceRuns();
+    const unsigned scanout=scanoutImports(),pool=bestEffortPool(),threaded=poolThreads(),extents=poolExtents(),runs=maintenanceRuns(),views=viewLifetime();
 #ifdef ADRENO830_MACOS
     const unsigned cut=poolPieces();
     std::printf("PASS: %u pool piece controls (a BO cut from several free extents, zeroed by span, given back whole; one span asked; "
                 "more pieces than allowed)\n",cut);
 #endif
+    std::printf("PASS: %u CPU view-lifetime controls (the pool reference alone is one holder; a second is a view outliving its backing)\n", views);
     std::printf("PASS: %u cache maintenance run controls (64 pages at a time, each with its pin and barriers, the whole range once)\n",runs);
     std::printf("PASS: %u pooled BOs zeroed outside the lock by four threads, none reaching another's pages\n",threaded);
     std::printf("PASS: %u scanout/device-import controls and %u best-effort pool controls (the zero fill after the Memory lock, its failure "

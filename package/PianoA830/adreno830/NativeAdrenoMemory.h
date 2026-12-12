@@ -47,6 +47,11 @@ extern "C" volatile uint64_t native_adreno_wire_stats[6];
 /* A factory returning null does not export its inner kern_return_t. Never invent one. */
 struct NativeAdrenoMemoryFailure {const char *stage="none";IOReturn status=0;};
 struct NativeAdrenoBackingTotals {uint64_t mapped,unmapped,imports,mapped_peak,allocs,frees;};
+/* The pool holds one reference on the descriptor it hands a CPU view out of, so a count above one at the moment the
+ * buffer is released names a client still holding the pointer. That is the wild-address family in one number: the backing goes
+ * back to the pool, its mapping is torn down, and the dereference lands where the mapping used to be.
+ */
+inline bool NativeAdrenoViewOutstanding(uint32_t holders) { return holders > 1u; }
 struct NativeAdrenoPhysicalSpan {uint64_t offset,physical,bytes;};
 /* UniXNU-piano (2026-11-22, gpu/daily3c, GPU-DAILY.md "gpu-daily3b result"): the GPU's metadata arrays (every BO's span list, the VM's
  * range table and mapping records) come from kmem's shared data range (KHEAP_DATA_SHARED, IONewDataShareable), where the GPU's other
