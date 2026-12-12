@@ -1035,7 +1035,7 @@ int cursorProbeSysctl(struct sysctl_oid *oid, void *, int, struct sysctl_req *re
     int value = int(__atomic_load_n(&gCursorProbe, __ATOMIC_ACQUIRE));
     const int err = sysctl_handle_int(oid, &value, 0, req);
     if (err || !req->newptr) return err;
-    if (value < 0 || (unsigned(value) & ~0x1ffu) != 0) return EINVAL;
+    if (value < 0 || (unsigned(value) & ~0x3ffu) != 0) return EINVAL;
     __atomic_store_n(&gCursorProbe, uint32_t(value), __ATOMIC_RELEASE);
     IOLog("NativeGopDisplay: cursor plane probe %#x (0 is the shipped programming)\n", unsigned(value));
     return 0;

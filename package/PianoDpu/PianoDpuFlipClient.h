@@ -282,7 +282,8 @@ enum PianoDpuCursorProbe : uint32_t {
   kPianoDpuCursorProbeCleanTwice = 1u << 5,   // clean the glyph a second time with a barrier between
   kPianoDpuCursorProbeBbox = 1u << 6,         // draw the glyph's opaque bounds instead of the whole surface
   kPianoDpuCursorProbeAlphaSize = 1u << 7,    // program the alpha component's own triple like the colour one's
-  kPianoDpuCursorProbeAlphaZero = 1u << 8     // write those three words as zero instead
+  kPianoDpuCursorProbeAlphaZero = 1u << 8,    // write those three words as zero instead
+  kPianoDpuCursorProbeBlendAlpha = 1u << 9    // the cursor's mixer stage blends with the plane's own alpha
 };
 
 inline const char *pianoDpuFlipResultName(uint32_t r)

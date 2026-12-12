@@ -711,9 +711,9 @@ class Flipper {
         if (result) *result = Result::readback;
         return {};
       }
-      if (cursorMask == overlay::kCursorStageFlush) overlay::cursorStage(hw, ctl, cursor->visible());
+      if (cursorMask == overlay::kCursorStageFlush) overlay::cursorStage(hw, ctl, cursor->visible(), cursor->blendOp);
       hw.barrier();
-      if (cursor->visible() && !overlay::cursorStageReads(hw, ctl, true)) {
+      if (cursor->visible() && !overlay::cursorStageReads(hw, ctl, true, cursor->blendOp)) {
         if (result) *result = Result::readback;
         return {};
       }
@@ -728,7 +728,7 @@ class Flipper {
                                     : waitLatch(flush | cursorMask);
     vsyncOff();
     if (cursorMask) {
-      if (l.ok && !overlay::cursorStageReads(hw, ctl, cursor->visible())) {
+      if (l.ok && !overlay::cursorStageReads(hw, ctl, cursor->visible(), cursor->blendOp)) {
         l.ok = false;
         if (result) *result = Result::readback;
       }
@@ -1384,6 +1384,7 @@ class Flipper {
     if (probe & kPianoDpuCursorProbePipeRegs && path.ok && path.count) next.copyFrom = path.pipe[0].pipe;
     if (probe & kPianoDpuCursorProbeAlphaSize) next.alphaWords = 1;
     else if (probe & kPianoDpuCursorProbeAlphaZero) next.alphaWords = 2;
+    if (probe & kPianoDpuCursorProbeBlendAlpha) next.blendOp = overlay::kCursorBlendPixelAlpha;
     const uint64_t cleanFrom = hw.nowUs();
     if (!hw.surfaceDirectClean(tables.windowL3(s), w.pages, bytes, g.offset)) {
       ++st.cursorCleanFails;
@@ -1424,7 +1425,7 @@ class Flipper {
     if (directBusy() || (cfg.dpHoldsPipe && cfg.dpHoldsPipe(overlay::kCursorPipe))) return refuseCursor(R::direct);
     if (current.scale.scaled() || scalerStaged) return refuseCursor(R::scaled);
     if (state != State::ready || !smmuOn) return refuseCursor(R::off);
-    if (cursorShown.visible() && !overlay::cursorStageReads(hw, path.flushPa() - kCtlFlush, true))
+    if (cursorShown.visible() && !overlay::cursorStageReads(hw, path.flushPa() - kCtlFlush, true, cursorShown.blendOp))
       return refuseCursor(R::readback);
     R routeWhy = R::route;
     if (!cursorRoute(&routeWhy)) return refuseCursor(routeWhy);

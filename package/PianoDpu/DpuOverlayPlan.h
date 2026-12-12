@@ -148,6 +148,7 @@ constexpr uint32_t kCursorFetch = fetchBit(kCursorPipe), kCursorFlush = flushBit
 constexpr uint32_t kCursorStageFlush = kCursorFlush | (1u << 17) | (1u << kLmFlushBit[0]) | (1u << kLmFlushBit[1]);
 constexpr uint32_t kCursorSource = 0xc000 | sourceByte(PipeRect{kCursorPipe, {}, {}});
 constexpr uint32_t kCursorBlend = kPremultipliedBlend | (1u << 30); // v12 color_out3
+constexpr uint32_t kCursorBlendPixelAlpha = (kCursorBlend & ~(3u << 8)) | (1u << 8);  // foreground 2 (the constant) to 1 (the pixels' own)
 
 // A split mixer pair shares its source coordinate space. Keeping the
 // selector on both LMs lets the cursor cross the seam with an SSPP-only flush.
