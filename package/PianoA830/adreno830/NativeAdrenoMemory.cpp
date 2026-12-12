@@ -1275,10 +1275,13 @@ static IOMultiMemoryDescriptor *makePartsView(IOBufferMemoryDescriptor **parts,u
 void NativeAdrenoMemory::releaseParts()
 {
     if(multi_) {
-        /* The split BO's CPU view is this descriptor, not descriptor_, so the outstanding check has to look here as well:
-         * a large BO is exactly the one allocateParts builds a multi_ for.
+        /* The split BO's CPU view is this descriptor rather than descriptor_, so the same question has to be asked here: a large
+         * BO is exactly the one allocateParts builds a multi_ for, and the count on descriptor_ could never fire for it. The host
+         * stubs have no retain count, as on the descriptor_ side, so the decision itself is graded through NativeAdrenoViewOutstanding.
          */
+#ifndef ADRENO830_HOST_TEST
         if(NativeAdrenoViewOutstanding(uint32_t(multi_->getRetainCount())))__atomic_fetch_add(&lateViews,1ull,__ATOMIC_RELAXED);
+#endif
         multi_->release();multi_=nullptr;
     }
     for(uint32_t i=0;i<part_count_;++i)if(parts_[i])parts_[i]->release();
