@@ -1555,3 +1555,23 @@ itself - and no pre-project GPT exists for this unit, so enlarging `userdata` wa
 
 A line to keep in mind for the second unit: the geometry, the seed and the ESP position are the unit's own, and `door-loop` stays stopped
 while a unit is meant to be Android's, because with an empty queue its decision on any arrival is the reboot that boots macOS.
+
+## 2026-12-12 22:4x the second unit read itself: 24 GiB, 1 TB, its own stock table
+
+`9bcdfed5` went through ABL fastboot and a RAM boot of its own prepared maintenance image and came back with nothing written to it.
+Full write-up: `docs/results-2026-12-12-the-second-unit-measured-24-gib-1-tb-and-a-stock-table-of-its-own.md`. It is the 24 GB/1 TB class,
+carries the same `OS3.0.309.0.WPYCNXM` build as pad1, and its GPT is stock - no `esp`, no `linux_*`, no `macos_*` - which makes it the
+untouched-SKU reference pad1 never had; both GPT copies are captured and read back (`936956be...` head, `15c06de5...` tail).
+Its `boot_a` (`7c444a2d`) and `vendor_boot_a` (`7f766f1d`) match pad1's stock digests, but its `init_boot_a` is the stock package's
+`156400bb`, not pad1's `56197797`: the two units are not each other's rollback.
+
+Two things the unit taught about the host, not about the unit. The per-unit maintenance identity works (this serial gets
+`10.80.254.214`/`.213`, and the host address arrived by DHCP on the NCM adapter, so `maint-link-ip.ps1` had nothing to do), while inbound
+traffic to the host is blocked: the tablet's `wget` never reached `http.server` on `10.80.254.213:8000` although ping and TCP/2323 worked,
+so `tablet.sh` went in as 600-character base64 chunks over the telnet shell (1500-character chunks stall the line) and the tablet confirmed
+its digest. The same block is why `tablet.sh send` could not copy the boot images: an inbound allow rule for the maintenance /30, which needs
+elevation, is now a prerequisite for the install session rather than a convenience.
+
+Open, in order: the unit has not enumerated on USB since the RAM image's `reboot` (four minutes, nothing written, so a power cycle is safe);
+then the byte-level backup of its own `boot_a`/`init_boot_a`; then the owner's sizes and his word on the 29 GB of Android data that a
+`userdata` resize cannot keep; then the CSOT `42-02-0a` panel bytes, which the tree does not carry and which this unit could not identify.

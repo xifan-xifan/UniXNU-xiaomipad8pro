@@ -11,13 +11,24 @@ pad1 `7ccdd855` 已经按所有者要求**只剩安卓**：A 槽三元组换回�
 想再回 macOS：`out/persistent/teardown-rollback-macoset`（boot `a3dd49b0` / init_boot `56197797` / vendor_boot `7f766f1d`，哈希已核）
 + 重新写一份 ESP（`ul257-blendalpha.img`、`ul258-pixelalpha.img` `04cced30...` 都在本机）。
 
-## 现在的主线：新平板（A 目标）
+## 现在的主线：新平板（A 目标，`9bcdfed5`，24 GiB / 1 TB CSOT 档）
 
-1. 所有者解锁新平板 BL（小米账号绑定 + 等待期，只有他能做）。插上来后我第一件事是只读：`fastboot devices` 取序列号、
-   转它自己的 GPT（顺带回答"85 GiB 能不能还给 userdata"）、备份它自己的 boot/init_boot/vendor_boot 三元组。
-2. `out/persistent/maint/prepared.img` RAM 启动跑 `tablet.sh map` → `tooling/persist/unit_probe.py --from-map-file ... --serial <新序列号>`
-   生成单元档案；`PIANO_UNIT_PROFILE`、`--expect-seed`、`--expect-store-part`、`--expect-store-lba` 全用新值，pad1 的一个都不许照抄。
-3. 装机按 `docs/INSTALL.md` 与 `skills/install-piano-macos/SKILL.zh-CN.md`。
+只读基线已完成，读数、GPT 转储与档案全在 `docs/results-2026-12-12-the-second-unit-measured-24-gib-1-tb-and-a-stock-table-of-its-own.md`。
+要点：BL 已解、构建与 pad1 同为 `OS3.0.309.0.WPYCNXM`；分区表出厂原样（`esp`/`linux_*`/`macos_*` 全无）；
+GPT 主备已转储并在设备上回读校验；A 槽 `boot_a` `7c444a2d`、`vendor_boot_a` `7f766f1d` 与 pad1 相同，
+`init_boot_a` `156400bb` 是出厂包那份（pad1 的 `56197797` 不是），所以两台不可互刷。
+档案：`out/profiles/9bcdfed5.json`（`detect-unit.py` verdict OK，1TB 默认 triple-os）、`out/profiles/9bcdfed5-probe.json`。
+
+按顺序还缺：
+
+1. 平板状态：维护镜像里 `reboot` 之后 USB 上消失了四分钟（无 adb、无 fastboot、无 PnP 条目），需要看一眼屏幕；
+   没写盘，长按电源或 power+音量下进 ABL 都安全。
+2. 装机的字节级回滚：`boot_a`/`init_boot_a` 只有哈希没有字节。Windows 入站被挡（平板 wget 到不了主机 8000，
+   ping 与 2323 正常），所以 `tablet.sh send`（9000）也用不了。补一条维护 /30 的入站放行规则需要管理员权限，这是装机前必做。
+3. 尺寸与数据：1TB triple-os 的默认值（userdata 128 GiB / esp 2 GiB / macos_data 513 GiB / linux_rootfs 128 GiB / shared_data 196 GiB）
+   只是档默认，要所有者定；`/data` 上 29 GB 真实数据在改 GPT 切分区时保不住（f2fs 不能缩），只能他决定。
+4. CSOT `42-02-0a` 的 on-command 与 PPS 仓库里没带（`data/panel/README.md:30`），面板厂商在这台上也没读出来
+   （维护镜像无 debugfs/gpio，ABL 无该 getvar）。这是这台机器显示的第一个真前置，来源是 pin 住的 Linux 驱动。
 
 ## Mac 上的编译
 
