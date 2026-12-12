@@ -1550,8 +1550,11 @@ letting the next boot rebuild `/data`. Evidence that it did: adbd never came bac
 minute. The owner still has to walk the setup wizard.
 
 Going back is deliberate, not improvised: the macOS triplet for this unit is `out/persistent/teardown-rollback-macoset` with verified
-hashes, and the ESP sets are on the PC. The 85 GiB the three partitions hold is *claimed*, not Android's - `userdata` is 376.27 GiB by
-itself - and no pre-project GPT exists for this unit, so enlarging `userdata` waits for the GPT of an untouched same-SKU pad.
+hashes, and the ESP sets are on the PC. The 85 GiB the three partitions hold is *claimed*, not Android's - and the claim goes back with a
+GPT write: this unit's own factory pair is verified on the PC (`out/rollback-3.0.309-gpt/stock-gpt-head.bin` `9c096761...`,
+`stock-gpt-tail.bin` `f8b53b45...`; the stock `userdata` is 461.27 GiB, the installed table shrank it by the 85 GiB). The plan, its
+read-back checks and its rollback are `docs/results-2026-12-12-pad1-stock-gpt-pair-is-on-this-machine-after-all-and-the-85-gib-restore-plan.md`;
+it waits for the owner's one confirmation, and the second unit's untouched GPT now exists as the same-SKU reference it was waiting for.
 
 A line to keep in mind for the second unit: the geometry, the seed and the ESP position are the unit's own, and `door-loop` stays stopped
 while a unit is meant to be Android's, because with an empty queue its decision on any arrival is the reboot that boots macOS.

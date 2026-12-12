@@ -11,6 +11,12 @@ pad1 `7ccdd855` 已经按所有者要求**只剩安卓**：A 槽三元组换回�
 想再回 macOS：`out/persistent/teardown-rollback-macoset`（boot `a3dd49b0` / init_boot `56197797` / vendor_boot `7f766f1d`，哈希已核）
 + 重新写一份 ESP（`ul257-blendalpha.img`、`ul258-pixelalpha.img` `04cced30...` 都在本机）。
 
+分区恢复（等所有者一句确认，GPT 写入）：pad1 的出厂 GPT 一直就在本机（`out/rollback-3.0.309-gpt/stock-gpt-*.bin`，哈希与 11-30 记录一致），
+出厂表 `userdata` 是 461.27 GiB，装机那版把它缩了 85 GiB 放三个 macOS 分区——"没有项目前 GPT"的说法已更正，
+见 `docs/results-2026-12-12-pad1-stock-gpt-pair-is-on-this-machine-after-all-and-the-85-gib-restore-plan.md`。
+恢复 = 写回这一对（先备后主、每步回读校验；回滚物 = 现在这张候选表 `12710135635beee2`/`9acf2225`）；
+写完 `/data` 还没有用户数据就按 12-12 验证过的"写零打头 + 重启重建"拿回全部 85 GiB，有数据就 `resize.f2fs` 原地扩。
+
 ## 现在的主线：新平板（A 目标，`9bcdfed5`，24 GiB / 1 TB CSOT 档）
 
 只读基线已完成，读数、GPT 转储与档案全在 `docs/results-2026-12-12-the-second-unit-measured-24-gib-1-tb-and-a-stock-table-of-its-own.md`。
