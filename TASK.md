@@ -394,3 +394,18 @@ Next, in this order, no ESP flash needed for the first step:
    costing more than one vsync.
 3. Only after those two: a leg of `daily-checks.ps1` that runs the band so a cadence change cannot ship unnoticed, and the four
    owner-present items that are still owed (touch axis, glass content, hard reset, in-tablet boot menu).
+
+## 2026-12-12 13:45 step 1 is answered: the bytes are not the cost, so price the round trip
+
+The small-drawable leg ran and is written up in
+[the round-trip file](docs/results-2026-12-12-a-drawable-five-times-smaller-presents-no-faster-so-a-round-trip-not-a-copy.md): 3.45 MP
+per present down to 0.61 MP and the rate fell 17% instead of rising, all nine runs in one band on the installed control set. So the
+remaining steps are now:
+
+1. Measure one swap end to end on the board - the request, the DPU latch, and the moment `notify_swap_done_gated` runs for that swap -
+   in one 60 s window, and say which of the two gaps owns the ~30 ms. The flip ring in `tooling/native/piano-frametime/flip_ring.c`
+   and the driver's existing flip timestamps are the parts to reuse; a band of these numbers belongs next to the cadence band.
+2. Read the 11.2/s of `toBoot` requests beside the same window (DpuFlip.h:1193) - eleven no-surface flips a second while a client
+   draws is either the cursor plane or a second client, and either can explain a present costing three vsyncs.
+3. Only then decide the fix, and keep the four owner-present items (touch axis, glass content, hard reset, in-tablet menu) in view;
+   the harness change means `daily-checks.ps1` should grow a band leg so a cadence change cannot ship unnoticed.
