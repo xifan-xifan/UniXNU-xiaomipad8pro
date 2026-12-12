@@ -2576,7 +2576,7 @@ static void testCursorGeometry()
     }
   }
   for (unsigned side = 0; side < 2; ++side) {
-    CHECK(r.dpu.rd(cursorStagePa(side) + kLmBlendOp) == 0x40000600);
+    CHECK(r.dpu.rd(cursorStagePa(side) + kLmBlendOp) == 0x40000500);
     CHECK(r.dpu.rd(cursorStagePa(side) + kLmConstAlpha) == 0x03ff0000);
   }
   CHECK(r.dpu.act(8, kSrcFormat) == 0x237ff && r.dpu.rd(overlay::kCursorSspp + kUnpack) == 0x03020001);

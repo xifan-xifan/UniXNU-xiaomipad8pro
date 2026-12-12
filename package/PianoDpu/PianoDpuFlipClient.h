@@ -283,7 +283,8 @@ enum PianoDpuCursorProbe : uint32_t {
   kPianoDpuCursorProbeBbox = 1u << 6,         // draw the glyph's opaque bounds instead of the whole surface
   kPianoDpuCursorProbeAlphaSize = 1u << 7,    // program the alpha component's own triple like the colour one's
   kPianoDpuCursorProbeAlphaZero = 1u << 8,    // write those three words as zero instead
-  kPianoDpuCursorProbeBlendAlpha = 1u << 9    // the cursor's mixer stage blends with the plane's own alpha
+  kPianoDpuCursorProbeBlendAlpha = 1u << 9,   // the cursor's mixer stage blends with the plane's own alpha (the default since ul258)
+  kPianoDpuCursorProbeBlendConst = 1u << 10   // back to the stage constant, the foreground every boot up to ul257 used
 };
 
 inline const char *pianoDpuFlipResultName(uint32_t r)

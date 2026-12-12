@@ -147,8 +147,12 @@ constexpr unsigned kCursorPipe = 8, kCursorStage = 6;
 constexpr uint32_t kCursorFetch = fetchBit(kCursorPipe), kCursorFlush = flushBit(kCursorPipe);
 constexpr uint32_t kCursorStageFlush = kCursorFlush | (1u << 17) | (1u << kLmFlushBit[0]) | (1u << kLmFlushBit[1]);
 constexpr uint32_t kCursorSource = 0xc000 | sourceByte(PipeRect{kCursorPipe, {}, {}});
-constexpr uint32_t kCursorBlend = kPremultipliedBlend | (1u << 30); // v12 color_out3
-constexpr uint32_t kCursorBlendPixelAlpha = (kCursorBlend & ~(3u << 8)) | (1u << 8);  // foreground 2 (the constant) to 1 (the pixels' own)
+constexpr uint32_t kCursorBlendConstant = kPremultipliedBlend | (1u << 30);  // v12 color_out3, foreground taken from the stage constant
+constexpr uint32_t kCursorBlendPixelAlpha = (kCursorBlendConstant & ~(3u << 8)) | (1u << 8);  // foreground 2 (the constant) to 1 (the pixels' own)
+// The stage constant is full scale, so the quad is opaque whatever the glyph carries in alpha. The glyph's transparent margin keeps
+// older drawings of the arrow, which is what the panel showed as pointer fragments over the dock (2026-12-12). The plane's own alpha
+// is the default from ul258 on; kPianoDpuCursorProbeBlendConst puts the constant back for a live comparison.
+constexpr uint32_t kCursorBlend = kCursorBlendPixelAlpha;
 
 // A split mixer pair shares its source coordinate space. Keeping the
 // selector on both LMs lets the cursor cross the seam with an SSPP-only flush.

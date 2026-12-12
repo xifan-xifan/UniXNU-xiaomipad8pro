@@ -1385,6 +1385,7 @@ class Flipper {
     if (probe & kPianoDpuCursorProbeAlphaSize) next.alphaWords = 1;
     else if (probe & kPianoDpuCursorProbeAlphaZero) next.alphaWords = 2;
     if (probe & kPianoDpuCursorProbeBlendAlpha) next.blendOp = overlay::kCursorBlendPixelAlpha;
+    if (probe & kPianoDpuCursorProbeBlendConst) next.blendOp = overlay::kCursorBlendConstant;
     const uint64_t cleanFrom = hw.nowUs();
     if (!hw.surfaceDirectClean(tables.windowL3(s), w.pages, bytes, g.offset)) {
       ++st.cursorCleanFails;
