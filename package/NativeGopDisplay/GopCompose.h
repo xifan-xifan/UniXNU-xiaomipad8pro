@@ -657,11 +657,6 @@ inline Plan planJob(const PanelState &panel, const Job &job, const Rect &cursor,
   const bool fullJob = job.kind == Job::kFull;
   if (fullJob || panel.flipped || (!panel.current && job.base)) {
     if (panel.flipped && !fullJob && cursor.empty()) return plan;   // still no cursor over the flipped surface
-    // A cursor-only swap carries no base, and a whole composition without one paints the panel black around the glyph: that is
-    // what the splash of a booted desktop holds, not a frame. A base-less job cannot lift the base either (runCursorJob
-    // already tried the plane), so leave the flipped surface alone - the pointer is missing for this one move, which beats a
-    // black panel put back on it.
-    if (panel.flipped && !fullJob && !job.base) return plan;
     if (job.flip && !job.refresh && fullJob && job.base && cursor.empty()) plan.tryFlip = true;
     plan.cursorForced = job.flip && !cursor.empty();
     if (damageOk && fullJob && !job.frameAll && panel.current && !panel.flipped) {
