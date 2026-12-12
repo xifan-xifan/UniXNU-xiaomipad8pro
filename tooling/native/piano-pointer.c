@@ -160,6 +160,29 @@ static void sweep(int argc, char **argv) {
   printOnce();
 }
 
+// Hover: warp and post a MouseMoved along a line, and never touch a button. This is how the dock's magnified-icon path gets
+// exercised without a hand on the glass: a drag presses the button on the way in and launches whatever it crosses.
+static void hover(int argc, char **argv) {
+  if (argc < 6) { printf("hover wants x1 y1 x2 y2 [steps] [stepMs] [rounds]\n"); return; }
+  const double x1 = atof(argv[2]), y1 = atof(argv[3]), x2 = atof(argv[4]), y2 = atof(argv[5]);
+  const int steps = argc > 6 && atoi(argv[6]) > 0 ? atoi(argv[6]) : 60;
+  const int stepMs = argc > 7 ? atoi(argv[7]) : 16;
+  const int rounds = argc > 8 && atoi(argv[8]) > 0 ? atoi(argv[8]) : 1;
+  int moves = 0;
+  for (int r = 0; r < rounds; ++r) {
+    for (int i = 0; i <= steps; ++i) {
+      const double f = (r % 2 == 0) ? (double)i / steps : (double)(steps - i) / steps;
+      const CGPoint p = CGPointMake(x1 + (x2 - x1) * f, y1 + (y2 - y1) * f);
+      CGWarpMouseCursorPosition(p);
+      CGEventRef d = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, p, kCGMouseButtonLeft);
+      if (d) { CGEventPost(kCGHIDEventTap, d); CFRelease(d); ++moves; }
+      if (stepMs > 0) usleep(stepMs * 1000);
+    }
+  }
+  printf("hovered %d points over %.0f,%.0f .. %.0f,%.0f in %d round(s)\n", moves, x1, y1, x2, y2, rounds);
+  printf("after the hover: ");
+  printOnce();
+}
 static void windows(void) {
   CFArrayRef list = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
   if (!list) { printf("CGWindowListCopyWindowInfo failed\n"); return; }
@@ -197,6 +220,8 @@ int main(int argc, char **argv) {
     release();
   } else if (!strcmp(mode, "sweep")) {
     sweep(argc, argv);
+  } else if (!strcmp(mode, "hover")) {
+    hover(argc, argv);
   } else if (!strcmp(mode, "drag")) {
     drag(argc, argv);
   } else if (!strcmp(mode, "windows")) {
