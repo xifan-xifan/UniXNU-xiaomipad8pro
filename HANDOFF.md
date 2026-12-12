@@ -1383,3 +1383,18 @@ on the glass - the most likely cause of the reported flicker, cycling frames and
 (`planJob`: no base, no composition) went red in `test_gop_cursor_path.py`, whose refused cursor swap does carry a base,
 so it was reverted (0557d924, ac914f16) and the open question is what `job.base` and `haveBase` actually are in the real
 fallback: docs/results-2026-12-12-the-boot-framebuffer-of-a-running-desktop-is-black-with-one-cursor-in-it.md.
+
+## Root cause of the black frame, and the fix that is now on main
+
+`composeRow` reads layer 0 through `readBaseSpan(..., base)`, and `Job.base` is documented "nullptr: black": with no base the
+row keeps whatever the row buffer held last, so a whole composition of a cursor-only job is one flat colour with the glyph
+blended onto it - the black 3200x2136 frame with one arrow in it. In flip mode the same plan also asked the boot framebuffer
+back, which is how a pointer move could put that on the glass. `a1bbd191` returns an empty plan for it (the flipped surface
+stays up) and adds the host case the pipeline could not build, a cursor job whose layer 0 is nullptr.
+
+Gate: `HOST_TESTS_ONLY=1 tooling/k27/build-native-gop-display.sh` in a tree holding `package`, `tooling` and `data` - that is
+how the NativeGopDisplay host tests are meant to run, and running the `tests/test_*.py` files on their own in a tree without
+the generated `out/native-kexts/PianoDpu/gen/PanelTables.h` makes `test_gop_initial_start.py` fail for reasons that have
+nothing to do with the change. All of them pass on a1bbd191. The driver still has to be compiled for the panel and booted:
+`tooling/ci/build-kexts.sh` is the entry that sets `K27_RECIPE_DIR`, `K27_KERNEL` and `KC_BASE`, and until that image is on
+the board this fix is host-verified only.
