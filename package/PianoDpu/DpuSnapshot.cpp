@@ -241,7 +241,7 @@ void refresh()
     }
     if (cursor.havePipeRegs) {
       static const char *const kReg[] = {"src-size", "src-xy", "out-size", "out-xy", "src0", "ystride",
-                                         "format", "unpack", "opmode", "ubwc", "fetch", "qos"};
+                                         "format", "unpack", "opmode", "ubwc", "fetch", "qos", "c0-extract", "a-start", "a-size", "a-extract"};
       for (unsigned p = 0; p < 2; ++p) {
         out.line("pipe %u %s: %s %08x %s %08x %s %08x %s %08x", cursor.pipeIds[p], p ? "(the frame)" : "(the cursor)", kReg[0],
                  cursor.pipeReg[p][0], kReg[1], cursor.pipeReg[p][1], kReg[2], cursor.pipeReg[p][2], kReg[3], cursor.pipeReg[p][3]);
@@ -249,6 +249,8 @@ void refresh()
                  cursor.pipeReg[p][5], kReg[6], cursor.pipeReg[p][6], kReg[7], cursor.pipeReg[p][7]);
         out.line("pipe %u: %s %08x %s %08x %s %08x %s %08x", cursor.pipeIds[p], kReg[8], cursor.pipeReg[p][8], kReg[9],
                  cursor.pipeReg[p][9], kReg[10], cursor.pipeReg[p][10], kReg[11], cursor.pipeReg[p][11]);
+        out.line("pipe %u: %s %08x %s %08x %s %08x %s %08x", cursor.pipeIds[p], kReg[12], cursor.pipeReg[p][12], kReg[13],
+                 cursor.pipeReg[p][13], kReg[14], cursor.pipeReg[p][14], kReg[15], cursor.pipeReg[p][15]);
       }
     }
     if (cursor.haveMixers) {

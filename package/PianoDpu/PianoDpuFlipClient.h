@@ -279,7 +279,10 @@ enum PianoDpuCursorProbe : uint32_t {
   kPianoDpuCursorProbeStrideTwice = 1u << 2,  // YSTRIDE0 doubled
   kPianoDpuCursorProbeNoExt = 1u << 3,        // leave the three 0x100/0x120 words alone
   kPianoDpuCursorProbePipeRegs = 1u << 4,     // copy UBWC_STATIC, FETCH_CONFIG and QOS_CTRL from the pipe showing the frame
-  kPianoDpuCursorProbeCleanTwice = 1u << 5    // clean the glyph a second time with a barrier between
+  kPianoDpuCursorProbeCleanTwice = 1u << 5,   // clean the glyph a second time with a barrier between
+  kPianoDpuCursorProbeBbox = 1u << 6,         // draw the glyph's opaque bounds instead of the whole surface
+  kPianoDpuCursorProbeAlphaSize = 1u << 7,    // program the alpha component's own triple like the colour one's
+  kPianoDpuCursorProbeAlphaZero = 1u << 8     // write those three words as zero instead
 };
 
 inline const char *pianoDpuFlipResultName(uint32_t r)

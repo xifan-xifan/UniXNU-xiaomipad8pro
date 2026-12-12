@@ -1026,7 +1026,7 @@ int cursorPlaneSysctl(struct sysctl_oid *oid, void *, int, struct sysctl_req *re
 // so the words that could explain it are switched one at a time from the host instead of one image per guess. 0 (the default) is the
 // programming every boot before this has run; the bits are kPianoDpuCursorProbe bits, plus the one below measured here.
 uint32_t gCursorProbe;
-constexpr uint32_t kCursorProbeBbox = 1u << 6;   // draw the glyph's opaque bounds instead of the whole surface
+constexpr uint32_t kCursorProbeBbox = kPianoDpuCursorProbeBbox;   // the bit named once, in the header both sides read
 struct sysctl_oid gCursorProbeOid;
 
 int cursorProbeSysctl(struct sysctl_oid *oid, void *, int, struct sysctl_req *req)
@@ -1035,7 +1035,7 @@ int cursorProbeSysctl(struct sysctl_oid *oid, void *, int, struct sysctl_req *re
     int value = int(__atomic_load_n(&gCursorProbe, __ATOMIC_ACQUIRE));
     const int err = sysctl_handle_int(oid, &value, 0, req);
     if (err || !req->newptr) return err;
-    if (value < 0 || (unsigned(value) & ~0x7fu) != 0) return EINVAL;
+    if (value < 0 || (unsigned(value) & ~0x1ffu) != 0) return EINVAL;
     __atomic_store_n(&gCursorProbe, uint32_t(value), __ATOMIC_RELEASE);
     IOLog("NativeGopDisplay: cursor plane probe %#x (0 is the shipped programming)\n", unsigned(value));
     return 0;

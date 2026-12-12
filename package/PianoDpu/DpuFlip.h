@@ -327,7 +327,7 @@ struct CursorSnapshot {
   bool haveBank = false, haveMixers = false;
   bool havePipeRegs = false;         // the cursor pipe and the pipe showing the frame, word for word
   unsigned pipeIds[2] = {};          // 0: the cursor's, 1: the frame's
-  uint32_t pipeReg[2][12] = {};      // src-size, src-xy, out-size, out-xy, src0, ystride, format, unpack, opmode, ubwc, fetch, qos
+  uint32_t pipeReg[2][16] = {};      // 12 plumbing words plus the colour extract and the alpha triple, on both pipes
   unsigned bank = 0;
   uint32_t sctlr = 0, ttbrLo = 0, ttbrHi = 0, fsr = 0;
   uint32_t pipeActive = 0, fetchActive = 0;
@@ -1382,6 +1382,8 @@ class Flipper {
     if (probe & kPianoDpuCursorProbeStrideWidth) next.stride = uint32_t(g.width) * 4u;
     else if (probe & kPianoDpuCursorProbeStrideTwice) next.stride = uint32_t(g.rowBytes) * 2u;
     if (probe & kPianoDpuCursorProbePipeRegs && path.ok && path.count) next.copyFrom = path.pipe[0].pipe;
+    if (probe & kPianoDpuCursorProbeAlphaSize) next.alphaWords = 1;
+    else if (probe & kPianoDpuCursorProbeAlphaZero) next.alphaWords = 2;
     const uint64_t cleanFrom = hw.nowUs();
     if (!hw.surfaceDirectClean(tables.windowL3(s), w.pages, bytes, g.offset)) {
       ++st.cursorCleanFails;

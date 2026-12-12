@@ -81,6 +81,8 @@ constexpr uint32_t kSrcSize = 0x00, kSrcXy = 0x08, kOutSize = 0x0c, kOutXy = 0x1
                    kOpMode = 0x38, kConstColor = 0x3c, kUbwcStatic = 0x44, kFetchConfig = 0x48, kQosCtrl = 0x6c,
                    kAddrSwStatus = 0x70, kUbwcError = 0x138, kOutSizeRec1 = 0x160, kOutXyRec1 = 0x164, kSrcXyRec1 = 0x168,
                    kSrcSizeRec1 = 0x16c, kMultirect = 0x170, kSrcFormatRec1 = 0x174, kUnpackRec1 = 0x178, kOpModeRec1 = 0x17c;
+// The component extraction triple (msm SRC_UNPACK_COMPn_START / _SIZE / _EXTRACT). The cursor pipe writes the colour one and nothing else, and 0x130 is the same triple for the fourth component - the alpha an ARGB cursor is blended with, on the generation that has SRC_FORMAT bit 8 set. The address 0x138 is catalogued above as the UBWC error status, so the snapshot reads all three words on both pipes and which claim the block holds is measured rather than assumed.
+constexpr uint32_t kComp0Extract = 0x108, kAlphaStart = 0x130, kAlphaSize = 0x134, kAlphaExtract = 0x138;
 // Multirect (MULTIRECT_OPMODE): bit 0 rect 1 enabled (as written by msm: the rect index ORed in), bit 2 time-multiplexed (else
 // parallel). Rect 0 fetches from SRC0 (plane 0) / SRC2, rect 1 from SRC1 / SRC3; YSTRIDE0 = rect 1 pitch << 16 | rect 0 pitch.
 

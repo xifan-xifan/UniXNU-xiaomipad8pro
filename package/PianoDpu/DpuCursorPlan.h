@@ -7,6 +7,7 @@ namespace pianodpu::overlay {
 constexpr uint32_t kCursorFormat = 0x000237ff, kCursorUnpack = 0x03020001, kCursorOpMode = 1u << 31;
 constexpr uint64_t kCursorSspp = kMdp + kPipes[kCursorPipe].base;
 constexpr uint32_t kCursorPixelExt[] = {0x100, 0x110, 0x120}; // C0, C1/C2, C3
+constexpr uint32_t kCursorAlphaExt = kAlphaStart;             // the fourth component's start, size and extract
 
 struct CursorTarget {
   PipeRect rect;
@@ -20,6 +21,7 @@ struct CursorTarget {
   uint32_t format = kCursorFormat;
   bool extRegs = true;   // the three words at 0x100, 0x110 and 0x120
   unsigned copyFrom = kPipeCount;   // another pipe's UBWC_STATIC, FETCH_CONFIG and QOS_CTRL, or none
+  unsigned alphaWords = 0;  // 0 leaves the alpha triple alone (every boot so far), 1 programs it, 2 zeroes it
   bool visible() const { return rect.used(); }
 };
 
@@ -29,7 +31,7 @@ inline uint32_t cursorFlush(const CursorTarget &shown, const CursorTarget &next)
   if (!next.visible()) return 0;
   return shown.addr != next.addr || shown.stride != next.stride || shown.seed != next.seed || next.pixelsChanged ||
          shown.probe != next.probe || shown.format != next.format || shown.extRegs != next.extRegs ||
-         shown.rect.src != next.rect.src || shown.rect.dst != next.rect.dst ? kCursorFlush : 0;
+         shown.rect.src != next.rect.src || shown.rect.dst != next.rect.dst || shown.alphaWords != next.alphaWords ? kCursorFlush : 0;
 }
 
 template<class Io>
@@ -58,6 +60,11 @@ bool cursorPipe(Io &io, const CursorTarget &shown, const CursorTarget &next)
       ok &= set(ext + 4, 0, start);
       ok &= set(ext + 8, next.rect.srcSize(), start || shown.rect.srcSize() != next.rect.srcSize());
     }
+  if (next.alphaWords) {   // SRC_FORMAT keeps SRCC3_EN set, so the fourth component has an extraction of its own to be told
+    ok &= set(kCursorAlphaExt, 0, again);
+    ok &= set(kCursorAlphaExt + 4, 0, again);
+    ok &= set(kCursorAlphaExt + 8, next.alphaWords == 1 ? next.rect.srcSize() : 0u, again);
+  }
   if (next.copyFrom < kPipeCount) {   // the pipe that shows the frame was left sane by the boot stages; DMA4 never was
     const uint64_t src = kMdp + kPipes[next.copyFrom].base;
     ok &= set(kUbwcStatic, io.rd(src + kUbwcStatic), again);
