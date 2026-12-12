@@ -657,6 +657,10 @@ inline Plan planJob(const PanelState &panel, const Job &job, const Rect &cursor,
   const bool fullJob = job.kind == Job::kFull;
   if (fullJob || panel.flipped || (!panel.current && job.base)) {
     if (panel.flipped && !fullJob && cursor.empty()) return plan;   // still no cursor over the flipped surface
+    // A job with no layer 0 composes black: every row keeps what the row buffer held last, and the glyph goes on top of that.
+    // In flip mode a whole composition of that is then asked back as the boot framebuffer, which is a black desktop with one
+    // pointer in it (gop-shot source=boot on a running desktop). Leave the flipped surface alone instead.
+    if (panel.flipped && !fullJob && !job.base) return plan;
     if (job.flip && !job.refresh && fullJob && job.base && cursor.empty()) plan.tryFlip = true;
     plan.cursorForced = job.flip && !cursor.empty();
     if (damageOk && fullJob && !job.frameAll && panel.current && !panel.flipped) {

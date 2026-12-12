@@ -98,6 +98,17 @@ int main()
   assert(fallback.full && fallback.cursorForced && fallback.bootBack && !fallback.tryFlip);
   commitJob(d.fPanel, fallback, false, refusedCursor);
   assert(!d.fPanel.flipped && d.fPanel.current && !d.fPanel.cursor.empty());
+  // The board shape, which the pipeline above cannot build: a cursor job whose layer 0 is nullptr (Job: "nullptr: black"),
+  // composed while the DPU scans a surface. A whole composition of it is a black desktop with one glyph in it, so the plan
+  // stays empty and the flipped surface is left on the panel.
+  PanelState barePanel;
+  barePanel.flipped = true;
+  Job bare;
+  bare.kind = Job::kCursor;
+  bare.flip = true;
+  bare.overlayChanged = true;
+  const Plan barePlan = planJob(barePanel, bare, Rect{40, 40, 128, 128}, Rect{0, 0, 3200, 2136});
+  assert(barePlan.count == 0 && !barePlan.full && !barePlan.bootBack && !barePlan.cursorForced && !barePlan.tryFlip);
 
   // Review agy Diff B P1: a detached non-BGRA surface on slot 1 (video) is not the cursor.
   assert(slotKind(1, '420v', 1920, 1080, 3200, 2136) == SlotKind::other);
