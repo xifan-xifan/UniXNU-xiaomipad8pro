@@ -1274,7 +1274,13 @@ static IOMultiMemoryDescriptor *makePartsView(IOBufferMemoryDescriptor **parts,u
 #endif
 void NativeAdrenoMemory::releaseParts()
 {
-    if(multi_) {multi_->release();multi_=nullptr;}
+    if(multi_) {
+        /* The split BO's CPU view is this descriptor, not descriptor_, so the outstanding check has to look here as well:
+         * a large BO is exactly the one allocateParts builds a multi_ for.
+         */
+        if(NativeAdrenoViewOutstanding(uint32_t(multi_->getRetainCount())))__atomic_fetch_add(&lateViews,1ull,__ATOMIC_RELAXED);
+        multi_->release();multi_=nullptr;
+    }
     for(uint32_t i=0;i<part_count_;++i)if(parts_[i])parts_[i]->release();
     IODelete(parts_,IOBufferMemoryDescriptor *,NativeAdrenoWireMaxParts);
     parts_=nullptr;part_count_=0;
