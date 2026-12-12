@@ -1477,3 +1477,18 @@ Owed, in order: the probe sweep read off the glass (bit 3 the three 0x100/0x110/
 opaque box, bit 0 the alpha-enable bit), plus a bit that zeroes the cursor pipe's `UBWC_STATIC` - the frame's surfaces really are
 compressed while the cursor's is linear, and both pipes carry the same static word; then `door-loop.ps1` resident, which is what the
 unattended claim is short of; then the WindowServer family-A crash under real web content.
+
+## 2026-12-12 19:30 the door is resident, and it knows the passes that own the board
+
+`tooling/native/door-loop.ps1` is running (`pid 47264`, budget 720 min, queue `logs\door-pending.txt` empty, so an arrival just boots the
+installed set again). Two things had to be true before it could be left alone. It recognised one holder only - `chain-after-write.ps1` -
+so a round started by hand was invisible to it and its own `reset fastboot` would have met an unqueued door: the holder set is now
+`Get-DoorHolders` (17 passes, including `esp-write-round.ps1`) behind the pure `Select-DoorHold`, graded by `-SelfTest`, which went from
+13 to 24 decisions. And `-Rollback` pointed at `ul113-budget.img`, stale by two months of sets, which is exactly the image a rollback went
+after on 2026-12-05 for a set the writer never touched; the door now reads the installed leaf out of `out\persistent\installed.json`
+*before* it writes, and trades back for that, with `-Rollback` demoted to an optional pin (`Select-DoorRollback`, also graded). `8ec45075`.
+
+Page order is off the pointer's suspect list too: `listPages` (DpuFlip.cpp:296) walks the descriptor by offset and emits `pa + i*4096`, and
+the cursor window goes through that same collector as the frame's, so the plane is not being handed the glyph's 16 pages in a shuffled
+order. What the sweep on the glass still has to separate is the three 0x100/0x110/0x120 words, the stride's meaning for a packed 32-bit
+format, the whole-surface quad, and whether the cursor's pixels arrive by the GPU (a CPU clean cannot reach those).
