@@ -28,7 +28,9 @@ Boot set, hashed on the device (`tablet.sh hash`, page cache dropped first):
 | `init_boot_a` | `sde28` | `156400bb09dc9a9a` | the stock OS3.0.309 package's `init_boot.img` (`docs/results-2026-11-20-storage-layout-recovery.md`). pad1's captured `init_boot_a` is `56197797f2ec9987`, which is *not* that file: the two units' A-slot init_boot differ, so no cross-unit restore |
 | `boot_b` | `sde47` | `394a7d38f5ecfe3e` | slot B, different from slot A |
 
-Only hashes were taken; the bytes of `boot_a` and `init_boot_a` were not copied off (section 4). Its own bytes are the
+Only hashes were taken; the bytes of `boot_a` and `init_boot_a` were not copied off (section 4). Its `boot_b` (`394a7d38`) matches no retained digest either, which settles the third set in the record:
+`retained/backups/android-set` (`ec345e82` / `26d3269b` / `15b8ea5d`) is pad1's slot-B pair from the 2026-11-16 dump
+(`retained/backups/android-set/stock-unit.json`), the bytes pad1 now runs. No triplet crosses units. Its own bytes are the
 rollback for this unit: for `boot_a` and `vendor_boot_a` verified local copies of the same digests exist
 (`out/backup-20261125/`), for `init_boot_a` `156400bb...` no local bytes were found.
 
