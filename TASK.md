@@ -295,3 +295,15 @@ gone for 60 s, budgeted 3 per boot. Proven on ul241: killed WindowServer 08:17:2
 (measured, log shows `setAtLoginwindow to 1` and no auto-login attempt), so the reboot is the heal. Write-up:
 `docs/results-2026-12-12-the-windowserver-crashes-all-land-on-the-metal-encode-thread.md`. Consequence for the flip-ring
 work: a crash during a fullscreen leg now costs about ninety seconds instead of the owner's evening.
+
+## 2026-12-12 08:55 fullscreen cadence measured from the panel's side, and it disagrees with the 12-04 at-the-glass number
+
+The flip ring during a clean fullscreen leg holds 15.5-16.5 presents/s (gap p50 58 ms, p95 133 ms, max 200 ms), an idle
+desktop reads 15.7/s, and the client's CVDisplayLink reads 120/s in the same seconds with 140/83 swings around each
+toggle; the `fs: profile` buckets for one enter read `31 33 10 24 21 1 22 6 26 24 19 23 1 29 25 24 21 21 0 30` - the
+hitch is lumped delivery, not a lost frame budget (`fs: transition enter 1201 ms frames 144 of 144`). 12-04's
+at-the-glass counter called the same pipeline 70-80 Hz, so the two instruments disagree by four times and
+`piano-frametime` has to run over one leg before `NativeGopDisplay`/`PianoDpu` is touched. Write-up:
+`docs/results-2026-12-12-the-flip-ring-says-fullscreen-presents-about-sixteen-a-second-and-the-transition-buckets-burst.md`.
+Tooling lessons in that file: submit jobs die with `EX_CONFIG` on a root-owned output dir, `submit` respawns the harness,
+and legs must write under `/Users/Shared` because `/private/tmp` does not survive the self-heal reboot.
