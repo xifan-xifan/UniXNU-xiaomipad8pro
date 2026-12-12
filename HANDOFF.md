@@ -1492,3 +1492,28 @@ Page order is off the pointer's suspect list too: `listPages` (DpuFlip.cpp:296) 
 the cursor window goes through that same collector as the frame's, so the plane is not being handed the glyph's 16 pages in a shuffled
 order. What the sweep on the glass still has to separate is the three 0x100/0x110/0x120 words, the stride's meaning for a packed 32-bit
 format, the whole-surface quad, and whether the cursor's pixels arrive by the GPU (a CPU clean cannot reach those).
+
+## 2026-12-12 20:20 the dock complaint belongs to the plane, and the plane is blended with a stage constant
+
+`dock-hover-shot.ps1` parks the pointer off the dock, slides it along the dock row and parks it again, shooting the scan-out each
+time: 128 pixels of difference (a 4x32 sliver) on the way in, none on the way back. WindowServer composes the same dock with the
+pointer on it or off it, so the garbling is the plane and only the glass can judge it - the composition claim in
+`docs/results-2026-12-12-the-panel-shows-exactly-what-windowserver-composed-so-the-dock-icon-error-is-not-ours.md` holds for the
+static Contacts tile and does not cover the moving pointer. Write-up with both dumps:
+`docs/results-2026-12-12-the-dock-garbling-is-not-in-the-composition-and-the-cursor-stage-blends-with-a-constant.md`.
+
+The glass has one candidate now. `cursorStage` has always written the cursor's mixer stage with `kCursorBlend` 0x40000600, whose
+foreground select (bits 9:8) is 2 - the stage constant - and the constant is full scale (`0x03ff0000`), so the quad lands opaque
+whatever the glyph carries in alpha; that is how one 128x128 surface shows three earlier drawings of the arrow. The new pipe dump
+closed the other candidate on the spot: DMA4 already carries the frame pipe's alpha triple word for word (`a-start 0 a-size 0f
+a-extract 0` on both), so probe bits 7 and 8 are available but off the shortlist. Probe bit 9 asks the stage for select 1 (the
+pixels' own alpha) and nothing else. `1eabf004`, built as `ul257-blendalpha.img`
+(`3359452e5cb5e63dddea800894f2101f8608be3888fbaeef8c716b4db45bbd20`), installed 20:12; host tests green on the head, the plane
+itself to be read off the glass with `cursor-blend-ab.ps1` (alternates 0 and 512 while the pointer slides along the dock).
+`ul256-alphatriple` was built and never installed; nothing depends on it.
+
+The WindowServer family-A test the last section owed is instrumented: `NativeAdrenoViewOutstanding` (pure, graded in
+`test_memory.cpp`), views counted where they are handed out, and a buffer released while a view is still held counted as `late` on
+the p0b line, which now ends `views=N late=N`. `7675c24a`, `81695f30`. To run just that suite on the Mac:
+`python3 package/PianoA830/adreno830/tests/run-host-tests.py --unixnu package/PianoA830 test_memory` - the kits are in this repo,
+not under a nested `UniXNU` checkout, and the runner's default is wrong for this layout.
