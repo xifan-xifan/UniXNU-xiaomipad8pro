@@ -321,3 +321,13 @@ Next round is one argument: `native-gop-display-frame-info=1` through `tooling/a
 `docs/results-2026-12-12-two-panel-counters-agree-the-low-flip-rate-is-demand-and-the-app-probe-never-gets-a-drawable.md`.
 Also: the session heal fired unasked for the second time (09:11:06, desktop back 09:12), and fullscreen legs are 3-for-3 on
 the WindowServer crash today.
+## 2026-12-12 09:55 the frame-info round is void (it is already on), and the client stalls before the GPU, not at the glass
+
+The installed set reports `frame info: mode 1 phase 500 us send 1` with 4285 swaps carrying their latch and 0 send errors, because
+the default is `frameInfo = 1` at `NativeGopDisplay.cpp:2240` - the stale comment at `:672` is what read as "off" and is fixed
+here. With the probe started as a `gui/501` LaunchAgent the display link fires and 27 of 28 ticks sit in `nextDrawable`, while
+`metal2vulkan-queue-wait-0` waits 36 of 38 samples in `dw_wait_fence_locked_free` and `PianoA830` keeps the GPU asleep: the
+drawables never come back because the submission never reaches the GPU. The panel meanwhile latches 1,840 new surfaces in 30 s. And
+`build-turnip-a830.sh` builds both Turnip and the Metal bundle from source under our own 19-patch series, so the encode-thread crash
+is patchable after all. Next: boot `ul237-flip0` (last image before the motion-snapshot line) and see if `nextDrawable` returns.
+Write-up: `docs/results-2026-12-12-frame-info-is-already-on-the-panel-keeps-presenting-while-the-metal-client-starves-and-turnip-is-ours-to-patch.md`.

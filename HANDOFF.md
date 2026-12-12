@@ -1261,3 +1261,14 @@ transition run measured background rather than a stall - redo it with the clip p
 - 12-04's at-the-glass counter called the same pipeline 70-80 Hz (`8.3 8.3 14.1 19.2` repeating). Four times apart is not one measurement, so the next step before touching `NativeGopDisplay`/`PianoDpu` is `piano-frametime` over the same leg, with the ring dumped alongside; a copy-path present is counter-blind and would look exactly like 16/s.
 - Both WindowServer crashes today (07:42, 08:30) happened inside these legs, same `tu_cs_add_entries` signature - fullscreen toggling is a reliable route to that crash, and the session heal made the 08:30 one cost ninety seconds.
 - Legs write under `/Users/Shared/p7` and `/Users/Shared/p9` now (`fs.log`, `fs.out`, `ring.txt`, `clock.txt`): `/private/tmp` does not survive the self-heal reboot, which is how the 08:27 leg was lost. `launchctl submit` needs a `piano`-owned output dir or it exits 78 `EX_CONFIG`, and it respawns the harness, so remove the job before the leg ends. `-E @media.js` came back `(nil) error=A JavaScript exception occurred`, so clip playback is still unproven: use `piano-frametime` or a `-s` leg.
+## 2026-12-12 09:55 frame info was never off, and the Metal client stops before the GPU
+
+Item 1 of the 09:20 entry is void: `native-gop-display-frame-info` defaults to 1 in `start_hardware` (`NativeGopDisplay.cpp:2240`)
+and the board logs `frame info: mode 1 phase 500 us send 1` with 4285 latches reported. The probe, started as a `gui/501`
+LaunchAgent (`/Users/Shared/probe-ft4.sh` -> `p14`, and `p16` for the ring window), gets 27 of 28 ticks into
+`-[CAMetalLayer nextDrawable]` and 36 of 38 samples of `metal2vulkan-queue-wait-0` in `dw_wait_fence_locked_free`, with the GPU at
+`GPU SLP 30s` - while the flip ring records 1,840 new-surface flips over the same 30 s and `gop-shot` cannot find a still frame.
+Also: `tooling/metal/build-turnip-a830.sh` builds Turnip and the AdrenoMetal bundle from source (`mac-lan:~/Codex/UniXNU-turnip`,
+patch series `tooling/metal/turnip-a830/mesa/0001..0019`), so the 08:30 "not patchable from here" is withdrawn. Next round:
+`ul237-flip0` (`3ededa7b...`) to bracket the client stall against the motion-snapshot line. Full write-up:
+`docs/results-2026-12-12-frame-info-is-already-on-the-panel-keeps-presenting-while-the-metal-client-starves-and-turnip-is-ours-to-patch.md`.
