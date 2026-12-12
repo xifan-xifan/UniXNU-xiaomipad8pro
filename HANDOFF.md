@@ -1398,3 +1398,17 @@ the generated `out/native-kexts/PianoDpu/gen/PanelTables.h` makes `test_gop_init
 nothing to do with the change. All of them pass on a1bbd191. The driver still has to be compiled for the panel and booted:
 `tooling/ci/build-kexts.sh` is the entry that sets `K27_RECIPE_DIR`, `K27_KERNEL` and `KC_BASE`, and until that image is on
 the board this fix is host-verified only.
+
+## 2026-12-12 16:20 installed set is `ul247-nobase` (`eb18c8f6...`), the black frame is gone, and the dock complaint is not ours
+
+Written 15:57 by `esp-write-round.ps1 -Tag ul247 -FromAbl -ViaFastboot` (the 1 GiB image does not fit the 768 MiB download buffer, so
+`fastboot boot` of it fails outright: `esp-span.py` trims it to the 273 MiB ESP span and fastboot writes that). First boot
+`1797062302`, `live args: MATCH`, `mode: live 120 Hz`, and a scan-out still answers `source=flip ... allzero=0` where `ul245-control`
+answered `source=boot` with a black desktop. Board address after this boot is `169.254.38.117`.
+
+Three instruments were demoted while grading the owner's dock complaint, and each one had been read as a witness before: `gop-shot`
+returns a still however much is moving; the DPU cursor plane is in neither capture path, so a clean memory diff cannot clear a
+pointer trail; and `piano-pointer hover` moves WindowServer's cursor without making the dock repaint, on top of taking points while
+callers have been passing pixels. Write-up:
+`docs/results-2026-12-12-the-panel-shows-exactly-what-windowserver-composed-so-the-dock-icon-error-is-not-ours.md`. The striped
+联系人 tile is in WindowServer's composition, 0 pixels from the scan-out - the next leg is the icon IconServices hands the Dock.
