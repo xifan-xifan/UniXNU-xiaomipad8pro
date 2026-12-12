@@ -201,6 +201,25 @@ static void testOverlay()
   CHECK((glyphRect(128, 128, hotOut) == Rect{0, 0, 128, 128}));    // a hot spot outside the glyph: the words are not trusted
   CHECK((glyphRect(128, 128, hotPast) == Rect{0, 0, 128, 128}));   // ... nor one outside the part of it inside the surface
   CHECK(glyphRect(0, 0, inside).empty());
+  // Each fallback names itself, because what it draws is the whole surface: several sprites in one quad is how the pointer of
+  // 2026-12-12 looked on the glass, and only a named reason says which of these words the panel was being handed.
+  GlyphFall fall = GlyphFall::none;
+  CHECK((glyphRect(128, 128, inside, &fall) == Rect{16, 8, 32, 48}) && fall == GlyphFall::none);
+  fall = GlyphFall::none;
+  glyphRect(128, 128, nullptr, &fall);
+  CHECK(fall == GlyphFall::absent);
+  fall = GlyphFall::none;
+  glyphRect(128, 128, flat, &fall);
+  CHECK(fall == GlyphFall::absent);
+  fall = GlyphFall::none;
+  glyphRect(128, 128, outside, &fall);
+  CHECK(fall == GlyphFall::outside);
+  fall = GlyphFall::none;
+  glyphRect(128, 128, hotOut, &fall);
+  CHECK(fall == GlyphFall::hotSpot);
+  fall = GlyphFall::none;
+  glyphRect(128, 128, hotPast, &fall);
+  CHECK(fall == GlyphFall::hotSpot);
   int32_t hx = -1, hy = -1;
   hotSpot(inside, &hx, &hy);
   CHECK(hx == 20 && hy == 10);

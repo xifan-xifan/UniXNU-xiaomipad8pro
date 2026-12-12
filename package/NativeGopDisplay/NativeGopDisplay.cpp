@@ -641,6 +641,14 @@ private:
     uint32_t fCursorLogs;
     uint32_t fGlyphW, fGlyphH;        // copy thread: the cursor surface's size last logged
     Rect fGlyphLogged;
+    // What the copy thread last handed the plane, because the boot's own cursor line is out of the log store before `log show` can
+    // read it (2026-12-12: no "cursor: surface" line existed for a whole boot of a pointer drawn wrong on the glass). The glyph's
+    // rectangle inside the surface, the surface's row pitch, where its pixel (0, 0) went on the panel, and a count per reason the
+    // origin-and-extents words were not trusted (the fallback is the whole surface).
+    Rect fGlyphRect;
+    int32_t fGlyphOriginX, fGlyphOriginY;
+    uint32_t fGlyphPitch;
+    uint32_t fGlyphFalls[unsigned(gopcompose::GlyphFall::count)];
     // The GPU's fence rule (PianoA830, docs/drivers/gpu.md): WindowServer swaps a frame when its command buffer is scheduled, not when
     // the GPU finished it, and the family's IOSurface fences do not see the A830's work. So a swap records the newest fence the GPU
     // had handed out when it was programmed, and its worker first waits until the GPU retired that fence.
@@ -1433,9 +1441,15 @@ int NativeGopDisplay::readCursorStats(struct sysctl_req *req)
     }
     const size_t omitted = cursorRefusalLine(refused, unsigned(PianoDpuCursorResult::count), names, kNames);
     const size_t n = size_t(snprintf(text, kCap,
-                                     "plane=%s shown=%u swaps=%llu moves=%llu surface_changes=%llu seed_changes=%llu cache_mode=%#x "
+                                     "plane=%s shown=%u glyph=%d,%d %dx%d pitch=%u at %d,%d falls=%u,%u,%u,%u "
+                                     "swaps=%llu moves=%llu surface_changes=%llu seed_changes=%llu cache_mode=%#x "
                                      "refused=%llu %s%s flips=%llu lossless=%llu copies=%llu cursor_forced=%llu",
                                      cursorPlaneEnabled() ? "on" : "off", unsigned(fCursorPlaneShown ? 1u : 0u),
+                                     fGlyphRect.x, fGlyphRect.y, fGlyphRect.w, fGlyphRect.h, fGlyphPitch, fGlyphOriginX, fGlyphOriginY,
+                                     __atomic_load_n(&fGlyphFalls[0], __ATOMIC_RELAXED),
+                                     __atomic_load_n(&fGlyphFalls[1], __ATOMIC_RELAXED),
+                                     __atomic_load_n(&fGlyphFalls[2], __ATOMIC_RELAXED),
+                                     __atomic_load_n(&fGlyphFalls[3], __ATOMIC_RELAXED),
                                      static_cast<unsigned long long>(__atomic_load_n(&fPlaneSwaps, __ATOMIC_RELAXED)),
                                      static_cast<unsigned long long>(__atomic_load_n(&fPlaneMoves, __ATOMIC_RELAXED)),
                                      static_cast<unsigned long long>(__atomic_load_n(&fPlaneSurfaceChanges, __ATOMIC_RELAXED)),
@@ -4397,7 +4411,13 @@ bool NativeGopDisplay::overlayOf(IOSurface *surface, int32_t x, int32_t y, gopco
     o->visible = true;
     o->x = x;
     o->y = y;
-    o->glyph = gopcompose::glyphRect(uint32_t(width), uint32_t(height), fCursorMode == 1 ? extents.words : nullptr);
+    gopcompose::GlyphFall fall = gopcompose::GlyphFall::none;
+    o->glyph = gopcompose::glyphRect(uint32_t(width), uint32_t(height), fCursorMode == 1 ? extents.words : nullptr, &fall);
+    if (fCursorMode == 1) __atomic_add_fetch(&fGlyphFalls[unsigned(fall)], 1u, __ATOMIC_RELAXED);
+    fGlyphRect = o->glyph;
+    fGlyphOriginX = x;
+    fGlyphOriginY = y;
+    fGlyphPitch = uint32_t(ioSurfaceBytesPerRow(surface));
     gopcompose::hotSpot(extents.words, &o->hotX, &o->hotY);
     if ((width != fGlyphW || height != fGlyphH || !(o->glyph == fGlyphLogged)) && fCursorLogs < 8) {   // the first few shapes
         fCursorLogs++;

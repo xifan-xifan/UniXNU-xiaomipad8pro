@@ -227,13 +227,20 @@ struct Overlay {
 // rectangle in the surface (x, y, width, height), then the hot spot (x, y) inside it. A missing or empty rectangle, one that starts
 // outside the surface, or a hot spot outside it (AppleParavirtDisplay refuses such a cursor): the whole surface; one that runs past the
 // surface is cut.
-inline Rect glyphRect(uint32_t width, uint32_t height, const uint32_t *words)
+enum class GlyphFall : uint8_t { none = 0, absent, outside, hotSpot, count };
+// fall: which term refused the words, for the counts in machdep.native_gop_cursor. The fallback is the whole surface, so each of these
+// is a quad that can carry pixels other than the glyph (2026-12-12: the pointer on the panel as several arrow fragments at once).
+inline Rect glyphRect(uint32_t width, uint32_t height, const uint32_t *words, GlyphFall *fall = nullptr)
 {
   const Rect all = makeRect(0, 0, width, height);
-  if (!words || !words[2] || !words[3] || words[0] >= width || words[1] >= height) return all;
+  if (fall) *fall = GlyphFall::none;
+  const auto fell = [&](GlyphFall why) { if (fall) *fall = why; return all; };
+  if (!words || !words[2] || !words[3]) return fell(GlyphFall::absent);
+  if (words[0] >= width || words[1] >= height) return fell(GlyphFall::outside);
   const Rect glyph = makeRect(words[0], words[1], int64_t(words[0]) + min64(words[2], int64_t(width) - words[0]),
                               int64_t(words[1]) + min64(words[3], int64_t(height) - words[1]));
-  if (words[4] < words[0] || words[4] >= glyph.right() || words[5] < words[1] || words[5] >= glyph.bottom()) return all;
+  if (words[4] < words[0] || words[4] >= glyph.right() || words[5] < words[1] || words[5] >= glyph.bottom())
+    return fell(GlyphFall::hotSpot);
   return glyph;
 }
 inline void hotSpot(const uint32_t *words, int32_t *x, int32_t *y)
