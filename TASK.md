@@ -31,3 +31,22 @@ pad1 `7ccdd855` 已经按所有者要求**只剩安卓**：A 槽三元组换回�
 - 光标默认值改了但没人看屏判决；`sysctl -w machdep.native_gop_cursor_probe=1024` 实时退回常量混合。
 - WindowServer 野地址族 A：`sysctl machdep.piano_gpu_paged` 第 0 行 `views=N late=N` 才是读数口；ul257 不带计数。
 - 触摸轴同 boot 复验、widget/玻璃控件、硬复位与板内启动菜单、door-loop 的真实 round。
+
+
+## 新平板 `9bcdfed5` 的只读快照（2026-12-12 深夜，全部未写盘）
+
+`ro.product.model=25091RP04C`、`ro.product.marketname=Xiaomi Pad 8 Pro`、`ro.soc.model=SM8750P`、`ro.boot.hardware=qcom`。
+HyperOS `OS3.0.309.0.WPYCNXM` / `BP2A.250605.031.A3`，与 pad1 同一份构建；`slot=_a`；
+`verifiedbootstate=orange`、`vbmeta.device_state=unlocked`、`flash.locked=0` → **已经解 BL，不用等等待期**。
+`MemTotal 23852152 kB`（22.7 GiB 可见，24 GB 档）；`df /data` 显示 **969 G**、已用 27 G。
+
+**关键读数：这台的分区名里没有 `esp` / `linux_rootfs` / `linux_data`**（by-name 只有 metadata/super/userdata 落在 sda），
+而 userdata 是整盘的 969 GiB。对照 pad1 的 376.27 GiB + 那三块（1 + 20 + 64 GiB），可以定论：那三个分区是本项目的安装器切的，
+不是小米出厂就有。于是 pad1 那个"85 GiB 能不能还给安卓"现在有参照了——这台就是出厂态。
+
+**风险先说**：这台 `/data` 里已经有真实数据（`dumpsys diskstats`：App 16.5 GB、App Data 2.1 GB、共 27 GB）。
+装 macOS 要重写 GPT 切出 rootfs/pool/esp，userdata 只能重格式化成更小的尺寸，f2fs 不能缩——
+所以那 27 GB 在装机时保不住，必须先出机备份或接受丢失。这一条要所有者明确表态后才谈装机。
+
+下一步只读三件（需要它进一次维护 RAM 镜像，不写盘）：转完整 GPT、`tablet.sh map` 出内存图、dd 它的 `boot_b` 三元组算哈希
+（用来确认它出厂 boot 与 pad1 的 `android-set` 是不是同一份镜像，因为构建号相同、机型相同）。
