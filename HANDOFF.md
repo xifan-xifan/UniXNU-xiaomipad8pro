@@ -1412,3 +1412,13 @@ pointer trail; and `piano-pointer hover` moves WindowServer's cursor without mak
 callers have been passing pixels. Write-up:
 `docs/results-2026-12-12-the-panel-shows-exactly-what-windowserver-composed-so-the-dock-icon-error-is-not-ours.md`. The striped
 联系人 tile is in WindowServer's composition, 0 pixels from the scan-out - the next leg is the icon IconServices hands the Dock.
+
+## 2026-12-12 16:55 bilibili still kills WindowServer, the heal rebooted the unit, and a spent retry budget parked it in ABL
+
+`fullscreen-leg` on the local page: 8 toggles, `sound: PASS`, and the choppiness finally measured - 85/85 frames in 708 ms with one
+100 ms bucket showing nothing at all. The same leg aimed at a real bilibili video never got a beat: the console went to `root` with
+no Finder, `piano-session-heal` rebooted at `up=2458s` with nobody asked, and the unit then sat in ABL because
+`slot-retry-count:a` had reached 0. `--set-active=a` opened it again and the board is back (`console=piano`, heals 0). Two things are
+now owed rather than assumed: `door-loop.ps1` has to be resident for the unattended claim to hold across a heal, and the WindowServer
+crash under real web content is the daily-use blocker, not the pacer. Write-up:
+`docs/results-2026-12-12-the-fullscreen-churn-holds-on-our-page-and-fails-on-bilibili-and-the-heal-reboots.md`.
