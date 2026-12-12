@@ -39,6 +39,9 @@ D = Path(__file__).resolve().parents[2]
 # (MULTICONFIG.md §2: the set selects the firmware known-sets, the MCA/MiPPS id table and the boot profile).
 KNOWN_SETS = {
     'os3.0.303': {'fingerprint': 'Xiaomi/piano/piano:15/AQ3A.250226.002/OS3.0.303.0.WPYCNXM'},
+    # The build both piano units in the family run and the goal keeps: read from pad1 (7ccdd855) on 2026-11-20
+    # (docs/results-2026-11-20-live-userdata.md) and from pad2 (9bcdfed5) on 2026-12-12 (out/unit-probe/9bcdfed5/).
+    'os3.0.309': {'fingerprint': 'Xiaomi/piano/piano:16/BP2A.250605.031.A3/OS3.0.309.0.WPYCNXM'},
     'os4.0.5': {'fingerprint': 'Xiaomi/piano/piano:17/CP2A.260605.016/OS4.0.5.0.XPYCNXM'},
 }
 RAM_CLASSES_GIB = (8, 12, 16, 24)

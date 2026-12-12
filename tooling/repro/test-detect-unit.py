@@ -125,6 +125,16 @@ class DetectUnit(unittest.TestCase):
         self.assertIsNone(du.ram_class_of(1000))
         self.assertIsNone(du.ram_class_of(None))
 
+    def test_known_set_os3_0_309_is_stock(self):
+        # both units in the family run this build (pad1 2026-11-20, pad2 2026-12-12): it must not be a refusal
+        fp = du.KNOWN_SETS['os3.0.309']['fingerprint']
+        prop = self.dir / 'prop-309.txt'
+        prop.write_text(GETPROP.replace(OS4_FP, fp).replace('[OS4.0.5.0.XPYCNXM]', '[OS3.0.309.0.WPYCNXM]'))
+        p = self.run_detect('--getvar', str(self.getvar), '--getprop', str(prop), '--meminfo', str(self.meminfo))
+        self.assertEqual(p['verdict'], 'OK')
+        self.assertEqual((p['known_set'], p['set_selector']), ('os3.0.309', 'os3.0.309'))
+        self.assertEqual(p['fingerprint'], f'{fp}:user/release-keys')
+
     def test_fingerprint_base_strips_tags(self):
         self.assertEqual(du.fingerprint_base(f'{OS4_FP}:user/release-keys'), OS4_FP)
         self.assertEqual(du.fingerprint_base(OS4_FP), OS4_FP)
