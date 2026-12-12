@@ -566,12 +566,10 @@ static void physicalBatchDispatch()
 static unsigned viewLifetime()
 {
     unsigned checks = 0;
-    if (NativeAdrenoViewOutstanding(0u) 
-
- NativeAdrenoViewOutstanding(1u)) std::abort(); ++checks;
-    if (!NativeAdrenoViewOutstanding(2u) 
-
- !NativeAdrenoViewOutstanding(3u)) std::abort(); ++checks;
+    if (NativeAdrenoViewOutstanding(0u) || NativeAdrenoViewOutstanding(1u)) std::abort();
+    ++checks;
+    if (!NativeAdrenoViewOutstanding(2u) || !NativeAdrenoViewOutstanding(3u)) std::abort();
+    ++checks;
     return checks;
 }
 
