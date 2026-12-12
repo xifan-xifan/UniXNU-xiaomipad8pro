@@ -27,6 +27,7 @@
 
 typedef struct {
     unsigned fps, seconds, load;   // fps 0: the display mode's reported rate
+    unsigned width, height;        // 0 0: the window the probe has always made, three quarters of the visible frame
     bool mainDisplay, fpsFromDisplay;
 } Options;
 
@@ -318,7 +319,15 @@ static NSDictionary *ring_json(const FtRingLog *log, const FtRingReport *r, int 
     _depthState = [device newDepthStencilStateWithDescriptor:depthState];
 
     const NSRect area = screen.visibleFrame;
-    const NSRect rect = NSInsetRect(area, area.size.width / 8, area.size.height / 8);
+    // --width/--height shrink the content and centre it, so one question can be asked that the full-screen window cannot:
+    // is a present slow because of the bytes it moves or because of the round trip it costs? The report's own `drawable`
+    // section records what the window really became, so a band is never graded on an assumed size.
+    const BOOL sized = _options.width && _options.height;
+    const NSRect rect = sized
+        ? NSMakeRect(area.origin.x + (area.size.width - (CGFloat)_options.width) / 2,
+                     area.origin.y + (area.size.height - (CGFloat)_options.height) / 2,
+                     (CGFloat)_options.width, (CGFloat)_options.height)
+        : NSInsetRect(area, area.size.width / 8, area.size.height / 8);
     _window = [[NSWindow alloc] initWithContentRect:rect styleMask:NSWindowStyleMaskTitled
                                           backing:NSBackingStoreBuffered defer:NO];
     _window.delegate = self;
@@ -667,6 +676,7 @@ static NSDictionary *ring_json(const FtRingLog *log, const FtRingReport *r, int 
 static void usage(FILE *stream)
 {
     fputs("usage: piano-frametime [--fps 60|90|120|144] [--seconds 60..600] [--load 0..512] [--main-display]\n"
+          "       [--width 240..3200 --height 180..2136]   a smaller centred window, for what the bytes cost\n"
           "       (without --fps: the selected display mode's reported rate)\n"
           "       piano-frametime --kernel-report BEFORE AFTER [KERNEL_LOG]\n"
           "       piano-frametime --list-displays\n"
@@ -712,7 +722,9 @@ int main(int argc, const char *argv[])
                 if ((!strcmp(arg, "--fps") && read_uint(argv[i + 1], 60, 144, &options.fps) &&
                      (options.fps == 60 || options.fps == 90 || options.fps == 120 || options.fps == 144)) ||
                     (!strcmp(arg, "--seconds") && read_uint(argv[i + 1], 60, 600, &options.seconds)) ||
-                    (!strcmp(arg, "--load") && read_uint(argv[i + 1], 0, 512, &options.load))) {
+                    (!strcmp(arg, "--load") && read_uint(argv[i + 1], 0, 512, &options.load)) ||
+                    (!strcmp(arg, "--width") && read_uint(argv[i + 1], 240, 3200, &options.width)) ||
+                    (!strcmp(arg, "--height") && read_uint(argv[i + 1], 180, 2136, &options.height))) {
                     ++i;
                     continue;
                 }
