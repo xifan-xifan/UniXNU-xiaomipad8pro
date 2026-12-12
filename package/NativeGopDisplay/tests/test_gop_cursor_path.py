@@ -84,8 +84,9 @@ int main()
   for (unsigned r = 0; r < unsigned(PianoDpuCursorResult::count); ++r) assert(!d.refusals[r]);
   gEnabled = true;
 
-  // A real DMA4 route refusal takes the same automatic fallback: no plane counter advances, the current job becomes a full
-  // single-plane composition with the pointer baked in, and the boot framebuffer returns to the panel.
+  // A real DMA4 route refusal takes the same automatic fallback: no plane counter advances. A cursor-only swap carries no base,
+  // so the fallback leaves the flipped surface alone instead of composing a whole frame from nothing, which is a black
+// panel with one glyph on it (the splash of a booted desktop holds no frame).
   const SwapLayers refusedSwap{.mask = 0x2, .surface = {nullptr, &arrow}, .x1 = 4, .y1 = 1, .dirty = {}};
   SlotKind refusedKinds[kLayers];
   kindsOf(refusedSwap, refusedKinds);
@@ -94,9 +95,23 @@ int main()
   assert(!present(d, roles, pipe, refusedSwap, refusedKinds, &refusedJob));
   assert(d.refusals[unsigned(PianoDpuCursorResult::route)] == 1 && d.fPlaneSwaps == swaps);
   const Rect refusedCursor{4, 1, 128, 128};
-  const auto fallback = planJob(d.fPanel, refusedJob, refusedCursor, Rect{0, 0, 3200, 2136});
-  assert(fallback.full && fallback.cursorForced && fallback.bootBack && !fallback.tryFlip);
-  commitJob(d.fPanel, fallback, false, refusedCursor);
+  const auto baseless = planJob(d.fPanel, refusedJob, refusedCursor, Rect{0, 0, 3200, 2136});
+  assert(baseless.count == 0 && !baseless.full && !baseless.bootBack && !baseless.cursorForced && !baseless.tryFlip);
+  commitJob(d.fPanel, baseless, false, refusedCursor);
+  assert(d.fPanel.flipped && !d.fPanel.current);
+  // A refusal of a swap that does carry its base still bakes the pointer into a whole composition and asks the boot
+  // framebuffer back: there the composition has the desktop to draw from.
+  const SwapLayers bakedSwap{.mask = 0x3, .surface = {&desktop2, &arrow}, .x1 = 6, .y1 = 1, .dirty = {}};
+  SlotKind bakedKinds[kLayers];
+  kindsOf(bakedSwap, bakedKinds);
+  Job bakedJob;
+  d.dpu.refuseNext = true;
+  assert(!present(d, roles, pipe, bakedSwap, bakedKinds, &bakedJob) && bakedJob.base);
+  assert(d.refusals[unsigned(PianoDpuCursorResult::route)] == 2);
+  const Rect bakedCursor{6, 1, 128, 128};
+  const auto baked = planJob(d.fPanel, bakedJob, bakedCursor, Rect{0, 0, 3200, 2136});
+  assert(baked.full && baked.cursorForced && baked.bootBack && !baked.tryFlip);
+  commitJob(d.fPanel, baked, false, bakedCursor);
   assert(!d.fPanel.flipped && d.fPanel.current && !d.fPanel.cursor.empty());
 
   // Review agy Diff B P1: a detached non-BGRA surface on slot 1 (video) is not the cursor.
