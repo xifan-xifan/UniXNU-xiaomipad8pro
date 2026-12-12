@@ -1517,3 +1517,24 @@ The WindowServer family-A test the last section owed is instrumented: `NativeAdr
 the p0b line, which now ends `views=N late=N`. `7675c24a`, `81695f30`. To run just that suite on the Mac:
 `python3 package/PianoA830/adreno830/tests/run-host-tests.py --unixnu package/PianoA830 test_memory` - the kits are in this repo,
 not under a nested `UniXNU` checkout, and the runner's default is wrong for this layout.
+
+## 2026-12-12 (evening) the cursor's default is the plane's own alpha, and Android is reached by the flag
+
+The dock complaint is the cursor plane: `kCursorBlend` 0x40000600 takes the stage's foreground from the stage constant, which is full
+scale, so the whole 128x128 quad lands opaque and the glyph's transparent margin - which keeps older drawings of the arrow - covers
+the icons. `ededcf9b` makes the plane's own alpha the default (0x40000500) and `kPianoDpuCursorProbeBlendConst` (bit 10, 1024) puts
+the constant back for a live comparison; `cursor-blend-abc.ps1` now cycles A=0 default, B=1024 constant, C=128 default plus the C3
+triple. The A/B ran twice with nobody at the panel, so the default moved on the register argument and ordinary use is the judge:
+if the pointer comes out wrong, `sysctl -w machdep.native_gop_cursor_probe=1024` is the live undo, no rebuild.
+
+The view counter that hunts the WindowServer wild-address family is readable after all: `sysctl machdep.piano_gpu_paged`, row 0, which
+ends `views=N late=N` once the image carries `7675c24a`. ul257 does not carry it, so the p0b line read tonight ended at `imports`.
+`04e6382f` counts the split BOs too, because `retainCpuView` hands out `multi_` for those and the `descriptor_` count could never
+fire - large BOs are exactly the ones `allocateParts` builds a `multi_` for. Both are in the build as `ul258` (head `ededcf9b`) and
+the next one after it; until then the count stays 0 rather than lying.
+
+The owner asked for the tablet back on HyperOS, and `--set-active` + `fastboot reboot` did not give it: ABL boots the ESP entry. The
+flag does - `sysctl -w machdep.piano_bootflag=1` from macOS, then an ordinary restart - with the full evidence and the door-loop
+reasoning in `docs/results-2026-12-12-the-esp-default-entry-wins-over-the-active-slot-so-only-the-boot-flag-lands-in-hyperos.md`.
+Board state at 21:05: HyperOS `OS3.0.309.0.WPYCNXM`, `sys.boot_completed=1`, ABL retry 3, no queue, door stopped, nothing on the wire
+from us.
