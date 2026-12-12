@@ -150,19 +150,15 @@ def drag_lines(dx, dy, steps=10):
 
 
 # ------------------------------------------------------------------------------------------------------------ the port
-class Port:
-    def __init__(self, path, ack=True, delay=0.008):
-        console = load_console()
-        self.fd = console.open_port(path)
-        self.ack, self.delay, self.buffer = ack, delay, b''
-        self.drain()
+class PosixTransport:
+    """A tty fd, which is what macOS hands out for the gadget's interface (usb-console.py finds the node by its interface
+    string and opens it raw)."""
 
-    def drain(self):
-        while select.select([self.fd], [], [], 0)[0]:
-            if not os.read(self.fd, 4096):
-                break
+    def __init__(self, path):
+        self.fd = load_console().open_port(path)
+        self.buffer = b''
 
-    def reply(self, timeout=1.0):
+    def read_line(self, timeout):
         deadline = time.monotonic() + timeout
         while b'\n' not in self.buffer:
             left = deadline - time.monotonic()
@@ -175,8 +171,70 @@ class Port:
         line, self.buffer = self.buffer.split(b'\n', 1)
         return line.decode(errors='replace').strip()
 
+    def write(self, data):
+        os.write(self.fd, data)
+
+    def drain(self):
+        while select.select([self.fd], [], [], 0)[0]:
+            if not os.read(self.fd, 4096):
+                break
+
+    def close(self):
+        os.close(self.fd)
+
+
+class SerialTransport:
+    """Windows: no /dev/cu.* and no termios, but the same CDC-ACM interface is a COM port and pyserial moves the same bytes.
+    The baud rate means nothing to a USB CDC pipe, so it is whatever pyserial's callers expect."""
+
+    def __init__(self, path):
+        import serial  # POSIX runs this file without pyserial installed
+        self.dev = serial.Serial(path, 115200, timeout=0.05, write_timeout=5)
+        self.buffer = b''
+
+    def read_line(self, timeout):
+        deadline = time.monotonic() + timeout
+        while b'\n' not in self.buffer:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return None
+            self.dev.timeout = min(left, 0.05)
+            data = self.dev.read(4096)
+            if data:
+                self.buffer += data
+        line, self.buffer = self.buffer.split(b'\n', 1)
+        return line.decode(errors='replace').strip()
+
+    def write(self, data):
+        self.dev.write(data)
+        self.dev.flush()
+
+    def drain(self):
+        self.dev.reset_input_buffer()
+
+    def close(self):
+        self.dev.close()
+
+
+def open_transport(path):
+    return SerialTransport(path) if os.name == 'nt' else PosixTransport(path)
+
+
+class Port:
+    def __init__(self, path, ack=True, delay=0.008):
+        self.dev = open_transport(path)
+        self.buffer = b''
+        self.ack, self.delay = ack, delay
+        self.drain()
+
+    def drain(self):
+        self.dev.drain()
+
+    def reply(self, timeout=1.0):
+        return self.dev.read_line(timeout)
+
     def send(self, line):
-        os.write(self.fd, line.encode() + b'\n')
+        self.dev.write(line.encode() + b'\n')
         answer = self.reply() if self.ack else 'ok'
         if answer is None:
             raise InputError('no answer from the tablet within 1 s (is it booted with piano-usb-hid=1? --no-ack sends blind)')
@@ -187,7 +245,7 @@ class Port:
         return answer
 
     def close(self):
-        os.close(self.fd)
+        self.dev.close()
 
 
 def load_console():
@@ -198,10 +256,36 @@ def load_console():
 
 
 def find_port():
+    if os.name == 'nt':
+        return windows_port()
     ports = load_console().find_ports()
     if PORT not in ports:
         raise InputError('no "piano input" port on this Mac (usb-console.py --list; the tablet needs piano-usb=2 piano-usb-hid=1)')
     return ports[PORT]
+
+
+def windows_port():
+    """The tablet is one composite gadget (VID 1209) and Windows names each CDC interface by its interface number: MI_00 is the
+    uart console, MI_02 the input protocol, MI_04 the shell. PORT is that interface number, so one table picks the same port on
+    both hosts and no COMx is hard-coded anywhere."""
+    from serial.tools import list_ports
+    # The gadget numbers its interfaces 0, 2 and 4 (a CDC function takes two numbers, and the HID function sits between them),
+    # while INTERFACES counts the CDC functions: 0 console, 1 user pipe, 2 input. Sort by interface number and count those.
+    numbered = []
+    for p in list_ports.comports():
+        location = (p.location or '').lower()
+        if p.vid != 0x1209 or ':x.' not in location:
+            continue
+        tail = location.split(':x.', 1)[1]
+        digits = tail[:tail.find('.') if '.' in tail else len(tail)]
+        if digits.isdigit():
+            numbered.append((int(digits), p.device))
+    numbered.sort()
+    if len(numbered) > PORT:
+        return numbered[PORT][1]
+
+    raise InputError('no "piano input" COM port on this PC (the tablet needs piano-usb=2 piano-usb-hid=1)')
+
 
 
 def run(port, lines):
