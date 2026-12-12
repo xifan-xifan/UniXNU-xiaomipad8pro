@@ -1538,3 +1538,20 @@ flag does - `sysctl -w machdep.piano_bootflag=1` from macOS, then an ordinary re
 reasoning in `docs/results-2026-12-12-the-esp-default-entry-wins-over-the-active-slot-so-only-the-boot-flag-lands-in-hyperos.md`.
 Board state at 21:05: HyperOS `OS3.0.309.0.WPYCNXM`, `sys.boot_completed=1`, ABL retry 3, no queue, door stopped, nothing on the wire
 from us.
+
+## 2026-12-12 (night) pad1 is Android-only, and its macOS space is released
+
+`7ccdd855` went back to stock: slot A's boot triplet is the untouched set from `retained/backups/android-set` (which is byte for byte
+the 2026-11-16 dump's slot B), it boots `OS3.0.309.0.WPYCNXM` on slot `_a`, and `esp` + `linux_data` + `linux_rootfs` are erased, so
+nothing of macOS boots or lives on that unit any more. `erase userdata` turned out to be a lie (section 2 of
+`docs/results-2026-12-12-erase-userdata-answers-okay-and-leaves-the-data-intact-so-the-head-has-to-be-written.md`): it answered OKAY in
+0.18 s and `/data` carried on with its 2026-09-06 filesystem, so the wipe had to be done by writing 64 MiB of zeros over the head and
+letting the next boot rebuild `/data`. Evidence that it did: adbd never came back, while the old system had it answering inside a
+minute. The owner still has to walk the setup wizard.
+
+Going back is deliberate, not improvised: the macOS triplet for this unit is `out/persistent/teardown-rollback-macoset` with verified
+hashes, and the ESP sets are on the PC. The 85 GiB the three partitions hold is *claimed*, not Android's - `userdata` is 376.27 GiB by
+itself - and no pre-project GPT exists for this unit, so enlarging `userdata` waits for the GPT of an untouched same-SKU pad.
+
+A line to keep in mind for the second unit: the geometry, the seed and the ESP position are the unit's own, and `door-loop` stays stopped
+while a unit is meant to be Android's, because with an empty queue its decision on any arrival is the reboot that boots macOS.
