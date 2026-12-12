@@ -368,3 +368,29 @@ three back-to-back runs in between spread 6% on counters but 40% on latch cadenc
 Rules going forward: record `machdep.piano_gpu_state` per run, compare only same-band runs, three runs per arm. What survives unchanged
 is the categorical one: `SupportRelbufInfoCb` published, no `enable failed` in the log, `zero_presented_time` 1981/1981 -> 540/2250.
 Write-up: `docs/results-2026-12-12-three-runs-of-the-same-build-differ-40-in-latch-cadence-and-the-unit-was-thermally-banded-between-sets.md`.
+
+## 2026-12-12 13:30 the present pacer is between the swap and its report: not defer, not the clean path, not the panel
+
+Two files carry today's afternoon. [The release-buffer A/B](docs/results-2026-12-12-the-release-buffer-ab-stamps-forty-five-percent-of-presents-and-costs-a-third-of-the-client-link.md)
+matched the callback against the same kexts (100.0% of presents unstampable without it, 50-72% with it, and a link that drops from
+32-39 Hz to 21-26 Hz), so `native-gop-relbuf-direct` is refused for the daily set and `ul245-control.img` is the installed set.
+[defer is not the pacer](docs/results-2026-12-12-defer-is-not-the-present-pacer-and-the-dpu-latches-120hz-while-the-link-sits-at-37hz.md)
+added only the boot argument to the same kernel cache and matched the control to 1% on submissions and link, while the DPU scanned at
+120.4 Hz with 89 of its 120 slots per second empty and zero underruns, refusals or failures.
+
+Established, and the reason the next step is chosen this way: every submission becomes exactly one DPU flip request (1619 flips +
+673 no-surface requests against 37.7 submissions/s), so nothing upstream is queueing; and a client asking 60 fps on the 120 Hz mode
+gets 37-38, i.e. 26.5 ms per present, just over three 8.33 ms vsync periods.
+
+Next, in this order, no ESP flash needed for the first step:
+
+1. Give `tooling/native/piano-frametime/piano-frametime.m` a `--size WxH` so the probe can animate a small window, rebuild it on
+   `mac-lan:~/Codex/tip-main`, and run a small-drawable band beside the full-screen one. If the rate climbs, the cost is per byte
+   composed or copied and the direct flip path is the thing to widen; if it does not, the cost is a fixed swap-to-report round trip
+   and the chase moves to `notify_swap_done_gated`'s timing. Keep the current binary beside the new one - the published bands are
+   full-screen and must stay reproducible.
+2. Read the 11.2/s of `toBoot` requests (DpuFlip.h:1193) beside the same window: eleven no-surface flips a second while a client is
+   drawing is either the cursor plane being bounced through the flip path or a second client, and either would explain a present
+   costing more than one vsync.
+3. Only after those two: a leg of `daily-checks.ps1` that runs the band so a cadence change cannot ship unnoticed, and the four
+   owner-present items that are still owed (touch axis, glass content, hard reset, in-tablet boot menu).
