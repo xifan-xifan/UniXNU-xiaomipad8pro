@@ -1311,3 +1311,34 @@ phase read 28.61 Hz latches at 10:47 and 6.82 Hz at 11:05, and three consecutive
 during the morning's load. Harness scripts `/Users/Shared/phase.sh` and `/Users/Shared/spread.sh` are on the unit; `spread.sh` already
 prints `piano_gpu_state` after each run - keep that, and let the unit sit idle a few minutes (or compare only same-`cap_mhz` runs).
 Write-up as above.
+
+## 2026-12-12 afternoon, one round of the loop: three images, five flashes, and the pacer narrowed to the swap report
+
+The harness changed first, because a band that cannot say what constrained it is not a measurement:
+`tooling/native/presentation-band/presentation-band.py` now pairs every run with its own `machdep.piano_gpu_state`, prints the vote and
+the ceiling, and bands a run by **the frequency it voted when the ceiling did not bind** (`why=demand` in
+docs/drivers/gpu-dvfs-thermal.md:346), so an idle run allowed 1050 and one allowed 1100 compare, while a run that ran up to its ceiling
+does not. `presentation-band.sh` is on the unit at `/Users/Shared/presentation-band.sh`, and the fetched directories live under
+`.shots/ft/`: `control-set`, `control-idle-band`, `relbuf-on-band`, `relbuf-idle-band`, `relbuf-warm-band`, `defer0-idle-band`,
+`control-daily-band`, `control-back-band`.
+
+Three images, all from `mac-lan:~/Codex/tip-main` (head `f79ce07f`, kexts of `05f30aa0`), all written through
+`esp-write-round.ps1`, all `live args: MATCH`:
+
+| image | what differs | round | outcome |
+| --- | --- | --- | --- |
+| `ul245-control.img` `258c212e…` | the release-buffer argument absent, same kexts | ul246, ul248, ul250 | the installed set; unreal 100.0% in every run, link 32.4-38.7 Hz |
+| `ul244-relbuf.img` `03e44c34…` | `native-gop-relbuf-direct=1` | ul247-relbuf-back | 45% of drawables stamped, link 21-26 Hz - refused for the daily set |
+| `ul246-defer0.img` `38a33055…` | `native-gop-display-defer=0`, same kernel cache, nothing recompiled | ul249-defer0 | matched the control to 1% on submissions and link - not the pacer |
+
+Two things are now established rather than suspected. Publishing the release-buffer callback buys presentation times and costs a third
+of the client link (100.0% against 50-72% unstampable, seven treatment runs below five control runs on every cadence), and the flip
+path is not where the ~37 Hz goes: during a probe window the panel advanced 7223 frames in 60 s (120.4 Hz) while `flips` rose 1619 and
+`to-boot` 673, which is 38.2 flip requests a second against 37.7 submissions - one request per submission, nothing refused, zero
+underruns, 89 empty panel slots a second. On a desktop with no probe at all `flips` advanced by one in a minute.
+
+The board is on `ul245-control.img`, boot `1797051529` 12:58:49, USB address in `logs/.board-address` (it changes every boot;
+`tooling/native/find-tablet.py` resolves it). `ioreg -rc NativeGopDisplay` answers 0 `SupportRelbufInfoCb` and
+`kern.piano_bootargs` carries no `native-gop-display-defer`, so the unit is back on the graded behaviour with today's diagnostics in
+the kexts. Still owed, in order, are in `TASK.md`: the `--size` leg that separates a per-byte cost from a fixed swap-to-report round
+trip, the 11.2/s of `toBoot` requests, a band leg inside `daily-checks.ps1`, and the four items that need a person at the panel.
