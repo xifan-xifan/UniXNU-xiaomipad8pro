@@ -93,6 +93,8 @@ def runs(path):
         sub, uns = row.get("submitted"), row.get("unstamped")
         row["unreal"] = (100.0 * uns / sub) if isinstance(sub, int) and sub and isinstance(uns, int) else None
         row.update(park_times(d))
+        win = d.get("window") or {}
+        row["occluded"] = bool(win.get("visibility_lost"))
         out.append(row)
     return out
 
@@ -151,7 +153,7 @@ def main(argv):
             if not r["available"]:
                 print("   %s: no report" % r["run"])
                 continue
-            print("   %s: band [%s] cap %s bind %s voted %s MHz why %s | submitted %s completed %s errors %s unstamped %s unreal %s link %s latches %s park p50 %s p95 %s encode p50 %s" % (
+            print("   %s: band [%s] cap %s bind %s voted %s MHz why %s | submitted %s completed %s errors %s unstamped %s unreal %s link %s latches %s park p50 %s p95 %s encode p50 %s%s" % (
                 r["run"], r["key"], r["cap"], r["bind"], r["mhz"], r["why"],
                 r["submitted"], r["gpu_completed"], r["gpu_errors"], r["unstamped"],
                 "%.1f%%" % r["unreal"] if r["unreal"] is not None else "n/a",
@@ -159,19 +161,23 @@ def main(argv):
                 "%.2f" % r["latches_hz"] if r["latches_hz"] else "n/a",
                 "%.1f ms" % r["park_p50"] if r["park_p50"] is not None else "n/a",
                 "%.1f ms" % r["park_p95"] if r["park_p95"] is not None else "n/a",
-                "%.1f ms" % r["encode_p50"] if r["encode_p50"] is not None else "n/a"))
+                "%.1f ms" % r["encode_p50"] if r["encode_p50"] is not None else "n/a",
+                " OCCLUDED" if r["occluded"] else ""))
         for name, _ in RATE_FIELDS + (("unreal", None),):
             s = spread([r.get(name) for r in rows if r["available"]])
             if s is not None:
                 verdict = "usable" if s <= PRECISION else "too noisy for a single-run claim"
                 print("   %-12s spread %.0f%% - %s" % (name, s, verdict))
+        if any(r["occluded"] for r in rows if r["available"]):
+            print("   note: a run whose window lost visibility never reached the panel, so its drawables did not queue and the link "
+                  "free-runs at the requested rate - it measures nothing and is excluded below")
         if not states(path) and len(rows) > 1:
             print("   note: no machdep.piano_gpu_state was saved, so these runs cannot be banded")
 
     dirs = [p for p in sets if sets[p]]
     if len(dirs) < 2:
         return 0
-    keys = {p: {r["key"] for r in sets[p] if r["available"] and r["key"]} for p in dirs}
+    keys = {p: {r["key"] for r in sets[p] if r["available"] and r["key"] and not r["occluded"]} for p in dirs}
     shared = set.intersection(*[keys[p] for p in dirs]) if all(keys.values()) else set()
     if not shared:
         print("REFUSED: the sets share no band %s - re-run under the same condition" % sorted(

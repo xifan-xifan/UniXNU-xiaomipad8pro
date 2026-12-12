@@ -1354,3 +1354,9 @@ The park is measured now, and it is the whole story on the app side: median 22-2
 `piano-frametime-schema2`). The driver completes a flip at the latch, so the 2.4-2.9 vsync floor is WindowServer's, not ours; the two
 notification levers that touch it both cost cadence. Remaining in `TASK.md`: the 11.2/s `toBoot` leg, a band leg inside
 `daily-checks.ps1`, and the four items that need a person at the panel. No flash is needed for any of them.
+
+Also since the last hand-off: the cadence gate exists (`tooling/native/presentation-band-check.ps1`, called by `daily-checks.ps1`
+leg 12, `-NoBand` to skip), and it reads `band PASS: link 33.8, 27.5 Hz, park p50 24.6 ms` on the installed set - but only when the
+probe window is visible, so close any fullscreen app before trusting a run. The glass reports measured clean today: the calendar's
+numbers are on the panel and the fullscreen fixture's bars and glyphs pass; the live bilibili bar and the four owner-present items are
+what is left, plus the 11.2/s `toBoot` leg.

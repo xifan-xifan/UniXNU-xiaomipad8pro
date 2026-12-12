@@ -438,3 +438,16 @@ earliest safe point. Numbers, the vsync-quantised 58 ms ceiling of the `relbuf` 
 3. Anything further on smoothness needs WindowServer-side evidence, not another knob: the driver path is at its floor, and the two
    notification levers tried (`relbuf-direct`, `frame_info_send`) both made the cadence worse.
 4. Unchanged owner-present items: touch axis, glass content and transparent widgets, long-press hard reset, in-tablet boot menu.
+
+## 2026-12-12 (later still) cadence gate landed, glass content measured, live page still open
+
+1. `tooling/native/presentation-band-check.ps1` is the cadence leg, called by `daily-checks.ps1` as leg 12 unless `-NoBand`; it refuses
+   to score a run whose probe window was covered, which is the failure that made the first attempt report a perfect 60 Hz.
+2. The translucent calendar's day numbers and the weather widget are on the panel on this set (`out/shots/glass-dec12-before.png`,
+   ink 10.00% and edge energy 152 834 on the rectangle that measured 5.48% / 22 079 on 2026-12-06), and
+   `overlay-controls-check.ps1 -Fullscreen` passes with both bars and their glyphs on the panel. Only the live bilibili page is left,
+   and it needs a person to say whether a faded control bar is the page's own behaviour.
+3. `gop-shot` still refuses a moving scanout (`EBUSY reason=final-epoch`), which is why the `-PauseMs 0` arm of that fixture cannot be
+   graded and why no machine check exists for a frame of playing video.
+4. Still owed: the 11.2/s `toBoot` attribution, and the four owner-present items (touch axis, glass content confirmation, long-press
+   hard reset, in-tablet boot menu).

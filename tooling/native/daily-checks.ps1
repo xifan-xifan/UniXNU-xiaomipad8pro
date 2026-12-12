@@ -5,7 +5,7 @@
 # -Audio picks the two legs that make sound; the owner's quiet hours still hold them. -NowAudio is the owner saying out loud
 # that sound is fine right now, and it is the only way to run them outside 09:00-22:00.
 param([string]$Board = '192.168.31.98', [int]$SshPort = 2222, [string]$Tag = 'daily', [switch]$Audio, [switch]$NowAudio,
-      [switch]$Fullscreen, [switch]$Pulse, [switch]$Ramp, [switch]$Controls, [switch]$FlipAB, [switch]$FlipRate, [switch]$GlassAB, [switch]$Backdrop, [switch]$Mse, [switch]$FenceAB, [int]$CadenceReps = 3, [int]$CadenceSeconds = 60, [int]$Toggles = 6)
+      [switch]$Fullscreen, [switch]$Pulse, [switch]$Ramp, [switch]$Controls, [switch]$FlipAB, [switch]$FlipRate, [switch]$GlassAB, [switch]$Backdrop, [switch]$Mse, [switch]$FenceAB, [switch]$NoBand, [int]$CadenceReps = 3, [int]$CadenceSeconds = 60, [int]$Toggles = 6)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..\..')
 $KEY = 'retained\backups\usb-dev-key\dev2'
@@ -593,5 +593,13 @@ if ($FlipAB) {
     L ('flip A/B (' + $arm[0] + '): ' + $fs + ' ' + $fn + ' | ' + (($fl -replace '^.*flip counters at the end: ', '') -replace '^\s*', ''))
   }
 } else { L 'flip A/B: not asked for (-FlipAB)' }
+
+# 12. The presentation cadence, because nothing else in this script sees it: how many new surfaces a second reach the panel while a
+# client submits at its requested rate, and how long that client waits for a drawable. A boot can lose a quarter of its link rate and
+# still pass every other leg here. The gate and its numbers live in tooling/native/presentation-band-check.ps1, which can also be run
+# on its own; the result file behind the threshold is
+# docs/results-2026-12-12-the-app-waits-two-and-three-quarter-vsyncs-for-a-drawable-and-spends-half-a-millisecond-encoding.md.
+if ($NoBand) { L 'band: skipped (-NoBand)' }
+else { L ('band: ' + ((& tooling\native\presentation-band-check.ps1 -Board $Board -SshPort $SshPort -Tag ($Tag + 'band') 2>&1 | Select-Object -Last 1) -join '')) }
 
 L '=== daily checks done ==='
