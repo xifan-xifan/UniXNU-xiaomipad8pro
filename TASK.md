@@ -350,3 +350,12 @@ refusing term is `!fDirectEnabled` (frame info and the job path are both live). 
 is `--arg native-gop-relbuf-direct=1` on the daily base, graded on `relbuf info: active`, the disappearing WindowServer refusal, and
 `zero_presented_time` / link 33.02 Hz / latches 23.24 Hz. Write-up:
 `docs/results-2026-12-12-windowserver-asks-for-the-release-buffer-callback-on-every-boot-and-is-refused.md`.
+
+## 2026-12-12 11:00 ul244-relbuf is installed and it moved the numbers: 33.02 -> 37.53 Hz client link, 23.24 -> 28.61 Hz panel, `presentedTime` on 1710 of 2250 frames
+
+`SupportRelbufInfoCb` is published (`ioreg -rc NativeGopDisplay`), WindowServer's `relbuf info notification enable failed: 0xe00002c7`
+is gone from this boot, 2250 submissions and 2250 GPU completions with 0 errors, one link callback per submission, client presented
+interval p50 16.667 ms. `defer` is not testable (frame info needs `kDeferAlways`), so the next word is
+`native-gop-display-frame-info-phase-us`; and before the opt-in becomes a default, run the fullscreen legs and the Bilibili in/out on
+this set. Write-up: `docs/results-2026-12-12-the-release-buffer-callback-with-the-direct-route-raises-the-client-link-to-37-5-hz-and-1710-of-2250-frames-now-carry-a-time.md`,
+artifact row in `artifacts/ARTIFACTS.md`.

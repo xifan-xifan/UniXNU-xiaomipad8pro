@@ -1292,3 +1292,13 @@ the collection on `mac-lan:~/Codex/upstream-tip`, write a round of the daily bas
 `linux_data` LBA 117735999) with `--arg native-gop-relbuf-direct=1`, and grade `counts.zero_presented_time`,
 `display_link_target.cadence_hz`, `panel.latches.cadence_hz` against 1981 / 33.02 / 23.24. Write-up:
 `docs/results-2026-12-12-windowserver-asks-for-the-release-buffer-callback-on-every-boot-and-is-refused.md`.
+
+## 2026-12-12 11:00 installed set is `ul244-relbuf` (`03e44c34...`), and it is the first set whose drawables carry a presentation time
+
+Round: `~/Codex/ul244-relbuf-all.sh` on `mac-lan:~/Codex/tip-main` (checked out to `05f30aa0` first; the tree builds from `tip-main`,
+not `upstream-tip`), scp to `out/persistent`, `esp-write-round.ps1 -Tag ul245-relbuf`. Board address after this boot is
+`169.254.12.242`. Probe grade against the ul243 baseline: 1981 -> 2250 submissions, 33.02 -> 37.53 Hz client link, 23.24 -> 28.61 Hz
+panel latches, `zero_presented_time` 1981/1981 -> 540/2250. Two practical notes: `git fetch` in `tip-main` needs the `fork` remote URL
+(the `origin` there is lenzhang), and `scp` of the 1 GiB image reset once mid-transfer - the round's `-Expect` gate is what caught it,
+so never drop it. Next: the frame-info phase sweep as a no-rebuild round (`--arg native-gop-display-frame-info-phase-us=...` on this
+record), then the fullscreen legs and the owner's Bilibili in/out before `native-gop-relbuf-direct` is folded into the default line.
