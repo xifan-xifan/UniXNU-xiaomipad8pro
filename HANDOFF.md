@@ -1272,3 +1272,13 @@ Also: `tooling/metal/build-turnip-a830.sh` builds Turnip and the AdrenoMetal bun
 patch series `tooling/metal/turnip-a830/mesa/0001..0019`), so the 08:30 "not patchable from here" is withdrawn. Next round:
 `ul237-flip0` (`3ededa7b...`) to bracket the client stall against the motion-snapshot line. Full write-up:
 `docs/results-2026-12-12-frame-info-is-already-on-the-panel-keeps-presenting-while-the-metal-client-starves-and-turnip-is-ours-to-patch.md`.
+
+## 2026-12-12 10:15 installed set is now ul243-vbl, and the 33 Hz client link survived the one boot argument aimed at it
+
+`ul243-vbl.img` `fb76ec629e56bf127d05755060ed34391b756fc7f40e5f55d8007081beec45ec` (`ul237-flip0` record +
+`--arg native-gop-display-vbl=1`), written 10:05, first boot `1797041130`, `live args: MATCH`, and the word is in
+`kern.piano_bootargs`. The probe over one boot: 1981 submitted, 1981 GPU completions, 0 errors, 1982 link callbacks, link-target
+33.02 Hz, panel latches 23.24 Hz, `zero_presented_time` 1981 of 1981 - against the ul237 baseline of 32.49 / 23.19 / 1950. The board is
+left here, not on ul241-motion. Do not spend another round on `vbl`; the open item is the per-present presentation timestamp in
+`NativeGopDisplay`'s swap-completion path (frame info already knows each latch), graded on `display_link_target.cadence_hz`,
+`panel.latches.cadence_hz` and `counts.zero_presented_time` in one probe run. Write-up as above.

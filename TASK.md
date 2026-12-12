@@ -331,3 +331,13 @@ drawables never come back because the submission never reaches the GPU. The pane
 `build-turnip-a830.sh` builds both Turnip and the Metal bundle from source under our own 19-patch series, so the encode-thread crash
 is patchable after all. Next: boot `ul237-flip0` (last image before the motion-snapshot line) and see if `nextDrawable` returns.
 Write-up: `docs/results-2026-12-12-frame-info-is-already-on-the-panel-keeps-presenting-while-the-metal-client-starves-and-turnip-is-ours-to-patch.md`.
+
+## 2026-12-12 10:15 the tick is not the cap: ul243-vbl is installed, native-gop-display-vbl=1 arrived, and the client link is still 33 Hz
+
+On one boot of the probe (`--fps 60`): submitted/gpu-completed 1981/1981 with 0 errors, callbacks = submitted + 1, link-target 33.02 Hz
+against ul237's 32.49, panel latches 23.24 against 23.19, and `presentedTime` still 0 on every completion. The argument is in
+`kern.piano_bootargs`, so this is a measurement of the driver, not of a clipped tail - and it does not reproduce the 12-11 claim that
+the idle-stopped tick was the 30 Hz cap. Write-up:
+`docs/results-2026-12-12-vbl-1-reached-the-driver-and-moved-nothing-so-the-stopped-tick-is-not-the-33-hz-cap.md`. Next: give the swap
+completion the latch time the driver already computes (frame info publishes it to the display, nothing passes it to the drawable), then
+re-grade with the probe in the same boot. Installed set: `ul243-vbl` (ul237 base + that one inert word).
