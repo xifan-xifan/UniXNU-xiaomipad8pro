@@ -1373,3 +1373,13 @@ trail is not in the scanned surface either: a 300-move sweep left that surface b
 "App 后台活动" banners stacked on the right of the desktop are mine, from one agent label per frame; the capture now uses one
 label, but the posted alerts stayed posted and clearing them is open. See
 docs/results-2026-12-12-the-live-capture-works-again-and-the-pointer-trail-is-not-in-the-scan-out-surface.md.
+
+## And later the same day: the boot framebuffer of a running desktop is black
+
+`gop-shot` with the cursor plane switched off reports `source=boot` and a 3200x2136 black frame containing only the pointer
+glyph, while a second earlier `screencapture` and the `source=flip` still both show the full desktop. The flip-mode cursor
+fallback composes into that buffer and asks for it back (23 such copies this boot), so every one of them is a black panel
+on the glass - the most likely cause of the reported flicker, cycling frames and wrong dock icons. The obvious fix
+(`planJob`: no base, no composition) went red in `test_gop_cursor_path.py`, whose refused cursor swap does carry a base,
+so it was reverted (0557d924, ac914f16) and the open question is what `job.base` and `haveBase` actually are in the real
+fallback: docs/results-2026-12-12-the-boot-framebuffer-of-a-running-desktop-is-black-with-one-cursor-in-it.md.
