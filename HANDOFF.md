@@ -1282,3 +1282,13 @@ patch series `tooling/metal/turnip-a830/mesa/0001..0019`), so the 08:30 "not pat
 left here, not on ul241-motion. Do not spend another round on `vbl`; the open item is the per-present presentation timestamp in
 `NativeGopDisplay`'s swap-completion path (frame info already knows each latch), graded on `display_link_target.cadence_hz`,
 `panel.latches.cadence_hz` and `counts.zero_presented_time` in one probe run. Write-up as above.
+
+## 2026-12-12 10:40 next round is already committed: `native-gop-relbuf-direct=1`
+
+WindowServer's `relbuf info notification enable failed: 0xe00002c7` on every boot, with the driver's `gop-relbufinfo=1: inactive` next
+to it, and the term behind the refusal is the direct route. `GopRelbufInfo.h` + `tests/gop_relbuf_info_host.cpp` (8 checks, 0 failures,
+`-Wall -Wextra` clean on the Mac) make the gate testable and the boot arg asks for the pair; default 0 keeps today's behaviour. Build
+the collection on `mac-lan:~/Codex/upstream-tip`, write a round of the daily base (`ul243-vbl` record, seed `b2583ea517732505`, store
+`linux_data` LBA 117735999) with `--arg native-gop-relbuf-direct=1`, and grade `counts.zero_presented_time`,
+`display_link_target.cadence_hz`, `panel.latches.cadence_hz` against 1981 / 33.02 / 23.24. Write-up:
+`docs/results-2026-12-12-windowserver-asks-for-the-release-buffer-callback-on-every-boot-and-is-refused.md`.

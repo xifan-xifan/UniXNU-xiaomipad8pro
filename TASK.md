@@ -341,3 +341,12 @@ the idle-stopped tick was the 30 Hz cap. Write-up:
 `docs/results-2026-12-12-vbl-1-reached-the-driver-and-moved-nothing-so-the-stopped-tick-is-not-the-33-hz-cap.md`. Next: give the swap
 completion the latch time the driver already computes (frame info publishes it to the display, nothing passes it to the drawable), then
 re-grade with the probe in the same boot. Installed set: `ul243-vbl` (ul237 base + that one inert word).
+
+## 2026-12-12 10:40 the refused capability: WindowServer's relbuf enable fails on every boot, so no drawable ever gets a time
+
+`NativeGopDisplay: gop-relbufinfo=1: inactive` plus `WindowServer: Display 1 relbuf info notification enable failed: 0xe00002c7`, and the
+refusing term is `!fDirectEnabled` (frame info and the job path are both live). Added `GopRelbufInfo.h` (gate + named blocker) with
+`native-gop-relbuf-direct=1` as the opt-in, host test 8 checks 0 failures on the Mac. Not built into a collection or run yet: the round
+is `--arg native-gop-relbuf-direct=1` on the daily base, graded on `relbuf info: active`, the disappearing WindowServer refusal, and
+`zero_presented_time` / link 33.02 Hz / latches 23.24 Hz. Write-up:
+`docs/results-2026-12-12-windowserver-asks-for-the-release-buffer-callback-on-every-boot-and-is-refused.md`.

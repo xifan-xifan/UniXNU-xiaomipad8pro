@@ -63,6 +63,7 @@
 #include "GopSwapInfo.h"
 #include "GopSwapTickets.h"
 #include "GopFrameInfo.h"                      // frame info for CoreAnimation's heartbeat (native-gop-display-frame-info; tests/gop_frame_info_host.cpp)
+#include "GopRelbufInfo.h"                      // the release-buffer capability and the term that refuses it (native-gop-relbuf-direct; tests/gop_relbuf_info_host.cpp)
 #include "GopLateBoost.h"                      // late frames told to the GPU governor (native-gop-display-late-boost; tests/gop_late_boost_host.cpp)
 #include "GopModes.h"
 #include "GopPanelPower.h"
@@ -2322,13 +2323,16 @@ bool NativeGopDisplay::start_hardware()
         if (fFlipMode && fCursorMode && cursorPlaneEnabled() &&
             !setProperty("IOMFBRGBSupportsCursorOnSCLregionKey", true))
             GOPLOG("could not publish the SCL cursor capability\n");
-        unsigned relbufInfo = 1;
+        unsigned relbufInfo = 1, relbufDirect = 0;
         PE_parse_boot_argn("gop-relbufinfo", &relbufInfo, sizeof(relbufInfo));
+        PE_parse_boot_argn("native-gop-relbuf-direct", &relbufDirect, sizeof(relbufDirect));
         if (relbufInfo == 1) {
-            if (fFrameInfoMode && fJobDone && !fDirectEnabled)
+            const uint32_t refused = goprelbuf::blocker(fFrameInfoMode, fJobDone != nullptr, fDirectEnabled, relbufDirect == 1);
+            if (refused == goprelbuf::kBlockerNone)
                 fRelbufInfo = setProperty("SupportRelbufInfoCb", 1ULL, 32);
-            GOPLOG("gop-relbufinfo=1: %s\n", fRelbufInfo ? "active" :
-                   "inactive (requires published capability and the verified fixed 120 Hz frame-info flip path)");
+            GOPLOG("relbuf info: %s\n", fRelbufInfo ?
+                   "active (WindowServer release-buffer callback, the time a client drawable is stamped with)" :
+                   goprelbuf::blockerName(refused));
         }
     }
     if (fExternal && !fPhysical) {   // D6: the plug schedule's timer, on the same work loop
