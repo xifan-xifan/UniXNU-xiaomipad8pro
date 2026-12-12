@@ -13,7 +13,7 @@
 // asks for that pair, so it is graded against a client's presentedTime and link cadence instead of being assumed either way.
 #pragma once
 
-#include <cstdint>
+#include <stdint.h>
 
 namespace goprelbuf {
 
