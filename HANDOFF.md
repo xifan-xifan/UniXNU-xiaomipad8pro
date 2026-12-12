@@ -1432,3 +1432,16 @@ address used as a pointer, with the pool concurrently reporting `owned-unmapped=
 machine is ours (`NativeAdrenoMemory.cpp` 231, 239, 248-251, 1195-1198, 1309); `AdrenoMetal` is pinned. Write-up with the test that
 would confirm it:
 `docs/results-2026-12-12-the-windowserver-crashes-have-two-address-families-and-one-points-at-the-pools-unmapped-backing.md`.
+
+## 2026-12-12 17:40 the pointer is sheared by the cursor plane, and the plane is now readable
+
+Two halves of the owner'"'"'s dock complaint separated on a running board. The striped 联系人 tile is the shipped artwork: the board'"'"'s
+`iconForFile:` output and the same tool run on the owner'"'"'s MacBook differ in 1 of 16384 pixels. The fragments are the pointer itself -
+a phone photo of them is the arrow'"'"'s leading edge repeated as four parallel diagonal bands, which is one image fetched at the wrong row
+pitch. The CPU composition of the same surface, read out of the scan-out with `machdep.native-gop-display-cursor-plane=0`, is one clean
+21x36 arrow twice over at the two places the pointer was parked, so the composition is not the source. Nothing on the board said what the
+plane had been given: `overlayOf`'"'"'s cursor line is out of the log store before `log show` can read it, and `machdep.native_gop_cursor`
+printed counters only. It now prints `glyph=x,y WxH pitch=P at X,Y falls=a,b,c,d` first, with `GopCompose.h`'"'"'s `GlyphFall` naming which
+term refused the words; 24041 host checks pass on the Mac. Write-up:
+`docs/results-2026-12-12-the-pointer-our-composition-draws-is-one-clean-arrow-so-the-fragments-belong-to-the-cursor-plane.md`. Next is a
+build that carries the probe, then the pitch read against the shear measured off the glass.
