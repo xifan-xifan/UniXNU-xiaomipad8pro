@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- UniXNU-piano: restart loginwindow when the Aqua session is gone, so a WindowServer crash does not park the unit on a
+     password panel (tooling/userland/piano-session-heal/piano-session-heal.sh). Install as
+     /Library/LaunchDaemons/com.unixnu.piano-session-heal.plist (root:wheel 644) with the script at
+     /usr/local/libexec/piano-session-heal (root:wheel 755): configs/userland.toml, docs/userland.md. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.unixnu.piano-session-heal</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>/usr/local/libexec/piano-session-heal</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>Nice</key><integer>10</integer>
+</dict>
+</plist>

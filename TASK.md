@@ -281,3 +281,17 @@ the ring is already live on the installed set. `kern.bootargs` answers 1024 beca
 reversed, the fix is `piano-touch-flip=2` in the same property and it takes effect. First ring numbers: `latch_us` p50 5.1 ms
 / p99 8.3 ms, latch lands in the same hardware frame (mean frame delta 0.07); an idle desktop presents ~11/s, so the paused-clip
 transition run measured background rather than a stall - redo it with the clip playing and separate log files.
+
+
+## 2026-12-12 08:30 the WindowServer crash class has a name, and a session that is gone now comes back by itself
+
+Ten parseable WindowServer reports, all on 2026-11-25..12-12, are the same crash: `native-metal-encode` writing through a
+pointer that is not in any mapped region, inside Turnip's command stream (`tu_cs_add_entries` from `tu_CmdExecuteCommands`,
+`tu_cs_alloc` from `tu_emit_input_attachments` / `CmdPushDescriptorSet`, `_platform_memmove` from
+`metal2vulkan_runtime::copied`). The dylibs are upstream inputs pinned by tree hash, so this is not patchable from here.
+The park after it is ours to fix, and it is fixed: `piano-session-heal` reboots the unit when the Aqua session has been
+gone for 60 s, budgeted 3 per boot. Proven on ul241: killed WindowServer 08:17:22, heal at 08:23:36, desktop back
+08:25:07 with console=piano and Finder up, nobody near the unit. A loginwindow restart does *not* re-run auto-login
+(measured, log shows `setAtLoginwindow to 1` and no auto-login attempt), so the reboot is the heal. Write-up:
+`docs/results-2026-12-12-the-windowserver-crashes-all-land-on-the-metal-encode-thread.md`. Consequence for the flip-ring
+work: a crash during a fullscreen leg now costs about ninety seconds instead of the owner's evening.

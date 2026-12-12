@@ -958,3 +958,20 @@ mode = "0755"
 source = "tooling/userland/login-items/com.unixnu.piano-first-login.plist"
 dest = "/Library/LaunchDaemons/com.unixnu.piano-first-login.plist"
 mode = "0644"
+
+[[unit]
+name = "piano-session-heal"
+about = "restart loginwindow when the Aqua session is gone, so a WindowServer crash heals to an auto-login desktop instead of parking on the password panel"
+default_on = true
+
+[[unit.file]]
+source = "tooling/userland/piano-session-heal/piano-session-heal.sh"
+build = "copy"
+dest = "/usr/local/libexec/piano-session-heal"
+mode = "0755"
+
+[[unit.file]]
+source = "tooling/userland/piano-session-heal/com.unixnu.piano-session-heal.plist"
+build = "copy"
+dest = "/Library/LaunchDaemons/com.unixnu.piano-session-heal.plist"
+mode = "0644"
