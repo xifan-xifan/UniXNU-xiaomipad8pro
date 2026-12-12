@@ -1445,3 +1445,14 @@ printed counters only. It now prints `glyph=x,y WxH pitch=P at X,Y falls=a,b,c,d
 term refused the words; 24041 host checks pass on the Mac. Write-up:
 `docs/results-2026-12-12-the-pointer-our-composition-draws-is-one-clean-arrow-so-the-fragments-belong-to-the-cursor-plane.md`. Next is a
 build that carries the probe, then the pitch read against the shear measured off the glass.
+
+## 2026-12-12 18:05 the cursor quad is the whole 128x128 surface, because macOS 27 returns zero words
+
+Two probe images flashed unattended (`ul251-probe` `976a6256...`, `ul252-words` `0146807a...`, both graded `source=flip ... allzero=0`,
+`live args: MATCH`); the installed set is now `ul252-words.img`. `machdep.native_gop_cursor` answers
+`glyph=0,0 128x128 pitch=512 falls=0,1258,0,0 words=0,0,0,0,0,0`: `getImageOriginAndExtents` gives six zero words, so the plane has been
+drawn from the whole cursor surface on every job of every boot, not from a glyph rectangle. The surface is not the source of the
+fragments - a 300-point sweep with the plane off leaves 267 lit pixels in one cluster, one clean arrow, and the page list and pitch are
+both right - so what remains is the plane'"'"'s own read of those pages: the `pixelsChanged`-gated D-cache clean, or
+`DpuCursorPlan.h`'"'"'s `kCursorFormat`/`kCursorUnpack` against BGRA8888. Write-up:
+`docs/results-2026-12-12-macos-27-answers-the-cursor-origin-and-extents-with-zeros-so-the-plane-draws-the-whole-surface.md`.
