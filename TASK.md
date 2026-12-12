@@ -359,3 +359,12 @@ interval p50 16.667 ms. `defer` is not testable (frame info needs `kDeferAlways`
 `native-gop-display-frame-info-phase-us`; and before the opt-in becomes a default, run the fullscreen legs and the Bilibili in/out on
 this set. Write-up: `docs/results-2026-12-12-the-release-buffer-callback-with-the-direct-route-raises-the-client-link-to-37-5-hz-and-1710-of-2250-frames-now-carry-a-time.md`,
 artifact row in `artifacts/ARTIFACTS.md`.
+
+## 2026-12-12 11:20 the phase sweep is void and the rate claim is unconfirmed: the harness needs three runs and the GPU band recorded
+
+Same build, same phase 500, one boot: 2250 submissions / 37.53 Hz / 28.61 Hz latches at 10:47, then 1266 / 21.12 / 6.82 at 11:05, and
+three back-to-back runs in between spread 6% on counters but 40% on latch cadence. `machdep.piano_gpu_state` moved from
+`cap=14 cap_mhz=1100 bind=top` to `cap=13 cap_mhz=1050 bind=skinband` - the skin-band governor took a notch after hours of tests.
+Rules going forward: record `machdep.piano_gpu_state` per run, compare only same-band runs, three runs per arm. What survives unchanged
+is the categorical one: `SupportRelbufInfoCb` published, no `enable failed` in the log, `zero_presented_time` 1981/1981 -> 540/2250.
+Write-up: `docs/results-2026-12-12-three-runs-of-the-same-build-differ-40-in-latch-cadence-and-the-unit-was-thermally-banded-between-sets.md`.

@@ -1302,3 +1302,12 @@ panel latches, `zero_presented_time` 1981/1981 -> 540/2250. Two practical notes:
 (the `origin` there is lenzhang), and `scp` of the 1 GiB image reset once mid-transfer - the round's `-Expect` gate is what caught it,
 so never drop it. Next: the frame-info phase sweep as a no-rebuild round (`--arg native-gop-display-frame-info-phase-us=...` on this
 record), then the fullscreen legs and the owner's Bilibili in/out before `native-gop-relbuf-direct` is folded into the default line.
+
+## 2026-12-12 11:20 grading rule after the phase sweep: never one run, and never across GPU bands
+
+`machdep.native_gop_frame_info_phase_us` is writable at run time, so a phase round needs no flash - but the sweep was void: the same
+phase read 28.61 Hz latches at 10:47 and 6.82 Hz at 11:05, and three consecutive runs spread 40% on latches while `submitted` and
+`zero_presented_time` stayed within 6%. `piano_gpu_state` went `cap=14 cap_mhz=1100 bind=top` -> `cap=13 cap_mhz=1050 bind=skinband`
+during the morning's load. Harness scripts `/Users/Shared/phase.sh` and `/Users/Shared/spread.sh` are on the unit; `spread.sh` already
+prints `piano_gpu_state` after each run - keep that, and let the unit sit idle a few minutes (or compare only same-`cap_mhz` runs).
+Write-up as above.
