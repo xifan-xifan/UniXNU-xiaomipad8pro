@@ -15,8 +15,9 @@ pad1 `7ccdd855` 已经按所有者要求**只剩安卓**：A 槽三元组换回�
 `9c096761…`/`f8b53b45…`；Android 正常启动、槽位 `_a`、写前数据未动。随后按 12-12 验证过的路线把 64 MiB 零写入 `userdata` 头部并重启。
 16 G 占用经只读核查确认无用户内容（`/data/local/tmp` 已空、41 个三方包全是预装、`device_provisioned=1`）。
 读数与步骤：`docs/results-2026-12-12-pad1-gpt-restored-to-factory-and-userdata-is-being-rebuilt-at-the-full-size.md`。
-剩尾巴：所有者走完引导页并开 USB 调试后，`df -h /data` 应约 461 GiB；下次进 fastboot 用
-`getvar partition-size:userdata`（`0x73517FB000`）交叉核对。
+**已验证**：重建后 `df -h /data` = 461G 总 / 12G 用 / 449G 余，`sys.boot.reason=reboot,factory_reset`，引导页已走完。
+所有者看到的"无限重启"是擦除后的重建重启，系统已稳定。唯一剩的核对：下次进 fastboot 时
+`getvar partition-size:userdata` 应为 `0x73517FB000`。
 
 ## 现在的主线：新平板（A 目标，`9bcdfed5`，24 GiB / 1 TB CSOT 档）
 

@@ -34,13 +34,17 @@ wizard was walked tonight, which is the owner's own doing. No user content, so t
 The wipe is the proven 12-12 route: 64 MiB of zeros (`3b6a07d0d404fab4e23b6d34bc6696a6a312dd92821332385e5af7c01c421351`) flashed over
 the head of `userdata` from ABL - `Sending 'userdata' (65536 KB) OKAY`, `Writing 'userdata' OKAY` - then `fastboot reboot`.
 
-## 3 What is pending
+## 3 The rebuild, verified
 
-The fresh system shows the setup wizard, and adbd stays absent until developer options are on - the same signature as 12-12.
-After the wizard, `df -h /data` must read about 461 GiB: the `userdata` entry is now the factory one (LBA 3632128-124552186,
-495,288,561,664 bytes, `0x73517FB000` as ABL reports it), and the rebuild formats at the block device's size. The next time the unit
-is in fastboot for any reason, `getvar partition-size:userdata` is the cross-check. Nothing else on the unit changed: the A-slot boot
-set, slot flags and the Android partitions #1..#33 are exactly as the teardown left them, and the second unit is untouched.
+The owner saw the logo cycle during the first minutes and called it a boot loop; the unit settled into one boot and stayed there.
+Read-only checks a few minutes later: `sys.boot_completed=1`, `sys.boot.reason=reboot,factory_reset`, slot `_a`,
+`OS3.0.309.0.WPYCNXM`, and the number that closes the plan - **`df -h /data` reads 461G total, 12G used, 449G free**. The
+rebuild formatted `userdata` at the factory entry's size (495,288,561,664 bytes, `0x73517FB000`), the 85 GiB are Android's again,
+`device_provisioned=1` with the wizard walked, `/data/local/tmp` empty, uptime climbing normally under the first-boot compile load.
+
+The only cross-check left is the next time the unit is in fastboot for any reason: `getvar partition-size:userdata` must read
+`0x73517FB000`. Nothing else on the unit changed: the A-slot boot set, slot flags and the Android partitions #1..#33 are exactly as
+the teardown left them, and the second unit is untouched.
 
 ---
 
