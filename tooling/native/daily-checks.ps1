@@ -26,6 +26,16 @@ L "=== daily checks on $Board ==="
 # and gop-shot refuses a frame while the scanout is still changing, so it gets several tries; a refused attempt leaves its own
 # output behind, so every try clears it first (logs/ul47rb-daily.log: "cannot write output: File exists")
 L ('shot: ' + (Board 'cd /Users/Shared && caffeinate -u -t 25 >/dev/null 2>&1; for i in 1 2 3 4 5 6; do rm -f q.png; /usr/local/bin/gop-shot /Users/Shared/q.png >/tmp/shot.log 2>&1 && break; sleep 2; done; tail -1 /tmp/shot.log; ls -l /Users/Shared/q.png 2>&1'))
+# A desktop whose scan-out has fallen back to the boot framebuffer reads as a black screen with one cursor in it, and only
+# the header says so: grade it instead of eyeballing a PNG. source=boot means the DPU is scanning the boot FB while a
+# desktop is up (docs/results-2026-12-12-the-boot-framebuffer-of-a-running-desktop-is-black-with-one-cursor-in-it.md), which
+# ul247-nobase retired by refusing to compose a frame from no layer 0. Flicker cannot be graded here at all: gop-shot returns a
+# still however much is moving, so a flickering panel stills identically (docs/...-the-panel-shows-exactly-what-windowserver-composed-...).
+$shotLine = (Board 'cd /Users/Shared && for i in 1 2 3 4 5 6; do rm -f g.png; /usr/local/bin/gop-shot /Users/Shared/g.png >/tmp/g.log 2>&1 && break; sleep 2; done; tail -1 /tmp/g.log')
+if ($shotLine -match 'source=boot') { L 'scan-out source: FAIL - the DPU is scanning the boot framebuffer with a desktop up' }
+elseif ($shotLine -match 'allzero=1') { L 'scan-out source: FAIL - the scan-out came back all zero, the panel is dark' }
+elseif ($shotLine -match 'source=(flip|torn)') { L ('scan-out source: PASS - ' + ($shotLine -replace '\s+', ' ')) }
+else { L ('scan-out source: FAIL - gop-shot answered nothing usable: [' + $shotLine + ']') }
 # The stay-lit verdict: loginwindow's lock window asks for display sleep thirty seconds after a wake on its own, so this shot
 # deliberately waits past that and takes no caffeinate. source=boot with a ~90 kB file is the dark panel, not a frame. What keeps
 # the panel lit is the session's PreventUserIdleDisplaySleep assertion (unit piano-display-hold), so its holder is named here too.
