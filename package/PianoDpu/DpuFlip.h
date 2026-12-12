@@ -1362,7 +1362,11 @@ class Flipper {
     next.seed = r.glyphSeed;
     next.pixelsChanged = r.imageChanged || cursorShown.slot != next.slot || cursorShown.addr != next.addr ||
                          cursorShown.stride != next.stride || cursorShown.seed != next.seed;
-    if (next.pixelsChanged && !hw.surfaceDirectClean(tables.windowL3(s), w.pages, bytes, g.offset)) return CursorResult::clean;
+    // The glyph is cleaned on every job that reaches this point, not only when something claims the pixels changed. WindowServer
+    // redraws a cursor surface in place (12-12 18:00 boot: 198 pointer jobs, 5 new surfaces, 0 seed changes), the plane reads DRAM,
+    // and a row still sitting in a dirty cache line is a row the panel repeats: the pointer came out as parallel diagonal fragments
+    // of the arrow. 64 KiB of clean per job, and only while the pipe is being programmed.
+    if (!hw.surfaceDirectClean(tables.windowL3(s), w.pages, bytes, g.offset)) return CursorResult::clean;
     if (!hw.surfaceDirectCurrent(g, r.glyphSeed)) return CursorResult::mapping;
     const bool sameSurface = cursorShown.visible() && window(unsigned(cursorShown.slot)).key == g.surface;
     r.newSurface = !sameSurface;
