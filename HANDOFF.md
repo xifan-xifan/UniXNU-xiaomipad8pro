@@ -1456,3 +1456,24 @@ fragments - a 300-point sweep with the plane off leaves 267 lit pixels in one cl
 both right - so what remains is the plane'"'"'s own read of those pages: the `pixelsChanged`-gated D-cache clean, or
 `DpuCursorPlan.h`'"'"'s `kCursorFormat`/`kCursorUnpack` against BGRA8888. Write-up:
 `docs/results-2026-12-12-macos-27-answers-the-cursor-origin-and-extents-with-zeros-so-the-plane-draws-the-whole-surface.md`.
+
+## 2026-12-12 19:25 the cursor job's own counters, DMA4's words beside the frame's, and one shared version word
+
+`ul254-probe` (`87290e96`) measured the cursor job for the first time: its own D-cache clean (calls, failures, microseconds, bytes), the
+plane's words next to the frame pipe's in `machdep.piano_dpu_snapshot`, and `machdep.native_gop_cursor_probe` so the candidates are
+switched from the host instead of one image per guess. Its boot then showed what the same commit had broken: the cursor request and the
+flip it carries read one version word, so raising the cursor's constant refused the frame of every cursor job - 3191 jobs refused with
+`frame`, DMA4 never shown, 3192 frames copied. Fixed by giving the cursor its own word (`a2594d0a`, `329a5a39`); the installed set is now
+`ul255-probe2.img` (`8a08221f...`) and reads `shown=1 swaps=3 refused=1 flips=4176 lossless=4168 copies=1 clean=4164/0`.
+
+Two answers from the new numbers. The glyph's clean runs on every job and is cheap (4403 cleans, 0 failures, 89 ms, 278 MB), so the
+`clean 129` that looked like a skipped clean was a counter taken in the wrong place - the remaining cache-side question is whether
+WindowServer paints the cursor with the GPU, which a CPU clean cannot reach. And DMA4 is *not* cold where it matters: `UBWC_STATIC`
+0xc0000101, `FETCH_CONFIG` 0x87 and `QOS_CTRL` 1 are identical on both pipes, so the cold-prefetch/cold-QoS explanation is dead and probe
+bit 4 cannot change anything. Write-up:
+`docs/results-2026-12-12-the-cursor-job-counts-its-own-clean-and-dma4s-words-turn-out-to-be-the-frames.md`.
+
+Owed, in order: the probe sweep read off the glass (bit 3 the three 0x100/0x110/0x120 words, bits 1/2 the stride, bit 6 the glyph's own
+opaque box, bit 0 the alpha-enable bit), plus a bit that zeroes the cursor pipe's `UBWC_STATIC` - the frame's surfaces really are
+compressed while the cursor's is linear, and both pipes carry the same static word; then `door-loop.ps1` resident, which is what the
+unattended claim is short of; then the WindowServer family-A crash under real web content.
