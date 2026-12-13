@@ -101,3 +101,21 @@ HyperOS `OS3.0.309.0.WPYCNXM` / `BP2A.250605.031.A3`，与 pad1 同一份构建�
   boot chain's shape; shared_data can grow from the tail if the owner wants. Main line unchanged.
 - Next (device, authorized): maint-boot -> gpt -> android -> system (store-fresh/shared-format/boot-a/esp) ->
   verify -> first-boot acceptance. Tablet state to re-check first (last known: stock Android OS4.0.5.0, no data).
+
+### pad2 gpt stage DONE on the device (2026-12-14 ~05:0x, session log .tmp/session-gpt-20261214.txt)
+
+- Session `--serial 9bcdfed5 --profile out/profiles/9bcdfed5.json map backup gpt check maint-exit` (PIANO_BACKUP_DIR=F:/piano-data/backups) exited 0.
+  The first dry run failed ("partition linux_data: not one that tablet.sh map reports"): without --serial the session used the repo-level
+  out/persistent, whose pad1-era installed.json/state resolved an old 27.3 ESP record (store on linux_data). --serial 9bcdfed5 selects the
+  per-unit OUT (out/persistent/9bcdfed5) and the dry run then planned clean. Lesson: always pass --serial for pad2 sessions.
+- map: live GPT = known stock (old, pins 3efc6be9/6966ce22). backup: the existing NAS set persistent-boot-20261214-033741-wkpidujh re-verified
+  idempotently (ESP region a7c744c1..., manifest+SHA256SUMS match). gpt: gpt-tail.bin 7596c15e... written at LBA 257780731 FIRST (read back ok),
+  then gpt-head.bin d7fe64b7... at LBA 0 (read back ok); sgdisk -v "No problems found"; kernel remapped.
+- check: GPT = gpt.json new tables; boot_a/boot_b/vendor_boot_a/init_boot_a unchanged; ESP region unchanged; the five partitions are exactly the
+  table's (userdata sda34 3632128+33554432, esp sda35 37187584+524288, macos_data sda36 37711872+6557696, linux_rootfs sda37 44269568+8388608,
+  shared_data sda38 52658176+51658752), all disjoint. maint-exit returned the tablet to ABL fastboot; host read
+  `partition-size:userdata = 0x2000000000` (exactly 128 GiB, no ~8 GiB shortfall) and `current-slot: a`.
+- Note: pad2's boot images changed with the 3.0.309->4.0.5.0 OTA: boot_a is now 4881ea58... ("unknown contents" to the tooling's known set,
+  unchanged by this session), boot_b 7c444a2d... (the old 12-12 boot_a value). The 12-12 baseline line "boot_a 7c444a2d" is pre-OTA history.
+- android stage started: `fastboot reboot` sent ~05:1x. Android boots once and reformats the shrunk userdata (by design, INSTALL.md); then it
+  must come back to fastboot (adb reboot bootloader when USB debugging allows) for the system stage (store-fresh/shared-format/boot-a/esp).
