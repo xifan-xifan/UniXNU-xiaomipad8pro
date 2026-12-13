@@ -463,7 +463,7 @@ def main():
     spec, loaded = None, None
     try:
         if a.triple_os:
-            loaded = json.loads(a.triple_os.read_text())
+            loaded = json.loads(a.triple_os.read_text(encoding='utf-8'))
             spec = loaded.get('layout_spec') if isinstance(loaded, dict) else None
             t = triple_os(spec if isinstance(spec, dict) else loaded)
         else:

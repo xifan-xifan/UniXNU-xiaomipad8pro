@@ -108,27 +108,35 @@ def field_of(copy, offset, entries_offset, header_offset):
 
 
 def parse_tables(head0, tail0):
-    """The geometry checks of read_stock on the two raw 6-block copies: (h1, entries_blob, blocks, first_usable, last_usable)."""
+    """The geometry checks of read_stock on the two raw 6-block copies: (h1, entries_blob, blocks, first_usable, last_usable).
+    The backup entry array's place is read from the backup header's own entries_lba: the 3.0.309->4.0.5.0 OTA moved it two
+    blocks earlier than the standard place on pad2 (LBA blocks-7, LastUsable blocks-8, the standard place zeroed, the block
+    at blocks-6 kept). A relocated array is accepted when it sits inside the usable geometry and its CRC cross-checks the
+    primary; the byte-compare of the two arrays runs only where the tail bin actually holds the array."""
     h1, h2 = header(head0[B:2 * B]), header(tail0[5 * B:6 * B])
     blocks = h1['alternate_lba'] + 1
     if h2['my_lba'] != blocks - 1 or h1['alternate_lba'] != blocks - 1 or h2['alternate_lba'] != 1:
         raise SystemExit(f'unexpected GPT header MyLBA/AlternateLBA: {h1}, {h2}')
-    if h2['entries_lba'] != blocks - 5:
-        raise SystemExit(f'the backup entry array sits at {h2["entries_lba"]}, not {blocks - 5}')
-    for h, my, alt, elba in ((h1, 1, blocks - 1, 2), (h2, blocks - 1, 1, blocks - 5)):
+    first_usable, last_usable = h1['first_usable_lba'], h1['last_usable_lba']
+    if not first_usable <= h2['entries_lba'] <= blocks - 3:
+        raise SystemExit(f'the backup entry array sits at {h2["entries_lba"]}, outside the usable geometry '
+                         f'(first_usable {first_usable} .. blocks-3 {blocks - 3})')
+    for h, my, alt, elba in ((h1, 1, blocks - 1, 2), (h2, blocks - 1, 1, h2['entries_lba'])):
         if (h['signature'], h['revision'], h['header_size'], h['my_lba'], h['alternate_lba'], h['entries_lba'], h['entry_count'],
                 h['entry_size']) != (b'EFI PART', 0x10000, 92, my, alt, elba, ENTRY_COUNT, ENTRY):
             raise SystemExit(f'unexpected GPT header geometry: {h}')
-    first_usable, last_usable = h1['first_usable_lba'], h1['last_usable_lba']
     if any(h1[key] != h2[key] for key in ('disk_guid', 'first_usable_lba', 'last_usable_lba')):
         raise SystemExit('the GPT copies disagree on the disk GUID or usable range')
     entries_blob = head0[2 * B:2 * B + ENTRY_COUNT * ENTRY]
-    if (tail0[B:3 * B] != entries_blob or zlib.crc32(entries_blob) & 0xffffffff != h1['entries_crc32']
-            or h2['entries_crc32'] != h1['entries_crc32']):
-        raise SystemExit('primary and backup entry arrays differ, or the entries CRC is wrong')
+    if zlib.crc32(entries_blob) & 0xffffffff != h1['entries_crc32'] or h2['entries_crc32'] != h1['entries_crc32']:
+        raise SystemExit('the entries CRC is wrong, or the two stock copies disagree on it')
+    if blocks - 6 <= h2['entries_lba'] <= blocks - 5:
+        off = (h2['entries_lba'] - (blocks - 6)) * B
+        if tail0[off:off + ENTRY_COUNT * ENTRY] != entries_blob:
+            raise SystemExit('primary and backup entry arrays differ')
     if header_crc(head0[B:2 * B], 92) != h1['header_crc32'] or header_crc(tail0[5 * B:], 92) != h2['header_crc32']:
         raise SystemExit('a header CRC of the stock tables is wrong')
-    if first_usable != 6 or last_usable != blocks - 6:
+    if first_usable != 6 or not 6 < last_usable < blocks - 5:
         raise SystemExit(f'unexpected usable range {first_usable}-{last_usable}')
     return h1, entries_blob, blocks, first_usable, last_usable
 
@@ -199,37 +207,50 @@ def build_tables(head0, tail0, h1, entries_blob, blocks, first_usable, last_usab
         raise SystemExit('exactly one userdata is required')
     ecrc = zlib.crc32(blob) & 0xffffffff
 
-    def rebuild(original, header_offset, entries_offset):
+    def rebuild(original, header_offset, entries_offset, entries_lba=None):
         out = bytearray(original)
         out[entries_offset:entries_offset + ENTRY_COUNT * ENTRY] = blob
+        if entries_lba is not None:
+            struct.pack_into('<Q', out, header_offset + 72, entries_lba)
         struct.pack_into('<I', out, header_offset + 88, ecrc)
         struct.pack_into('<I', out, header_offset + 16, 0)
         struct.pack_into('<I', out, header_offset + 16, header_crc(out[header_offset:header_offset + B], 92))
         return bytes(out)
 
     head = rebuild(head0, B, 2 * B)
-    tail = rebuild(tail0, 5 * B, B)
+    tail = rebuild(tail0, 5 * B, B, blocks - 5)
     # Allowed differences: userdata's EndingLBA, the appended entries 35.., and the two CRCs per copy.
     allowed = {'entry index 33 (partition 34) last_lba', 'header header_crc32', 'header entries_crc32'}
     allowed |= {f'entry index {e["index"]} (partition {e["number"]}) {f}'
                 for e in t['entries'][1:] for f in ('type_guid', 'unique_guid', 'first_lba', 'last_lba', 'attributes', 'name')}
+    # A relocated stock backup array (pad2's OTA moved it to blocks-7 and zeroed the standard place): the new table
+    # normalizes that copy back to the standard place, so every entry field of the backup copy and its header's
+    # entries_lba may differ there. The primary copy stays strict.
+    allowed_backup = allowed
+    if header(tail0[5 * B:6 * B])['entries_lba'] != blocks - 5 and tail0[B:3 * B] == bytes(2 * B):
+        allowed_backup = allowed | {'header entries_lba'} | {f'entry index {i} (partition {i + 1}) {f}'
+                                                             for i in range(ENTRY_COUNT)
+                                                             for f in ('type_guid', 'unique_guid', 'first_lba', 'last_lba', 'attributes', 'name')}
     lines = []
     for copy, new_bytes, old_bytes, first_lba, header_offset, entries_offset in (
             ('primary', head, head0, 0, B, 2 * B), ('backup', tail, tail0, blocks - 6, 5 * B, B)):
         for off in range(len(new_bytes)):
             if new_bytes[off] != old_bytes[off]:
                 where = field_of(copy, off, entries_offset, header_offset)
-                if where.split(' ', 1)[1] not in allowed:
+                allow = allowed if copy == 'primary' else allowed_backup
+                if where.split(' ', 1)[1] not in allow:
                     raise SystemExit(f'unexpected difference at {copy} file offset {off}: {where}')
                 lines.append(f'{copy:7} file +{off:5d}  LUN0 LBA {first_lba + off // B} +{off % B:4d}  '
                              f'{old_bytes[off]:02x} -> {new_bytes[off]:02x}  {where}')
     # Parse the results back, as a reader would.
-    for copy, data_bytes, hoff, eoff, my in (('primary', head, B, 2 * B, 1), ('backup', tail, 5 * B, B, blocks - 1)):
+    for copy, data_bytes, hoff, eoff, my, elba in (('primary', head, B, 2 * B, 1, 2),
+                                                   ('backup', tail, 5 * B, B, blocks - 1, blocks - 5)):
         hh = header(data_bytes[hoff:hoff + B])
         if header_crc(data_bytes[hoff:hoff + B], 92) != hh['header_crc32'] or \
                 zlib.crc32(data_bytes[eoff:eoff + ENTRY_COUNT * ENTRY]) & 0xffffffff != hh['entries_crc32']:
             raise SystemExit(f'{copy}: CRCs do not verify')
-        if hh['my_lba'] != my or entries_of(data_bytes[eoff:eoff + ENTRY_COUNT * ENTRY], ENTRY_COUNT) != new:
+        if hh['my_lba'] != my or hh['entries_lba'] != elba or \
+                entries_of(data_bytes[eoff:eoff + ENTRY_COUNT * ENTRY], ENTRY_COUNT) != new:
             raise SystemExit(f'{copy}: does not parse back to the new table')
     if head[:B] != head0[:B]:
         raise SystemExit('the protective MBR changed')

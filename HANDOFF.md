@@ -1583,3 +1583,32 @@ then the byte-level backup of its own `boot_a`/`init_boot_a`; then the owner's s
 - out/, retained/, logs/ (504.1 GB) now live at F:\piano-data\{out,retained,logs}; the repo paths are junctions, so every future write through them lands on F. E free 57.7 -> 559.3 GB. robocopy summaries: 0 content loss; the out phase's 92 "failures" are dangling llvm20-debs symlinks from the dead k27-independent-20261120 experiment (targets copied as real files).
 - Deleted: the 2.68 GB corrupt apple dmg partial and 4 command-accident junk files at the repo root. Stopped the stale resident capture-com.ps1 supervisor (it kept recreating logs\usb-console\resident on E every 30 min); restart command is in TASK.md's 2026-12-13 section.
 - Incident: all 21 tracked root files (.gitignore, TASK.md, HANDOFF.md, board.toml, feeds.toml, ...) were briefly deleted from the working tree by an unidentified actor; fully restored via git restore with zero diff to HEAD (no uncommitted changes existed, nothing lost). See TASK.md's 2026-12-13 section for the full record and the pending prune menu (needs owner go).
+
+## 2026-12-14 pad2 GPT tables built from the unit's own stock pins; the write plan's gpt stage is no longer missing
+
+- build-gpt-pad2.py now reads the backup entry array's place from the backup header's own entries_lba. pad2's
+  3.0.309->4.0.5.0 OTA moved it two blocks earlier than the standard place (LBA 257780729 = blocks-7, LastUsable
+  blocks-8, the standard place zeroed, the block at blocks-6 kept); the array is CRC-cross-checked against the
+  primary where the tail bin cannot hold it, and the new backup copy is normalized back to the standard place
+  (entries_lba blocks-5) with the primary copy staying byte-strict. The relocation has a synthesized regression
+  case in test-pad2-layout.py (it runs wherever the reference bins exist) and was proven on the unit's own bins.
+- The builder ran on pad2's pinned stock bins (out/persistent/9bcdfed5/gpt-compat, pins 3efc6be9.../6966ce22...):
+  new-primary.bin d7fe64b7... (LBA 0-5) and new-backup.bin 7596c15e... (LBA 257780731-257780735), 1842 differing
+  bytes all inside the whitelist, both copies parse back to exactly the profile's table. gpt.json +
+  gpt-head.bin/gpt-tail.bin were converted into out/persistent/9bcdfed5 (install-pad2.sh's build-stage convention);
+  validate_gpt_update_pad2 re-derives the same bytes on the tablet from the NAS backups.
+- WRITE-PLAN regenerated (private/piano-9bcdfed5/write-plan-final, profile out/profiles/9bcdfed5.json):
+  gpt BUILT, store/esp/shared/boot_a READY unchanged (esp 38b4d061..., shared 88285754..., boot_a a3dd49b0...),
+  rootfs EMPTY (the pool-only entry needs no root). write-plan --check passes against the profile.
+- Host reds: the JSON reads in test-pad2-layout.py/unit_profile.py/layout_pad2.py/write-plan-pad2.py now specify
+  utf-8 (the gbk default crashed test-pad2-layout.py on this host before it ran a single test). test-pad2-layout.py:
+  24 OK, 12 skipped (no reference bins locally). test-install-pad2.py and test-install-preflight-invariants.py stay
+  red on Windows - they drive bash/fcntl/mtools, Linux-maintenance-environment only; pre-existing, untouched.
+- The owner's question answered and recorded: the macOS side stays 256 GiB split as the boot chain requires
+  (24 pool + 32 root + 197 shared) because the Data volume's capacity is the seed's logical size; a single
+  self-managed container would need a larger seed (unproven, refused). shared_data can grow from the reserved
+  tail if the owner wants more macOS space (store LBA and ESP stay put).
+- Next, in order: maint-boot -> gpt (backup region first, then primary, each read back, sgdisk -v) -> android
+  (ABL userdata size check; the first Android boot reformats the shrunk userdata) -> system (store-fresh,
+  shared-format, boot-a, esp - boot-a before esp) -> verify -> first-boot acceptance. The owner authorized the
+  writes (the unit carries no data); no further confirmation is needed for these stages.

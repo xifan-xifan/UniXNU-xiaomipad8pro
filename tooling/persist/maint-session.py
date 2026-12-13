@@ -1473,8 +1473,12 @@ def check_profile_layout(s, *, state=None):
                    f'{name} is not on the disk yet (the stock table: run step gpt first)')
             continue
         if state == 'old' and name == 'userdata':
-            # the stock table: userdata still runs to LastUsable; only step gpt shrinks it
-            stock_blocks = s.layout.table['last_usable'] - want['first'] + 1
+            # the stock table: userdata still runs to its stock extent; only step gpt shrinks it.
+            # The extent is unit- and firmware-specific: the os4.0.5 OTA ends userdata 2 blocks
+            # short of LastUsable (the 3.0.309-era tables ran to it), so a profile recording
+            # stock_gpt.userdata_blocks governs; absent it, the LastUsable derivation stands.
+            recorded = getattr(s.layout, 'stock_userdata_blocks', None)
+            stock_blocks = int(recorded) if recorded else s.layout.table['last_usable'] - want['first'] + 1
             s.need(bool(lun0 and node == f'{lun0}{want["number"]}' and start == want['first'] and blocks == stock_blocks),
                    f'userdata is the stock extent (/dev/{node}, LBA {start}+{blocks}; want LBA {want["first"]}+{stock_blocks})')
             continue

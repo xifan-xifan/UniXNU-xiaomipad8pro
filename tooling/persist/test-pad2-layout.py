@@ -74,7 +74,7 @@ TRIPLE_OS_1TB = {
 TRIPLE_OS_TAIL = (205752320, 257933306, 52180987)
 # The 1 TB reference unit's committed template: its stock_gpt pins are that unit's own (no pin lives in build-gpt-pad2.py
 # since 2026-12-07, storage-SKU design D3) — the head bin's sha256 and the tail bin's LAST 5 LBAs.
-TEMPLATE = json.loads(Path(__file__).with_name('pad2-triple-os.template.json').read_text())
+TEMPLATE = json.loads(Path(__file__).with_name('pad2-triple-os.template.json').read_text(encoding='utf-8'))
 TEMPLATE_PINS = (TEMPLATE['stock_gpt']['head_sha256'], TEMPLATE['stock_gpt']['tail_sha256'])
 
 
@@ -297,7 +297,7 @@ class StockBins(unittest.TestCase):
     def test_cli_with_the_unit_profile(self):
         profile = Path(self.tmp.name) / 'unit.json'
         want = layout.triple_os(TRIPLE_OS_SPEC)
-        profile.write_text(json.dumps({**json.loads(Path(__file__).with_name('pad2-triple-os.template.json').read_text()),
+        profile.write_text(json.dumps({**json.loads(Path(__file__).with_name('pad2-triple-os.template.json').read_text(encoding='utf-8')),
                                        'layout': json.loads(json.dumps(want))}))
         out = Path(self.tmp.name) / 'out-v3'
         r = subprocess.run([sys.executable, str(Path(__file__).with_name('build-gpt-pad2.py')), '--backup-dir', str(self.dir),
@@ -314,6 +314,41 @@ class StockBins(unittest.TestCase):
         with self.assertRaises(SystemExit):
             builder.build_tables(self.head0, self.tail0, self.h1, self.entries, self.blocks, self.first, self.last, {},
                                  other)
+
+
+    def test_relocated_backup_array_parses_and_normalizes(self):
+        # pad2's 3.0.309->4.0.5.0 OTA shape (2026-12-14 maint map): the backup entry array two blocks earlier than the
+        # standard place (entries_lba blocks-7), LastUsable blocks-8, the standard place zeroed, the block at blocks-6
+        # kept. Synthesized on the reference bins: parse_tables accepts it, build_tables normalizes the backup copy back
+        # to the standard place, and the primary copy stays byte-strict.
+        blocks = self.blocks
+        head = bytearray(self.head0)
+        struct.pack_into('<Q', head, B + 48, blocks - 8)                            # LastUsableLBA
+        struct.pack_into('<Q', head, 2 * B + 33 * builder.ENTRY + 40, blocks - 8)   # entry 33 (userdata) EndingLBA
+        ecrc = zlib.crc32(bytes(head[2 * B:2 * B + 64 * builder.ENTRY])) & 0xffffffff
+        struct.pack_into('<I', head, B + 88, ecrc)
+        struct.pack_into('<I', head, B + 16, 0)
+        struct.pack_into('<I', head, B + 16, builder.header_crc(bytes(head[B:2 * B]), 92))
+        head0 = bytes(head)
+        tail = bytearray(self.tail0)
+        tail[0:B] = self.entries[B:2 * builder.ENTRY]                               # the relocated array's kept block
+        tail[B:3 * B] = bytes(2 * B)                                                # the standard place, zeroed
+        struct.pack_into('<Q', tail, 5 * B + 72, blocks - 7)                        # the backup header's entries LBA
+        struct.pack_into('<Q', tail, 5 * B + 48, blocks - 8)                        # its LastUsableLBA
+        struct.pack_into('<I', tail, 5 * B + 88, ecrc)
+        struct.pack_into('<I', tail, 5 * B + 16, 0)
+        struct.pack_into('<I', tail, 5 * B + 16, builder.header_crc(bytes(tail[5 * B:6 * B]), 92))
+        tail0 = bytes(tail)
+        h1, blob, b2, first, last = builder.parse_tables(head0, tail0)
+        self.assertEqual((b2, first, last), (blocks, 6, blocks - 8))
+        built = builder.build_tables(head0, tail0, h1, blob, blocks, first, last, {}, layout.table(blocks))
+        head_out, tail_out, lines = built[0], built[1], built[7]
+        self.assertEqual(builder.header(head_out[B:2 * B])['entries_lba'], 2)
+        self.assertEqual(builder.header(tail_out[5 * B:6 * B])['entries_lba'], blocks - 5)
+        self.assertEqual(head_out[:B], head0[:B])          # the protective MBR untouched
+        self.assertEqual(tail_out[:B], tail0[:B])          # the kept relocated block untouched
+        self.assertTrue(any('backup header entries_lba' in line for line in lines))
+        self.assertFalse(any('primary header entries_lba' in line for line in lines))
 
 
 class SizeRule(unittest.TestCase):
@@ -428,7 +463,7 @@ class TripleOs(unittest.TestCase):
 
     def test_template_builds_the_pad2_table(self):
         # The committed template (no serial) is the pad2 unit profile's spec.
-        template = json.loads(Path(__file__).with_name('pad2-triple-os.template.json').read_text())
+        template = json.loads(Path(__file__).with_name('pad2-triple-os.template.json').read_text(encoding='utf-8'))
         self.assertEqual((template['layout_kind'], template['serial']), (layout.TRIPLE_OS_MARKER, ''))
         # The pins are the consumers' convention (unit_profile._gpt_pins / install-pad2.sh / maint-session): the head bin's
         # sha256, and the tail bin's LAST 5 LBAs — NOT the whole 6-LBA bin (2026-12-01 pad2-a4: the first capture recorded it
@@ -442,7 +477,7 @@ class TripleOs(unittest.TestCase):
 
     def test_unit_profile_round_trip(self):
         import unit_profile
-        template = json.loads(Path(__file__).with_name('pad2-triple-os.template.json').read_text())
+        template = json.loads(Path(__file__).with_name('pad2-triple-os.template.json').read_text(encoding='utf-8'))
         want = layout.triple_os(template['layout_spec'])
         profile = {**template, 'serial': 'unit-xyz', 'layout': json.loads(json.dumps(want))}
         with tempfile.TemporaryDirectory() as td:

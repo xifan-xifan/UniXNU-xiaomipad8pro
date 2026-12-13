@@ -36,7 +36,8 @@ class UnitLayout:
     """Everything the installer steps read about one unit's LUN 0. All LBAs are 4096-byte blocks."""
 
     def __init__(self, kind, serial=None, *, lun0_blocks, part_keys, root_parts, esp_number, esp_first, esp_blocks,
-                 esp_backup_key, esp_backup_what, gpt_old_pins, guid_overrides=None, nodes=None, starts=None,
+                 esp_backup_key, esp_backup_what, gpt_old_pins, stock_userdata_blocks=None,
+                 guid_overrides=None, nodes=None, starts=None,
                  data_store_lba=None, store_last=None, table=None, refused_names=()):
         self.kind = kind                  # 'pad1' | 'pad2'
         self.serial = serial
@@ -51,6 +52,7 @@ class UnitLayout:
         self.esp_backup_key = esp_backup_key
         self.esp_backup_what = esp_backup_what
         self.gpt_old_pins = gpt_old_pins  # (primary sha256, backup sha256) of the tables that were there first, or None
+        self.stock_userdata_blocks = stock_userdata_blocks  # the stock userdata extent in 4096-byte blocks the unit's own stock GPT records, or None
         self.guid_overrides = dict(guid_overrides or {})
         self.nodes = dict(nodes or {})
         self.starts = dict(starts or {})
@@ -117,6 +119,19 @@ def _gpt_pins(path, profile):
             _hex(pins.get('tail_sha256'), 'stock_gpt.tail_sha256'))
 
 
+def _stock_userdata_blocks(path, profile):
+    """The optional stock_gpt.userdata_blocks: the stock userdata extent's block count (4096-byte blocks) as the
+    unit's own stock GPT records it. The 3.0.309-era tables ran userdata to LastUsable; the os4.0.5 OTA ends it two
+    blocks short, so the map step's 'old' state check takes this recorded extent when the profile carries one."""
+    pins = profile.get('stock_gpt') or {}
+    value = pins.get('userdata_blocks')
+    if value is None:
+        return None
+    if not isinstance(value, int) or value <= 0:
+        raise ValueError(f'{path}: stock_gpt.userdata_blocks must be a positive integer of 4096-byte blocks')
+    return value
+
+
 def _guid_overrides(path, profile):
     overrides = profile.get('guid_overrides')
     if overrides is not None and (not isinstance(overrides, dict) or
@@ -142,6 +157,7 @@ def _unit_layout(want, path, profile, root_parts, lp):
                       esp_backup_key='esp-region',
                       esp_backup_what=f'LUN 0 LBA {want["esp_first"]}-{parts["esp"]["last"]}: the esp partition',
                       gpt_old_pins=_gpt_pins(path, profile),
+                      stock_userdata_blocks=_stock_userdata_blocks(path, profile),
                       guid_overrides=_guid_overrides(path, profile),
                       nodes=nodes,
                       starts={name: e['first'] for name, e in parts.items()},
@@ -164,7 +180,7 @@ def profile_of(path, serial=None):
     disagreement, a locked bootloader, an unknown fingerprint: the unit is not what the table was computed for)."""
     path = Path(path)
     try:
-        profile = json.loads(path.read_text())
+        profile = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError) as exc:
         raise ValueError(f'{path.name}: cannot read the profile ({exc})') from None
     if not isinstance(profile, dict):

@@ -208,7 +208,7 @@ def main():
               f'{identity[:16]}); store-fresh writes it with the bitmap LAST, after the pool pages')
         return
     if a.check:
-        plan = json.loads(a.check.read_text())
+        plan = json.loads(a.check.read_text(encoding='utf-8'))
         want = json.loads(json.dumps({'layout': layout.table, 'esp_args': esp_args_of(layout)}))
         if plan.get('layout') != want['layout'] or plan.get('esp_args') != want['esp_args']:
             raise SystemExit(f'{a.check.name}: its layout or esp_args differ from the profile\'s (rebuild the plan)')
@@ -259,7 +259,7 @@ def main():
         gpt['status'] = 'MISSING'
         notes.append('gpt: give --backup-dir (the stage-2 backup set with the stock sda bins)')
     if a.gpt_record:
-        record = json.loads(Path(a.gpt_record).read_text())
+        record = json.loads(Path(a.gpt_record).read_text(encoding='utf-8'))
         gpt['built'] = {name: record.get(name) for name in ('gpt-head.bin', 'gpt-tail.bin')}
         gpt['status'] = 'BUILT'
     writes['gpt'] = [gpt]
