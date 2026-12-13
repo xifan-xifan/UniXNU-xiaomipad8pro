@@ -69,3 +69,13 @@ HyperOS `OS3.0.309.0.WPYCNXM` / `BP2A.250605.031.A3`，与 pad1 同一份构建�
 
 下一步只读三件（需要它进一次维护 RAM 镜像，不写盘）：转完整 GPT、`tablet.sh map` 出内存图、dd 它的 `boot_b` 三元组算哈希
 （用来确认它出厂 boot 与 pad1 的 `android-set` 是不是同一份镜像，因为构建号相同、机型相同）。
+
+## 2026-12-13 磁盘迁移与清理（已完成，junction 布局）
+- out/、retained/、logs/（共 504.1 GB）已移至 F:\piano-data\{out,retained,logs}，仓库原路径为 junction；此后对这三个目录的一切写入都落在 F 盘。E 盘可用 57.7 → 559.3 GB，F 盘可用 642.3 GB。
+- robocopy 三段汇总：logs 7.001 GB/6395 文件、retained 221.690 GB/23130 文件、out 275.369 GB/18254 文件，内容零丢失。out 段"失败 92"= k27-independent-20261120\host-run\llvm20-debs 的 92 个悬空符号链接（11 月死实验，0 字节，其目标文件内容已随实体文件复制），链接结构本身丢弃。
+- 已删：retained\apple-26C5035r\141-22233-021.dmg.aea.partial3.corrupt-20261114-1815（2.68 GB 损坏下载残件）、仓库根 4 个命令事故垃圾文件（$KH、$UKH、-ne、-silentlycontinue）。
+- 已停止 12-12 20:11 起遗留的常驻采集 capture-com.ps1 -Resident -Supervised（每 30 分钟在 E:\...\logs\usb-console\resident 重建目录写 4261 B 无设备状态文件，阻碍迁移；平板未连接时纯空转）。需要时重启：powershell -NoProfile -File tooling\native\capture-com.ps1 -Resident -Supervised -ExcludePorts COM6,COM7。其 3 个残留日志已并入 F:\piano-data\logs\usb-console\resident\（0919 同名冲突件改名 .removed-from-e）。
+- 事故记录：今日仓库根 21 个被跟踪文件（.gitignore、TASK.md、HANDOFF.md、README.md、board.toml、feeds.toml、VERSION、WRITE-PLAN* 等）曾全部从工作树消失（目录与子目录内容完好、回收站空、reflog 无 git 操作、无活动子代理，原因未查明）。已 git restore 全部恢复，与 HEAD 零差异；删除时无未提交改动，零丢失。若复发，先排查并行会话与第三方清理工具。
+- 可选深清理（均为唯一副本，须所有者确认后执行）：retained\backups 的 persistent-boot-* 共 145 份滚动快照约 187 GB——保留最新 20261212-181430 与 switch-round.ps1 依赖的 20261128-092655 后可删约 143 份 ≈185 GB；out\persistent 顶层 ul*.img 495 件 209.9 GB（installed=ul257-blendalpha.img，docs 引用 147 个名字）；out\no-demura-control 20.3 GB 死实验目录。
+- pad2（9bcdfed5）当前 USB 不可见（adb/fastboot 枚举为空，仅存 Xiaomi Bus Enumerator 节点）；继续装机前需重新进入 fastboot/adb。
+- F 盘另有约 200 GB 非本次迁移产生的写入（迁移窗口内 F 可用降幅大于 robocopy 落盘量）；若非所有者自己的下载/同步，需另行排查。

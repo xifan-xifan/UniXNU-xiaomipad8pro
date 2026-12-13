@@ -1578,3 +1578,8 @@ elevation, is now a prerequisite for the install session rather than a convenien
 Open, in order: the unit has not enumerated on USB since the RAM image's `reboot` (four minutes, nothing written, so a power cycle is safe);
 then the byte-level backup of its own `boot_a`/`init_boot_a`; then the owner's sizes and his word on the 29 GB of Android data that a
 `userdata` resize cannot keep; then the CSOT `42-02-0a` panel bytes, which the tree does not carry and which this unit could not identify.
+
+## 2026-12-13 disk relocation and cleanup (done)
+- out/, retained/, logs/ (504.1 GB) now live at F:\piano-data\{out,retained,logs}; the repo paths are junctions, so every future write through them lands on F. E free 57.7 -> 559.3 GB. robocopy summaries: 0 content loss; the out phase's 92 "failures" are dangling llvm20-debs symlinks from the dead k27-independent-20261120 experiment (targets copied as real files).
+- Deleted: the 2.68 GB corrupt apple dmg partial and 4 command-accident junk files at the repo root. Stopped the stale resident capture-com.ps1 supervisor (it kept recreating logs\usb-console\resident on E every 30 min); restart command is in TASK.md's 2026-12-13 section.
+- Incident: all 21 tracked root files (.gitignore, TASK.md, HANDOFF.md, board.toml, feeds.toml, ...) were briefly deleted from the working tree by an unidentified actor; fully restored via git restore with zero diff to HEAD (no uncommitted changes existed, nothing lost). See TASK.md's 2026-12-13 section for the full record and the pending prune menu (needs owner go).
