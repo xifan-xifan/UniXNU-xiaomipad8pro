@@ -119,3 +119,25 @@ HyperOS `OS3.0.309.0.WPYCNXM` / `BP2A.250605.031.A3`，与 pad1 同一份构建�
   unchanged by this session), boot_b 7c444a2d... (the old 12-12 boot_a value). The 12-12 baseline line "boot_a 7c444a2d" is pre-OTA history.
 - android stage started: `fastboot reboot` sent ~05:1x. Android boots once and reformats the shrunk userdata (by design, INSTALL.md); then it
   must come back to fastboot (adb reboot bootloader when USB debugging allows) for the system stage (store-fresh/shared-format/boot-a/esp).
+
+### pad2 android stage: the old f2fs mounted on the shrunk partition (no auto-reformat on this board); wiped with the verified 12-12 head-zero route (2026-12-14 ~05:1x)
+
+- After the gpt stage + `fastboot reboot`, Android (OS4.0.5.0.XPYCNXM, slot _a) came up far enough for adb, but
+  `sys.boot_completed` stayed empty (>7 min) and /data was mounted rw as the OLD f2fs: stat -f /data = 254148089 blocks
+  x 4096 = 969.5 GiB (the stock geometry), df reported 97G used / 872G free, while ABL reads partition-size:userdata =
+  0x2000000000 (128 GiB, the new table). The kernel mounted the stale superblock despite the size mismatch, so init's
+  mount-failed -> reformat trigger never fired: INSTALL.md's "Android reformats it at its next boot (by design)" does NOT
+  hold on this board without help. pad1 hit the same wall (docs/results-2026-12-12-erase-userdata-answers-okay-...):
+  `fastboot erase userdata` there was a fake OKAY (a single UNMAP), and the fix that worked was flashing 64 MiB of zeros
+  over the head of userdata.
+- The owner had authorized the wipe ("平板上已经没数据了，随便刷"). Applied the verified route: `adb reboot bootloader`,
+  `fastboot flash userdata <64 MiB zeros>` ("Sending 'userdata' (65536 KB) OKAY / Writing 'userdata' OKAY"),
+  `fastboot reboot`. The 97G "used" figure lives on the inconsistent stale fs; the owner's word stands that nothing on
+  the unit matters. /data/data and /data/media listings were permission errors (drwxrwx--x), not empty dirs.
+- Expected signature per the 12-12 doc: a fresh system shows NO adbd for five minutes (the old fs carried the developer
+  options that made adb answer authorized), PnP enumerates the pad, and the setup wizard comes up (owner walks it when
+  convenient). Definitive proof (df /data ~119 GiB on the fresh 128 GiB f2fs, or the sda34 superblock geometry) comes
+  with the next adb-able boot or the next maintenance session.
+- Next: the system stage (maint-boot -> store-fresh -> shared-format -> boot-a -> esp -> check) needs the tablet in ABL
+  fastboot; a fresh Android has no adb, so entering fastboot is one physical button combo (owner, when awake) - everything
+  else (images, records, plan) is READY and staged.
