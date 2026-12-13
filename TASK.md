@@ -141,3 +141,9 @@ HyperOS `OS3.0.309.0.WPYCNXM` / `BP2A.250605.031.A3`，与 pad1 同一份构建�
 - Next: the system stage (maint-boot -> store-fresh -> shared-format -> boot-a -> esp -> check) needs the tablet in ABL
   fastboot; a fresh Android has no adb, so entering fastboot is one physical button combo (owner, when awake) - everything
   else (images, records, plan) is READY and staged.
+
+- Signature confirmed 2026-12-14 ~05:31 (five minutes after the wipe reboot): `adb devices` empty (no adbd - the fresh
+  system carries no developer options; the stale fs had), `fastboot devices` empty, PnP enumerates "Xiaomi Pad 8 Pro" OK.
+  That is the 12-12 fresh-system signature: the head-zero killed the stale f2fs and Android rebuilt userdata as a fresh
+  filesystem on the 128 GiB partition; the setup wizard is up for the owner. Definitive size proof (df /data ~119 GiB)
+  pending the next adb-able boot or the next maintenance session (peek sda34's f2fs superblock geometry).
