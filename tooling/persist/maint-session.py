@@ -2622,7 +2622,7 @@ def store_fresh(s):
                f'(bound to it, seed {str(identity)[:16]}, LAST after the pages)'):
         s.job('store-head-write', 'write', 'store-head-bitmap.img', lun0, first, B, timeout=1800)
     got = s.region_sha(lun0, first, 1 + bitmap_blocks, name='sha-store-head')
-    s.need(got == common.sha(work) if s.execute else None, f'the header + bitmap read back: {got[:16]}')
+    s.need(got == common.sha(work) if s.execute else None, f'the header + bitmap read back: {(got or "none")[:16]}')
     ok, text = bound_store(s, record)
     s.need(ok, text)
     if s.execute:
