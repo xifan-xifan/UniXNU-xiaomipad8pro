@@ -1658,3 +1658,27 @@ then the byte-level backup of its own `boot_a`/`init_boot_a`; then the owner's s
   That is the 12-12 fresh-system signature: the head-zero killed the stale f2fs and Android rebuilt userdata as a fresh
   filesystem on the 128 GiB partition; the setup wizard is up for the owner. Definitive size proof (df /data ~119 GiB)
   pending the next adb-able boot or the next maintenance session (peek sda34's f2fs superblock geometry).
+
+### pad2 system stage: fully staged and dry-run validated; one physical step left (2026-12-14 ~05:5x)
+
+- The whole system-stage session dry-runs clean (exit 0): `maint-boot map backup store-fresh shared-format boot-a esp check
+  maint-exit`. Green checks: store header valid + bound to LBA 37715775 + seed 7e9bd39b (6291456 pages); shared-pad2.img is a
+  non-journaled HFSX volume of the partition size (51658752 blocks); ul145-selector-sealed.img is partition-sized, starts with
+  ANDROID!, sha a3dd49b0 matches its record; the pair rule passes (selector DarwinBoot bound 13312 MiB >= the ESP's 13310 MiB
+  RAM window); GPT = the new tables, sgdisk clean, ESP region matches the backup set.
+- Prep done: copied boot-v145-sealed.json + ul145-selector-sealed.img into the per-unit OUT (out/persistent/9bcdfed5/) - the
+  session resolves --boot-image and boot-v*.json against OUT, exactly like the ESP record. Fixed a dry-run-only crash in
+  store_fresh (maint-session.py): the read-back message sliced a None `got` during a dry run (TypeError); now None-safe, real-run
+  behaviour unchanged.
+- state['abl'] already matches ABL_EXPECT (unlocked, slot a, slot-successful:a yes, retry-count 6, boot_a 0x6000000). Still, the
+  real run must open with a fresh `abl-check` (read-only fastboot getvar) to confirm the LIVE slot state before maint-boot - the
+  pad1 12-10 park was a stale/unset slot-success bit, and a dry run cannot see the live value.
+- Real-run command (once the tablet is in ABL fastboot), with PIANO_BACKUP_DIR=F:\piano-data\backups:
+  (1) `maint-session.py --serial 9bcdfed5 --profile out/profiles/9bcdfed5.json abl-check`
+  (2) `maint-session.py --serial 9bcdfed5 --profile out/profiles/9bcdfed5.json --esp esp-pad2-tripleos.img --boot-image
+  ul145-selector-sealed.img --store-header out/persistent/9bcdfed5/k273-store-header.bin --shared-image
+  private/piano-9bcdfed5/shared-pad2.img maint-boot map backup store-fresh shared-format boot-a esp check maint-exit`
+- Blocked only on: the tablet must be in ABL fastboot. The fresh Android has no adb (no developer options on a wiped /data), so
+  this is one physical button combo (power off, then hold power+volume-down). Owner action when awake; everything else is READY.
+- After the system stage: first macOS boot (attended) -> verify stage -> the acceptance rounds (three cold boots, two
+  Android<->macOS round trips, write-then-reboot persistence, normal + hard-reset recovery, single-frame + continuous playback).
