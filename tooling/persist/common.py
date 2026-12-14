@@ -577,10 +577,27 @@ def check_store_size(seed, args=(), *, bounds=None, esp_first=ESP_FIRST, disk_hi
         if pool_only_args(args):
             pool_store(args, seed, bounds=bounds, esp_first=esp_first, disk_hi=disk_hi)
             return
-        if bounds is not None:
+        if bounds is not None and not (store_args_of(args)[0] == MACOS_DATA_PART
+                                       and root_part_of(args) == 'linux_rootfs'):
             raise ValueError('custom store partition bounds require pool-only')
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
+    part0, lba0 = store_args_of(args)
+    if part0 == MACOS_DATA_PART and root_part_of(args) == 'linux_rootfs' and not pool_only_args(args):
+        # the triple-OS layout (pad2): the root image lives on linux_rootfs and the bound Data store on its own
+        # macos_data partition. The window is the one NativeUfs puts at that partition's end, below the reserve
+        # (the pool_store rule) — the partition's own bounds, not pad1's k273_store_first constant. This is not
+        # Phase A (whose root is macos_root): it gets here before that check because data-store-part=macos_data
+        # alone would otherwise read as Phase A.
+        if bounds is None:
+            raise SystemExit('a Data store on macos_data needs the partition bounds (--store-bounds FIRST LAST)')
+        lo, hi = bounds
+        expected = store_first(hi, seed['store_blocks'])
+        if lba0 != expected or expected - lo < 1024:
+            raise SystemExit(f'macos_data requires data-store-lba={expected} for the partition bounds {lo}..{hi} and this '
+                             f'{seed["logical_bytes"]}-byte seed (store {seed["store_blocks"]} blocks), not {lba0}: '
+                             'the binding keeps it from opening any other place')
+        return
     if phase_a_partition_args(args):
         try:
             check_phase_a_args(args, seed, boot_entry=False)
