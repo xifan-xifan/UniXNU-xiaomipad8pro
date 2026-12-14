@@ -59,7 +59,7 @@ ALIGN = 2048                       # 8 MiB, every new partition's start and size
 USERDATA_FIRST = 3632128           # stock start (kept; `super` #33 ends at 3632127)
 SUPER_LAST = USERDATA_FIRST - 1
 USERDATA_TYPE = '1B81E7E6-F50D-419B-A739-2AEEF8DA3335'   # stock type GUID (kept)
-USERDATA_GIB_MIN, USERDATA_GIB_MAX = 16, 128             # Android keeps one eighth, on a power-of-two grid
+USERDATA_GIB_MIN, USERDATA_GIB_MAX = 16, 1024            # default keeps one eighth on a power-of-two grid; the raised ceiling lets an owner's explicit spec hand Android the rest of the disk (pad2 owner 2026-12-14)
 ESP_BLOCKS = 524288                # 2 GiB (pad1's 1 GiB is the floor)
 ESP_TYPE = 'C12A7328-F81F-11D2-BA4B-00A0C93EC93B'        # EFI system, as pad1
 ROOT_BLOCKS = 8388608              # 32 GiB each (macos_root_a, macos_root_b)
@@ -166,7 +166,7 @@ def _capacity(blocks, what):
 
 
 def userdata_gib(blocks):
-    """Android keeps one eighth of the disk, on a power-of-two grid, clamped 16..128 GiB."""
+    """Android keeps one eighth of the disk by default, on a power-of-two grid, clamped 16..USERDATA_GIB_MAX GiB."""
     gib = blocks * B / 8 / 2 ** 30
     return min(USERDATA_GIB_MAX, max(USERDATA_GIB_MIN, 2 ** round(math.log2(gib))))
 

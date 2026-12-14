@@ -41,7 +41,7 @@ def _load(name):
 
 layout, builder = _load('layout_pad2'), _load('build-gpt-pad2')
 B, ENTRY = common.LBA, 128
-TEMPLATE = json.loads((HERE / 'pad2-triple-os.template.json').read_text())
+TEMPLATE = json.loads((HERE / 'pad2-triple-os.template.json').read_text(encoding='utf-8'))
 TEMPLATE_PINS = (TEMPLATE['stock_gpt']['head_sha256'], TEMPLATE['stock_gpt']['tail_sha256'])
 
 # Every LUN 0 block count a class is built for: the four owner classes (the 128 GB one is an estimate), the three measured
@@ -254,7 +254,7 @@ class DefaultPolicy(unittest.TestCase):
 
     def test_the_size_rule_is_not_installable(self):
         # T3: the test twin of RootLayout.h — the store partition names are parsed from the header, so the two cannot drift.
-        header = (HERE.parents[1] / 'package/NativeUfs/RootLayout.h').read_text()
+        header = (HERE.parents[1] / 'package/NativeUfs/RootLayout.h').read_text(encoding='utf-8')
         found = re.search(r'kStorePartitionNames\[\]\s*=\s*\{([^}]*)\}', header)
         self.assertIsNotNone(found, 'RootLayout.h: kStorePartitionNames moved')
         self.assertEqual(tuple(re.findall(r'"([a-z_]+)"', found.group(1))), layout.DRIVER_STORE_PARTS)

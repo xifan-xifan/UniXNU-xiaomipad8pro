@@ -171,3 +171,27 @@ HyperOS `OS3.0.309.0.WPYCNXM` / `BP2A.250605.031.A3`，与 pad1 同一份构建�
   this is one physical button combo (power off, then hold power+volume-down). Owner action when awake; everything else is READY.
 - After the system stage: first macOS boot (attended) -> verify stage -> the acceptance rounds (three cold boots, two
   Android<->macOS round trips, write-then-reboot persistence, normal + hard-reset recovery, single-frame + continuous playback).
+
+### 2026-12-14 owner redirects pad2's layout: Android takes the disk, macOS ~256 GiB at the tail — and a hard no-wipe constraint
+
+- Owner (at work): "macos 256G，剩下全给安卓；安卓放在头部，macos放在尾部" + the constraint: do NOT reset /data — a wipe
+  clears the developer options and drops USB debugging (adb), stranding the unattended install. Verified on the unit before
+  planning: /data is a fresh 128 GiB f2fs, 14G used, development_settings_enabled=1, adb_enabled=1, adb attached. The plan
+  preserves all of it: repartitioning moves GPT boundaries only; it never formats userdata.
+- layout_pad2: USERDATA_GIB_MAX 128 -> 1024 (the old "one eighth capped at 128" ceiling refused an owner who wants Android
+  to hold the disk; it now bounds only an explicit spec, the default policy is unchanged for <=1TB units). test-pad2-layout
+  refusal case 130 -> 1025; test_sku_storage + test-pad2-layout read JSON/headers as utf-8 (the gbk default crashed them on
+  this host). Suites green: pad2-layout 24 ok/12 skip, sku_storage 15 ok/1 skip, detect-unit 25 ok/1 skip.
+- New table computed + GPT rebuilt from the unit's own stock pins: userdata #34 3632128-190016511 (711.00 GiB), esp #35
+  190017536 (2 GiB), macos_data #36 (25.02 GiB, pool 24 seed-locked), linux_rootfs #37 (32 GiB), shared_data #38 (197.48
+  GiB), reserved tail 525307 blocks (2 GiB — the builder floor before the backup GPT, the only "rest" not given to Android).
+  macOS side 256.49 GiB at the tail. new-primary.bin be9860be..., new-backup.bin e754042e... (1842 whitelisted diff bytes,
+  parse-back clean). Profile out/profiles/9bcdfed5.json + private layout-spec synced; stock_gpt pins + userdata_blocks intact.
+- THE CATCH (stated to the owner): growing the partition does not grow the filesystem. After the GPT write /data is still the
+  128 GiB f2fs inside a 711 GiB partition — Android shows 128G until the f2fs is grown to fill it. That grow (resize.f2fs,
+  data-preserving, from the maintenance image where /data is unmounted) is the delicate step and is NOT yet verified on this
+  unit (tooling presence + the inlinecrypt/dm-62 layer). It will not be attempted blind.
+- Remaining, in order, nothing written to the tablet this session (it still boots its 128G Android, data intact): rebuild the
+  pool ESP for the tail LBAs (store 190545727, esp 190017536); device GPT write (the live 128G table is neither stock nor the
+  new gpt.json, so the gpt step needs the stock rollback first); verify then run the f2fs grow; system stage (store-fresh,
+  shared-format, boot-a, esp) at the new tail; regenerate the write-plan.

@@ -450,7 +450,7 @@ class TripleOs(unittest.TestCase):
         bad = ['not a dict',
                {**TRIPLE_OS_SPEC, 'order': ['userdata', 'esp', 'linux_rootfs', 'macos_data', 'shared_data']},
                {**TRIPLE_OS_SPEC, 'lun0_blocks': 999},
-               {**TRIPLE_OS_SPEC, 'userdata_gib': 8}, {**TRIPLE_OS_SPEC, 'userdata_gib': 130},
+               {**TRIPLE_OS_SPEC, 'userdata_gib': 8}, {**TRIPLE_OS_SPEC, 'userdata_gib': 1025},
                {**TRIPLE_OS_SPEC, 'esp_gib': 0}, {**TRIPLE_OS_SPEC, 'esp_gib': 32},
                {**TRIPLE_OS_SPEC, 'pool_gib': 8}, {**TRIPLE_OS_SPEC, 'pool_gib': 1024},
                {**TRIPLE_OS_SPEC, 'linux_rootfs_gib': 16},
