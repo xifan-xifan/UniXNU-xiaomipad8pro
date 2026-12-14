@@ -98,7 +98,7 @@ def check_esp_record(layout, record_path, kc=None):
     the kext re-derives them from the GPT): the record's store carries the effective values either way (pool_store's
     record at build time), so they stand in for a dropped token — the same stand-in as common.check_pool_shared_esp.
     KC, when given, must implement the derived binding for a derived line (common.kc_has_derived_store)."""
-    record = json.loads(Path(record_path).read_text())
+    record = json.loads(Path(record_path).read_text(encoding='utf-8'))
     problems = []
     partition = record.get('partition') or {}
     if partition.get('first_lba') != layout.esp_first:
@@ -130,7 +130,8 @@ def check_esp_record(layout, record_path, kc=None):
             if 'data-store-lba' not in names and got_store.get('first_lba') is not None:
                 words.append(f'data-store-lba={got_store["first_lba"]}')
         try:
-            common.pool_store(words, seed, bounds=(store['first'], store['last']), esp_first=layout.esp_first)
+            common.pool_store(words, seed, bounds=(store['first'], store['last']), esp_first=layout.esp_first,
+                              disk_hi=layout.table['last_usable'])
         except ValueError as exc:
             problems.append(f'the default entry\'s line fails the pool gate: {exc}')
     else:
@@ -197,7 +198,7 @@ def main():
     if a.emit_header:
         if not a.esp_record:
             raise SystemExit('--emit-header needs --esp-record (the pool ESP record carries the seed identity)')
-        record = json.loads(Path(a.esp_record).read_text())
+        record = json.loads(Path(a.esp_record).read_text(encoding='utf-8'))
         identity = (record.get('seed') or {}).get('identity_sha256')
         if not re.fullmatch(r'[0-9a-f]{64}', identity or ''):
             raise SystemExit(f'{a.esp_record}: its record names no seed identity')
@@ -242,7 +243,7 @@ def main():
         tail = bins / 'sda-gpt-tail.bin'
         if not head.is_file() or not tail.is_file():
             raise SystemExit(f'{bins}: no sda-gpt-head.bin / sda-gpt-tail.bin')
-        profile_pins = (json.loads(Path(a.profile).read_text()).get('stock_gpt') or {})
+        profile_pins = (json.loads(Path(a.profile).read_text(encoding='utf-8')).get('stock_gpt') or {})
         if profile_pins:
             got_head = sha(head)
             got_tail = hashlib.sha256(tail.read_bytes()[B:]).hexdigest()   # the pin is the tail bin's LAST 5 LBAs
@@ -293,7 +294,7 @@ def main():
             raise SystemExit('--store-runs and --store-pages go together')
         page_first = first + 1 + bitmap_blocks
         total, count = 0, 0
-        for k, line in enumerate(Path(a.store_runs).read_text().splitlines()):
+        for k, line in enumerate(Path(a.store_runs).read_text(encoding='utf-8').splitlines()):
             f = line.split()
             if len(f) != 3 or any(not x.isdecimal() for x in f):
                 raise SystemExit(f'{a.store_runs} line {k}: expected "SRC DST COUNT"')
@@ -391,14 +392,14 @@ def main():
         writes['rootfs'] = [rootfs_entry]
 
     # -- boot_a: the selector, with the FD/ADT pins checked ------------------------------------------
-    esp_record = json.loads(Path(a.esp_record).read_text()) if a.esp_record else None
+    esp_record = json.loads(Path(a.esp_record).read_text(encoding='utf-8')) if a.esp_record else None
     boot_entry = {'what': 'boot_a (LUN 4) <- the signed selector image (pad1\'s bytes are unit-agnostic: the FD finds the '
                           'ESP by content, the selector reads the SDAM flag byte; the unit pins are state, guarded on the '
                   'tablet)',
                   'step': 'maint-session.py boot-a --boot-image BOOT-signed.img',
                   'lun': 4, 'status': 'MISSING'}
     if a.boot_record:
-        record = json.loads(Path(a.boot_record).read_text())
+        record = json.loads(Path(a.boot_record).read_text(encoding='utf-8'))
         name = a.boot_image or next(iter(record.get('signed') or {}), None)
         entry = (record.get('signed') or {}).get(name or '')
         if not entry or not entry.get('sha256'):
