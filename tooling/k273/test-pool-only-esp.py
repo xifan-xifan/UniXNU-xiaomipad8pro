@@ -43,6 +43,26 @@ class PoolGeometry(unittest.TestCase):
         self.assertEqual(common.pool_store(shifted, seed, bounds=(BOUNDS[0], BOUNDS[1] - 4096),
                                            esp_first=ESP)['partition_last_lba'], BOUNDS[1] - 4096)
 
+    def test_pad2_tail_beyond_pad1_range_needs_the_unit_disk_bound(self):
+        # pad2 (1 TiB) tail layout, owner decision 2026-12-14: esp #35 @ 190017536 (2 GiB), macos_data #36
+        # 190541824..197099519, the bound 24 GiB store at 190545727 — all beyond pad1's DATA_LAST, so only
+        # the unit's own disk bound accepts them; the pad1 default still refuses (a stray ESP cannot jump disks).
+        seed = common.seed_info(tk.make_seed(24 << 30))
+        esp, lo, hi, disk_hi = 190_017_536, 190_541_824, 197_099_519, 257_255_423
+        lba = hi + 1 - 262_144 - seed['store_blocks']
+        self.assertEqual(lba, 190_545_727)
+        args = ['native-ufs-root=1', 'native-ufs-pool-only=1', 'native-ufs-shared-part=shared_data',
+                'data-store-part=macos_data', f'data-store-lba={lba}', 'data-persist=2']
+        self.assertTrue(common.esp_first_ok(esp, 524_288, disk_hi))
+        self.assertFalse(common.esp_first_ok(esp, 524_288))
+        store = common.pool_store(args, seed, bounds=(lo, hi), esp_first=esp, disk_hi=disk_hi)
+        self.assertEqual((store['first_lba'], store['last_lba']), (lba, lba + seed['store_blocks'] - 1))
+        self.assertEqual(store['partition_first_lba'], lo)
+        with self.assertRaises(ValueError):
+            common.pool_store(args, seed, bounds=(lo, hi), esp_first=esp)
+        with self.assertRaises(SystemExit):
+            common.check_store_size(seed, args, bounds=(lo, hi), esp_first=esp)
+
     def test_refuses_ambiguous_or_unsafe_pool(self):
         seed = common.seed_info(tk.make_seed(128 << 30))
         for old, new in (

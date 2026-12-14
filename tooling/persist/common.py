@@ -409,7 +409,7 @@ def shared_part_of(args):
     return SHARED_PART if shared else None
 
 
-def pool_store(args, seed, *, bounds=None, esp_first=ESP_FIRST):
+def pool_store(args, seed, *, bounds=None, esp_first=ESP_FIRST, disk_hi=DATA_LAST):
     """Validate a pool-only entry and record its partition, reserve and bound SHNGDATA window."""
     keys = {*PARTITION_ARGS, 'native-ufs-root', 'native-ufs-pool-only', 'native-ufs-probe', 'data-store-lba', 'data-persist',
             'log-reserve', 'data-store-replace', 'data-store-flatten', 'sheng-data-reset'}
@@ -431,10 +431,10 @@ def pool_store(args, seed, *, bounds=None, esp_first=ESP_FIRST):
     if not 0 <= reserve_mib <= 16384:
         raise ValueError('pool-only log-reserve must be between 0 and 16384 MiB')
     reserve = reserve_mib * 256
-    if type(esp_first) is not int or not LUN0_FIRST_UNPROTECTED <= esp_first <= DATA_LAST + 1 - ESP_BLOCKS:
+    if type(esp_first) is not int or not LUN0_FIRST_UNPROTECTED <= esp_first <= disk_hi + 1 - ESP_BLOCKS:
         raise ValueError('invalid ESP start LBA')
-    lo, hi = bounds if bounds is not None else (esp_first + ESP_BLOCKS, DATA_LAST)
-    if (type(lo) is not int or type(hi) is not int or not LUN0_FIRST_UNPROTECTED <= lo <= hi <= DATA_LAST or
+    lo, hi = bounds if bounds is not None else (esp_first + ESP_BLOCKS, disk_hi)
+    if (type(lo) is not int or type(hi) is not int or not LUN0_FIRST_UNPROTECTED <= lo <= hi <= disk_hi or
             (lo < esp_first + ESP_BLOCKS and esp_first <= hi)):
         raise ValueError('invalid pool-only store partition bounds or overlap with ESP')
     blocks = seed['store_blocks']
@@ -567,7 +567,7 @@ def entry_uses_rootfs(entry):
     return None
 
 
-def check_store_size(seed, args=(), *, bounds=None, esp_first=ESP_FIRST):
+def check_store_size(seed, args=(), *, bounds=None, esp_first=ESP_FIRST, disk_hi=DATA_LAST):
     """SystemExit when SEED (seed_info) would put its store window somewhere else than the installed store's. A store on linux_data
     (ARGS: native-ufs-root-part=linux_data, the 27.3 line) is not the installed one: any size, but only bound to its window
     (data-store-lba = k273_store_first(seed)), so it can never open another place."""
@@ -575,7 +575,7 @@ def check_store_size(seed, args=(), *, bounds=None, esp_first=ESP_FIRST):
     try:
         shared_part_of(args)
         if pool_only_args(args):
-            pool_store(args, seed, bounds=bounds, esp_first=esp_first)
+            pool_store(args, seed, bounds=bounds, esp_first=esp_first, disk_hi=disk_hi)
             return
         if bounds is not None:
             raise ValueError('custom store partition bounds require pool-only')
@@ -1098,6 +1098,13 @@ def esp_hiddsec(value):
     if not LUN0_FIRST_UNPROTECTED <= first <= DATA_LAST + 1 - ESP_BLOCKS:
         raise argparse.ArgumentTypeError('ESP must fit in LUN 0 after the protected partitions')
     return first
+
+
+def esp_first_ok(first, blocks, disk_hi=DATA_LAST):
+    """True when an ESP of `blocks` blocks can start at `first` on this unit's LUN 0: past the protected partitions and
+    inside the disk's usable range up to `disk_hi`. The default is the tooling's pad1 constant; a unit whose ESP sits
+    beyond it (e.g. pad2's tail layout at LBA 190017536) states its own disk bound (build-k273-esp.py --disk-hi)."""
+    return type(first) is int and type(blocks) is int and LUN0_FIRST_UNPROTECTED <= first <= disk_hi + 1 - blocks
 
 
 def esp_partition(first, blocks=ESP_BLOCKS):

@@ -296,7 +296,10 @@ def main():
                    help='the XNU root partition. macos_root selects the separate macos_data store')
     p.add_argument('--ubuntu-from', '--ubuntu-dir', type=Path, metavar='DIR',
                    help='Ubuntu EFI-stub Image, initrd and DTB, with optional cmdline.txt')
-    p.add_argument('--esp-hiddsec', type=common.esp_hiddsec, metavar='LBA', help='start LBA of the ESP in both FAT32 BPBs')
+    p.add_argument('--esp-hiddsec', type=int, metavar='LBA', help='start LBA of the ESP in both FAT32 BPBs')
+    p.add_argument('--disk-hi', type=int, default=None, metavar='LBA',
+                   help="the last usable LBA of this unit's LUN 0 (the tooling constant DATA_LAST by default); a unit "
+                        "whose ESP sits beyond pad1's range (e.g. pad2's tail layout) states its own")
     p.add_argument('--esp-blocks', type=int, metavar='BLOCKS',
                    help='the ESP size in 4096-byte blocks (pad1: %d = 1 GiB; pad2\'s triple-os ESP: 524288 = 2 GiB, layout_pad2)'
                         % common.ESP_BLOCKS)
@@ -377,6 +380,10 @@ def build(a, base_json, base, base_img, image):
     files = fat['files']
     esp_first = a.esp_hiddsec or (base.get('partition') or {}).get('first_lba', common.ESP_FIRST)
     esp_blocks = build_esp.esp_blocks_check(a.esp_blocks or (base.get('partition') or {}).get('blocks', common.ESP_BLOCKS))
+    disk_hi = common.DATA_LAST if a.disk_hi is None else a.disk_hi
+    if not common.esp_first_ok(esp_first, esp_blocks, disk_hi):
+        raise SystemExit(f'--esp-hiddsec {esp_first}: an ESP of {esp_blocks} blocks does not fit in LUN 0 '
+                         f'(from {common.LUN0_FIRST_UNPROTECTED} up to --disk-hi {disk_hi})')
     if set(files) != set(base['files']) or any(h(files[n]) != v for n, v in base['files'].items() if v != 'private'):
         raise SystemExit(f'{base_img}: its files differ from its record {base_json.name}')
     text = files[TOML].decode()
@@ -545,7 +552,7 @@ def build(a, base_json, base, base_img, image):
         if pool_only and bounds is None and prior_store.get('resume_only') and a.esp_hiddsec is None:
             bounds = (prior_store['partition_first_lba'], prior_store['partition_last_lba'])
         if carried is None:
-            common.check_store_size(seed, args, bounds=bounds, esp_first=esp_first)
+            common.check_store_size(seed, args, bounds=bounds, esp_first=esp_first, disk_hi=disk_hi)
         shared_part = common.shared_part_of(args)
         if old_k and (old_k.get('partition'), old_k.get('first_lba')) != common.store_args_of(base_args):
             raise SystemExit(f'{base_json.name}: its k273 store ({old_k.get("partition")} LBA {old_k.get("first_lba")}) is not the line\'s')
@@ -574,7 +581,7 @@ def build(a, base_json, base, base_img, image):
                  'bound': True, 'reserve_blocks': common.RESERVE_BLOCKS,
                  'from': (carried['from'] if carried else f'the {a.entry} line (native-ufs-root-part, data-store-lba) and its seed (store_blocks)')}
         if pool_only:
-            store = common.pool_store(args, seed, bounds=bounds, esp_first=esp_first)
+            store = common.pool_store(args, seed, bounds=bounds, esp_first=esp_first, disk_hi=disk_hi)
 
         # -- the arguments past DarwinBoot's line: the ADT's /chosen/piano-boot-args-macos (k27 0066) -----------------------------
         split = None
