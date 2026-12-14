@@ -1706,3 +1706,21 @@ then the byte-level backup of its own `boot_a`/`init_boot_a`; then the owner's s
   pool ESP for the tail LBAs (store 190545727, esp 190017536); device GPT write (the live 128G table is neither stock nor the
   new gpt.json, so the gpt step needs the stock rollback first); verify then run the f2fs grow; system stage (store-fresh,
   shared-format, boot-a, esp) at the new tail; regenerate the write-plan.
+
+### 2026-12-14 pad2 repartitioned to the owner's layout — 711 GiB Android at the head, macOS ~256 GiB at the tail — written and verified; data and USB debugging intact
+
+- Owner layout (2026-12-14): Android at the head takes the rest of the disk, macOS ~256 GiB at the tail, and do NOT wipe /data
+  (a wipe drops the developer options and with them USB debugging/adb). GPT written through the maintenance session and verified:
+  the live 128 GiB table was rolled back to stock first (the gpt step refuses a live table that is neither stock nor the new one),
+  then the new tables were written — backup copy first (gpt-tail.bin e754042e... at LBA 257780731, read back ok), then primary
+  (gpt-head.bin be9860be... at LBA 0, read back ok); sgdisk -v "No problems found" with a 2.0 GiB free tail; kernel remapped.
+- New extents confirmed by the kernel: userdata sda34 3632128+186384384 (711.0 GiB), esp sda35 190017536+524288, macos_data
+  sda36 190541824+6557696, linux_rootfs sda37 197099520+8388608, shared_data sda38 205488128+51767296; all disjoint.
+- maint-exit -> ABL fastboot -> `fastboot reboot` -> Android boots clean (sys.boot_completed=1, OS4.0.5.0.XPYCNXM, slot _a).
+  /data is the untouched 128 GiB f2fs (dm-62, 14G used / 114G free — identical to before the write); adb_enabled=1 and
+  development_settings_enabled=1 both still 1 and adb is attached. Nothing was erased — the owner's data and USB debugging survived.
+- NOT done: /data still reports 128 GiB because the partition's f2fs has not been grown into the new 711 GiB extent yet. That grow
+  (resize.f2fs, lossless — it rewrites only filesystem metadata, never the owner's data blocks) is the next step and needs the
+  maintenance image again (/data unmounted). It is deliberately not rushed unattended: verify the tooling and fs health first.
+- Still ahead after the grow: rebuild the pool ESP for the tail LBAs (store 190545727, esp 190017536), the system stage
+  (store-fresh, shared-format, boot-a selector, esp), regenerate the write-plan, then the acceptance rounds.
