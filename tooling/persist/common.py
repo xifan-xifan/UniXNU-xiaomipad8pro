@@ -985,7 +985,7 @@ def check_phase_a_esp(entries, default, files, record):
         raise ValueError('Phase A ESP requires an XNU default')
 
 
-def check_pool_shared_esp(entries, default, files, record):
+def check_pool_shared_esp(entries, default, files, record, disk_hi=DATA_LAST):
     """Validate pool-only and Shared selections in the loader line and effective ADT arguments."""
     store = (record or {}).get('store') or {}
     if store.get('resume_only') and entries[default]['type'] != 'xnu':
@@ -1040,14 +1040,14 @@ def check_pool_shared_esp(entries, default, files, record):
                     words.append(f'data-store-part={store["partition"]}')
                 if 'data-store-lba' not in names and store.get('first_lba') is not None:
                     words.append(f'data-store-lba={store["first_lba"]}')
-                selected = pool_store(words, seed, bounds=bounds, esp_first=esp_first)
+                selected = pool_store(words, seed, bounds=bounds, esp_first=esp_first, disk_hi=disk_hi)
                 if any(store.get(key) != value for key, value in selected.items()):
                     raise ValueError(f'{entry["id"]}: pool-only Data geometry differs from the build record')
         elif entry['id'] == default and store.get('resume_only'):
             raise ValueError('pool-only store record requires a pool-only XNU default')
 
 
-def check_esp_payloads(files, record=None):
+def check_esp_payloads(files, record=None, disk_hi=DATA_LAST):
     """Check every bootable KC and every packaged kernel.macho. Return the largest ADT window."""
     root = 'EFI/UniXNU/'
     menu = toml_loads(files[root + 'unixnu.toml'].decode())
@@ -1081,7 +1081,7 @@ def check_esp_payloads(files, record=None):
         check_kc(files[path], name=path)
     if phase_a:
         check_phase_a_esp(entries, menu['boot']['default'], files, record)
-    check_pool_shared_esp(entries, menu['boot']['default'], files, record)
+    check_pool_shared_esp(entries, menu['boot']['default'], files, record, disk_hi=disk_hi)
     windows = [adt_ram_window(files[path]) if path in files else None for path in adts]
     return max(window if window is not None else 256 * (1 << 20) for window in windows)
 

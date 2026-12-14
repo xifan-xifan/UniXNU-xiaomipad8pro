@@ -1008,7 +1008,7 @@ def build(a, base_json, base, base_img, image):
            if shell_efi_data is not None else {}),
     }
     if phase_a or pool_only or shared_part:
-        common.check_esp_payloads(new['files'], record)
+        common.check_esp_payloads(new['files'], record, disk_hi=disk_hi)
     common.write_json(image.with_suffix('.json'), record)
     print(f'{image.name}: {record["bytes"]} bytes sha256 {record["sha256"]}; from {base["image"]}: {a.entry} ({len(line)} bytes, '
           f'byte for byte), payload {payload_dir.removeprefix(ROOT)}, store on {part} LBA {lba}-{store["last_lba"]} bound, seed '
