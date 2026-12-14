@@ -357,7 +357,9 @@ def triple_os(spec):
     triple-os (the default; pad1's installed structure): userdata, esp, macos_data (the ONE APFS pool), linux_rootfs,
     shared_data, ending in a reserved tail no tool may allocate. Spec keys: lun0_blocks, userdata_gib, esp_gib, pool_gib,
     linux_rootfs_gib, reserved_tail_blocks (or windows_gib: the reserved tail in whole GiB, 0 = none -> TAIL_MIN), order
-    (must equal TRIPLE_OS_ORDER when present). Returns the same shape as table() plus 'kind', 'policy' and 'reserved_tail'.
+    (must equal TRIPLE_OS_ORDER when present), store_name (the store slot's GPT label: macos_data by default, or
+    linux_data — the driver's role rule pairs macos_data with a macos_root root, so a linux_rootfs-rooted unit
+    names its Data store linux_data). Returns the same shape as table() plus 'kind', 'policy' and 'reserved_tail'.
 
     full-disk-macos (Android + macOS only; the 128 GB class): userdata, esp, macos_data and nothing else — no Linux, no
     shared_data, no reserved tail beyond TAIL_MIN. Spec keys: lun0_blocks, userdata_gib, esp_gib, pool_gib (any whole GiB
@@ -381,6 +383,14 @@ def triple_os(spec):
     order = spec.get('order', ORDERS[policy])
     if tuple(order) != ORDERS[policy]:
         raise ValueError(f'order must be {list(ORDERS[policy])}, got {order!r}')
+    # The store slot's GPT label. The order stays positional; the driver's role rule (RootLayout.h
+    # partitionRolesValid) pairs macos_data with a macos_root root and accepts linux_data with any other
+    # root — a triple-OS unit whose root is linux_rootfs names its Data store linux_data, or NativeUfs
+    # refuses to start ("macos_root and macos_data must be paired for persistence").
+    store_name = spec.get('store_name', 'macos_data')
+    if store_name not in ('macos_data', 'linux_data'):
+        raise ValueError(f'store_name: expected macos_data or linux_data (the driver pairs macos_data with a '
+                         f'macos_root root; a linux_rootfs-rooted unit needs linux_data), got {store_name!r}')
     blocks = spec.get('lun0_blocks')
     capacity, measured = _capacity(blocks, 'the triple-os spec')
     last_usable = blocks - 6
@@ -416,7 +426,7 @@ def triple_os(spec):
          'blocks': u_gib * GIB, 'type_guid': USERDATA_TYPE, 'stock': True},
         {'index': 34, 'number': 35, 'name': 'esp', 'first': esp_first, 'last': esp_last, 'blocks': esp_blocks,
          'type_guid': ESP_TYPE},
-        {'index': 35, 'number': 36, 'name': 'macos_data', 'first': md_first, 'last': md_last, 'blocks': md_blocks,
+        {'index': 35, 'number': 36, 'name': store_name, 'first': md_first, 'last': md_last, 'blocks': md_blocks,
          'type_guid': MACOS_DATA_TYPE},
     ]
     real_tail = last_usable - md_last

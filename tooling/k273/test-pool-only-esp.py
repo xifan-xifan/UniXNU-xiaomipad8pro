@@ -43,22 +43,29 @@ class PoolGeometry(unittest.TestCase):
         self.assertEqual(common.pool_store(shifted, seed, bounds=(BOUNDS[0], BOUNDS[1] - 4096),
                                            esp_first=ESP)['partition_last_lba'], BOUNDS[1] - 4096)
 
-    def test_triple_os_root_mode_macos_data_store(self):
-        # pad2 triple-OS root mode: the root image on linux_rootfs, the bound Data store on its own
-        # macos_data partition (window at the partition's end below the reserve — the pool_store rule,
-        # not pad1's k273_store_first constant). Phase A (root=macos_root) keeps its own path.
+    def test_triple_os_root_mode_linux_data_store(self):
+        # pad2 triple-OS root mode: the root image on linux_rootfs, the bound Data store named linux_data
+        # (the driver's role rule pairs macos_data with a macos_root root; a linux_rootfs-rooted unit needs
+        # linux_data). Window from the partition's bounds, not pad1's k273_store_first constant. The
+        # macos_data name with a linux_rootfs root is refused — it would trip Phase A's macos_root rule.
         seed = common.seed_info(tk.make_seed(24 << 30))
         lo, hi = 190_541_824, 197_099_519
         lba = common.store_first(hi, seed['store_blocks'])
         self.assertEqual(lba, 190_545_727)
         args = ['native-ufs-root=1', 'native-ufs-root-part=linux_rootfs', 'data-persist=2',
-                'data-store-part=macos_data', f'data-store-lba={lba}', 'native-ufs-shared-part=shared_data']
+                'data-store-part=linux_data', f'data-store-lba={lba}', 'native-ufs-shared-part=shared_data']
         common.check_store_size(seed, args, bounds=(lo, hi))
         with self.assertRaises(SystemExit):
             common.check_store_size(seed, args)
         shifted = [f'data-store-lba={lba + 1}' if w.startswith('data-store-lba=') else w for w in args]
         with self.assertRaises(SystemExit):
             common.check_store_size(seed, shifted, bounds=(lo, hi))
+        wrong_role = ['data-store-part=macos_data' if w == 'data-store-part=linux_data' else w for w in args]
+        with self.assertRaises(SystemExit):
+            common.check_store_size(seed, wrong_role, bounds=(lo, hi))
+        pad1 = ['native-ufs-root=1', 'native-ufs-root-part=linux_rootfs', 'data-persist=2',
+                'data-store-part=linux_data', f'data-store-lba={common.k273_store_first(seed)}']
+        common.check_store_size(seed, pad1)
         phase_a = ['native-ufs-root=1', 'native-ufs-root-part=macos_root', 'data-persist=2',
                    'data-store-part=macos_data', f'data-store-lba={common.k273_store_first(seed)}']
         common.check_store_size(seed, phase_a)
