@@ -443,7 +443,11 @@ def inspect_esp(image, digest, record=None, layout=None, notes=None):
         if notes is not None and fat['hidden_sectors'] != layout.esp_first:
             notes.append(f"BPB hidden {fat['hidden_sectors']} is the build record's, not this unit's ESP start "
                          f"({layout.esp_first})")
-        return common.check_esp_payloads(fat['files'], record)
+        try:
+            disk_hi = layout.table['last_usable']
+        except (AttributeError, KeyError, TypeError):
+            disk_hi = common.DATA_LAST   # the pad1 reference layout: the tooling constant stands
+        return common.check_esp_payloads(fat['files'], record, disk_hi=disk_hi)
     except (OSError, ValueError, KeyError, TypeError, IndexError, struct.error) as exc:
         raise Stop(f'{image.name}: ESP preflight failed: {exc}') from None
 
