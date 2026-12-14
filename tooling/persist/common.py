@@ -454,8 +454,13 @@ def is_phase_a(record):
     store = record.get('store') or {}
     if store.get('resume_only'):
         return False
-    return (record.get('root_partition') == MACOS_ROOT_PART or
-            store.get('partition') == MACOS_DATA_PART or
+    root = record.get('root_partition')
+    if root is not None:
+        # the record names its root partition: Phase A is the macos_root architecture (its Data store on
+        # macos_data). The triple-OS layout keeps its root on linux_rootfs with the Data store on macos_data
+        # too — that is not Phase A; the macos_data name alone does not make it so.
+        return root == MACOS_ROOT_PART
+    return (store.get('partition') == MACOS_DATA_PART or
             any(phase_a_partition_args(line.split()) for line in (record.get('cmdlines') or {}).values() if isinstance(line, str)))
 
 
@@ -1076,7 +1081,8 @@ def check_esp_payloads(files, record=None, disk_hi=DATA_LAST):
         raise ValueError('ESP menu default or command lines differ from the build record')
     default = entries[menu['boot']['default']]
     phase_a = not pool_only_args(default.get('args', '').split()) and (is_phase_a(record) or any(
-        e['type'] == 'xnu' and phase_a_partition_args(e.get('args', '').split()) for e in entries.values()))
+        e['type'] == 'xnu' and f'native-ufs-root-part={MACOS_ROOT_PART}' in e.get('args', '').split()
+        for e in entries.values()))
     ubuntu = entries.get('ubuntu')
     if ubuntu is not None and (phase_a or ubuntu.get('type') == 'linux'):
         ubuntu_esp_payloads(ubuntu, files, record)
