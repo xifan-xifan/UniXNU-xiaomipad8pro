@@ -1724,3 +1724,23 @@ then the byte-level backup of its own `boot_a`/`init_boot_a`; then the owner's s
   maintenance image again (/data unmounted). It is deliberately not rushed unattended: verify the tooling and fs health first.
 - Still ahead after the grow: rebuild the pool ESP for the tail LBAs (store 190545727, esp 190017536), the system stage
   (store-fresh, shared-format, boot-a selector, esp), regenerate the write-plan, then the acceptance rounds.
+
+### 2026-12-14 pad2 /data grow investigated — BLOCKED by encryption + no root + no maint f2fs tools; decision surfaced to the owner
+
+- Device returned to Android and re-verified after the maintenance trip: sys.boot_completed=1, /data = the untouched 128 GiB f2fs
+  (dm-62, 14G used / 114G free), adb_enabled=1, development_settings_enabled=1, adb attached. Partition layout is the new one
+  (userdata sda34 = 711 GiB, confirmed in /proc/partitions: 745537536 KiB); nothing was written to /data.
+- The grow (128 GiB f2fs -> fill the 711 GiB partition, lossless) is blocked on every available path:
+  * maintenance RAM image: NO f2fs tools at all (resize.f2fs / dump.f2fs / f2fs_io / mkfs.f2fs all absent), and the /data
+    filesystem is hardware-inline-encrypted — sda34's first kilobytes read as ciphertext from maintenance (no f2fs superblock
+    magic at 0x400), so even a tool could not read it there. dmsetup shows no mapper devices in maintenance (the dm-62/inlinecrypt
+    stack is an Android-runtime artifact).
+  * Android: online grow (F2FS_IOC_RESIZE_FS) needs root; the unit is stock (adb shell = shell user), and rooting would touch the
+    boot images the owner requires stay OTA-clean ("方案不要影响后续AB槽升级安卓系统").
+  * wipe + reformat at 711 GiB would destroy the 14G and drop USB debugging (adb) — the exact thing the owner forbade.
+- So Android's usable /data stays 128 GiB (the partition is 711 GiB; ~583 GiB sits unused inside it) unless the owner relaxes a
+  constraint. Decision surfaced: (A) accept /data=128 GiB, (B) allow rooting to resize (cost: A/B OTA), (C) allow a one-time wipe
+  (cost: 14G + USB debugging), (D) other. Awaiting the owner.
+- macOS side (next, independent of the /data decision): the pool ESP must be rebuilt for the tail LBAs (esp 190017536, store
+  190545727 — the built esp-pad2-tripleos.img still pins the old middle-of-disk 37187584/37715775), then the system stage
+  (store-fresh, shared-format, boot-a selector, esp), then the attended first macOS boot.
