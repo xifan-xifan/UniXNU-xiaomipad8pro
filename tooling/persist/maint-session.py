@@ -2636,7 +2636,7 @@ def store_fresh(s):
     s.need(ok, text)
     if s.execute:
         s.save(store_fresh={'partition': e['name'], 'first': first, 'blocks': window, 'pages': pages_count,
-                            'identity': identity, 'runs': len(runs), 'present_pages': present if runs else None,
+                            'identity': identity, 'runs': len(runs) if runs else 0, 'present_pages': present if runs else None,
                             'bitmap': "the packer head's bytes" if packed else ('the runs' if runs else 'empty'),
                             'bitmap_only': bitmap_only,
                             'header_sha256': hashlib.sha256(header_raw).hexdigest(),
