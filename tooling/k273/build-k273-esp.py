@@ -504,7 +504,11 @@ def build(a, base_json, base, base_img, image):
         requested_pool = common.pool_only_args(edits) or (common.pool_only_args(base_args) and
                          'native-ufs-pool-only' not in a.drop_arg and 'native-ufs-pool-only=0' not in edits)
         if a.seed and not requested_pool:
-            edits.append(f'data-store-lba={common.k273_store_first(seed)}')
+            # the window's place: pad1's constant, or — when the build states the unit's store partition
+            # bounds (--store-bounds, the triple-OS layout) — the same rule at that partition's end.
+            auto_lba = (common.store_first(a.store_bounds[1], seed['store_blocks'])
+                        if a.store_bounds is not None else common.k273_store_first(seed))
+            edits.append(f'data-store-lba={auto_lba}')
         if a.root_part:
             edits.append(f'native-ufs-root-part={a.root_part}')
             if a.root_part == common.MACOS_ROOT_PART:
