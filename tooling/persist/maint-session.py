@@ -1247,6 +1247,11 @@ class Session:
         entry = self.state.get('backups', {}).get(key)
         if entry and entry.get('verified'):
             if entry['sha256'] == want:
+                if (entry.get('skip'), entry.get('count'), entry.get('bs')) != (skip, count, bs):
+                    raise Stop(f'{key}: the verified backup covers a different window '
+                               f'(entry {entry.get("skip")}+{entry.get("count")}x{entry.get("bs")} vs this run '
+                               f'{skip}+{count}x{bs}) — the layout moved under this backup set; '
+                               f'start a new backup set (--new-backup)')
                 self.require_backup(key, want)
                 return want
             if self.written_by_install(key):
